@@ -18,12 +18,12 @@ import (
 )
 
 const (
-	overlapScopeVaultDocs      = "vault_docs"
-	overlapScopeBrowserTrails  = "browser_trails"
-	overlapScopeVaultPDFs      = "vault_pdfs"
-	maxOverlapAssetFiles       = 40
-	maxOverlapAssetTotalBytes  = 16 << 20 // 16 MiB total scan budget
-	maxAssetTextCacheEntries   = 128
+	overlapScopeVaultDocs     = "vault_docs"
+	overlapScopeBrowserTrails = "browser_trails"
+	overlapScopeVaultPDFs     = "vault_pdfs"
+	maxOverlapAssetFiles      = 40
+	maxOverlapAssetTotalBytes = 16 << 20 // 16 MiB total scan budget
+	maxAssetTextCacheEntries  = 128
 )
 
 // PhraseOverlapRequest configures local offline exact-phrase overlap detection.
@@ -479,15 +479,26 @@ func extractAcademicBlocks(body string) []academic.BlockInput {
 		text := strings.TrimSpace(strings.Join(paraLines, " "))
 		if text != "" && !isStandaloneAttrLine(text) {
 			var citeItems []citations.CiteItem
+			var citeLines []int
+			// Group offsets are byte offsets in the space-joined paragraph.
+			line, offset := 0, 0
 			for _, g := range citations.ParseCitations(text) {
-				citeItems = append(citeItems, g.Items...)
+				for line+1 < len(paraLines) && offset+len(paraLines[line]) < g.Start {
+					offset += len(paraLines[line]) + 1
+					line++
+				}
+				for _, item := range g.Items {
+					citeItems = append(citeItems, item)
+					citeLines = append(citeLines, paraStart+line)
+				}
 			}
 			blocks = append(blocks, academic.BlockInput{
-				Ref:       nextRef(),
-				Line:      paraStart,
-				Text:      text,
-				Citations: citeItems,
-				IsQuote:   paraQuote,
+				Ref:           nextRef(),
+				Line:          paraStart,
+				Text:          text,
+				Citations:     citeItems,
+				CitationLines: citeLines,
+				IsQuote:       paraQuote,
 			})
 		}
 		paraLines = nil

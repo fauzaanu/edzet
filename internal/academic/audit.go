@@ -39,6 +39,7 @@ type BlockInput struct {
 	Line           int                  `json:"line"`
 	Text           string               `json:"text"`
 	Citations      []citations.CiteItem `json:"citations,omitempty"`
+	CitationLines  []int                `json:"-"` // Source lines parallel to Citations for wrapped paragraphs.
 	IsQuote        bool                 `json:"isQuote,omitempty"`
 	IsHeading      bool                 `json:"isHeading,omitempty"`
 	IsCode         bool                 `json:"isCode,omitempty"`
@@ -52,6 +53,8 @@ type Finding struct {
 	BlockRef     string   `json:"blockRef,omitempty"`
 	Line         int      `json:"line,omitempty"`
 	CiteKey      string   `json:"citeKey,omitempty"`
+	Excerpt      string   `json:"excerpt,omitempty"`
+	Field        string   `json:"field,omitempty"`
 	Message      string   `json:"message"`
 	SuggestedFix string   `json:"suggestedFix,omitempty"`
 	Advisory     bool     `json:"advisory,omitempty"`
@@ -107,7 +110,7 @@ func AuditCitations(
 	}
 
 	var findings []Finding
-	citedCounts := make(map[string]int)
+	firstLine := make(map[string]int)
 	totalCitations := 0
 
 	requiresQuoteLocator := normStyle == citations.StyleAPA7 ||
@@ -124,19 +127,24 @@ func AuditCitations(
 		items := blockCiteItems(b)
 		totalCitations += len(items)
 
-		for _, item := range items {
+		for i, item := range items {
+			line := b.Line
+			if i < len(b.CitationLines) {
+				line = b.CitationLines[i]
+			}
 			if _, ok := refMap[item.Key]; !ok {
 				findings = append(findings, Finding{
 					Severity:     SeverityError,
 					Code:         CodeOrphanCitation,
 					BlockRef:     b.Ref,
-					Line:         b.Line,
+					Line:         line,
+					Excerpt:      auditExcerpt(b.Text),
 					CiteKey:      item.Key,
 					Message:      fmt.Sprintf("Citation [@%s] does not match any reference in the library.", item.Key),
 					SuggestedFix: fmt.Sprintf("Add reference %q to the citation library or fix the citekey.", item.Key),
 				})
-			} else {
-				citedCounts[item.Key]++
+			} else if _, seen := firstLine[item.Key]; !seen {
+				firstLine[item.Key] = line
 			}
 		}
 
@@ -157,6 +165,7 @@ func AuditCitations(
 					findings = append(findings, Finding{
 						Severity:     SeverityWarning,
 						Code:         CodeMissingQuoteLocator,
+						Excerpt:      auditExcerpt(quotes[0].text),
 						BlockRef:     b.Ref,
 						Line:         b.Line,
 						CiteKey:      primaryKey,
@@ -182,6 +191,7 @@ func AuditCitations(
 						findings = append(findings, Finding{
 							Severity:     SeverityWarning,
 							Code:         CodeQuoteMismatch,
+							Excerpt:      auditExcerpt(q.text),
 							BlockRef:     b.Ref,
 							Line:         b.Line,
 							CiteKey:      item.Key,
@@ -199,6 +209,7 @@ func AuditCitations(
 				findings = append(findings, Finding{
 					Severity:     SeverityInfo,
 					Code:         CodeUncitedClaim,
+					Excerpt:      auditExcerpt(b.Text),
 					BlockRef:     b.Ref,
 					Line:         b.Line,
 					Message:      "Advisory: paragraph reports empirical statistics or quantitative findings without any citation.",
@@ -215,7 +226,9 @@ func AuditCitations(
 	seenMeta := make(map[string]string)
 
 	for _, ref := range lib.Items {
-		if citedCounts[ref.ID] == 0 {
+		start := len(findings)
+		line, cited := firstLine[ref.ID]
+		if !cited {
 			findings = append(findings, Finding{
 				Severity:     SeverityWarning,
 				Code:         CodeUncitedReference,
@@ -286,12 +299,20 @@ func AuditCitations(
 		// Style-aware missing required metadata fields.
 		missing := missingRequiredFields(ref, normStyle)
 		for _, field := range missing {
+			label := field
+			switch field {
+			case "issued":
+				label = "issued (year)"
+			case "URL":
+				label = "URL or DOI"
+			}
 			findings = append(findings, Finding{
 				Severity:     SeverityWarning,
 				Code:         CodeMissingField,
+				Field:        field,
 				CiteKey:      ref.ID,
-				Message:      fmt.Sprintf("Reference %q is missing required %s field: %s.", ref.ID, citations.StyleInfo(normStyle).ShortLabel, field),
-				SuggestedFix: fmt.Sprintf("Populate the %s field for %q.", field, ref.ID),
+				Message:      fmt.Sprintf("Reference %q is missing required %s field: %s.", ref.ID, citations.StyleInfo(normStyle).ShortLabel, label),
+				SuggestedFix: fmt.Sprintf("Populate the %s field for %q.", label, ref.ID),
 			})
 		}
 
@@ -305,12 +326,27 @@ func AuditCitations(
 				SuggestedFix: "Open and verify this source in Edzet Browser to attach Trail provenance.",
 			})
 		}
+		if len(findings) > start {
+			title := ref.Title
+			if strings.TrimSpace(title) == "" && len(ref.Author) > 0 {
+				author := ref.Author[0]
+				title = strings.TrimSpace(author.Literal + " " + author.Given + " " + author.Family)
+			}
+			if strings.TrimSpace(title) == "" {
+				title = ref.ID
+			}
+			excerpt := auditExcerpt(title)
+			for i := start; i < len(findings); i++ {
+				findings[i].Line = line
+				findings[i].Excerpt = excerpt
+			}
+		}
 	}
 
 	// Build summary.
 	summary := AuditSummary{
 		TotalCitations: totalCitations,
-		UniqueCited:    len(citedCounts),
+		UniqueCited:    len(firstLine),
 		LibrarySize:    len(lib.Items),
 		ByCode:         make(map[string]int),
 	}
@@ -331,6 +367,14 @@ func AuditCitations(
 		Findings: findings,
 		Summary:  summary,
 	}
+}
+
+func auditExcerpt(text string) string {
+	runes := []rune(strings.Join(strings.Fields(text), " "))
+	if len(runes) > 120 {
+		return string(runes[:119]) + "…"
+	}
+	return string(runes)
 }
 
 func blockCiteItems(b BlockInput) []citations.CiteItem {
@@ -357,7 +401,7 @@ func missingRequiredFields(ref citations.Reference, style citations.StyleID) []s
 		missing = append(missing, "author")
 	}
 	if ref.Issued.Year() == 0 && strings.TrimSpace(issuedRaw(ref.Issued)) == "" && ref.Type != citations.TypeWebpage {
-		missing = append(missing, "issued (year)")
+		missing = append(missing, "issued")
 	}
 	switch ref.Type {
 	case citations.TypeArticleJournal, citations.TypeArticleNewspaper:
@@ -370,7 +414,7 @@ func missingRequiredFields(ref citations.Reference, style citations.StyleID) []s
 		}
 	case citations.TypeWebpage:
 		if strings.TrimSpace(ref.URL) == "" && strings.TrimSpace(ref.DOI) == "" {
-			missing = append(missing, "URL or DOI")
+			missing = append(missing, "URL")
 		}
 	case citations.TypeBook:
 		if strings.TrimSpace(ref.Publisher) == "" {

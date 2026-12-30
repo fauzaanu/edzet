@@ -500,6 +500,34 @@
     return holder ? writingBody?.querySelector<HTMLElement>('[data-block-start="' + holder.start + '"]') ?? null : null
   }
 
+  let citationFlash: Animation | undefined
+  export async function highlightCitationLine(line: number) {
+    if (!Number.isInteger(line) || line < 1 || composing || importingMedia || slip) return false
+    let offset = 0
+    for (let i = 1; i < line; i++) {
+      offset = body.indexOf('\n', offset) + 1
+      if (!offset) return false
+    }
+    const block = allBlocks().find(b => b.start <= offset && offset <= b.end)
+    if (!block) return false
+    await focusBlock(block.start)
+    const target = blockElement(block.start)
+    if (!target) return false
+    // The next Insert from References belongs here, even after sidebar focus changes.
+    const at = block.end
+    pageRange = null
+    lastSelection = { start: at, end: at, body }
+    citationFlash?.cancel()
+    const tint = 'color-mix(in srgb, var(--accent) 24%, transparent)'
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    citationFlash = target.animate([
+      { backgroundColor: tint, offset: 0 },
+      { backgroundColor: tint, offset: reduced ? 1 : 0.55 },
+      { backgroundColor: 'transparent' },
+    ], { duration: 1900, easing: 'ease-out' })
+    return true
+  }
+
   export function focusStart() {
     const first = allBlocks()[0]
     if (!first) return startEmptyBlock()

@@ -255,7 +255,8 @@ func TestAcademicAuditOverlapAndExactPhrases(t *testing.T) {
 	paperBody := strings.Join([]string{
 		"# Atoll Resilience Review",
 		"",
-		`According to field records, "thermal bleaching events devastated shallow coral colonies across the northern atolls during severe warming" [@coral2024].`,
+		"According to field records,",
+		`"thermal bleaching events devastated shallow coral colonies across the northern atolls during severe warming" [@coral2024].`,
 		"",
 		"Long-term acoustic reef monitoring revealed rapid nocturnal recovery of parrotfish grazing corridors.",
 		"",
@@ -263,7 +264,7 @@ func TestAcademicAuditOverlapAndExactPhrases(t *testing.T) {
 		"",
 		"Independent oceanographic surveys showed that 68% of outer reef slopes retained calcifying algae cover across nine distinct biogeographic zones.",
 		"",
-		"See also [@missing2025].",
+		"See also [@missing2025] and [@coral2024].",
 	}, "\n")
 
 	paper, err := w.CreateDocument(ctx, model.Document{
@@ -282,7 +283,6 @@ func TestAcademicAuditOverlapAndExactPhrases(t *testing.T) {
 		Type:   citations.TypeReport,
 		Title:  "Coral Bleaching Report",
 		Author: []citations.Name{{Family: "Hassan", Given: "Amina"}},
-		Issued: &citations.Date{DateParts: [][]int{{2024}}},
 		URL:    "https://example.org/coral-report",
 		Edzet: &citations.Provenance{
 			TrailDocID:  trailDoc.ID,
@@ -297,6 +297,17 @@ func TestAcademicAuditOverlapAndExactPhrases(t *testing.T) {
 	audit, err := w.AuditDocumentCitations(ctx, paper.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if audit.Summary.ByCode[academic.CodeMissingField] != 1 {
+		t.Fatalf("expected missing year, got %+v", audit.Findings)
+	}
+	for _, f := range audit.Findings {
+		if f.Code == academic.CodeMissingField && (f.Field != "issued" || f.Line != 4 || f.Excerpt != "Coral Bleaching Report") {
+			t.Errorf("expected title and first citation line: %+v", f)
+		}
+		if f.Code == academic.CodeOrphanCitation && (f.Line != 12 || !strings.Contains(f.Excerpt, "See also")) {
+			t.Errorf("expected document context: %+v", f)
+		}
 	}
 	if audit.Summary.ByCode[academic.CodeOrphanCitation] != 1 {
 		t.Fatalf("expected 1 orphan_citation, got %+v", audit.Summary.ByCode)

@@ -54,7 +54,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 
 ## Projects sidebar (files and quota footer)
 
-- Project order: active, pinned, then recent (<= 7 days) in insertion order; `Settled` holds older/manual folders (opening restores). Within a project, pinned + live working files precede remaining cards without duplicates. Single-line rows (`32px` tall, `8px` gap): type icon, `dir="auto"` name, trailing browser tab count, context-menu actions.
+- Projects stay in the work area until removed. The active project comes first, followed by pinned projects and then all others, in insertion order within each group. Within a project, pinned + live working files precede remaining cards without duplicates. Single-line rows (`32px` tall, `8px` gap): type icon, `dir="auto"` name, trailing browser tab count, context-menu actions.
 - Active header sits outside the rounded inset scroll panel (persistent draggable scrollbar only on overflow; short lists shrink; subfolder in title tooltip; Manage folders in menu lists empty folders/actions).
 - External supported files show tinted row, extension, and Import button (keeps source, opens Edzet copy, hides imported revision while copy exists).
 - Files view beside Search files filters to pinned/current/working and toggles compact rows & project counts (saved locally; missing folders stay marked).

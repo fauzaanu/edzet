@@ -57,6 +57,7 @@
 <script lang="ts">
   import { Button, Input, Modal, Select, Textarea } from '../ui'
   import { Check, Copy, Download, FileUp } from '@lucide/svelte'
+  import { tick } from 'svelte'
   import { Clipboard } from '../core/runtime'
   import {
     cleanDOI,
@@ -77,6 +78,8 @@
     open,
     initialTab = 'manual',
     editingRef = null,
+    initialKey = '',
+    focusField = '',
     activeStyle = 'apa7',
     activeLocale = 'auto',
     existingRefs = [],
@@ -90,6 +93,8 @@
     open: boolean
     initialTab?: ModalTab
     editingRef?: Reference | null
+    initialKey?: string
+    focusField?: string
     activeStyle?: StyleID
     activeLocale?: string
     existingRefs?: readonly Reference[]
@@ -132,7 +137,7 @@
     copiedExport = false
     if (editingRef) {
       refId = editingRef.id ?? ''
-      refType = REFERENCE_TYPES.some(t => t.id === editingRef.type) ? (editingRef.type as ReferenceType) : 'article-journal'
+      refType = (editingRef.type || 'article-journal') as ReferenceType
       title = editingRef.title ?? ''
       authorsText = formatAuthorsInput(editingRef.author)
       yearText = dateYearString(editingRef.issued) || editingRef.issued?.raw || ''
@@ -144,9 +149,9 @@
       publisherPlace = editingRef['publisher-place'] ?? ''
       doi = editingRef.DOI ?? ''
       url = editingRef.URL ?? ''
-      language = editingRef.language || 'en'
+      language = editingRef.language || 'auto'
     } else {
-      refId = ''
+      refId = initialKey
       refType = 'article-journal'
       title = ''
       authorsText = ''
@@ -163,27 +168,43 @@
     }
   })
 
+  let manualForm = $state<HTMLFormElement>()
+  $effect(() => {
+    const form = manualForm
+    const name = focusField === 'year' ? 'issued' : focusField
+    if (!open || !form || !name) return
+    // Wait for the native dialog's initial focus before moving to the repair field.
+    void tick().then(() => {
+      const field = form.elements.namedItem(name)
+      if (form.isConnected && field instanceof HTMLElement) field.focus()
+    })
+  })
+
   const draftRef = $derived.by((): Reference => {
     const authors = parseAuthorsInput(authorsText)
     const trimmedYear = yearText.trim()
     const numYear = /^\d{4}$/.test(trimmedYear) ? Number(trimmedYear) : 0
     const issued = numYear > 0 ? { 'date-parts': [[numYear]] } : trimmedYear ? { raw: trimmedYear } : undefined
+    // A single-field repair must retain richer CSL metadata, dates and author names.
+    const original = editingRef
     const base: Reference = {
+      ...original,
       id: refId.trim(),
       type: refType,
       title: title.trim(),
-      ...(authors.length ? { author: authors } : {}),
-      ...(issued ? { issued } : {}),
-      ...(containerTitle.trim() ? { 'container-title': containerTitle.trim() } : {}),
-      ...(volume.trim() ? { volume: volume.trim() } : {}),
-      ...(issue.trim() ? { issue: issue.trim() } : {}),
-      ...(page.trim() ? { page: page.trim() } : {}),
-      ...(publisher.trim() ? { publisher: publisher.trim() } : {}),
-      ...(publisherPlace.trim() ? { 'publisher-place': publisherPlace.trim() } : {}),
-      ...(doi.trim() ? { DOI: cleanDOI(doi.trim()) } : {}),
-      ...(url.trim() ? { URL: url.trim() } : {}),
-      ...(language && language !== 'auto' ? { language } : {}),
-      ...(editingRef?.edzet ? { edzet: editingRef.edzet } : {}),
+      author: original && authorsText === formatAuthorsInput(original.author)
+        ? original.author : authors.length ? authors : undefined,
+      issued: original && trimmedYear === (dateYearString(original.issued) || original.issued?.raw || '')
+        ? original.issued : issued,
+      'container-title': containerTitle.trim() || undefined,
+      volume: volume.trim() || undefined,
+      issue: issue.trim() || undefined,
+      page: page.trim() || undefined,
+      publisher: publisher.trim() || undefined,
+      'publisher-place': publisherPlace.trim() || undefined,
+      DOI: cleanDOI(doi.trim()) || undefined,
+      URL: url.trim() || undefined,
+      language: language && language !== 'auto' ? language : undefined,
     }
     return base
   })
@@ -323,11 +344,12 @@
       {/if}
 
       {#if tab === 'manual'}
-        <form id="manual-ref-form" class="manual-form" onsubmit={submitManual}>
+        <form bind:this={manualForm} id="manual-ref-form" class="manual-form" onsubmit={submitManual}>
           <div class="grid two">
             <label class="field">
               <span>Type</span>
               <Select bind:value={refType}>
+                {#if !REFERENCE_TYPES.some(t => t.id === refType)}<option value={refType}>{refType}</option>{/if}
                 {#each REFERENCE_TYPES as item (item.id)}
                   <option value={item.id}>{item.label}</option>
                 {/each}
@@ -338,6 +360,7 @@
               <Input
                 type="text"
                 dir="ltr"
+                name="id"
                 bind:value={refId}
                 placeholder={previewKey || 'Auto-generated'} />
             </label>
@@ -348,8 +371,9 @@
             <Input
               type="text"
               dir="auto"
+              name="title"
               bind:value={title}
-              placeholder="Coral Reef Resilience in Warming Oceans" />
+              placeholder="Title of the source" />
           </label>
 
           <div class="grid authors-row">
@@ -358,17 +382,19 @@
               <Textarea
                 rows={3}
                 dir="auto"
+                name="author"
                 bind:value={authorsText}
                 placeholder={"Smith, Jane Anne\nHassan, Amina"} />
             </label>
             <div class="side-fields">
               <label class="field">
                 <span>Year</span>
-                <Input type="text" dir="ltr" bind:value={yearText} placeholder="2024" />
+                <Input type="text" dir="ltr" name="issued" bind:value={yearText} placeholder="2024" />
               </label>
               <label class="field">
                 <span>Language</span>
                 <Select bind:value={language}>
+                  {#if !['en', 'dv', 'auto'].includes(language)}<option value={language}>{language}</option>{/if}
                   <option value="en">English (LTR)</option>
                   <option value="dv">Dhivehi (RTL)</option>
                   <option value="auto">Automatic</option>
@@ -382,6 +408,7 @@
             <Input
               type="text"
               dir="auto"
+              name="container-title"
               bind:value={containerTitle}
               placeholder="Marine Ecology Progress Series" />
           </label>
@@ -404,22 +431,22 @@
           <div class="grid two">
             <label class="field">
               <span>Publisher</span>
-              <Input type="text" dir="auto" bind:value={publisher} placeholder="Ocean Press" />
+              <Input type="text" dir="auto" name="publisher" bind:value={publisher} placeholder="Ocean Press" />
             </label>
             <label class="field">
               <span>Publisher Place</span>
-              <Input type="text" dir="auto" bind:value={publisherPlace} placeholder="Malé" />
+              <Input type="text" dir="auto" name="publisher-place" bind:value={publisherPlace} placeholder="Malé" />
             </label>
           </div>
 
           <div class="grid two">
             <label class="field">
               <span>DOI</span>
-              <Input type="text" dir="ltr" bind:value={doi} placeholder="10.1000/coral.2024.01" />
+              <Input type="text" dir="ltr" name="DOI" bind:value={doi} placeholder="10.1000/coral.2024.01" />
             </label>
             <label class="field">
               <span>URL</span>
-              <Input type="url" dir="ltr" bind:value={url} placeholder="https://example.org/study" />
+              <Input type="url" dir="ltr" name="URL" bind:value={url} placeholder="https://example.org/study" />
             </label>
           </div>
 
@@ -543,13 +570,11 @@
     z-index: var(--z-sticky);
     display: flex;
     gap: 4px;
-    margin-inline: -20px;
-    padding: 6px 20px;
-    background: var(--chrome);
-    border-block-start: 1px solid var(--line);
-    border-block-end: 1px solid var(--line);
+    padding: 3px;
+    border-radius: var(--r-control);
+    background: var(--surface);
   }
-  .tabs :global(button) { flex: none; color: var(--muted); }
+  .tabs :global(button) { flex: 1; padding-inline: 4px; white-space: normal; color: var(--muted); }
   .tabs :global(button[aria-selected='true']) {
     background: var(--elevated);
     color: var(--ink);
@@ -594,10 +619,11 @@
     font-size: var(--fs-13);
     font-weight: 400;
   }
-  .field :global(:is(input, select, textarea)):focus-visible {
+  .field:focus-within > span { color: var(--accent); }
+  .field :global(:is(input, select, textarea):focus) {
     outline: none;
-    border-color: var(--field-line);
-    background-color: var(--paper);
+    border-color: var(--accent);
+    background-color: color-mix(in srgb, var(--accent) 6%, var(--paper));
   }
 
   .preview-card {
@@ -729,6 +755,7 @@
   }
 
   @media (max-width: 540px) {
+    .export-controls :global(select) { inline-size: 100%; }
     .grid.two,
     .grid.three,
     .grid.authors-row {

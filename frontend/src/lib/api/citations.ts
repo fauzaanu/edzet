@@ -46,6 +46,8 @@ export interface AuditFinding {
   blockRef?: string
   line?: number
   citeKey?: string
+  excerpt?: string
+  field?: string
   message: string
   suggestedFix?: string
   advisory?: boolean
