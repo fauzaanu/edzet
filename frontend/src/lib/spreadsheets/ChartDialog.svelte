@@ -324,10 +324,8 @@
       <span id="source-hint">{sourceHint}</span>
     </div>
     <div class="source">
-      <div class="options"><label><Checkbox bind:checked={extend} aria-describedby={extend ? 'growth-hint' : undefined} /> Extend automatically</label></div>
-      {#if extend}
-        <span id="growth-hint">Include new {rowSeries ? 'columns' : 'rows'} until the first empty one in the selected range. Formulas count even when they display nothing.</span>
-      {/if}
+      <div class="options"><label><Checkbox bind:checked={extend} aria-describedby="growth-hint" /> Extend automatically</label></div>
+      <span id="growth-hint">Include new {rowSeries ? 'columns' : 'rows'} until the first empty one in the selected range. Formulas count even when they display nothing.</span>
     </div>
     <label>Headers
       <Select aria-label="Headers" bind:value={headers}>
@@ -494,7 +492,7 @@
   .picker :global(input) { margin-block: 6px; inline-size: 100%; }
   .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
   .choices :global(button) { justify-content: start; min-block-size: 28px; padding: 4px 8px; font-size: var(--fs-12); white-space: normal; text-align: start; }
-  .choices :global(button[aria-pressed="true"]) { background: var(--surface); color: var(--accent); font-weight: 600; }
+  .choices :global(button[aria-pressed="true"]) { background: var(--surface); color: var(--accent); }
   .choices span { grid-column: 1 / -1; padding: 4px 8px; }
   .preview, .empty { min-inline-size: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); overflow-wrap: anywhere; }
   .checking, .problem { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-12); }

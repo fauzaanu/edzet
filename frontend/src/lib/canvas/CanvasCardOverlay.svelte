@@ -1470,7 +1470,6 @@
   .canvas-card :global(.card-pop-item.active) {
     background: var(--selection);
     color: var(--accent);
-    font-weight: 600;
   }
 
   .pop-num {

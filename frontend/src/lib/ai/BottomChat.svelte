@@ -78,6 +78,7 @@
     error?: string
     /** Plugin context snippets for the next message. Never persisted. */
     contexts?: ContextChip[]
+    focusedFileId?: string
   }
 
   let {
@@ -175,13 +176,43 @@
   const compactComposer = $derived(composerWidth < 490)
 
   // The project owns the conversation. Only the context of the next turn follows the canvas.
-  // When unlinked mode is active (or no folder is open), chat operates independently across folders.
+  // Detached Chat has a project tree but no editor. Only exchange IDs and resolve
+  // them against that tree so a stale selection cannot cross projects.
+  let mainFile = $state.raw<Scope>()
+  const browserActive = $derived(!detached && browserFeature.enabled && browserFeature.workspaceTabOpen)
+  const openFile = $derived(detached
+    ? studio.documents.find(file => file.projectId === mainFile?.projectId && file.id === mainFile?.documentId)
+    : browserActive ? browserStore.activeFile : studio.document)
   const resolvedScope = $derived(resolveChatScope({
-    browserModeActive: browserFeature.enabled && browserFeature.workspaceTabOpen,
-    activeBrowserFile: browserStore.activeFile,
-    editorDocument: studio.document,
+    browserModeActive: browserActive,
+    activeBrowserFile: browserActive ? openFile : null,
+    editorDocument: browserActive ? null : openFile,
     projectId: studio.projectId,
   }))
+
+  $effect(() => {
+    if ((embedded && !detached) || typeof BroadcastChannel === 'undefined') return
+    let channel: BroadcastChannel
+    try {
+      channel = new BroadcastChannel('edzet:chat-open-file')
+    } catch {
+      return // Project chat still works in windows without a shared origin.
+    }
+    if (detached) {
+      channel.onmessage = ({ data }) => {
+        if (typeof data?.projectId === 'string' && typeof data.documentId === 'string') mainFile = data
+      }
+      channel.postMessage('request')
+    } else {
+      const current = resolvedScope.scope
+      channel.onmessage = ({ data }) => {
+        if (data === 'request') channel.postMessage(current)
+      }
+      channel.postMessage(current)
+    }
+    return () => channel.close()
+  })
+
   const unlinkedMode = $derived(chatThreads.unlinkedActive || !resolvedScope.scope.projectId)
   const scope: Scope = $derived(unlinkedMode ? UNLINKED_SCOPE : resolvedScope.scope)
   const scopeKind = $derived(unlinkedMode ? 'vault' : resolvedScope.kind)
@@ -238,8 +269,11 @@
       : entries.find(entry => entry.role === 'assistant' && entry.runId === parentRunId)?.activity
     return delegationFor(activity ?? [], tasksByRun.get(parentRunId) ?? [], taskId)
   })
-  const scopeLabel = $derived(studio.folder?.name || studio.project?.name || '')
-  const placeholder = $derived(isUnlinked ? 'Ask across folders…' : scope.projectId ? 'Ask about this project…' : 'Ask a question…')
+  const scopeLabel = $derived(studio.folder?.name || studio.project?.name || 'Project')
+  const openFileTitle = $derived(scope.documentId ? openFile?.title || 'Untitled' : '')
+  const fileFocused = $derived(!!openFileTitle && conversation.focusedFileId === scope.documentId)
+  const question = $derived(fileFocused ? 'Ask about this file' : scope.projectId ? 'Ask about this project' : 'Ask a question')
+  const placeholder = $derived(isUnlinked ? 'Ask across folders…' : question + '…')
   const busy = $derived((!!scopeState?.loading && !threadId) || !!chatThreads.starting[threadId] || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
   let voicePicker = $state<ReturnType<typeof VoicePicker>>()
@@ -344,7 +378,7 @@
     return () => clearInterval(timer)
   })
 
-  const activeDocId = $derived(scopeKind !== 'browser' && scopeKind !== 'vault' ? scope.documentId : '')
+  const activeDocId = $derived(!detached && scopeKind !== 'browser' && scopeKind !== 'vault' ? scope.documentId : '')
   const assistantRunIds = $derived([
     ...new Set(entries.filter(entry => entry.role === 'assistant' && entry.runId).map(entry => entry.runId!)),
   ])
@@ -593,6 +627,7 @@
     conversation.text = ''
     conversation.files = []
     conversation.contexts = []
+    conversation.focusedFileId = undefined
     conversation.error = ''
     follow = true
     void focusComposer()
@@ -858,6 +893,8 @@
     const storageKey = key
     const originalThread = threadId
     const target = scope
+    // Capture the choice with the turn. The visible file can change while a save is in flight.
+    const focusedFile = fileFocused ? openFileTitle : ''
     const isBrowserScope = scopeKind === 'browser' && !!target.documentId
     // Chat is project-scoped: switching documents within the same project must
     // never block sending a message (for example telling the agent to stop).
@@ -897,6 +934,12 @@
       if (!stillCurrent() || threadId !== originalThread || chatThreads.starting[threadId]) return
       const text = draft.text.trim()
       const contexts = $state.snapshot(draft.contexts ?? [])
+      if (focusedFile) {
+        contexts.unshift({
+          id: ++chipId, label: focusedFile,
+          text: 'Focus this request on the open file ' + JSON.stringify({ documentId: target.documentId }) + '.',
+        })
+      }
       const files = $state.snapshot(draft.files)
       const model = assistant.selectedModel(harness)
       const effort = modelPicker.effortFor(harness, model)
@@ -1129,31 +1172,10 @@
   >
     <div class="heading">
       <h2>Chat</h2>
-      {#if isUnlinked}
-        {#if resolvedScope.scope.projectId && scopeLabel}
-          <Button variant="plain" class="scope unlinked" data-scope-kind="unlinked"
-            title={'Not linked to a folder — can work across multiple folders. Folder-linked chats are recommended. Click to return to ' + scopeLabel + '.'}
-            onclick={returnToFolder}>
-            <Layers size={12} strokeWidth={1.9} aria-hidden="true" />
-            <span>Unlinked</span>
-          </Button>
-        {:else}
-          <span class="scope unlinked" data-scope-kind="unlinked"
-            title="Not linked to a folder — can work across multiple folders. Folder-linked chats are recommended.">
-            <Layers size={12} strokeWidth={1.9} aria-hidden="true" />
-            <span>Unlinked</span>
-          </span>
-        {/if}
-      {:else if scopeLabel}
-        <span class="scope" data-scope-kind="project" title={'Project: ' + scopeLabel}>
-          <Folder size={12} strokeWidth={1.9} aria-hidden="true" />
-          <bdi dir="auto">{scopeLabel}</bdi>
-        </span>
-      {/if}
     </div>
     <div class="header-actions">
       {#if detached && ondockback}
-        <Button variant="ghost" size="sm" class="dock-back-btn" title="Dock back to main window" onclick={ondockback}>
+        <Button variant="ghost" size="sm" class="dock-back-btn" aria-label="Dock back to main window" title="Dock back to main window" onclick={ondockback}>
           <Minimize2 size={13} strokeWidth={1.85} aria-hidden="true" />
           <span>Dock back</span>
         </Button>
@@ -1198,9 +1220,11 @@
         {:else}
           <div class="empty">
             <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
-            <p>{isUnlinked ? 'Unlinked chat' : scope.projectId ? 'Ask about this project' : 'Ask a question'}</p>
+            <p>{isUnlinked ? 'Unlinked chat' : question}</p>
             {#if isUnlinked}
               <span>Can work across folders. Folder-linked chats are recommended.</span>
+            {:else if fileFocused}
+              <span>Messages will focus on <bdi dir="auto">{openFileTitle}</bdi>.</span>
             {:else if scope.documentId}
               <span>The open file is included as context for each message.</span>
             {:else if scope.projectId}
@@ -1276,6 +1300,35 @@
       onpaste={paste} ondragover={dragOver} ondrop={drop} ondragleave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dragging = false
       }}>
+      <div class="context-shelf" role="group" aria-label="Message scope">
+        {#if isUnlinked}
+          {#if resolvedScope.scope.projectId}
+            <Button variant="plain" class="scope" data-scope-kind="unlinked"
+              title={'Unlinked chat across folders. Return to ' + scopeLabel}
+              aria-label={'Unlinked chat. Return to ' + scopeLabel} onclick={returnToFolder}>
+              <Layers size={14} aria-hidden="true" />Unlinked
+            </Button>
+          {:else}
+            <span class="scope" data-scope-kind="unlinked" title="Can work across folders">
+              <Layers size={14} aria-hidden="true" />Unlinked
+            </span>
+          {/if}
+        {:else}
+          <Button variant="plain" class="scope" data-scope-kind="project"
+            aria-pressed={!fileFocused} aria-label={'Project, ' + scopeLabel} title={'Project · ' + scopeLabel}
+            onclick={() => { conversation.focusedFileId = undefined }}>
+            <Folder size={14} aria-hidden="true" /><bdi dir="auto">{scopeLabel}</bdi>
+          </Button>
+          {#if openFileTitle}
+            <span aria-hidden="true" class="scope-separator">·</span>
+            <Button variant="plain" class="scope" data-scope-kind="file"
+              aria-pressed={fileFocused} aria-label={'Current file, ' + openFileTitle} title={'Current file · ' + openFileTitle}
+              onclick={() => { conversation.focusedFileId = scope.documentId }}>
+              <FileText size={14} aria-hidden="true" /><bdi dir="auto">{openFileTitle}</bdi>
+            </Button>
+          {/if}
+        {/if}
+      </div>
       <VoiceBar oninsert={insertRecovery} />
       <div class="composer-body">
         {#if conversation.files.length}
@@ -1512,6 +1565,7 @@
     background: var(--chrome);
   }
   .bottom-chat.embedded {
+    container-type: inline-size;
     inline-size: 100%;
     max-inline-size: none;
   }
@@ -1519,6 +1573,7 @@
     display: flex;
     flex-direction: column;
     padding-block-end: 0;
+    overflow-y: auto;
   }
   .bottom-chat[hidden] { display: none; }
   .pending-child { padding: 16px; overflow-wrap: anywhere; }
@@ -1530,7 +1585,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
-    min-block-size: 140px;
+    min-block-size: 206px;
+    container-type: size;
     min-inline-size: 0;
     padding-block-end: 12px;
     background: var(--chrome);
@@ -1572,6 +1628,10 @@
     color: var(--ink);
   }
 
+  @container (max-width: 380px) {
+    .chat-header.detached .header-actions :global(.dock-back-btn span) { display: none; }
+  }
+
   /* Resize grip: a quiet 36x3 handle on a 12px hit area. */
   .resize {
     position: absolute;
@@ -1598,7 +1658,7 @@
   .resize:focus-visible { outline: none; }
   .resize:focus-visible::after { opacity: 1; background: var(--accent); }
 
-  /* Header: opaque, 44px like the top bar beside it, title + scope on the left, actions on the right. */
+  /* Header: opaque, 44px like the top bar beside it, title on the left, actions on the right. */
   .chat-header {
     block-size: var(--h-workspace-header);
     position: sticky;
@@ -1613,42 +1673,13 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .heading, .header-actions, .heading :global(.scope), .identity, .file-chip, .file-label {
+  .heading, .header-actions, .identity, .file-chip, .file-label {
     display: flex;
     align-items: center;
   }
   .heading { gap: 8px; min-inline-size: 0; }
   h2 { flex: none; margin: 0; font-size: var(--fs-control); font-weight: 600; line-height: 1.35; }
   .panel-view h2 { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .heading :global(.scope) {
-    gap: 5px;
-    min-inline-size: 0;
-    max-inline-size: 22rem;
-    block-size: 24px;
-    padding-inline: 8px 9px;
-    border-radius: var(--r-full);
-    box-shadow: var(--raise-edge);
-    background: var(--surface);
-    color: var(--muted);
-    font-size: var(--fs-12);
-    font-weight: 500;
-  }
-  .heading :global(.scope) :global(svg) { flex: none; color: var(--quiet); }
-  .heading :global(.scope bdi) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .heading :global(button.scope.unlinked) {
-    min-block-size: 24px;
-    border: 0;
-    cursor: pointer;
-  }
-  .heading :global(button.scope.unlinked:hover) {
-    background: var(--hover);
-    color: var(--ink);
-  }
-  .heading :global(button.scope.unlinked:focus-visible) {
-    outline: none;
-    background: var(--hover);
-    color: var(--ink);
-  }
   .header-actions { flex: none; gap: 2px; }
   .header-actions :global(button) { color: var(--muted); }
   .header-actions :global(button:hover:not(:disabled)) { color: var(--ink); }
@@ -1758,7 +1789,7 @@
     margin-block-end: 6px;
   }
   .empty p { margin: 0; color: var(--ink); font-size: var(--fs-control); font-weight: 500; }
-  .empty span { color: var(--muted); font-size: var(--fs-12); }
+  .empty span { max-inline-size: 32ch; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-12); }
 
   /* Composer: one elevated 12px card with a 32px control row. */
   .composer {
@@ -1771,7 +1802,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding-block: 9px 8px;
+    padding-block: 0 8px;
     padding-inline: 12px 8px;
     border-radius: var(--r-card);
     border: 1px solid transparent;
@@ -1779,6 +1810,54 @@
     box-shadow: var(--raise-2);
     transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
+  .context-shelf {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    block-size: 35px;
+    margin-inline: -12px -8px;
+    padding-inline: 12px;
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+    background: color-mix(in srgb, var(--ai-halo) 5%, var(--chrome));
+    border-block-end: 1px solid var(--line);
+  }
+  .context-shelf :global(.scope) {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+    block-size: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+  }
+  .context-shelf :global(button.scope) { min-inline-size: min(5rem, 40%); }
+  .context-shelf bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scope-separator { flex: none; color: var(--quiet); }
+  .context-shelf :global(.scope[aria-pressed="true"]) { color: var(--ink); }
+  .context-shelf :global(.scope[aria-pressed="true"] svg),
+  .context-shelf :global(button.scope:hover) { color: var(--ai-index); }
+  .context-shelf :global(.scope[aria-pressed="true"]::after) {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    border-block-end: 2px solid var(--ai-index);
+    border-radius: var(--r-full);
+  }
+  .context-shelf :global(button.scope:focus-visible) {
+    background: var(--selection);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .stacked-pane .composer { max-block-size: max(145px, 52cqh); }
   .composer-body {
     display: flex;
     flex: 0 1 auto;

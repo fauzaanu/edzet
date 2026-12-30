@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyLabel from './CopyLabel.svelte'
   import { Button, Input, Select } from '../ui'
   import {
     AlertTriangle,
@@ -681,8 +682,8 @@
                   <Button variant="plain" class="excerpt" dir="auto" data-selectable onclick={() => jump(item.line)}>{item.query}</Button>
                   <div class="actions">
                     <Button variant="plain" onclick={() => jump(item.line)}>Line {item.line}<ArrowUpRight size={12} /></Button>
-                    <Button variant="plain" class="end" onclick={() => copyText(item.query, 'phrase:' + i)}>
-                      <Copy size={13} />{copiedKey === 'phrase:' + i ? 'Copied' : 'Copy'}
+                    <Button variant="plain" class="end" aria-label="Copy phrase" onclick={() => copyText(item.query, 'phrase:' + i)}>
+                      <CopyLabel size={13} copied={copiedKey === 'phrase:' + i} />
                     </Button>
                     <Button variant="plain" title="Search Google in your browser" onclick={() => openURL('https://www.google.com/search?q=' + encodeURIComponent(item.query))}>
                       <ExternalLink size={13} />Search
@@ -799,7 +800,6 @@
     background: var(--elevated);
     color: var(--ink);
     box-shadow: var(--raise-1);
-    font-weight: 600;
   }
   nav span { color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
   .notice { padding: 6px 14px; overflow-wrap: anywhere; justify-content: space-between; }
@@ -850,7 +850,7 @@
     min-block-size: 24px;
     background: var(--surface);
   }
-  .filters :global(button[aria-pressed='true']) { color: var(--accent); background: var(--selection); font-weight: 600; }
+  .filters :global(button[aria-pressed='true']) { color: var(--accent); background: var(--selection); }
   .entry { flex: none; padding: 12px 15px 10px; }
   .entry + .entry, .secondary { border-block-start: 1px solid var(--line); }
   .entry:hover { background: color-mix(in srgb, var(--paper) 55%, transparent); }

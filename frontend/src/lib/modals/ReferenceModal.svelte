@@ -55,8 +55,9 @@
 </script>
 
 <script lang="ts">
+  import CopyLabel from '../components/CopyLabel.svelte'
   import { Button, Input, Modal, Select, Textarea } from '../ui'
-  import { Check, Copy, Download, FileUp } from '@lucide/svelte'
+  import { Download, FileUp } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { Clipboard } from '../core/runtime'
   import {
@@ -518,8 +519,8 @@
                   <option value="ris">RIS (.ris)</option>
                   <option value="csl-json">CSL-JSON (.json)</option>
                 </Select>
-                <Button variant="ghost" size="sm" disabled={!existingRefs.length} onclick={() => void copyExport()}>
-                  {#if copiedExport}<Check size={14} strokeWidth={1.75} />Copied{:else}<Copy size={14} strokeWidth={1.75} />Copy{/if}
+                <Button variant="ghost" size="sm" disabled={!existingRefs.length} aria-label="Copy references" onclick={() => void copyExport()}>
+                  <CopyLabel copied={copiedExport} />
                 </Button>
                 <Button variant="ghost" size="sm" disabled={!existingRefs.length} onclick={downloadExport}>
                   <Download size={14} strokeWidth={1.75} />Save

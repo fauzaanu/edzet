@@ -10,6 +10,16 @@ Use the [Edzet Design System](DESIGN_SYSTEM.md) for shared primitives, token def
 - **Always mount inside `<div class="app" style="color-scheme: light">` (matching `App.svelte`/`app.css`)** so scoped tokens (`--surface`, `--pill`, `--paper`, `--line`, `--bezel`, `--elevated`, `--muted`, `--accent`, `--r-control`) apply.
 - Check alignment, wrapping/ellipsis, unwanted horizontal scrollbars, global `app.css` `button` defaults (`justify-content: center`, `white-space: nowrap`, `min-block-size`), clipping, spacing, and duplicates. Save temp screenshots under `agentdocs/` (never repo root).
 
+## Zero-Layout-Shift Interaction Rule (Hard Rule)
+
+Interactive mode toggles, radio/segmented controls, tabs, filter states, and hover/focus/active states must **never** cause sibling controls, list rows, or surrounding containers to shift horizontally or vertically (**`0px` shift**).
+
+- **Do keep secondary and row controls mounted in place.** When switching modes such as **Manual ↔ Auto** in `ChatOptionsModal.svelte` or `SkillsManager.svelte`, keep **All** / **None** mounted and disabled/muted in place (never unmounting them or collapsing the header row), keep the mode hint slot height stable across both hints, and keep each skill row's leading `Checkbox` mounted in place (checked and disabled/muted in `Auto`) rather than swapping it for an unindented label.
+- **Do keep interactive labels width-stable.** Tabs, `SegmentedControl` options, filter pills, and buttons must never reflow width or height on selection, hover, or focus (no active-state `font-weight` width jumps or layout-shifting border changes).
+- **Do animate genuinely necessary progressive disclosure smoothly.** Use `var(--ease)` for real expand/collapse reveals and provide an instant `prefers-reduced-motion: reduce` fallback.
+- **Don't** conditionally unmount sibling buttons with `{#if}` or `display: none` on mode toggles, collapse fixed-slot rows, or change typography metrics between inactive and active states.
+- **Verify `0px` shift in Playwright.** Measure `getBoundingClientRect()` before and after toggling interactive states (e.g., `Manual ↔ Auto`) to confirm `0px` X/Y shift across sibling controls, list rows, and the host container, alongside screenshot inspection of every state.
+
 ## WebKit / WKWebView CSS rules
 
 macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, and scrollable list/grid:

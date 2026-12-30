@@ -629,7 +629,7 @@
   .seg :global(button:disabled) { opacity: .5; }
   .seg :global(button:hover:enabled) { color: var(--ink); }
   .seg :global(button[aria-pressed='true']:enabled) {
-    background: color-mix(in srgb, var(--elevated) 94%, var(--accent-tint)); color: var(--accent); box-shadow: var(--raise-2); font-weight: 600;
+    background: color-mix(in srgb, var(--elevated) 94%, var(--accent-tint)); color: var(--accent); box-shadow: var(--raise-2);
   }
   .seg :global(button:active:enabled) { background: var(--pressed); }
   .inline:has(.seg) { gap: 8px; flex-wrap: wrap; }

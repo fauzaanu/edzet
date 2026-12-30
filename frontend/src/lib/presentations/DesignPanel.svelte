@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte'
   import { Button, ColorInput, Input, SearchInput, SegmentedControl, Select, Slider } from '../ui'
   import { BookmarkPlus, Image as ImageIcon, LayoutTemplate, Palette, PaintBucket, SlidersHorizontal } from '@lucide/svelte'
   import { onMount } from 'svelte'
@@ -345,7 +346,7 @@
               { id: 'gradient', label: 'Gradient' }, { id: 'image', label: 'Image' },
             ]} />
 
-          {#if bgMode === 'solid'}
+          <Disclosure open={bgMode === 'solid'} gap="10px">
             <div class="role-row">
               {#each roleChoices as role (role)}
                 <Button variant="plain" class={['role-chip', activeBg?.color === role && 'active']}
@@ -359,7 +360,8 @@
               <ColorInput value={activeBg?.color?.startsWith('#') ? activeBg.color : resolved.roles.surface}
                 onchange={e => updateBg({ type: 'solid', color: e.currentTarget.value })} />
             </label>
-          {:else if bgMode === 'gradient'}
+          </Disclosure>
+          <Disclosure open={bgMode === 'gradient'} gap="10px">
             <label class="field-row">
               <span>Angle ({activeBg?.angle ?? 135}°)</span>
               <Slider min="0" max="360" step="15" value={activeBg?.angle ?? 135}
@@ -377,7 +379,8 @@
             <Button variant="ghost" size="sm" onclick={toggleThirdStop}>
               {(activeBg?.stops?.length ?? 2) >= 3 ? 'Remove third stop' : 'Add third stop'}
             </Button>
-          {:else if bgMode === 'image'}
+          </Disclosure>
+          <Disclosure open={bgMode === 'image'} gap="10px">
             <div class="row-actions">
               <Button size="sm" onclick={() => void pickBgImage()}>
                 <ImageIcon size={13} strokeWidth={1.75} />Choose image
@@ -422,7 +425,7 @@
               <Slider min="0" max="0.85" step="0.05" value={activeBg?.scrim?.opacity ?? 0.35}
                 oninput={e => updateBg({ type: 'image', scrim: { color: activeBg?.scrim?.color ?? '#000000', opacity: Number(e.currentTarget.value) } })} />
             </label>
-          {/if}
+          </Disclosure>
         </div>
       {/snippet}
     </Popover>

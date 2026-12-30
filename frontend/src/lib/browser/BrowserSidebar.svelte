@@ -442,7 +442,7 @@
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .active .trail-title, .grouped .page:first-child .trail-title { font-weight: 600; }
+  .grouped .page:first-child .trail-title { font-weight: 600; }
   .metadata {
     margin-block-start: 3px;
     gap: 5px;
@@ -474,12 +474,11 @@
     opacity: 1;
     pointer-events: auto;
   }
-  .page:is(:hover, :focus-within, :has(.saved)):not(:has(:global(.disclosure))) .metadata {
+  .page:not(:has(:global(.disclosure))) .metadata {
     padding-inline-end: 42px;
   }
   @media (hover: none) {
     .actions { opacity: 1; pointer-events: auto; }
-    .page:not(:has(:global(.disclosure))) .metadata { padding-inline-end: 42px; }
   }
   .actions :global(button.icon) {
     padding: 0;

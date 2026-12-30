@@ -1558,7 +1558,7 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(!/[▸▼▶▾]/.test(annHtml))
 
   const adBlockHtml = render(BrowserAdBlockBar, { props: { store } }).body
-  assert.ok(adBlockHtml.includes('Pause on edzet.com'))
+  assert.ok(adBlockHtml.includes('aria-label="Pause on edzet.com"'))
   assert.ok(adBlockHtml.includes('blocked'))
   assert.ok(adBlockHtml.includes('Settings'))
   assert.ok(!/[▸▼▶▾]/.test(adBlockHtml))

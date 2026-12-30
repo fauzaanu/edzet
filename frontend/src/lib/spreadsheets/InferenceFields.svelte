@@ -400,7 +400,7 @@
   .inference-fields :global(input:not([type="checkbox"])), .inference-fields :global(select) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
   .layout-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
   .layout-switch :global(button) { min-block-size: var(--h-compact); padding: 4px 8px; font-size: var(--fs-12); border-radius: var(--r-chip); color: var(--muted); }
-  .layout-switch :global(button[aria-pressed='true']) { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: var(--raise-1); }
+  .layout-switch :global(button[aria-pressed='true']) { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .layout-switch :global(button:focus-visible), .inference-fields :global(.swap:focus-visible), summary:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: end; }
   .chosen { display: flex; gap: 6px; align-items: center; padding-inline: 7px 2px; min-inline-size: 0; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-12); color: var(--ink); }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte'
+  import StableText from '../ui/StableText.svelte'
   import { Button, IconButton, Input, Switch } from '../ui'
   import { RotateCcw } from '@lucide/svelte'
   import { settings } from '../stores/settings.svelte'
@@ -140,9 +142,7 @@
     >
       <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
       <span>Reset to defaults</span>
-      {#if modifiedCount > 0}
-        <span class="pill count">{modifiedCount}</span>
-      {/if}
+      <span class="pill count">{modifiedCount}</span>
     </Button>
   </SettingsHeading>
 
@@ -158,7 +158,7 @@
           <div class="label-line">
             <span class="label" id={uid + '-skill-discovery'}>Allow agents to discover &amp; install skills</span>
             <span class="state-word" class:off={!current.aiAllowSkillDiscovery}>
-              {current.aiAllowSkillDiscovery ? 'Enabled' : 'Disabled'}
+              <StableText text={current.aiAllowSkillDiscovery ? 'Enabled' : 'Disabled'} reserve={['Enabled', 'Disabled']} />
             </span>
           </div>
           <p class="desc">
@@ -187,14 +187,14 @@
             <div class="meta">
               <div class="label-line">
                 <label class="label" for={fieldId}>{spec.label}</label>
-                {#if spec.unlimitedZero && val === 0}
-                  <span class="pill">Unlimited</span>
+                {#if spec.unlimitedZero}
+                  <span class="pill" class:reserved={val !== 0}>Unlimited</span>
                 {/if}
               </div>
               <p class="desc">{spec.description}</p>
-              {#if note}
-                <p class="note" role="alert">{note}</p>
-              {/if}
+              <Disclosure open={!!note} gap="3px">
+                <p class="note" role="alert">{note ?? ''}</p>
+              </Disclosure>
             </div>
             <div class="control numeric-control">
               <div class="input-wrap">
@@ -262,7 +262,8 @@
     filter: brightness(.97);
   }
   .agent-settings :global(.reset-btn .count) {
-    min-inline-size: 18px;
+    min-inline-size: calc(2ch + 10px);
+    font-variant-numeric: tabular-nums;
     justify-content: center;
     padding-inline: 5px;
   }
@@ -321,6 +322,7 @@
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
+  .reserved { visibility: hidden; }
   .state-word {
     color: var(--accent);
     font-size: var(--fs-11);

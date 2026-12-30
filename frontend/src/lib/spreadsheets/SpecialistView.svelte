@@ -1459,7 +1459,7 @@
   /* Stratum tabs */
   .stratum-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
   .specialist-view :global(.tab-btn) { min-block-size: 24px; padding: 2px 8px; font-size: var(--fs-11); border-radius: var(--r-chip); color: var(--muted); }
-  .specialist-view :global(.tab-btn[aria-selected='true']) { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .specialist-view :global(.tab-btn[aria-selected='true']) { background: var(--selection); color: var(--accent); }
 
   /* Tables & WebKit-safe scroll wrapper */
   .scroll { overflow: auto; max-block-size: 38vh; border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--paper); }

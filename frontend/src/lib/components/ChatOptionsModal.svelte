@@ -4,7 +4,8 @@
   import { onMount } from 'svelte'
   import { openSkills } from '../studioView'
   import { skillSourceLabel } from '../api/skills'
-  import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
+  import SkillModeActions from './SkillModeActions.svelte'
+  import { loadedSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
   import { Badge, Button, EmptyState, ListRow, Modal, ScrollArea, SearchInput, Section, SegmentedControl } from '../ui'
 
@@ -80,17 +81,7 @@
         <SegmentedControl label={copy.mode} options={modes} value={mode} {disabled} onchange={onskillmodechange} />
       {/snippet}
 
-      <div class="subhead">
-        <p class="hint">{auto ? copy.autoHint : copy.manualHint}</p>
-        {#if !auto}
-          <div class="quick">
-            <Button variant="ghost" size="sm" title="Load every skill for this chat"
-              disabled={disabled || !available.length} onclick={() => onskillschange(allSkills())}>{copy.all}</Button>
-            <Button variant="ghost" size="sm" title="Load no skills for this chat"
-              disabled={disabled || !available.length} onclick={() => onskillschange(noSkills())}>{copy.none}</Button>
-          </div>
-        {/if}
-      </div>
+      <SkillModeActions {auto} disabled={disabled || !available.length} onchange={onskillschange} />
 
       {#if available.length > copy.filterThreshold}
         <SearchInput label={copy.filter} bind:value={query} />
@@ -104,27 +95,20 @@
         <ScrollArea label={auto ? 'Enabled skills the AI can read' : 'Skills loaded for this chat'} limit="16rem">
           <ul class="skills-list">
             {#each shown as skill (skill.name)}
-              {@const on = loaded.has(skill.name)}
+              {@const on = auto || loaded.has(skill.name)}
               {@const defaultNote = defaultForLabel(skill.defaultFor)}
-              {#snippet detail()}
-                <span class="text">
-                  <span class="line">
-                    <span class="name" class:off={!auto && !on} dir="auto">{skill.name}</span>
-                    <Badge class="wrap">{skillSourceLabel(skill)}</Badge>
-                  </span>
-                  {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
-                  {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
-                </span>
-              {/snippet}
               <li>
-                {#if auto}
-                  <div class="static">{@render detail()}</div>
-                {:else}
-                  <ListRow role="checkbox" aria-checked={on} {disabled} onclick={() => flip(skill.name)}>
-                    <span class="check" aria-hidden="true">{#if on}<Check size={13} strokeWidth={2.6} />{/if}</span>
-                    {@render detail()}
-                  </ListRow>
-                {/if}
+                <ListRow role="checkbox" aria-checked={on} disabled={auto || disabled} onclick={() => flip(skill.name)}>
+                  <span class="check" aria-hidden="true">{#if on}<Check size={13} strokeWidth={2.6} />{/if}</span>
+                  <span class="text">
+                    <span class="line">
+                      <span class="name" class:off={!on} dir="auto">{skill.name}</span>
+                      <Badge class="wrap">{skillSourceLabel(skill)}</Badge>
+                    </span>
+                    {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
+                    {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
+                  </span>
+                </ListRow>
               </li>
             {/each}
           </ul>
@@ -151,25 +135,14 @@
 
 <style>
   .options-body { display: flex; flex-direction: column; gap: var(--space-section); }
-  .subhead {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ui-spacing);
-  }
   .hint {
     margin: 0;
     color: var(--muted);
     font-size: var(--fs-12);
     line-height: 1.4;
   }
-  .quick {
-    display: flex;
-    gap: 2px;
-    flex: none;
-  }
   .skills-list { margin: 0; padding: 0; list-style: none; }
-  .static { padding: var(--ui-row-padding); }
+  :global(.ui-row:disabled) .check { color: var(--muted); }
   .name.off { color: var(--muted); }
   .check {
     display: inline-flex;

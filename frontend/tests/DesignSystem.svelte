@@ -4,6 +4,8 @@
   import { Badge, Banner, Button, Checkbox, ColorInput, DropdownMenu, EmptyState, FileInput, IconButton, Input, ListRow, Modal, PanelHeader,
     Popover, Radio, ScrollArea, SearchInput, Section, SegmentedControl, Select, Slider, Switch, Tabs, Textarea, Tooltip } from '../src/lib/ui'
   import ImportNotice from '../src/lib/components/ImportNotice.svelte'
+  import SubagentToggle from '../src/lib/ai/SubagentToggle.svelte'
+  import SkillsManager from '../src/lib/components/SkillsManager.svelte'
   import ChatOptionsModal from '../src/lib/components/ChatOptionsModal.svelte'
   import MoreOptions from '../src/lib/popovers/MoreOptions.svelte'
   import { plugins } from '../src/lib/plugins/runtime.svelte'
@@ -87,6 +89,12 @@
           {#snippet children(close)}<MoreOptions outline onselect={close} onclose={close} />{/snippet}
         </Popover>
       </PanelHeader>
+      {#if params.has('skills')}
+        <div class="row">
+          <SkillsManager {selection} {mode} onchange={value => selection = value} onmodechange={value => mode = value} />
+          <SubagentToggle enabled={subagents} onchange={value => subagents = value} />
+        </div>
+      {/if}
       {#if notice}<ImportNotice kind={params.get('kind') ?? 'document'} onclose={() => notice = false} />{/if}
       <div class="catalog" {dir}>
         <Section class="divided" title="Actions">

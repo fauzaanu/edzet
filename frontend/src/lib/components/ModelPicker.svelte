@@ -803,7 +803,6 @@
     border-color: color-mix(in srgb, var(--accent) 25%, transparent);
     background: var(--accent-tint);
     color: var(--accent);
-    font-weight: 600;
   }
   .model-picker-popover :global(.filter-chip[data-dim]:not([aria-pressed="true"])) { color: var(--quiet); }
   @container picker (max-width: 370px) {

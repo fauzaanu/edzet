@@ -6,7 +6,9 @@
   import { browserStore } from '../stores/browser.svelte'
   import { openSkills } from '../studioView'
   import { skillSourceLabel } from '../api/skills'
-  import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
+  import SkillModeActions from './SkillModeActions.svelte'
+  import StableText from '../ui/StableText.svelte'
+  import { loadedSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
 
   let { mode = 'manual', selection, disabled = false, onchange, onmodechange }: {
@@ -33,7 +35,8 @@
   const auto = $derived(mode === 'auto')
   const loaded = $derived(new Set(loadedSkills(available, selection ?? [])))
   const count = $derived(loaded.size)
-  const label = $derived(auto ? 'Skills Auto' : available.length ? `Skills ${count}/${available.length}` : 'Skills')
+  const manualLabel = $derived(available.length ? `Skills ${count}/${available.length}` : 'Skills')
+  const widestLabel = $derived(`Skills ${available.length}/${available.length}`)
   const triggerTitle = $derived(auto
     ? 'Chat skills: Auto — AI reads enabled skills on demand'
     : available.length
@@ -245,25 +248,17 @@
   onclick={() => toggle()}
 >
   <BookOpen size={14} strokeWidth={2} aria-hidden="true" />
-  <span>{label}</span>
+  <StableText text={auto ? 'Skills Auto' : manualLabel} reserve={[widestLabel, 'Skills Auto']} />
 </Button>
 
 {#if open}
   <div bind:this={sheet} id={popoverId} popover="manual" class="skills-sheet" role="dialog" aria-label="Chat skills" tabindex="-1">
     <header>
       <h2>Chat Skills</h2>
-      <SegmentedControl label="Skills mode" options={modes} value={mode} onchange={onmodechange} />
+      <SegmentedControl label="Skills mode" {disabled} options={modes} value={mode} onchange={onmodechange} />
     </header>
     <div class="subhead">
-      <p class="hint">{auto ? 'AI reads enabled skills on demand.' : 'Only checked skills are sent. AI cannot read other skills.'}</p>
-      {#if !auto}
-      <div class="quick">
-        <Button variant="ghost" size="sm" title="Load every skill for this chat"
-          disabled={!available.length} onclick={() => onchange(allSkills())}>All</Button>
-        <Button variant="ghost" size="sm" title="Load no skills for this chat"
-          disabled={!available.length} onclick={() => onchange(noSkills())}>None</Button>
-      </div>
-      {/if}
+      <SkillModeActions {auto} disabled={disabled || !available.length} {onchange} />
     </div>
     {#if available.length > 5}
       <label class="search">
@@ -276,30 +271,16 @@
       <p class="empty">No skills are enabled. Turn skills on in Plugins Studio or Settings.</p>
     {:else if !shown.length}
       <p class="empty">No skills match.</p>
-    {:else if auto}
-      <ul class="readonly" aria-label="Enabled skills the AI can read">
-        {#each shown as skill (skill.name)}
-          {@const defaultNote = defaultForLabel(skill.defaultFor)}
-          <li class="row static" title={staticRowTitle(skill)}>
-            <span class="text">
-              <span class="line">
-                <span class="name" dir="auto">{skill.name}</span>
-                <span class="source">{skillSourceLabel(skill)}</span>
-              </span>
-              {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
-              {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
-            </span>
-          </li>
-        {/each}
-      </ul>
     {:else}
-      <ul role="listbox" aria-multiselectable="true" aria-label="Skills loaded for this chat">
+      <ul role="listbox" aria-multiselectable="true" aria-disabled={auto || disabled}
+        aria-label={auto ? 'Enabled skills the AI can read' : 'Skills loaded for this chat'}>
         {#each shown as skill, index (skill.name)}
-          {@const on = loaded.has(skill.name)}
+          {@const on = auto || loaded.has(skill.name)}
           {@const defaultNote = defaultForLabel(skill.defaultFor)}
           <li>
-            <Button variant="plain" class={['row', { off: !on }]} data-skill-row role="option" aria-selected={on} tabindex={index === active ? 0 : -1}
-              title={rowTitle(skill, on)}
+            <Button variant="plain" class={['row', { off: !on }]} data-skill-row role="option"
+              disabled={auto || disabled} aria-selected={on} tabindex={!auto && index === active ? 0 : -1}
+              title={auto ? staticRowTitle(skill) : rowTitle(skill, on)}
               onfocus={() => { active = index }} onclick={() => flip(skill.name)}>
               <span class="check" aria-hidden="true">{#if on}<Check size={13} strokeWidth={2.6} />{/if}</span>
               <span class="text">
@@ -322,6 +303,7 @@
 <style>
   .skills-sheet :global(button.manage) { flex: none; color: var(--accent); margin: 3px 6px 6px; }
   :global(button.skills-trigger) {
+    font-variant-numeric: tabular-nums;
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
@@ -368,21 +350,13 @@
     padding-inline: 14px 10px;
   }
   h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; }
-  .quick { display: flex; gap: 2px; flex: none; }
   .subhead {
     flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
     padding-block: 0 6px;
     padding-inline: 14px 10px;
   }
-  .hint { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.35; }
   header :global(.ui-choices) { --ui-choice-selected: var(--selection); --ui-choice-shadow: none; border: 1px solid var(--line); border-radius: var(--r-full); }
   header :global(.ui-choices > button) { border-radius: var(--r-full); font-size: var(--fs-12); }
-  .readonly .static { color: var(--muted); }
-  .readonly .static .name { color: var(--muted); }
   .search {
     flex: none;
     display: flex;
@@ -416,7 +390,7 @@
     overscroll-behavior: contain;
   }
   li { flex: none; }
-  .row, li :global(.row) {
+  li :global(.row) {
     display: flex;
     flex: none;
     align-items: flex-start;
@@ -434,8 +408,8 @@
     white-space: normal;
     box-sizing: border-box;
   }
-  li :global(.row:hover), li :global(.row:focus-visible) { background: var(--hover); outline: none; }
-  :global(.row.off) .name, :global(.row.off) .description { color: var(--muted); }
+  li :global(.row:enabled:hover), li :global(.row:focus-visible) { background: var(--hover); outline: none; }
+  :global(.row:disabled) .check, :global(.row:disabled) .name, :global(.row.off) .name, :global(.row.off) .description { color: var(--muted); }
   .check {
     display: inline-flex;
     align-items: center;

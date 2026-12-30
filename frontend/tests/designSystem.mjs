@@ -8,7 +8,37 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
-const output = resolve('../agentdocs/_verify_design_system/desktop')
+const output = resolve(process.env.EDZET_UI_SHOTS ?? '../agentdocs/_verify_design_system/desktop')
+
+const skillTargets = ['input[type="search"]', 'ul', 'li', '.check', '.name', '.description', '.quick button', '[role="radio"]']
+const chatTargets = [...skillTargets, '.ui-section:has([aria-label="Sub-agents"])', 'footer']
+const sheetTargets = [...skillTargets, '.manage']
+
+function geometry(surface, selectors) {
+  return surface.evaluate((root, selectors) => {
+    const rect = el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return { x, y, width, height }
+    }
+    const boxes = { surface: rect(root) }
+    for (const selector of selectors) {
+      const nodes = root.querySelectorAll(selector)
+      if (!nodes.length) throw new Error('Missing layout target ' + selector)
+      nodes.forEach((node, index) => { boxes[selector + index] = rect(node) })
+    }
+    return boxes
+  }, selectors)
+}
+
+function assertStable(before, after, state) {
+  assert.deepEqual(Object.keys(after), Object.keys(before))
+  for (const [name, box] of Object.entries(before)) {
+    for (const [key, value] of Object.entries(box)) {
+      const delta = after[name][key] - value
+      assert.ok(Math.abs(delta) <= 0.5, `${state} shifted ${name} ${key} by ${delta}px`)
+    }
+  }
+}
 
 test('Edzet UI catalog and desktop surfaces', async t => {
   const server = await createServer({
@@ -212,19 +242,54 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 6)
     await button('None').click()
     assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 0)
+    const manual = await geometry(dialog, chatTargets)
     await get('radio', 'Manual').focus()
     await key('ArrowRight')
     await page.getByText('AI reads enabled skills on demand.').waitFor()
+    assert.equal(await radio('Auto').getAttribute('aria-checked'), 'true')
+    assert.ok(await button('All').isDisabled() && await button('None').isDisabled())
+    assert.equal(await dialog.getByRole('checkbox', { checked: true, disabled: true }).count(), 6)
+    assertStable(manual, await geometry(dialog, chatTargets), 'Auto')
     await get('radio', 'On').focus()
     await key('End')
     assert.equal(await get('radio', 'Off').getAttribute('aria-checked'), 'true')
+    assertStable(manual, await geometry(dialog, chatTargets), 'Sub-agents Off')
     await shot('auto', dialog)
+    await radio('Manual').click()
+    assertStable(manual, await geometry(dialog, chatTargets), 'Manual')
+    assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 0)
+    assert.ok(await skill.isEnabled())
+    await radio('Auto').click()
     await dialog.getByRole('searchbox').fill('missing')
     await shot('filtered', dialog)
     await key('Escape')
     if (await dialog.isVisible()) await key('Escape')
     await dialog.waitFor({ state: 'hidden' })
     assert.ok(await button('Chat options').evaluate(el => el === document.activeElement))
+    await page.goto(url + '&skills')
+    const toggle = get('switch', 'Sub-agents')
+    await toggle.waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const composerRow = toggle.locator('..')
+    const composer = () => geometry(composerRow, ['.skills-trigger', '.subagent-toggle'])
+    const enabled = await composer()
+    await shot('composer-on', composerRow)
+    await toggle.click()
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+    assertStable(enabled, await composer(), 'Composer Sub-agents Off')
+    await shot('composer-off', composerRow)
+    await page.locator('.skills-trigger').click()
+    const sheet = get('dialog', 'Chat skills')
+    await sheet.getByRole('searchbox').waitFor()
+    await shot('skills-manual', sheet)
+    const sheetManual = await geometry(sheet, sheetTargets)
+    await radio('Auto').click()
+    await shot('skills-auto', sheet)
+    assertStable(enabled, await composer(), 'Composer Auto')
+    assertStable(sheetManual, await geometry(sheet, sheetTargets), 'Skills popover Auto')
+    await radio('Manual').click()
+    assertStable(sheetManual, await geometry(sheet, sheetTargets), 'Skills popover Manual')
+    await key('Escape')
     if (dir === 'rtl') {
       await page.goto(url + '&empty&custom&kind=' + (theme === 'light' ? 'presentation' : 'spreadsheet'))
       await button('Chat options').waitFor()

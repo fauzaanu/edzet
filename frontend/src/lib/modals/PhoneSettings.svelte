@@ -1,8 +1,9 @@
 <script lang="ts">
+  import CopyLabel from '../components/CopyLabel.svelte'
   import { Button, IconButton, Input } from '../ui'
   import { onMount, tick } from 'svelte'
   import {
-    Check, Clock3, Cloud, Copy, Eye, EyeOff, Folder, Globe, Link2Off, Loader,
+    Clock3, Cloud, Eye, EyeOff, Folder, Globe, Link2Off, Loader,
     LockKeyhole, MonitorSmartphone, QrCode, RefreshCw, Server, SlidersHorizontal,
     Smartphone, SmartphoneNfc, Wifi, WifiOff,
   } from '@lucide/svelte'
@@ -330,7 +331,7 @@
               <div class="copy-row">
                 <code class="copy-code" dir="ltr" data-selectable>{phone.cloudflared.installHint}</code>
                 <Button size="sm" aria-label="Copy install command" onclick={() => void copyText('install', phone.cloudflared.installHint)}>
-                  {#if copiedKey === 'install'}<Check size={14} />Copied{:else}<Copy size={14} />Copy{/if}
+                  <CopyLabel copied={copiedKey === 'install'} />
                 </Button>
               </div>
             {/if}
@@ -395,7 +396,7 @@
               <div class="copy-row">
                 <code class="copy-code" dir="ltr" data-selectable>{localOrigin}</code>
                 <Button size="sm" aria-label="Copy local origin" onclick={() => void copyText('origin', localOrigin)}>
-                  {#if copiedKey === 'origin'}<Check size={14} />Copied{:else}<Copy size={14} />Copy{/if}
+                  <CopyLabel copied={copiedKey === 'origin'} />
                 </Button>
               </div>
             </div>

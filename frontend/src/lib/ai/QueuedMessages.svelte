@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte'
   import { Button, Textarea } from '../ui'
   import { ChevronDown, ChevronUp, GripVertical, ListOrdered, Pencil, X, Zap } from '@lucide/svelte'
   import { tick } from 'svelte'
@@ -48,7 +49,7 @@
     <Button title="Clear queue" aria-label="Clear queue" disabled={busy} onclick={() => store.clearQueue(threadId)}>Clear</Button>
   </header>
   {#if store.queueError[threadId]}<div role="alert" dir="auto" class="error">{store.queueError[threadId]}</div>{/if}
-  {#if expanded}
+  <Disclosure open={expanded}>
     <ol>
       {#each items as item, index (item.id)}
         {@const count = item.attachments.length + item.contexts.length}
@@ -88,7 +89,7 @@
         </li>
       {/each}
     </ol>
-  {/if}
+  </Disclosure>
 </section>
 
 <style>

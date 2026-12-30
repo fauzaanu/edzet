@@ -624,7 +624,6 @@
   }
   .dashboard-dialog :global(.tab-btn[aria-selected='true']) {
     color: var(--ink);
-    font-weight: 600;
   }
   .dashboard-dialog :global(.tab-btn[aria-selected='true'])::after {
     content: '';

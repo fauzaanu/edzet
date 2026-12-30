@@ -80,7 +80,7 @@ export controls = tokens {
   choiceSelected: .white,
   controlWhite: .white,
   shade: .black,
-  railActiveBg: rgb(11.3725%, 13.3333%, 16.0784%),
-  railActiveInk: .white,
-  railActiveHover: rgb(16.8627%, 19.2157%, 23.1373%)
+  railActiveBg: rgb(0%, 76.8627%, 31.3725%, 32%),
+  railActiveInk: rgb(10.5882%, 11.3725%, 12.9412%),
+  railActiveHover: rgb(0%, 76.8627%, 31.3725%, 45%)
 }

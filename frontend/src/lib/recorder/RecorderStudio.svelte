@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte'
   import { Button, ColorInput, Select, Slider } from '../ui'
   import { onDestroy, tick, untrack } from 'svelte'
   import { Download, Mic, Monitor, ScreenShare, Trash2, PanelRightOpen, RefreshCw } from '@lucide/svelte'
@@ -222,14 +223,14 @@
                 <Button aria-pressed={canvas.aspectRatio === ratio} onclick={() => framing(ratio as CanvasSpec['aspectRatio'])}>{ratio}</Button>
               {/each}
             </div>
-            {#if canvas.aspectRatio === '9:16'}
+            <Disclosure open={canvas.aspectRatio === '9:16'} gap="12px">
               <div class="choices" role="group" aria-label="Vertical framing">
                 <Button aria-pressed={canvas.verticalFraming === 'auto-follow'}
                   onclick={() => framing('9:16', 'auto-follow')}>Auto-Follow</Button>
                 <Button aria-pressed={canvas.verticalFraming === 'fit'} onclick={() => framing('9:16', 'fit')}>Fit</Button>
               </div>
               <Button size="sm" disabled={canvas.verticalFraming === 'fit'} onclick={camera}><RefreshCw size={13}/>Regenerate Camera</Button>
-            {/if}
+            </Disclosure>
           </section>
           <section>
             <strong>Background</strong>
@@ -246,14 +247,14 @@
               <Select aria-label="Background type" value={bg.kind} onchange={e => custom(e.currentTarget.value === 'gradient')}>
                 <option value="solid">Solid</option><option value="gradient">Gradient</option>
               </Select>
-              {#each gradient ? [0,1] : [0] as i}
-                <ColorInput aria-label={'Color ' + (i + 1)} value={i ? bg.colors.at(-1) : bg.colors[0]}
+              {#each [0,1] as i}
+                <ColorInput disabled={i === 1 && !gradient} aria-label={'Color ' + (i + 1)} value={i ? bg.colors.at(-1) : bg.colors[0]}
                   oninput={e => custom(gradient, i, e.currentTarget.value)}/>
               {/each}
             </div>
-            {#if gradient}
+            <Disclosure open={gradient} gap="12px">
               {@render slider('Angle', bg.angleDeg ?? 135, 360, '°', v => { bg.angleDeg = v; bg.presetId = undefined })}
-            {/if}
+            </Disclosure>
           </section>
           <section>
             <strong>Window Frame</strong>
@@ -330,11 +331,11 @@
   strong { font-size:var(--fs-13); overflow-wrap:anywhere }
   .choices { gap:2px; background:var(--pill); border-radius:var(--r-control); padding:2px }
   .choices :global(button) { flex:1; min-width:0; min-height:26px; padding:2px 4px; font-size:var(--fs-12); background:transparent; text-transform:capitalize }
-  .choices :global(button[aria-pressed=true]) { background:var(--surface); color:var(--accent); font-weight:600 }
+  .choices :global(button[aria-pressed=true]) { background:var(--surface); color:var(--accent); }
   .swatches { display:grid; grid-template-columns:repeat(3,1fr); gap:7px }
-  .swatches :global(button) { height:32px; border:1px solid var(--line); border-radius:var(--r-chip) }
-  .swatches :global(button:focus-visible) { border:2px solid var(--accent) }
-  .swatches :global(button[aria-pressed=true]) { border:2px solid var(--ink); --ui-swatch-shadow:inset 0 0 0 2px var(--surface); box-shadow:var(--ui-swatch-shadow) }
+  .swatches :global(button) { height:32px; border:2px solid var(--line); border-radius:var(--r-chip) }
+  .swatches :global(button:focus-visible) { border-color:var(--accent) }
+  .swatches :global(button[aria-pressed=true]) { border-color:var(--ink); --ui-swatch-shadow:inset 0 0 0 2px var(--surface); box-shadow:var(--ui-swatch-shadow) }
   .colors { justify-content:space-between }
   .colors :global(select) { flex:1; min-width:0; font-size:var(--fs-12); min-height:var(--h-compact) }
   .recorder-studio :global(input[type=color]) { width:30px; height:28px; padding:0; border:0; background:transparent }

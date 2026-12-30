@@ -993,7 +993,6 @@
     background: var(--selection);
     border-color: var(--accent);
     color: var(--accent);
-    font-weight: 600;
   }
   .dashboard-view :global(.chip-btn.sm-chip) {
     min-block-size: 22px;
@@ -1359,7 +1358,6 @@
   .dashboard-view :global(.cell-brush-btn[aria-pressed='true']) {
     background: var(--selection);
     color: var(--accent);
-    font-weight: 600;
   }
   .dashboard-view :global(.ref-btn) {
     min-block-size: 22px;

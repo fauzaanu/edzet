@@ -256,18 +256,17 @@
         </Select>
       </label>
 
-      {#if settings.searchEngine === 'custom'}
-        <label class="field-row">
-          <span>Custom search URL</span>
-          <Input
-            type="url"
-            dir="ltr"
-            placeholder="https://example.com/search?q=&#123;query&#125;"
-            value={settings.customSearchUrl ?? ''}
-            onchange={event => void store.updateSettings({ customSearchUrl: event.currentTarget.value.trim() })}
-          />
-        </label>
-      {/if}
+      <label class="field-row">
+        <span>Custom search URL</span>
+        <Input
+          type="url"
+          disabled={settings.searchEngine !== 'custom'}
+          dir="ltr"
+          placeholder="https://example.com/search?q=&#123;query&#125;"
+          value={settings.customSearchUrl ?? ''}
+          onchange={event => void store.updateSettings({ customSearchUrl: event.currentTarget.value.trim() })}
+        />
+      </label>
 
       <label class="field-row">
         <span>Default zoom</span>

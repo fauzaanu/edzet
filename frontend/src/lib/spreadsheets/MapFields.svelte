@@ -743,7 +743,7 @@
   .hint { margin: 0; color: var(--muted); line-height: 1.4; }
   .field-error { margin: 0; color: var(--warning); line-height: 1.4; }
   .mode-row { display: flex; flex-wrap: wrap; gap: 4px; }
-  .mode-row :global(button[aria-pressed='true']) { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .mode-row :global(button[aria-pressed='true']) { background: var(--selection); color: var(--accent); }
   .role { display: grid; grid-template-columns: 4.8rem minmax(0, 1fr); gap: 6px; align-items: center; color: var(--muted); font-weight: 500; }
   .stack { display: grid; gap: 4px; min-inline-size: 0; color: var(--muted); font-weight: 500; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

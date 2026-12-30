@@ -167,12 +167,9 @@
   }
 
   .sig-param.active {
-    display: inline;
-    padding: 0 4px;
     border-radius: var(--r-option);
     background: var(--accent-tint);
     color: var(--accent);
-    font-weight: 700;
   }
 
   .sig-summary {

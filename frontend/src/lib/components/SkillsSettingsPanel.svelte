@@ -100,12 +100,10 @@
       <Button aria-pressed={!discover} onclick={() => { discover = false; onscrolltop() }}><Library size={15} />Installed Skills</Button>
       <Button aria-pressed={discover} title="Discover Skills" onclick={() => void reveal()}><Compass size={15} />Discover</Button>
     </div>
-    {#if !discover && detail === undefined}
-      <div class="actions">
-        <Button variant="ghost" size="sm" disabled={busy || loading} onclick={() => void load(true)}><RefreshCw size={14} />Reload</Button>
-        <Button variant="primary" size="sm" disabled={busy} onclick={() => select(null)}><Plus size={15} />New Skill</Button>
-      </div>
-    {/if}
+    <div class="actions" class:reserved={discover || detail !== undefined}>
+      <Button variant="ghost" size="sm" disabled={busy || loading} onclick={() => void load(true)}><RefreshCw size={14} />Reload</Button>
+      <Button variant="primary" size="sm" disabled={busy} onclick={() => select(null)}><Plus size={15} />New Skill</Button>
+    </div>
   </div>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -173,6 +171,7 @@
   .tabs :global(button) { padding-inline: 12px; }
   .tabs :global(button:not([aria-pressed="true"])), .filters :global(button:not([aria-pressed="true"])) { background: transparent; color: var(--muted); }
   .tabs :global(button:hover), .filters :global(button:hover) { background: var(--hover); }
+  .reserved { visibility: hidden; }
   .intro { margin-block-end: 16px; }
   h2 { font-size: var(--fs-22); letter-spacing: -.025em; gap: 12px; }
   h2 span, p, .files, .defaults { color: var(--muted); font-weight: 400; font-size: var(--fs-13); letter-spacing: normal; }

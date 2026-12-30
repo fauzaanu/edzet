@@ -78,9 +78,6 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --hover: light-dark(rgb(16 24 40 / 5.5%), rgb(232 238 255 / 7%));
   --pressed: light-dark(rgb(16 24 40 / 10%), rgb(232 238 255 / 12%));
   --active-project: light-dark(#e6f6ef, #16332a);
-  --rail-active-bg: light-dark(#1d2229, #e6ebf2);
-  --rail-active-ink: light-dark(#ffffff, #14171c);
-  --rail-active-hover: light-dark(#2b313b, #f3f6fa);
   --tree-active: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 8.5%));
 
   /* Edzet icon stroke and halo, with darker stops on light surfaces. */
@@ -89,6 +86,13 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --ai-teal: light-dark(#087450, #14dcc8);
   --ai-halo: light-dark(#00c450, #00e05a);
   --ai-rim: linear-gradient(120deg, var(--ai-lime), var(--ai-green) 35%, var(--ai-teal) 65%, var(--ai-lime));
+
+  /* Optical halo stops and index for open rail tools. */
+  --rail-active-bg: color-mix(in srgb, var(--ai-halo) 32%, transparent);
+  --rail-active-hover: color-mix(in srgb, var(--ai-halo) 45%, transparent);
+  --rail-active-ink: var(--ink);
+  --ai-index: light-dark(var(--ai-teal), var(--ai-green));
+  --rail-glow: color-mix(in srgb, var(--ai-halo) 50%, transparent);
 
   /* Neutral machined seams and the two faces of brushed metal. */
   --chrome-bezel: light-dark(#c7ccd3, #41464e);
@@ -797,7 +801,8 @@ button.popover-row:is(:hover, :focus-visible):enabled { background: var(--hover)
 button.popover-row[aria-pressed="true"]:enabled { background: var(--selection); color: var(--accent); }
 button.popover-row[aria-pressed="true"]:enabled svg { color: currentColor; }
 button.popover-row:active:enabled { background: var(--pressed); }
-.popover-row[aria-pressed="true"]::after { flex: none; content: '✓'; margin-inline-start: auto; color: var(--accent); font-size: var(--fs-detail); }
+.popover-row[aria-pressed="false"]::after { visibility: hidden; }
+.popover-row[aria-pressed]::after { flex: none; content: '✓'; margin-inline-start: auto; color: var(--accent); font-size: var(--fs-detail); }
 .popover-divider { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
 .popover-note { padding: 4px 8px; font-size: var(--fs-13); overflow-wrap: anywhere; }
 
@@ -940,6 +945,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 /* The Projects tool rail sits on the canvas-facing edge of the file browser. */
 .masthead.docked {
   display: flex;
+  gap: 0;
   flex-direction: column;
   align-items: stretch;
   block-size: 100%;
@@ -988,12 +994,12 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  padding: 6px 5.5px;
+  padding: 9px 5.5px 6px;
   overflow-y: auto;
   scrollbar-width: none;
 }
-.masthead.docked.expanded .masthead-actions { padding: 6px 8px; }
-.docked .masthead-group { flex-direction: column; align-items: stretch; gap: 3px; }
+.masthead.docked.expanded .masthead-actions { padding-inline: 8px; }
+.docked .masthead-group { flex-direction: column; align-items: stretch; gap: 6px; }
 .docked .workspace-shortcuts { margin-block-start: auto; border-block-start: 1px solid var(--line); padding-block-start: 6px; }
 .masthead.docked .masthead-group > button {
   flex: none;
@@ -1006,25 +1012,63 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: var(--r-control);
   font-size: var(--fs-12);
 }
-/* One selection treatment for panel toggles and open tool popovers on either rail. */
-.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active) {
-  color: var(--rail-active-ink);
-  background: var(--rail-active-bg);
-  border-radius: var(--r-control);
-  box-shadow: var(--raise-1);
-}
-.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active):hover {
-  background-color: var(--rail-active-hover);
-}
-.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .right-rail > .rail-button):focus-visible {
-  background-image: linear-gradient(currentColor, currentColor);
-  background-position: center bottom 3px;
-  background-size: 14px 2px;
-  background-repeat: no-repeat;
+/* Anchor both marks to the glyph, even when its label fills the rest of the row. */
+.app :is(.masthead.docked .masthead-group > button, .right-rail > .rail-button) {
+  position: relative;
+
+  &:is([aria-pressed="true"], [aria-expanded="true"], .active) {
+    background: transparent;
+    color: var(--rail-active-ink);
+    font-weight: 600;
+    --halo-center: var(--rail-active-bg);
+
+    &:hover { --halo-center: var(--rail-active-hover); }
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      inset-inline-start: var(--glyph-center, 50%);
+      translate: -50% 0;
+    }
+    &::before {
+      inset-block-start: calc(50% - 20px);
+      inline-size: 40px;
+      block-size: 40px;
+      background: radial-gradient(closest-side, var(--halo-center),
+        color-mix(in srgb, var(--ai-halo) 16%, transparent) 50%, transparent);
+    }
+    & > svg {
+      position: relative;
+      stroke-width: 2.1;
+      filter: drop-shadow(0 0 2px var(--rail-glow)) drop-shadow(0 0 6px var(--rail-active-bg));
+    }
+    &::after {
+      inset-block-end: 1px;
+      inline-size: 12px;
+      block-size: 2px;
+      border-radius: var(--r-full);
+      background: var(--ai-index);
+      filter: drop-shadow(0 0 2px var(--rail-glow));
+    }
+    @media (forced-colors: active) {
+      & > svg, &::after { filter: none; }
+      &::after { border-block-end: 2px solid Highlight; }
+    }
+  }
+  &:focus-visible {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-position: center top;
+    background-size: 16px 2px;
+    background-repeat: no-repeat;
+  }
 }
 .masthead.docked .masthead-group > button > svg { flex: none; }
 .masthead.docked .masthead-group > button > .action-label { display: none; }
-.masthead.docked.expanded .masthead-group > button { justify-content: flex-start; padding-inline: 8px; }
+.masthead.docked.expanded .masthead-group > button {
+  --glyph-center: 16px;
+  justify-content: flex-start;
+  padding-inline: 8px;
+}
 .masthead.docked.expanded .masthead-group > button > .action-label {
   display: block;
   min-inline-size: 0;

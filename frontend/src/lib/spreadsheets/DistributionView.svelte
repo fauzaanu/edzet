@@ -149,7 +149,7 @@
   table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
   td, th { padding: 3px 7px; text-align: end; border-block-end: 1px solid var(--line); }
   details :global(button) { color: var(--accent); padding: 3px 5px; font: inherit; }
-  details :global(button[aria-pressed="true"]) { font-weight: 650; text-decoration: underline; }
+  details :global(button[aria-pressed="true"]) { text-decoration: underline; }
   .members { display: flex; flex-wrap: wrap; gap: 3px; margin-block: 4px; }
   @media print { details { display: none; } }
 </style>

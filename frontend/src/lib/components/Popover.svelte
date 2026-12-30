@@ -81,7 +81,7 @@
 
     function firstFocusable(): HTMLElement | undefined {
       return [...panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')]
-        .find(element => element !== panel && element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0)
+        .find(element => element !== panel && element.tabIndex >= 0 && !element.matches(':disabled') && !element.closest('[inert]') && element.getClientRects().length > 0)
     }
 
     function stopAwaitingInitialFocus() {

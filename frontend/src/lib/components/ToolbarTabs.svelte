@@ -133,7 +133,7 @@
     font-weight: 500;
   }
   .tabbed-toolbar :global(.tt-tab:hover) { background: var(--hover); color: var(--ink); }
-  .tabbed-toolbar :global(.tt-tab[aria-selected='true']) { color: var(--ink); font-weight: 600; background: transparent; }
+  .tabbed-toolbar :global(.tt-tab[aria-selected='true']) { color: var(--ink); background: transparent; }
   .tabbed-toolbar :global(.tt-tab[aria-selected='true'])::after {
     content: '';
     position: absolute;

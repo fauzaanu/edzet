@@ -93,9 +93,7 @@
               <Radio name="target-board" checked={!createNew && selectedCanvasId === board.id} onchange={() => { createNew = false; selectedCanvasId = board.id }} />
               <VectorSquare size={15} strokeWidth={1.75} />
               <span class="board-name" dir="auto">{board.title || 'Untitled canvas'}</span>
-              {#if !createNew && selectedCanvasId === board.id}
-                <Check size={14} strokeWidth={2} />
-              {/if}
+              <span class="selection" aria-hidden="true"><Check size={14} strokeWidth={2} /></span>
             </label>
           {/each}
           <label class="board-row create-row" class:selected={createNew}>
@@ -106,18 +104,17 @@
         </div>
       {/if}
 
-      {#if createNew || canvases.length === 0}
-        <label class="new-board-field">
-          <span>New board title</span>
-          <Input
-            type="text"
-            dir="auto"
-            bind:value={newBoardTitle}
-            placeholder="Untitled canvas"
-            onkeydown={(e) => { if (e.key === 'Enter') void confirmSend() }}
-          />
-        </label>
-      {/if}
+      <label class="new-board-field">
+        <span>New board title</span>
+        <Input
+          type="text"
+          dir="auto"
+          disabled={!createNew && canvases.length > 0}
+          bind:value={newBoardTitle}
+          placeholder="Untitled canvas"
+          onkeydown={(e) => { if (e.key === 'Enter') void confirmSend() }}
+        />
+      </label>
 
       {#if error}
         <p class="send-error" role="alert">{error}</p>
@@ -229,6 +226,9 @@
   .board-row:hover {
     background: var(--hover);
   }
+
+  .selection { display: flex; visibility: hidden; }
+  .selected .selection { visibility: visible; }
 
   .board-row.selected {
     background: var(--selection);

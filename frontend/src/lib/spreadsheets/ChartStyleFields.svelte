@@ -53,10 +53,10 @@
         <ColorInput aria-label="Point color" value={active?.color ?? palette[ordinal % palette.length]}
           disabled={!active && points.length >= 256} oninput={e => setColor(e.currentTarget.value)} />
       </label>
-      {#if active}<Button onclick={() => setColor()}>Use palette color</Button>{/if}
+      <Button disabled={!active} onclick={() => setColor()}>Use palette color</Button>
     {/if}
   {/if}
-  {#if points.length}<Button onclick={() => points = []}>Reset all point colors</Button>{/if}
+  <Button disabled={!points.length} onclick={() => points = []}>Reset all point colors</Button>
 </details>
 
 <style>

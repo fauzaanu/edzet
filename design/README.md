@@ -11,6 +11,15 @@ Start at [index.elyx](index.elyx) for live Android and desktop previews. The Ely
 
 The boards specify the target design. The Android implementation lives in [ComposerTools.kt](../android/app/src/main/java/com/edzet/remote/ComposerTools.kt) under `optionsPanel`. Both it and [ChatOptionsModal.svelte](../frontend/src/lib/components/ChatOptionsModal.svelte) currently use On/Off segments for Sub-agents. The parity board uses a switch. The desktop implementation also offers skill management and extra skill details.
 
+## Zero-layout-shift interaction rule
+
+Interactive mode toggles, radio/segmented controls, tabs, filter states, and hover/focus/active states must produce **`0px` / `0dp` horizontal and vertical shift** across sibling controls, list rows, and surrounding containers in both Android and Desktop.
+
+- **Keep geometry fixed across mode changes.** In **Manual ↔ Auto** (`AndroidChatOptionsSheet.elyx`, `ComposerTools.kt#optionsPanel`, and `ChatOptionsModal.svelte`), keep **All** / **None** mounted and disabled/muted in place, reserve stable height for the mode hint row, and keep each skill row's leading checkbox mounted in place (checked and disabled/muted in `Auto`) instead of unmounting buttons or swapping checkboxes for unindented labels.
+- **Keep selections width-stable.** Tabs, segmented controls, pills, and buttons must never reflow width on hover, focus, or selection (no active-state `font-weight` width jumps).
+- **Animate genuine progressive disclosure smoothly.** Use `var(--ease)` when revealing or collapsing an expandable region, with a `prefers-reduced-motion` fallback (and `ValueAnimator.areAnimatorsEnabled()` on Android).
+- **Verify zero shift on both platforms.** Check `0px` X/Y shift across state toggles in Playwright and Android `DesignSystemTest`.
+
 ## Layers and imports
 
 Build in this order. Imports point back toward the foundations. Keep dependencies acyclic and reuse exported instances, including for previews.

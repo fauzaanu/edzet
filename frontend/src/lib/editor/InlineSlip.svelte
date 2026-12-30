@@ -1039,7 +1039,6 @@
   .options > :global(.option:hover:not(:disabled)) { background: transparent; }
   .options > :global(.option[aria-selected='true']), .options > :global(.option[aria-selected='true']:hover) {
     background: var(--selection);
-    font-weight: 550;
   }
   .glyph { display: grid; place-items: center; flex: none; inline-size: 16px; color: var(--muted); }
   .options > :global(.option[aria-selected='true'] .glyph) { color: var(--accent); }

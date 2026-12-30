@@ -428,7 +428,7 @@
   .breadcrumbs :global(.sep) { flex: none; color: var(--quiet); }
   .hierarchy-view :global(.crumb) { display: inline-flex; align-items: center; gap: 4px; min-block-size: 24px; padding: 2px 7px; border-radius: var(--r-chip); background: transparent; border: 0; color: var(--accent); font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
   .crumb.static { color: var(--muted); cursor: default; }
-  .hierarchy-view :global(.crumb.current) { background: var(--surface); color: var(--ink); font-weight: 600; }
+  .hierarchy-view :global(.crumb.current) { background: var(--surface); color: var(--ink); }
   .hierarchy-view :global(.crumb:not(.static):hover), .hierarchy-view :global(.crumb:not(.static):focus-visible) { background: var(--selection); text-decoration: underline; }
   .crumb-id { font-family: var(--mono-font); font-size: var(--fs-11); color: var(--quiet); }
   .reconcile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

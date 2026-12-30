@@ -307,7 +307,7 @@
   .visual-status span { margin-inline-end: auto; overflow-wrap: anywhere; }
   .scroll :global(.group-pick) { justify-content: start; text-align: start; min-block-size: 24px; padding: 2px 6px; font-size: inherit; font-weight: 400; color: var(--ink); white-space: normal; }
   .scroll :global(.group-pick bdi) { min-inline-size: 11ch; }
-  .scroll :global(.group-pick[aria-pressed='true']) { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .scroll :global(.group-pick[aria-pressed='true']) { background: var(--selection); color: var(--accent); }
   .scroll :global(.group-pick:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .page { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
   .page span { margin-inline-end: auto; }

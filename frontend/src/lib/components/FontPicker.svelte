@@ -267,7 +267,7 @@
             onclick={() => pick(choice)}>
             <span class="name" dir="auto" style:font-family={family(choice.value)}>{choice.name}</span>
             {#if choice.note}<span class="note">{choice.note}</span>{/if}
-            {#if choice.value === value}<Check size={13} strokeWidth={2} aria-hidden="true" />{/if}
+            <Check size={13} strokeWidth={2} aria-hidden="true" />
           </li>
         {:else}
           <li class="empty" role="presentation">{loading ? 'Loading fonts…' : 'No matching fonts'}</li>
@@ -329,6 +329,7 @@
     display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-chip); cursor: pointer;
     color: var(--ink); font-size: var(--fs-14);
   }
+  .options li[aria-selected='false'] :global(svg) { visibility: hidden; }
   .options li.active { background: var(--hover); }
   .options li[aria-selected='true'] { color: var(--accent); }
   .options .name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

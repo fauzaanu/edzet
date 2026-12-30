@@ -1,10 +1,12 @@
 package com.edzet.remote
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.view.View
 import android.graphics.Color
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.view.Gravity
@@ -89,7 +91,12 @@ internal fun StudioUi.optionsPanel(
     var agents = current?.optBoolean("agents", true) ?: true
     val selected = current?.optJSONArray("names")
     val checked = (0 until (selected?.length() ?: 0)).map { selected!!.getString(it) }.toMutableSet()
-    val hint = text("", TypeScale.BodySmall, p.muted)
+    val manualHint = text(copy.manualHint, TypeScale.BodySmall, p.muted)
+    val autoHint = text(copy.autoHint, TypeScale.BodySmall, p.muted)
+    val hint = FrameLayout(ctx).apply {
+        addView(manualHint, FrameLayout.LayoutParams(FULL, WRAP, Gravity.CENTER_VERTICAL or Gravity.START))
+        addView(autoHint, FrameLayout.LayoutParams(FULL, WRAP, Gravity.CENTER_VERTICAL or Gravity.START))
+    }
     val search = field(copy.filter).apply {
         isSingleLine = true
         compoundDrawablePadding = dp(gap)
@@ -100,11 +107,16 @@ internal fun StudioUi.optionsPanel(
         visibility = if (names.size > copy.filterThreshold) View.VISIBLE else View.GONE
     }
     val list = column()
+    val rowTextColors = ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(p.muted, p.ink),
+    )
+    var syncing = false
     val rows = names.map { name ->
         androidx.appcompat.widget.AppCompatCheckBox(ctx).apply {
             text = name
             textSize = EdzetUi.FS_13
-            setTextColor(p.ink)
+            setTextColor(rowTextColors)
             userText()
             isChecked = name in checked
             minHeight = dp(48)
@@ -112,40 +124,62 @@ internal fun StudioUi.optionsPanel(
             background = feedback()
             setPaddingRelative(dp(gap), 0, dp(gap), 0)
             compoundDrawablePadding = dp(gap)
-            val mark = ctx.getDrawable(R.drawable.ic_check)!!.mutate().apply { setTint(p.accent) }
-            fun box() = surface(Color.TRANSPARENT, EdzetUi.RADIUS_PAPER, p.fieldLine)
+            val activeMark = ctx.getDrawable(R.drawable.ic_check)!!.mutate().apply { setTint(p.accent) }
+            val mutedMark = ctx.getDrawable(R.drawable.ic_check)!!.mutate().apply { setTint(p.quiet) }
+            fun box(border: Int = p.fieldLine) = surface(Color.TRANSPARENT, EdzetUi.RADIUS_PAPER, border)
             val indicator = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_checked), LayerDrawable(arrayOf(box(), mark)))
+                addState(intArrayOf(-android.R.attr.state_enabled, android.R.attr.state_checked), LayerDrawable(arrayOf(box(p.line), mutedMark)))
+                addState(intArrayOf(-android.R.attr.state_enabled), box(p.line))
+                addState(intArrayOf(android.R.attr.state_checked), LayerDrawable(arrayOf(box(), activeMark)))
                 addState(intArrayOf(), box())
                 setBounds(0, 0, dp(16), dp(16))
             }
             setCompoundDrawablesRelative(indicator, null, null, null)
-            setOnCheckedChangeListener { _, enabled -> if (enabled) checked.add(name) else checked.remove(name) }
+            setOnCheckedChangeListener { _, enabled ->
+                if (!syncing && !auto) {
+                    if (enabled) checked.add(name) else checked.remove(name)
+                }
+            }
+        }
+    }
+    val quickButtons = listOf(copy.all to true, copy.none to false).map { (label, enabled) ->
+        button(label, 0, ButtonKind.Quiet) {
+            if (auto) return@button
+            for (row in rows) row.isChecked = enabled
         }
     }
     val quick = row().apply {
-        for ((label, enabled) in listOf(copy.all to true, copy.none to false)) {
-            addView(button(label, 0, ButtonKind.Quiet) {
-                for (row in rows) row.isChecked = enabled
-            }.apply { isEnabled = rows.isNotEmpty() })
-        }
+        for (btn in quickButtons) addView(btn)
     }
+    var lastQuery: String? = null
     fun refresh() {
-        hint.text = if (auto) copy.autoHint else copy.manualHint
-        quick.visibility = if (auto) View.GONE else View.VISIBLE
-        list.removeAllViews()
-        val query = search.text.toString().trim()
+        manualHint.visibility = if (auto) View.INVISIBLE else View.VISIBLE
+        manualHint.importantForAccessibility =
+            if (auto) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        autoHint.visibility = if (auto) View.VISIBLE else View.INVISIBLE
+        autoHint.importantForAccessibility =
+            if (auto) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        for (btn in quickButtons) btn.isEnabled = !auto && rows.isNotEmpty()
+        syncing = true
         for (row in rows) {
-            if (!row.text.contains(query, ignoreCase = true)) continue
-            if (auto) list.label(row.text.toString(), TypeScale.BodySmall, p.muted).apply {
-                setPaddingRelative(dp(gap), dp(gap), dp(gap), dp(gap))
-            } else list.addView(row, FULL, WRAP)
+            row.isEnabled = !auto
+            row.isChecked = if (auto) true else (row.text.toString() in checked)
         }
-        if (list.childCount == 0) {
-            list.label(if (names.isEmpty()) copy.empty else copy.noMatch, TypeScale.BodySmall, p.muted).apply {
-                gravity = Gravity.CENTER
-                setPaddingRelative(0, dp(2 * gap), 0, dp(2 * gap))
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        syncing = false
+        val query = search.text.toString().trim()
+        if (query != lastQuery) {
+            lastQuery = query
+            list.removeAllViews()
+            for (row in rows) {
+                if (!row.text.contains(query, ignoreCase = true)) continue
+                list.addView(row, FULL, WRAP)
+            }
+            if (list.childCount == 0) {
+                list.label(if (names.isEmpty()) copy.empty else copy.noMatch, TypeScale.BodySmall, p.muted).apply {
+                    gravity = Gravity.CENTER
+                    setPaddingRelative(0, dp(2 * gap), 0, dp(2 * gap))
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
             }
         }
     }

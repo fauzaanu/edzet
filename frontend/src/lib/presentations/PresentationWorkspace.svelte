@@ -966,13 +966,11 @@
                 <option value="slides">Slides</option><option value="handouts">Handouts</option><option value="notes">Notes pages</option>
               </Select>
             </label>
-            {#if printMode === 'handouts'}
-              <label>Slides per page
-                <Select bind:value={perPage}>{#each [1, 2, 3, 4, 6] as n (n)}<option value={n}>{n}</option>{/each}</Select>
-              </label>
-              <label class="check"><Checkbox bind:checked={noteLines} />Lines for notes</label>
-              <label class="check"><Checkbox bind:checked={thumbnails} />Slide thumbnails</label>
-            {/if}
+            <label>Slides per page
+              <Select disabled={printMode !== 'handouts'} bind:value={perPage}>{#each [1, 2, 3, 4, 6] as n (n)}<option value={n}>{n}</option>{/each}</Select>
+            </label>
+            <label class="check"><Checkbox disabled={printMode !== 'handouts'} bind:checked={noteLines} />Lines for notes</label>
+            <label class="check"><Checkbox disabled={printMode !== 'handouts'} bind:checked={thumbnails} />Slide thumbnails</label>
             <label class="check"><Checkbox bind:checked={slideNumbers} />Slide numbers</label>
             <div class="row">
               <Button onclick={() => void exportDeck('pdf', close)}><FileDown size={14} strokeWidth={1.75} />Save PDF</Button>
@@ -1590,7 +1588,7 @@
   .filmstrip:focus-visible li[aria-selected="true"] { background: var(--selection); }
   .number { flex: none; color: var(--muted); font-size: var(--fs-12); text-align: end; font-variant-numeric: tabular-nums; }
   .filmstrip .number { inline-size: var(--number-gutter); padding-inline-end: 7px; }
-  li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }
+  li[aria-selected="true"] .number { color: var(--accent); }
   .hidden-slide :global(.slide-view), .hidden-slide .slide-placeholder { opacity: .45; }
   .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2px; border-radius: calc(var(--r-mark) / 2); background: var(--accent); z-index: var(--z-dock); pointer-events: none; }
   .stage-column { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }

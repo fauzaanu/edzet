@@ -147,6 +147,9 @@
 <section class="settings-view" lang="en" dir="ltr" aria-labelledby={uid} bind:this={view} bind:clientWidth={width}>
   <header>
     <h1 id={uid} tabindex="-1" bind:this={heading}>Settings</h1>
+    {#if compact && !useSelect}
+      <span class="compact-title">{sections.find(item => item.id === section)?.label}</span>
+    {/if}
     <IconButton label="Close Settings" onclick={close}><X size={17} /></IconButton>
   </header>
   <div class="body" class:compact>
@@ -261,6 +264,7 @@
     border-block-end: 1px solid var(--line);
   }
   h1 { font-size: var(--fs-17); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; outline: none; }
+  .compact-title { flex: 1; min-inline-size: 0; color: var(--muted); font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .body { display: flex; flex: 1; min-block-size: 0; min-inline-size: 0; }
   nav {
     display: flex;
@@ -347,10 +351,9 @@
   .compact { flex-direction: column; }
   .compact nav { inline-size: auto; min-inline-size: 0; padding: 6px; overflow: hidden; border-inline-end: 0; border-block-end: 1px solid var(--line); }
   .compact .nav-list { flex-direction: row; gap: 2px; min-inline-size: 0; padding: 0; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
-  .compact :global(.nav-row) { flex: 1 0 auto; justify-content: center; padding-inline: 8px; }
-  .compact :global(.nav-row:not([aria-selected="true"])) { padding-inline: 6px; min-inline-size: 30px; }
-  .compact :global(.nav-row:not([aria-selected="true"]) :is(.nav-label, .pill)) { display: none; }
-  .compact .nav-label { flex: none; }
+  .compact :global(.nav-row) { position: relative; flex: 1 0 30px; justify-content: center; padding-inline: 6px; }
+  .compact .nav-label { display: none; }
+  .compact .pill { position: absolute; inset-block-start: 0; inset-inline-end: 0; padding-inline: 3px; font-size: var(--fs-10); }
   .compact .app-version { display: none; }
   .compact .settings-pane { padding-inline: 16px; }
   .compact .inner { padding-block: 12px 32px; }

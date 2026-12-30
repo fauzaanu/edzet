@@ -43,15 +43,16 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   const saveShots = Boolean(process.env.EDZET_ISSUE166_SCREENSHOTS)
   if (saveShots) mkdirSync(screenshotsDir, { recursive: true })
 
-  const page = await browser.newPage({ viewport: { width: 1440, height: 860 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(10000)
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 }, reducedMotion: 'reduce' })
+  context.setDefaultTimeout(10000)
+  const page = await context.newPage()
   const pageErrors = []
   page.on('pageerror', err => { pageErrors.push(err.message); console.error(err) })
 
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
-  await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+  await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
 
-  await page.addInitScript(() => {
+  await context.addInitScript(() => {
     window.fixture = {
       projectId: 'proj-1',
       projectName: 'Issue 166 Lab',
@@ -207,6 +208,25 @@ test('Chat composer never loses focus during agent live-follow across all worksp
 
   const composer = page.locator('#bottom-chat [data-chat-pane] textarea[data-chat-prompt]')
   await composer.waitFor()
+  const shelf = page.locator('#bottom-chat .composer .context-shelf')
+  const projectScope = shelf.locator('[data-scope-kind="project"]')
+  const fileScope = shelf.locator('[data-scope-kind="file"]')
+  assert.equal(await projectScope.getAttribute('aria-pressed'), 'true')
+  assert.equal(await fileScope.locator('bdi').textContent(), 'Field Report')
+  const detached = await context.newPage()
+  await detached.setViewportSize({ width: 340, height: 600 })
+  await detached.goto(origin + '/?detachedPanel=chat')
+  const detachedFile = detached.locator('.context-shelf [data-scope-kind="file"] bdi')
+  assert.equal(await detachedFile.textContent(), 'Field Report')
+  assert.ok(await detached.locator('.context-shelf').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await composer.fill('Keep this draft')
+  await fileScope.press('Enter')
+  assert.equal(await fileScope.getAttribute('aria-pressed'), 'true')
+  assert.equal(await composer.getAttribute('placeholder'), 'Ask about this file…')
+  await projectScope.click()
+  assert.equal(await composer.inputValue(), 'Keep this draft')
+  assert.equal(await composer.getAttribute('placeholder'), 'Ask about this project…')
+  await composer.fill('')
   await composer.click()
 
   // Attach blur counter on composer so even a transient blur is caught immediately!
@@ -251,6 +271,9 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   })
   await page.locator('.spreadsheet').waitFor()
   await page.waitForTimeout(150)
+  assert.equal(await fileScope.locator('bdi').textContent(), 'Survey Data')
+  await detachedFile.filter({ hasText: 'Survey Data' }).waitFor()
+  await detached.close()
   await page.keyboard.type('check sheet, ', { delay: 10 })
   await assertStillFocusedInChat('after live-follow to spreadsheet', 'Steering: check sheet, ')
   if (saveShots) {

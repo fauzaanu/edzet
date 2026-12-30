@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte'
   import { Button, ColorInput, IconButton, Input, Modal, Select, Switch, Textarea } from '../ui'
   import { Plus, RotateCcw, Trash2, X } from '@lucide/svelte'
   import { documentProfile, styleProperties } from '../editor/styleProfiles'
@@ -306,11 +307,11 @@
   }
 </script>
 
-{#snippet len(label: string, value: unknown, fallback: unknown, unit: Unit, set: (value: string | null) => void)}
+{#snippet len(label: string, value: unknown, fallback: unknown, unit: Unit, set: (value: string | null) => void, disabled = false)}
   <label class="field">
     <span>{label}</span>
     <span class="unit">
-      <Input type="number" min={0} step={unit === 'mm' ? 1 : 0.5} value={shown(value, unit)} placeholder={shown(fallback, unit) || 'Auto'}
+      <Input type="number" {disabled} min={0} step={unit === 'mm' ? 1 : 0.5} value={shown(value, unit)} placeholder={shown(fallback, unit) || 'Auto'}
         onchange={event => set(length(event.currentTarget.value, unit))} />
       <span aria-hidden="true">{unit}</span>
     </span>
@@ -461,10 +462,8 @@
                 value => patchPage(value === 'custom' ? { size: value } : { size: value, width: null, height: null }))}
               {@render pick('Orientation', str(page.orientation) || base.page.orientation, [['portrait', 'Portrait'], ['landscape', 'Landscape']],
                 value => patchPage({ orientation: value }))}
-              {#if page.size === 'custom'}
-                {@render len('Width', page.width, null, 'mm', value => patchPage({ width: value }))}
-                {@render len('Height', page.height, null, 'mm', value => patchPage({ height: value }))}
-              {/if}
+              {@render len('Width', page.width, null, 'mm', value => patchPage({ width: value }), page.size !== 'custom')}
+              {@render len('Height', page.height, null, 'mm', value => patchPage({ height: value }), page.size !== 'custom')}
               {@render pick('Vertical align', str(page.verticalAlign) || 'top', [['top', 'Top'], ['center', 'Center'], ['bottom', 'Bottom']],
                 value => patchPage({ verticalAlign: value === 'top' ? null : value }))}
               {@render swatch('Background', page.background, '#ffffff', value => patchPage({ background: value }))}
@@ -679,7 +678,7 @@
             <h3>Headings</h3>
             {@render toggle('heading-numbers', 'Number headings', headings.enabled === true,
               value => patchNumbering({ headings: { enabled: value ? true : null } }))}
-            {#if headings.enabled === true}
+            <Disclosure open={headings.enabled === true} gap="9px">
               <div class="grid">
                 {@render pick('Format', str(headings.format) || 'decimal', FORMATS, value => patchNumbering({ headings: { format: value } }))}
               </div>
@@ -700,7 +699,7 @@
                   onclick={() => patchNumbering({ headings: { levels: levels.slice(0, -1) } })}><Trash2 size={14} strokeWidth={1.75} />Remove last</Button>
               </div>
               <p class="note"><code>%1</code> is the level 1 number, <code>%2</code> the level 2 number, and so on.</p>
-            {/if}
+            </Disclosure>
           </section>
 
           <section class="block">

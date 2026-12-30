@@ -1944,7 +1944,7 @@
               <Button variant="plain" class="ft-menu-row" aria-pressed={view[option]}
                 onclick={() => { view[option] = !view[option]; saveFileView(view) }}>
                 <span>{fileViewOptions[option]}</span>
-                {#if view[option]}<Check size={15} strokeWidth={2} aria-hidden="true" />{/if}
+                <Check size={15} strokeWidth={2} aria-hidden="true" />
               </Button>
             {/each}
           </div>
@@ -2113,6 +2113,7 @@
   .ft-toolbar :global(.view-options) { color: var(--muted); }
   .ft-toolbar :global(.view-options[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
   .ft-toolbar .ft-menu :global(.ft-menu-row) { justify-content: space-between; }
+  .ft-toolbar .ft-menu :global(.ft-menu-row[aria-pressed="false"] svg) { visibility: hidden; }
   .ft-toolbar .ft-menu :global(.ft-menu-row svg) { color: var(--accent); }
   .ft-search {
     flex: 1;
@@ -2230,7 +2231,7 @@
     font-size: var(--fs-13);
     font-weight: 550;
   }
-  .active > .project-head :global(.project-title) { color: var(--ink); font-weight: 650; }
+  .active > .project-head :global(.project-title) { color: var(--ink); }
   .project-head :global(.project-title:focus-visible .project-name),
   .ft-row :global(.ft-item:focus-visible .ft-label) { text-decoration: underline; text-underline-offset: 3px; }
   .project-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2264,7 +2265,7 @@
   .project-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) { background: var(--pressed); color: var(--ink); }
   @media (hover: hover) {
     .project:not(.menu-open, .missing) .project-head:not(:hover, :focus-within, :has(:global([aria-haspopup][aria-expanded="true"]))) .project-actions,
-    .ft-row:not(:hover, :focus-within, .menu-open) .ft-actions { display: none; }
+    .ft-row:not(:hover, :focus-within, .menu-open) .ft-actions { opacity: 0; pointer-events: none; }
   }
   .project .ft-branch { border-inline-start: 1px solid var(--line); padding-inline-start: 4px; }
   .project .folder-children { margin-inline-start: 12px; }
@@ -2327,7 +2328,6 @@
   .folder-tabs :global(.folder-tab.active) {
     background: var(--ui-choice-selected);
     color: var(--ink);
-    font-weight: 600;
     box-shadow: var(--ui-choice-shadow);
   }
   .folder-tab-label {
@@ -2444,7 +2444,6 @@
   .ft-row.folder :global(.ft-item) { gap: 5px; padding-inline-start: 6px; font-weight: 500; }
   .ft-row.folder :global(svg), .project-head :global(svg) { flex: none; }
   .ft-row.folder :global(svg), .type-icon { color: var(--muted); }
-  .ft-row.current :global(.ft-item) { font-weight: 600; }
 
   .document-tree :global(.ft-action) {
     flex: none;

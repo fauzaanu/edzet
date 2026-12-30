@@ -887,7 +887,7 @@
   .data-table summary:focus-visible, .graph-view :global(button:focus-visible) { text-decoration: underline; }
   .table-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-block-start: 6px; }
   .tabs, .pager { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-  .tabs :global(button[aria-pressed='true']) { background: var(--surface); color: var(--accent); font-weight: 600; }
+  .tabs :global(button[aria-pressed='true']) { background: var(--surface); color: var(--accent); }
   .scroll { max-block-size: 14rem; overflow: auto; margin-block-start: 6px; }
   table { border-spacing: 0; inline-size: 100%; text-align: start; font-variant-numeric: tabular-nums; }
   th, td { text-align: start; padding: 5px 6px; border-block-end: 1px solid var(--line); }

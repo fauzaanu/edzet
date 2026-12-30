@@ -26,13 +26,14 @@ import "design/resources/assets/upload.svg" as upload
 import "design/resources/assets/paperclip.svg" as reference
 import "design/resources/assets/folder.svg" as folder
 import "design/resources/assets/arrow-left.svg" as back
+import "design/resources/assets/send.svg" as send
 
-// Compact dock widths leave the writing surface visible at 1440px.
+// Keep the writing surface visible beside the stacked 340px sidebar.
 metrics = tokens {
   projects: 208,
   tools: 276,
   browser: 320,
-  citations: 200,
+  stack: 340,
   rightRail: 40,
   paperHeight: 856,
   illustration: 122
@@ -40,13 +41,13 @@ metrics = tokens {
 
 export desktopWorkspace = frame {
   meta: {code: "frontend/src/App.svelte"},
-  width: history.studio.width,
+  width: 1580px,
   height: history.studio.height,
   layout: {
     grid: {columns: [.auto, .auto, .auto, 1fr, .auto, .auto, .auto], rows: 1fr}
   },
   fill: colors.surfaces.frame,
-  children: [projects, rail, revisions, editor, browser, citations, rightRail],
+  children: [projects, rail, revisions, editor, browser, sidebar, rightRail],
 
   projects = frame {
     meta: {code: "frontend/src/lib/components/DocumentTree.svelte"},
@@ -559,9 +560,38 @@ export desktopWorkspace = frame {
           width: rhythm.height.control,
           height: rhythm.height.control,
           layout: {stack: {justify-content: .center, align-items: .center}},
-          fill: colors.controls.railActiveBg,
-          corner-radius: corners.radius.control,
-          children: globe,
+          children: [halo, globe],
+
+          // A3 — Optical Halo. Keep the wash and index centered on the glyph.
+          halo = frame {
+            left: -4px,
+            top: -4px,
+            width: 40px,
+            height: 40px,
+            ignore-stack: .true,
+            fill: {
+              radial-gradient: {
+                at: point(50%, 50%),
+                angle: 0deg,
+                radius: 50%,
+                stops: [
+                  stop(0%, colors.controls.railActiveHover),
+                  stop(50%, opacity(colors.brand.aiHalo, 18%)),
+                  stop(100%, opacity(colors.brand.aiHalo, 0%))
+                ]
+              }
+            },
+            children: mark,
+
+            mark = frame {
+              left: 14px,
+              bottom: 5px,
+              width: 12px,
+              height: 2px,
+              fill: colors.accent.accentSolid,
+              corner-radius: corners.radius.mark
+            }
+          }
 
           globe = frame {
             width: ts.fontSize.icon,
@@ -593,9 +623,9 @@ export desktopWorkspace = frame {
           width: rhythm.height.control,
           height: rhythm.height.control,
           layout: {stack: {justify-content: .center, align-items: .center}},
-          fill: colors.controls.railActiveBg,
-          corner-radius: corners.radius.control,
-          children: clock,
+          children: [halo, clock],
+
+          halo = frame : browserTool.halo {}
 
           clock = frame {
             width: ts.fontSize.icon,
@@ -1293,141 +1323,431 @@ export desktopWorkspace = frame {
     }
   }
 
-  citations = frame : chrome.dock {
-    top: chrome.metrics.sample,
-    width: metrics.citations,
+  sidebar = frame {
+    width: metrics.stack,
     height: 100%,
-    corner-radius: 0px,
-    border[0].opacity: 0,
-    overrides: [
-      insert(library, after = chrome.dock.header),
-      insert(edge, after = library)
-    ],
+    layout: {grid: {columns: 1fr, rows: [1fr, 1fr]}},
+    children: [citations, chat],
 
-    header {
-      actions {
-        add {
-          display: .visible
+    citations = frame : chrome.dock {
+      top: chrome.metrics.sample,
+      width: 100%,
+      height: 100%,
+      corner-radius: 0px,
+      border[0].opacity: 0,
+      overrides: [
+        insert(library, after = chrome.dock.header),
+        insert(edge, after = library)
+      ],
+
+      header {
+        actions {
+          add {
+            display: .visible
+          }
+        }
+      }
+
+      edge = frame : chromeEdge.panelFrame {
+        left: 0px,
+        top: 0px,
+        width: 100%,
+        height: 100%
+      }
+
+      library = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.md}},
+        padding: rhythm.spacing.md,
+        children: [query, count, guide, east, tides, add],
+
+        query = frame : search.searchInput {
+          width: 100%,
+
+          value {
+            fill[0].color: colors.ink.muted,
+            contents: "Find a source"
+          }
+        }
+
+        count = text {
+          fill: colors.ink.muted,
+          contents: "In this document",
+          font-size: ts.fontSize.fs12,
+          font-style: "SemiBold"
+        }
+
+        guide = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+          border: {color: colors.lines.line, sides: .bottom},
+          padding-bottom: rhythm.spacing.md,
+          children: [number, title, detail],
+
+          number = frame : badges.badgeAccent {
+            label {
+              contents: "[1]   Open in Browser"
+            }
+          }
+
+          title = text {
+            fill: colors.ink.ink,
+            contents: "Reading a lagoon",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          detail = text {
+            fill: colors.ink.muted,
+            contents: "Island field guide   ·   2026",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        east = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+          border: {color: colors.lines.line, sides: .bottom},
+          padding-bottom: rhythm.spacing.md,
+          children: [number, title, detail],
+
+          number = frame : badges.badge {
+            label {
+              contents: "[2]"
+            }
+          }
+
+          title = text {
+            fill: colors.ink.ink,
+            contents: "Eastern shore transect",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          detail = text {
+            fill: colors.ink.muted,
+            contents: "Survey log   ·   18 June",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        tides = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+          border: {color: colors.lines.line, sides: .bottom},
+          padding-bottom: rhythm.spacing.md,
+          children: [number, title, detail],
+
+          number = frame : badges.badge {
+            label {
+              contents: "[3]"
+            }
+          }
+
+          title = text {
+            fill: colors.ink.ink,
+            contents: "Tide records",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          detail = text {
+            fill: colors.ink.muted,
+            contents: "Station 04   ·   18 June",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        add = frame : buttons.button {
+          width: 100%,
+
+          label {
+            contents: "Add source"
+          }
         }
       }
     }
 
-    edge = frame : chromeEdge.panelFrame {
-      left: 0px,
-      top: 0px,
+    // C2 — Composer Context Shelf
+    chat = frame : chrome.dock {
+      meta: {code: "frontend/src/lib/ai/BottomChat.svelte"},
+      top: chrome.metrics.sample,
       width: 100%,
-      height: 100%
-    }
+      height: 100%,
+      corner-radius: 0px,
+      padding-bottom: rhythm.spacing.md,
+      border[0].opacity: 0,
+      layout.stack.align-items: .center,
+      layout.stack.justify-content: .space-between,
+      overrides: [
+        insert(empty, after = chrome.dock.header),
+        insert(composer, after = empty),
+        insert(edge, after = composer)
+      ],
 
-    library = frame {
-      width: 100%,
-      layout: {stack: {direction: .column, item-gap: rhythm.spacing.md}},
-      padding: rhythm.spacing.md,
-      children: [query, count, guide, east, tides, add],
+      header {
+        actions {
+          layout.stack.align-items: .center,
+          layout.stack.item-gap: 2px,
+          overrides: [
+            insert(stack, after = .nil),
+            insert(edit, after = stack),
+            insert(historyAction, after = edit)
+          ],
 
-      query = frame : search.searchInput {
-        width: 100%,
+          add {
+            display: .visible
+          }
+        }
 
-        value {
-          fill[0].color: colors.ink.muted,
-          contents: "Find a source"
+        title {
+          contents: "Chat"
         }
       }
 
-      count = text {
-        fill: colors.ink.muted,
-        contents: "In this document",
-        font-size: ts.fontSize.fs12,
-        font-style: "SemiBold"
+      stack = frame {
+        width: 28px,
+        height: 28px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: panes,
+
+        panes = frame {
+          width: 14px,
+          height: 12px,
+          border: colors.ink.muted,
+          corner-radius: 2px,
+          children: divider,
+
+          divider = frame {
+            left: 0px,
+            top: 5px,
+            width: 100%,
+            height: 1px,
+            fill: colors.ink.muted
+          }
+        }
       }
 
-      guide = frame {
-        width: 100%,
-        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
-        border: {color: colors.lines.line, sides: .bottom},
-        padding-bottom: rhythm.spacing.md,
-        children: [number, title, detail],
+      edit = frame {
+        width: 28px,
+        height: 28px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: pencil,
 
-        number = frame : badges.badgeAccent {
-          label {
-            contents: "[1]   Open in Browser"
+        pencil = frame : editor.footer.capsule.view.pencil {
+          border[0].color: colors.ink.muted,
+
+          cap {
+            fill[0].color: colors.ink.muted
           }
+        }
+      }
+
+      historyAction = frame {
+        width: 28px,
+        height: 28px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: clock,
+
+        clock = frame : rail.top.tools.historyTool.clock {
+          border[0].color: colors.ink.muted,
+
+          hour {
+            fill[0].color: colors.ink.muted
+          }
+
+          minute {
+            fill[0].color: colors.ink.muted
+          }
+        }
+      }
+
+      empty = frame {
+        layout: {
+          stack: {
+            direction: .column,
+            align-items: .center,
+            item-gap: rhythm.spacing.base
+          }
+        },
+        children: [glyph, title, hint],
+
+        glyph = asset {
+          width: 18px,
+          height: 18px,
+          fill: colors.accent.accent,
+          contents: ai,
+          sizing: .fit
         }
 
         title = text {
           fill: colors.ink.ink,
-          contents: "Reading a lagoon",
-          font-size: ts.fontSize.fs13,
+          contents: "Ask about this project",
+          font-size: ts.fontSize.fs14,
           font-style: "SemiBold"
         }
 
-        detail = text {
+        hint = text {
+          width: 224px,
           fill: colors.ink.muted,
-          contents: "Island field guide   ·   2026",
-          font-size: ts.fontSize.fs12
+          contents: "The open file is included as context for each message.",
+          font-size: ts.fontSize.fs12,
+          line-height: 1.5,
+          align: .center
         }
       }
 
-      east = frame {
-        width: 100%,
-        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
-        border: {color: colors.lines.line, sides: .bottom},
-        padding-bottom: rhythm.spacing.md,
-        children: [number, title, detail],
+      composer = frame {
+        width: 308px,
+        height: 145px,
+        layout: {stack: {direction: .column, justify-content: .space-between}},
+        fill: colors.surfaces.elevated,
+        border: colors.lines.bezel,
+        shadow: {
+          drop-shadow: {
+            color: colors.lines.bezel,
+            offset: point(0px, 2px),
+            blur-radius: 4px
+          }
+        },
+        corner-radius: corners.radius.card,
+        overflow: .clip,
+        children: [shelf, prompt, actions],
 
-        number = frame : badges.badge {
-          label {
-            contents: "[2]"
+        shelf = frame {
+          meta: {label: "Message scope", role: "group"},
+          width: 100%,
+          height: 35px,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          fill: [colors.surfaces.chrome, opacity(colors.brand.aiHalo, 5%)],
+          border: {color: colors.lines.line, sides: .bottom},
+          padding: [0px, rhythm.spacing.md],
+          children: [project, separator, file],
+
+          project = frame {
+            height: 100%,
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            border: {
+              color: colors.accent.accentSolid,
+              width: 2px,
+              sides: .bottom
+            },
+            children: [glyph, label],
+
+            glyph = asset {
+              width: 14px,
+              height: 14px,
+              fill: colors.accent.accent,
+              contents: folder,
+              sizing: .fit
+            }
+
+            label = text {
+              fill: colors.ink.ink,
+              contents: "Lagoon survey",
+              font-size: ts.fontSize.fs12,
+              font-style: "SemiBold"
+            }
+          }
+
+          separator = text {
+            fill: colors.ink.quiet,
+            contents: "·",
+            font-size: ts.fontSize.fs14
+          }
+
+          file = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [glyph, label],
+
+            glyph = asset {
+              width: 14px,
+              height: 14px,
+              fill: colors.ink.muted,
+              contents: page,
+              sizing: .fit
+            }
+
+            label = text {
+              fill: colors.ink.muted,
+              contents: copy.catalog.english,
+              font-size: ts.fontSize.fs12
+            }
           }
         }
 
-        title = text {
-          fill: colors.ink.ink,
-          contents: "Eastern shore transect",
-          font-size: ts.fontSize.fs13,
-          font-style: "SemiBold"
-        }
+        prompt = frame {
+          width: 100%,
+          height: 62px,
+          layout: {stack: {}},
+          padding: rhythm.spacing.md,
+          children: label,
 
-        detail = text {
-          fill: colors.ink.muted,
-          contents: "Survey log   ·   18 June",
-          font-size: ts.fontSize.fs12
-        }
-      }
-
-      tides = frame {
-        width: 100%,
-        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
-        border: {color: colors.lines.line, sides: .bottom},
-        padding-bottom: rhythm.spacing.md,
-        children: [number, title, detail],
-
-        number = frame : badges.badge {
-          label {
-            contents: "[3]"
+          label = text {
+            fill: colors.ink.quiet,
+            contents: "Ask about this project…",
+            font-size: ts.fontSize.fs14
           }
         }
 
-        title = text {
-          fill: colors.ink.ink,
-          contents: "Tide records",
-          font-size: ts.fontSize.fs13,
-          font-style: "SemiBold"
-        }
+        actions = frame {
+          width: 100%,
+          height: 40px,
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.md}},
+          padding: [
+            0px,
+            rhythm.spacing.base,
+            rhythm.spacing.base,
+            rhythm.spacing.md
+          ],
+          children: [attach, context, model, options, submit],
 
-        detail = text {
-          fill: colors.ink.muted,
-          contents: "Station 04   ·   18 June",
-          font-size: ts.fontSize.fs12
+          attach = asset {
+            width: 16px,
+            height: 16px,
+            fill: colors.ink.muted,
+            contents: reference,
+            sizing: .fit
+          }
+
+          context = text {
+            fill: colors.ink.muted,
+            contents: "@",
+            font-size: ts.fontSize.fs16
+          }
+
+          model = text {
+            width: 145px,
+            fill: colors.ink.ink,
+            contents: "Default",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          options = frame : icons.iconButtonSmall {
+            glyph {
+              contents: sliders
+            }
+          }
+
+          submit = frame : icons.iconButton {
+            corner-radius: 16px,
+            fill[0].color: colors.surfaces.surface,
+
+            glyph {
+              contents: send
+            }
+          }
         }
       }
 
-      add = frame : buttons.button {
+      edge = frame : chromeEdge.panelFrame {
+        left: 0px,
+        top: 0px,
         width: 100%,
-
-        label {
-          contents: "Add source"
-        }
+        height: 100%
       }
     }
   }
@@ -1491,9 +1811,14 @@ export desktopWorkspace = frame {
     }
 
     chat = frame : icons.iconButton {
+      overrides: [insert(halo, after = .nil)],
+
       glyph {
+        fill[0].color: colors.controls.railActiveInk,
         contents: ai
       }
+
+      halo = frame : rail.top.tools.browserTool.halo {}
     }
 
     outline = frame : icons.iconButton {
@@ -1503,12 +1828,14 @@ export desktopWorkspace = frame {
     }
 
     sources = frame : icons.iconButton {
-      fill[0].color: colors.controls.railActiveBg,
+      overrides: [insert(halo, after = .nil)],
 
       glyph {
         fill[0].color: colors.controls.railActiveInk,
         contents: reference
       }
+
+      halo = frame : rail.top.tools.browserTool.halo {}
     }
 
     favorites = frame : icons.iconButton {

@@ -3282,7 +3282,7 @@
     scrollbar-width: none;
     inline-size: var(--appearance-rail-width, 40px);
     block-size: 100%;
-    gap: 4px;
+    gap: 6px;
     padding-block: 0 6px;
     background: var(--chrome);
     border: 0;
@@ -3291,7 +3291,7 @@
     position: sticky;
     inset-block-start: 0;
     z-index: var(--z-sticky);
-    margin-block-end: 2px;
+    margin-block-end: 3px;
   }
   .right-rail :global(.rail-button) {
     position: relative;

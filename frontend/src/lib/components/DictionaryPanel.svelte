@@ -1,6 +1,7 @@
 <script lang="ts">
+  import CopyLabel from './CopyLabel.svelte'
   import { Button, Checkbox, Input } from '../ui'
-  import { BookOpen, Check, Copy, Download, LoaderCircle, Plus, Search, Sparkles, Trash2, Upload, X } from '@lucide/svelte'
+  import { BookOpen, Check, Download, LoaderCircle, Plus, Search, Sparkles, Trash2, Upload, X } from '@lucide/svelte'
   import { Clipboard } from '../core/runtime'
   import { onMount, tick } from 'svelte'
   import type { CustomWord, Entry, ExplainWordResult, Issue, ReviewSuggestion } from '../api/dhivehi'
@@ -651,8 +652,8 @@
                   + Personal
                 {/if}
               </Button>
-              <Button variant="ghost" size="xs" onclick={() => void copyAIResult(aiRes)}>
-                <Copy size={12} strokeWidth={1.8} />{copiedKey === 'ai:' + (aiRes.phrase || aiRes.word) ? 'Copied' : 'Copy'}
+              <Button variant="ghost" size="xs" aria-label="Copy AI result" onclick={() => void copyAIResult(aiRes)}>
+                <CopyLabel size={12} copied={copiedKey === 'ai:' + (aiRes.phrase || aiRes.word)} />
               </Button>
             </footer>
           </article>
@@ -705,8 +706,8 @@
                 <p class="entry-en" dir="ltr">{entry.defEn}</p>
               {/if}
               <footer class="entry-actions">
-                <Button variant="ghost" size="xs" onclick={() => void copyEntry(entry, idx)}>
-                  <Copy size={12} strokeWidth={1.8} />{copiedKey === `${entry.word}:${idx}` ? 'Copied' : 'Copy'}
+                <Button variant="ghost" size="xs" aria-label="Copy dictionary entry" onclick={() => void copyEntry(entry, idx)}>
+                  <CopyLabel size={12} copied={copiedKey === `${entry.word}:${idx}`} />
                 </Button>
                 {#if editableTextDoc && editorBridge.current?.getSelection()}
                   <Button variant="ghost" size="xs" onclick={() => void insertWord(entry.word)}>

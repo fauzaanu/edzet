@@ -428,12 +428,11 @@
     border-radius:calc(var(--r-card) + 1px); color:var(--ink); font-size:var(--fs-13); font-weight:500;
     background:transparent;
   }
-  .card.active :global(button.page) { font-weight:600; }
   .card:not(.active):hover { background-color:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
   .card :global(.page .page-title) { flex:1 1 auto; min-inline-size:0; text-align:start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .rail img { flex:none; border-radius:var(--r-paper); }
-  .actions { display:flex; flex:none; width:0; opacity:0; overflow:hidden; pointer-events:none; }
-  .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; overflow:visible; pointer-events:auto; }
+  .actions { display:flex; flex:none; opacity:0; pointer-events:none; }
+  .card:is(:hover,:has(:focus-visible)) .actions { opacity:1; pointer-events:auto; }
   .actions :global(button), .card :global(button.fold) { flex:none; }
   .flyout {
     max-height:calc(100% - 16px); overflow:auto; overscroll-behavior:contain;

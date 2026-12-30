@@ -182,7 +182,7 @@
     font-family: var(--writing-font, var(--ui-font));
     font-size: var(--fs-13);
   }
-  .tabs :global(.tab[aria-selected="true"]) { background: var(--paper); border-block-end-color: var(--accent-solid); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
+  .tabs :global(.tab[aria-selected="true"]) { background: var(--paper); border-block-end-color: var(--accent-solid); color: var(--ink); box-shadow: var(--raise-1); }
   .tabs :global(.tab svg) { color: var(--muted); }
   /* Keep the label steady while the grid signals activity. */
   .tabs :global(.tab.ai-glow) { transition: none; box-shadow: var(--ui-ai-shadow); }

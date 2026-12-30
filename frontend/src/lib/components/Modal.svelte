@@ -122,7 +122,7 @@
     }
     if (event.key !== 'Tab') return
     const stops = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')]
-      .filter(item => item.tabIndex >= 0 && !item.matches(':disabled') && item.getClientRects().length)
+      .filter(item => item.tabIndex >= 0 && !item.matches(':disabled') && !item.closest('[inert]') && item.getClientRects().length)
     const first = stops[0]
     const last = stops.at(-1)
     if (event.shiftKey && document.activeElement === first) {

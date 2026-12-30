@@ -75,20 +75,17 @@ test('one keyboard-accessible filter above the tree follows the active project',
   assert.match(tree, /getFolderViewMode\(folderModes, path\)/)
 })
 
-test('both rails fill the active square with neutral colors and leave no side indicator', () => {
+test('both docked rails light only the active glyph and keep keyboard and high contrast cues', () => {
   const css = read('../src/app.css')
-  const app = read('../src/App.svelte')
-  assert.match(css, /--rail-active-bg: light-dark\(#1d2229, #e6ebf2\)/)
-  assert.match(css, /--rail-active-ink: light-dark\(#ffffff, #14171c\)/)
-  const rails = css.slice(css.indexOf('.app :is(.masthead .masthead-group > button'), css.indexOf('.masthead.docked .masthead-group > button > svg'))
-  assert.match(rails, /\.right-rail > \.rail-button\):is\(\[aria-pressed="true"\], \[aria-expanded="true"\], \.active\)/)
-  assert.doesNotMatch(rails, /\.rail-toggle/)
-  assert.match(rails, /color: var\(--rail-active-ink\);\s*background: var\(--rail-active-bg\);\s*border-radius: var\(--r-control\)/)
-  assert.match(rails, /:hover \{\s*background-color: var\(--rail-active-hover\)/)
+  const rails = css.slice(css.indexOf('.app :is(.masthead.docked .masthead-group > button'), css.indexOf('.masthead.docked .masthead-group > button > svg'))
+  assert.match(rails, /\.right-rail > \.rail-button/)
+  assert.doesNotMatch(rails, /\.rail-toggle|background: var\(--rail-active-bg\)/)
+  assert.match(rails, /:is\(\[aria-pressed="true"\], \[aria-expanded="true"\], \.active\) \{\s*background: transparent/)
+  assert.match(rails, /radial-gradient\(closest-side, var\(--halo-center\)/)
+  assert.match(rails, /inline-size: 12px;\s*block-size: 2px;/)
+  assert.match(css, /\.masthead\.docked\.expanded \.masthead-group > button \{\s*--glyph-center: 16px/)
   assert.match(rails, /:focus-visible \{\s*background-image: linear-gradient\(currentColor/)
-  assert.doesNotMatch(rails, /--selection|--accent|::before|border-inline/)
-  assert.match(app, /\.right-rail :global\(\.rail-button\) \{[^}]*aspect-ratio: 1;/)
-  assert.doesNotMatch(app, /\.rail-button[^{}]*::before/)
+  assert.match(rails, /forced-colors: active[^]*2px solid Highlight/)
 })
 
 test('chat opens by default beside the workspace on desktop widths', () => {

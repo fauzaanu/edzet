@@ -11,6 +11,16 @@ Follow these steps for every new or changed shared control, block and screen.
 3. **Match Desktop/Web to the reviewed Android component.** Use [the Svelte UI library](../frontend/src/lib/ui/) with the same sample data, labels, action order, dimensions and states. Preserve native input behavior and accessible touch targets.
 4. **Verify side by side in the Unified Web Parity Catalog.** Compare both appearances at default settings, then exercise the live controls. Fix discrepancies in the design and implementations and refresh changed native captures. Record platform-specific behavior explicitly.
 
+## Zero-Layout-Shift Interaction Rule (Hard Rule)
+
+Interactive mode toggles, radio/segmented controls, tabs, filter states, and hover/focus/active states must **never** cause sibling controls, list rows, or surrounding containers to shift horizontally or vertically (**`0px` / `0dp` shift**).
+
+- **Do keep controls mounted in fixed slots and disable them in place.** When a mode makes secondary actions or row controls read-only, keep them mounted with the exact same geometry and communicate inactivity through disabled/muted styling. For example, switching **Manual ↔ Auto** in Chat options (both desktop Svelte and Android `optionsPanel`) keeps **All** / **None** mounted and disabled in place, reserves stable height for the mode hint row, and keeps each skill row's leading checkbox mounted in place (checked and disabled/muted in `Auto`) instead of unmounting buttons or swapping checkboxes for unindented text rows.
+- **Do keep tabs, segmented controls, pills, and buttons width-stable.** Never change `font-weight`, padding, or border width on hover, focus, or selection in a way that causes label or sibling reflow.
+- **Do animate genuinely necessary progressive disclosure smoothly.** When a panel, drawer, or expandable section truly needs to reveal or hide content, transition it smoothly with `var(--ease)` and honor `prefers-reduced-motion` (and `ValueAnimator.areAnimatorsEnabled()` on Android).
+- **Don't** unmount secondary action buttons (`display: none` / `View.GONE`), collapse header or hint row heights, swap leading checkbox/icon slots for plain text, or let hover/active styling nudge neighbors.
+- **Verify `0px` shift automatically.** Assert `0px` horizontal and vertical bounding-box delta across toggled states in Playwright (`getBoundingClientRect()`) and Android instrumentation tests (`DesignSystemTest`).
+
 ## Elyx design source
 
 Start with [the design index](../design/index.elyx). Compose controls into blocks, blocks into screens and screens into flows. [elyx.json](../elyx.json) sets project roots, local fonts, assets, color space and exports. [elyx.collections.json](../elyx.collections.json) organizes the corresponding folders and icons in the editor.

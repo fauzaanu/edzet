@@ -113,8 +113,8 @@
         checked={prefs.desktopAudio && caps.supportsDesktopAudio} disabled={!caps.supportsDesktopAudio}
         onchange={desktopAudio => store.setPreferences({ desktopAudio })} />
     </div>
-    {#if prefs.desktopAudio && caps.supportsDesktopAudio}
-      <SegmentedControl label="Audio source" value={prefs.desktopAudioScope}
+    {#if caps.supportsDesktopAudio}
+      <SegmentedControl label="Audio source" disabled={!prefs.desktopAudio} value={prefs.desktopAudioScope}
         options={[
           { id: 'edzet', label: 'Edzet', title: 'Record Edzet audio only' },
           { id: 'all', label: 'All Desktop', title: 'Record all desktop audio' },

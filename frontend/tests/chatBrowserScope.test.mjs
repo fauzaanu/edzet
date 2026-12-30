@@ -119,7 +119,7 @@ test('a new project renders an editable chat composer before its first file or t
   }
 })
 
-test('Chat header and history identify the project in Docs, Browser and empty Browser mode', () => {
+test('Composer shelf identifies the project and current file in Docs, Browser and empty Browser mode', () => {
   const prevList = pluginsStore.list
   const prevMode = workspaceModeStore.current
   const prevFolder = studioStore.folder
@@ -180,17 +180,28 @@ test('Chat header and history identify the project in Docs, Browser and empty Br
     }
 
     const renderChat = () => render(BottomChat, { props: { open: true, onclose() {}, onsetup() {} } }).body
-    const checkHeader = html => {
+    const checkShelf = file => {
+      const html = renderChat()
+      const header = html.match(/<header[^>]*class="chat-header[^]*?<\/header>/)?.[0]
+      assert.ok(header)
+      assert.doesNotMatch(header, /data-scope-kind|edzet_docs/)
+      assert.match(html, /<form[^>]*class="composer[^]*aria-label="Message scope"[^]*<textarea/)
       assert.match(html, /data-scope-kind="project"/)
       assert.match(html, /<bdi[^>]*dir="auto"[^>]*>edzet_docs<\/bdi>/)
       assert.match(html, /Ask about this project/)
-      assert.ok(!html.includes(staleDoc.title) && !html.includes(browserDoc.title))
+      if (file) {
+        assert.match(html, /data-scope-kind="file"[^>]*aria-pressed="false"/)
+        assert.ok(html.includes('>' + file.title + '</bdi>'))
+      } else assert.doesNotMatch(html, /data-scope-kind="file"/)
+      for (const other of [staleDoc, browserDoc]) {
+        if (other !== file) assert.ok(!html.includes(other.title))
+      }
     }
-    checkHeader(renderChat())
+    checkShelf(browserDoc)
     browserStore.activeFile = null
-    checkHeader(renderChat())
+    checkShelf(null)
     workspaceModeStore.set('documents')
-    checkHeader(renderChat())
+    checkShelf(staleDoc)
     workspaceModeStore.set(browserFeatureMod.BROWSER_TAB_MODE)
     const historyHtml = render(ChatHistory, {
       props: { projectId: 'proj-1', activeThreadId: '', onclose() {}, onopen() {}, onnew() {} },

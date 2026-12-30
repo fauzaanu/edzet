@@ -1,12 +1,12 @@
 <script lang="ts">
+  import CopyLabel from '../components/CopyLabel.svelte'
+  import StableText from '../ui/StableText.svelte'
   import { Button, SegmentedControl, useModal } from '../ui'
   import {
     AlertTriangle,
     AppWindow,
-    Check,
     CheckCircle2,
     Code2,
-    Copy,
     FolderOpen,
     LoaderCircle,
     Plug,
@@ -45,6 +45,9 @@
   let checkResult = $state<MCPCheckResult | null>(null)
   let checkError = $state('')
 
+  const searchHint = 'Compact core tools + edzet_search_tools (recommended)'
+  const fullHint = 'All Edzet tools listed directly (--full)'
+  const manualHint = 'Run or paste the configuration snippets below.'
   let catalogMode = $state<MCPCatalogMode>('search')
   let activeClient = $state<MCPClientId>('codex')
   let setupMethod = $state<'prompt' | 'manual'>('prompt')
@@ -172,12 +175,13 @@
           {/if}
         </div>
       </div>
-      <Button size="sm" class="check-btn" disabled={checking || loadingSetup} onclick={() => void runCheck()}>
+      <Button size="sm" class="check-btn" disabled={checking || loadingSetup} aria-label="Check connection" onclick={() => void runCheck()}>
         {#if checking}
-          <LoaderCircle size={14} strokeWidth={1.75} class="spin" />Checking…
+          <LoaderCircle size={14} strokeWidth={1.75} class="spin" />
         {:else}
-          <RefreshCw size={14} strokeWidth={1.75} />Check connection
+          <RefreshCw size={14} strokeWidth={1.75} />
         {/if}
+        <StableText text={checking ? 'Checking…' : 'Check connection'} reserve={['Checking…', 'Check connection']} />
       </Button>
     </div>
 
@@ -186,11 +190,7 @@
       <code class="exe-path" title={executablePath}>{executablePath}</code>
       <Button variant="ghost" size="sm" class="copy-btn" aria-label="Copy executable path"
         onclick={() => void copyText('exe', executablePath, 'Executable path')}>
-        {#if copiedKey === 'exe'}
-          <Check size={13} strokeWidth={2} />Copied
-        {:else}
-          <Copy size={13} strokeWidth={1.75} />Copy
-        {/if}
+        <CopyLabel copied={copiedKey === 'exe'} size={13} />
       </Button>
     </div>
 
@@ -253,9 +253,7 @@
     <div class="mode-info">
       <span class="section-title">Catalog mode</span>
       <span class="mode-hint">
-        {catalogMode === 'search'
-          ? 'Compact core tools + edzet_search_tools (recommended)'
-          : 'All Edzet tools listed directly (--full)'}
+        <StableText text={catalogMode === 'search' ? searchHint : fullHint} reserve={[searchHint, fullHint]} />
       </span>
     </div>
     <SegmentedControl label="Catalog mode" value={catalogMode}
@@ -299,9 +297,8 @@
     >
       <div class="method-row">
         <span class="method-instruction">
-          {setupMethod === 'prompt'
-            ? guide.promptInstruction
-            : 'Run or paste the configuration snippets below.'}
+          <StableText text={setupMethod === 'prompt' ? guide.promptInstruction : manualHint}
+            reserve={[guide.promptInstruction, manualHint]} />
         </span>
         <SegmentedControl label="Setup method" value={setupMethod}
           options={[{ id: 'prompt', label: 'Prompt' }, { id: 'manual', label: 'Manual' }]}
@@ -319,11 +316,7 @@
               aria-label={`Copy ${guide.label} setup prompt`}
               onclick={() => void copyText(`prompt-${guide.id}`, guide.prompt, `${guide.label} setup prompt`)}
             >
-              {#if copiedKey === `prompt-${guide.id}`}
-                <Check size={13} strokeWidth={2} />Copied
-              {:else}
-                <Copy size={13} strokeWidth={1.75} />Copy prompt
-              {/if}
+              <CopyLabel copied={copiedKey === `prompt-${guide.id}`} size={13} label="Copy prompt" />
             </Button>
           </div>
           <pre class="prompt-body" dir="ltr">{guide.prompt}</pre>
@@ -344,11 +337,7 @@
                   aria-label={`Copy ${block.label}`}
                   onclick={() => void copyText(block.id, block.code, block.label)}
                 >
-                  {#if copiedKey === block.id}
-                    <Check size={13} strokeWidth={2} />Copied
-                  {:else}
-                    <Copy size={13} strokeWidth={1.75} />Copy
-                  {/if}
+                  <CopyLabel copied={copiedKey === block.id} size={13} />
                 </Button>
               </div>
               <pre class="code-pre"><code>{block.code}</code></pre>

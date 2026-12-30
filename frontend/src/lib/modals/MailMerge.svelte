@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte'
   import { Button, Checkbox, IconButton, Input, SegmentedControl, Select, useModal } from '../ui'
   import { onMount, untrack } from 'svelte'
   import {
@@ -866,8 +867,8 @@
             options={[{ id: 'spreadsheet', label: 'Vault Spreadsheet' }, { id: 'external', label: 'Excel / CSV File' }]}
             onchange={switchSourceKind} />
 
-          {#if sourceKind === 'spreadsheet'}
-            <div class="field-group">
+          <div class="source-picker">
+            <div class="field-group" inert={sourceKind !== 'spreadsheet'}>
               <label for="mm-spreadsheet">Spreadsheet</label>
               <Select
                 id="mm-spreadsheet"
@@ -887,8 +888,7 @@
                 <p class="note">No spreadsheets in this folder yet. Switch to Excel / CSV File or create one in Sheets.</p>
               {/if}
             </div>
-          {:else}
-            <div class="file-picker-row">
+            <div class="file-picker-row" inert={sourceKind !== 'external'}>
               <Button size="sm" disabled={exporting} onclick={() => void pickExternalFile()}>
                 <Upload size={14} strokeWidth={1.75} />{pickedFile?.filename ? 'Change File…' : 'Choose File…'}
               </Button>
@@ -898,9 +898,9 @@
                 <span class="note">Supports .xlsx, .csv, and .tsv files</span>
               {/if}
             </div>
-          {/if}
+          </div>
 
-          {#if hasSource}
+          <Disclosure open={hasSource} gap="10px">
             <div class="inline-grid">
               {#if sheets.length > 0}
                 <div class="field-group">
@@ -931,7 +931,7 @@
                   onblur={commitHeaderRow} />
               </div>
             </div>
-          {/if}
+          </Disclosure>
         </section>
 
         <!-- 2. Merge Fields & Column Mapping -->
@@ -1038,7 +1038,7 @@
             </div>
           </div>
 
-          {#if showFilenamePattern}
+          <Disclosure open={showFilenamePattern} gap="10px">
             <div class="field-group">
               <label for="mm-filename-pattern">Filename pattern</label>
               <Input
@@ -1054,7 +1054,7 @@
                 <code dir="auto" title={liveFilenamePreview}>{liveFilenamePreview}</code>
               </p>
             </div>
-          {/if}
+          </Disclosure>
 
           <div class="advanced-block">
             <Button variant="ghost" class="advanced-toggle"
@@ -1070,7 +1070,7 @@
               <span>Advanced options</span>
             </Button>
 
-            {#if advancedOpen}
+            <Disclosure open={advancedOpen} gap="8px">
               <div class="advanced-panel" id="mm-advanced-panel">
                 <div class="field-group">
                   <label for="mm-missing">Missing values</label>
@@ -1149,7 +1149,7 @@
                   <span>Remember sheet &amp; mapping on this document</span>
                 </label>
               </div>
-            {/if}
+            </Disclosure>
           </div>
         </section>
       </div>
@@ -1362,6 +1362,10 @@
   .header-row-field :global(input) {
     font-variant-numeric: tabular-nums;
   }
+
+  .source-picker { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .source-picker > div { grid-area: 1 / 1; }
+  .source-picker > [inert] { visibility: hidden; }
 
   .file-picker-row {
     display: flex;

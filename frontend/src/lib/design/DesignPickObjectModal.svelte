@@ -169,7 +169,6 @@
   }
   .body :global(.box[aria-pressed='true']) {
     background: color-mix(in srgb, var(--accent) 30%, transparent);
-    border-width: 3px;
   }
   .body :global(.box:focus-visible) {
     background: color-mix(in srgb, var(--accent) 20%, transparent);
@@ -185,7 +184,6 @@
   .body :global(.pill[aria-pressed='true']) {
     color: var(--accent);
     background: var(--pill);
-    font-weight: 650;
   }
   .error {
     color: var(--danger);

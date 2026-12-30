@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button } from '../ui'
+  import StableText from '../ui/StableText.svelte'
   import { Workflow } from '@lucide/svelte'
 
   /** Whether this chat may hand tasks to sub-agents: a second AI working in the same folder. */
@@ -18,7 +19,7 @@
   aria-label="Sub-agents" {title} {disabled} onclick={() => onchange(!enabled)}>
   <Workflow size={14} strokeWidth={1.9} aria-hidden="true" />
   <span class="name">Sub-agents</span>
-  <span class="state">{enabled ? 'On' : 'Off'}</span>
+  <span class="state"><StableText text={enabled ? 'On' : 'Off'} reserve={['On', 'Off']} /></span>
 </Button>
 
 <style>

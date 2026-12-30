@@ -35,12 +35,16 @@
 </script>
 
 <script lang="ts">
+  import StableText from '../ui/StableText.svelte'
   import { Button, Input, Select } from '../ui'
   import {
     duplicateLabelCounts,
     MAX_HIERARCHY_PATH_SEP_BYTES,
     type HierarchyPlot,
   } from './chartHierarchy'
+
+  const pathHint = 'Split delimited path strings into stable ancestor IDs. Intermediate levels aggregate child totals automatically.'
+  const parentHint = 'Bind stable Node ID and nonnegative Value columns. Leave Parent ID blank for top-level roots.'
 
   let {
     columns,
@@ -130,11 +134,7 @@
   </div>
 
   <p class="hint">
-    {#if pathMode}
-      Split delimited path strings into stable ancestor IDs. Intermediate levels aggregate child totals automatically.
-    {:else}
-      Bind stable Node ID and nonnegative Value columns. Leave Parent ID blank for top-level roots.
-    {/if}
+    <StableText text={pathMode ? pathHint : parentHint} reserve={[pathHint, parentHint]} />
   </p>
 
   <label class="role">
@@ -245,9 +245,7 @@
         />
       {/if}
     </label>
-    {#if draft.rootId}
-      <Button variant="ghost" size="sm" class="reset-root" onclick={() => setRootId('')}>Reset root</Button>
-    {/if}
+    <Button variant="ghost" size="sm" class="reset-root" disabled={!draft.rootId} onclick={() => setRootId('')}>Reset root</Button>
   </div>
 </div>
 
@@ -256,7 +254,7 @@
   .hint { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.45; }
   .mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
   .mode-switch :global(button) { min-block-size: var(--h-compact); padding: 4px 8px; font-size: var(--fs-12); border-radius: var(--r-chip); color: var(--muted); }
-  .mode-switch :global(button[aria-pressed='true']) { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: var(--raise-1); }
+  .mode-switch :global(button[aria-pressed='true']) { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .mode-switch :global(button:focus-visible), .hierarchy-fields :global(.reset-root:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .role { display: grid; min-inline-size: 0; gap: 4px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
   .role :global(select), .role :global(input) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }

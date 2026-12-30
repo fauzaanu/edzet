@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StableText from '../ui/StableText.svelte'
   import { Button, IconButton } from '../ui'
   import { Settings, Shield, ShieldCheck, ShieldOff, X } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
@@ -55,7 +56,7 @@
       {/if}
     </span>
     <span class="host-label" dir="ltr">{hasSite ? host : 'Ad Blocker'}</span>
-    <span class="status-pill" class:active>{statusText}</span>
+    <span class="status-pill" class:active><StableText text={statusText} reserve={['Off', 'Active', 'Paused']} /></span>
     <span class="blocked-count">{blockedCount.toLocaleString()} blocked</span>
   </div>
 
@@ -71,16 +72,16 @@
     {:else if hasSite}
       <Button
         size="sm" class="bar-btn" variant={paused ? 'primary' : 'secondary'}
+        aria-label={paused ? `Resume on ${host}` : `Pause on ${host}`}
         title={paused ? `Resume ad blocker on ${host}` : `Pause ad blocker on ${host}`}
         onclick={() => void handleToggleSite()}
       >
         {#if paused}
           <ShieldCheck size={12} strokeWidth={1.9} />
-          <span class="btn-truncate">Resume on {host}</span>
         {:else}
           <ShieldOff size={12} strokeWidth={1.85} />
-          <span class="btn-truncate">Pause on {host}</span>
         {/if}
+        <span class="btn-truncate"><StableText text={paused ? 'Resume' : 'Pause'} reserve={['Resume', 'Pause']} /> on {host}</span>
       </Button>
     {/if}
 
