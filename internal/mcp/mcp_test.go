@@ -192,7 +192,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool
- list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill
+ list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill discover_skills preview_discoverable_skill install_discoverable_skill
  get_update_status check_updates
  lookup_dhivehi search_dhivehi_dictionary check_dhivehi`
 	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",

@@ -243,3 +243,21 @@ func TestHistoryPromptFormatsPrecedingTurns(t *testing.T) {
 		t.Fatalf("unexpected history prompt order:\n%s", prompt)
 	}
 }
+
+func TestSkillDiscoveryPromptGuidance(t *testing.T) {
+	enabled := ChatPrompt(WritingContext{SkillMode: SkillModeAuto, SkillDiscovery: true}, Scope{ProjectID: "proj-1"}, "Create a financial model")
+	for _, want := range []string{
+		"edzet_discover_skills",
+		"Work Essentials & skills.sh",
+		"preview, and install a relevant skill",
+	} {
+		if !strings.Contains(enabled, want) {
+			t.Errorf("SkillDiscovery=true prompt missing %q:\n%s", want, enabled)
+		}
+	}
+
+	disabled := ChatPrompt(WritingContext{SkillMode: SkillModeAuto, SkillDiscovery: false}, Scope{ProjectID: "proj-1"}, "Create a financial model")
+	if strings.Contains(disabled, "edzet_discover_skills") {
+		t.Errorf("SkillDiscovery=false prompt should not mention edzet_discover_skills:\n%s", disabled)
+	}
+}

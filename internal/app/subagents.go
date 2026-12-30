@@ -237,6 +237,13 @@ func (s *Subagents) SetQuotaLookup(fn func(ctx context.Context, harnessID string
 
 func (s *Subagents) store() *store.Store { return s.chats.store() }
 
+func (s *Subagents) limits(ctx context.Context) AgentSettings {
+	if s != nil && s.chats != nil && s.chats.workspace != nil {
+		return s.chats.workspace.AgentSettings(ctx)
+	}
+	return DefaultAgentSettings()
+}
+
 func storedRole(role string) string {
 	if role == "illustration" {
 		return "image"
@@ -324,8 +331,8 @@ func reply(task chat.Subagent, hand, full bool) TaskStatus {
 }
 
 // cleanDelegateTask validates a DelegateRequest, supporting the illustration
-// role and batch image tasks while keeping all chat limits unchanged.
-func cleanDelegateTask(req DelegateRequest) (chat.Task, error) {
+// role and batch image tasks while honoring configured sub-agent wait timeouts.
+func cleanDelegateTask(req DelegateRequest, cfg AgentSettings) (chat.Task, error) {
 	role := strings.TrimSpace(req.Role)
 	if role == "" {
 		if len(req.Images) > 0 {
@@ -360,8 +367,23 @@ func cleanDelegateTask(req DelegateRequest) (chat.Task, error) {
 			taskText = fmt.Sprintf("Generate %d images: %s", len(req.Images), strings.Join(names, ", "))
 		}
 	}
+	defaultWait := cfg.SubagentDefaultWaitMs
+	if defaultWait <= 0 {
+		defaultWait = chat.DefaultWaitMs
+	}
+	maxWait := max(cfg.SubagentMaxWaitMs, defaultWait)
+	if maxWait <= 0 {
+		maxWait = chat.MaxWaitMs
+	}
+	timeoutMs := req.TimeoutMs
+	if timeoutMs == 0 {
+		timeoutMs = defaultWait
+	}
+	if timeoutMs < 1000 || timeoutMs > maxWait {
+		return chat.Task{}, &model.Error{Code: model.ErrValidation, Message: fmt.Sprintf("timeoutMs must be 1000 to %d", maxWait)}
+	}
 	// Validate via chat.CleanTask using "general" as a stand-in for "illustration"
-	// so every limit (16 KiB task, title, mode, timeoutMs, clientRequestId) stays identical.
+	// and chat.DefaultWaitMs for timeout so every other limit stays identical.
 	checkRole := role
 	if role == "illustration" {
 		checkRole = "general"
@@ -372,12 +394,13 @@ func cleanDelegateTask(req DelegateRequest) (chat.Task, error) {
 		Role:            checkRole,
 		Mode:            req.Mode,
 		ClientRequestID: req.ClientRequestID,
-		TimeoutMs:       req.TimeoutMs,
+		TimeoutMs:       chat.DefaultWaitMs,
 	})
 	if err != nil {
 		return chat.Task{}, err
 	}
 	cleaned.Role = role
+	cleaned.TimeoutMs = timeoutMs
 	return cleaned, nil
 }
 
@@ -453,7 +476,8 @@ func (s *Subagents) Delegate(ctx context.Context, caller TaskCaller, req Delegat
 	if caller.ReadOnly {
 		return TaskStatus{}, chat.Refuse(model.ErrValidation, chat.ReasonReadOnly, "a read-only run cannot start sub-agents")
 	}
-	cleaned, err := cleanDelegateTask(req)
+	cfg := s.limits(ctx)
+	cleaned, err := cleanDelegateTask(req, cfg)
 	if err != nil {
 		return TaskStatus{}, err
 	}
@@ -640,11 +664,12 @@ func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Th
 		if err != nil {
 			return err
 		}
-		if live >= chat.MaxConcurrentChildren {
-			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
+		cfg := s.limits(ctx)
+		if live >= cfg.MaxConcurrentSubagents {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, fmt.Sprintf("%d sub-agents of this chat are still running; wait for one to finish", cfg.MaxConcurrentSubagents))
 		}
-		if total >= chat.MaxChildrenPerRoot {
-			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
+		if total >= cfg.MaxSubagentsPerChat {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, fmt.Sprintf("this chat has started its %d sub-agents", cfg.MaxSubagentsPerChat))
 		}
 		child, err = tx.CreateChatThread(ctx, chat.Thread{ProjectID: parent.ProjectID, DocumentID: parent.DocumentID, ParentThreadID: parent.ID,
 			Title: cleaned.Title, SkillMode: ai.SkillModeManual, SkillNames: &skillsSlice, Harness: harnessID, Model: modelID, Effort: effort})
@@ -834,11 +859,12 @@ func (s *Subagents) startImageBatch(ctx context.Context, caller TaskCaller, pare
 		if err != nil {
 			return err
 		}
-		if live >= chat.MaxConcurrentChildren {
-			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
+		cfg := s.limits(ctx)
+		if live >= cfg.MaxConcurrentSubagents {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, fmt.Sprintf("%d sub-agents of this chat are still running; wait for one to finish", cfg.MaxConcurrentSubagents))
 		}
-		if total >= chat.MaxChildrenPerRoot {
-			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
+		if total >= cfg.MaxSubagentsPerChat {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, fmt.Sprintf("this chat has started its %d sub-agents", cfg.MaxSubagentsPerChat))
 		}
 		child, err = tx.CreateChatThread(ctx, chat.Thread{ProjectID: parent.ProjectID, DocumentID: parent.DocumentID, ParentThreadID: parent.ID,
 			Title: cleaned.Title, SkillMode: ai.SkillModeManual, SkillNames: &[]string{}, Harness: harness.ID, Model: modelID, Effort: req.Effort})
@@ -1427,9 +1453,10 @@ func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search 
 		}
 		return false
 	}
+	cfg := s.limits(ctx)
 	result := Capabilities{Harnesses: []CapabilityHarness{}, Roles: slices.Clone(subagentRoles), Limits: CapabilityLimits{MaxDepth: chat.MaxDepth,
-		MaxConcurrentChildren: chat.MaxConcurrentChildren, MaxChildrenPerRoot: chat.MaxChildrenPerRoot,
-		MaxTaskBytes: chat.MaxTaskBytes, MaxWaitMs: chat.MaxWaitMs}}
+		MaxConcurrentChildren: cfg.MaxConcurrentSubagents, MaxChildrenPerRoot: cfg.MaxSubagentsPerChat,
+		MaxTaskBytes: chat.MaxTaskBytes, MaxWaitMs: cfg.SubagentMaxWaitMs}}
 	harnesses := s.runner.ListHarnesses()
 	var existing map[string][]ai.Model
 	if caller.RunID != "" {

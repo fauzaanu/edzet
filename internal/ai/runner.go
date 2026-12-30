@@ -82,6 +82,12 @@ type Request struct {
 	Dir         string
 	Attachments []ChatAttachment
 	History     []ChatMessage
+	// MaxToolRounds optionally bounds tool-calling rounds for API/plugin
+	// providers. Zero leaves the provider's default (128).
+	MaxToolRounds int
+	// IdleTimeout optionally overrides the per-run inactivity watchdog duration.
+	// Zero uses the package default idleTimeout (10 minutes).
+	IdleTimeout time.Duration
 	// Silent keeps the run out of the usage log and publishes none of its
 	// events, so it never shows in Chat or the top bar. See RunSync.
 	Silent             bool
@@ -363,8 +369,8 @@ func (r *Runner) Start(req Request) (string, error) {
 	if req.ImageOptions != nil && (req.SaveImage == nil || !req.ImageOptions.Valid()) {
 		return "", attachmentError("invalid image options")
 	}
-	if len(req.History) > 50 {
-		return "", attachmentError("chat history exceeds 50 messages")
+	if len(req.History) > 500 {
+		return "", attachmentError("chat history exceeds 500 messages")
 	}
 	total := 0
 	for _, message := range req.History {
@@ -433,7 +439,11 @@ func (r *Runner) Start(req Request) (string, error) {
 	}
 	ctx, cancelCause := context.WithCancelCause(r.root)
 	cancel := func() { cancelCause(errRunCancelled) }
-	idle := newIdleWatchdog(idleTimeout, func() { cancelCause(errRunIdle) })
+	runIdleTimeout := req.IdleTimeout
+	if runIdleTimeout <= 0 {
+		runIdleTimeout = idleTimeout
+	}
+	idle := newIdleWatchdog(runIdleTimeout, func() { cancelCause(errRunIdle) })
 	req.touch = idle.touch
 	remove := func(name string) { cancelCause(&providerRemoved{name: name}) }
 	state := &runState{
@@ -480,7 +490,7 @@ func (r *Runner) Start(req Request) (string, error) {
 			terminal.Status, terminal.Text = "failed", removed.Error()
 		} else if errors.Is(context.Cause(ctx), errRunIdle) {
 			// A stalled provider is a failure, not a user cancellation.
-			terminal.Status, terminal.Text = "failed", idleFailure()
+			terminal.Status, terminal.Text = "failed", idleFailureFor(runIdleTimeout)
 		} else if ctx.Err() != nil {
 			terminal.Status = "cancelled"
 		} else if failure != "" {

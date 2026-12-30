@@ -15,6 +15,18 @@ const defaults = {
   [SettingKey.SettingInactiveProjectColor]: '',
   [SettingKey.SettingDefaultHarness]: 'codex',
   [SettingKey.SettingAutoCheckUpdates]: true,
+  [SettingKey.SettingAIMaxToolCallsMain]: 0,
+  [SettingKey.SettingAIMaxToolCallsSubagent]: 0,
+  [SettingKey.SettingAIMaxToolRounds]: 128,
+  [SettingKey.SettingAIMaxConcurrentSubagents]: 3,
+  [SettingKey.SettingAIMaxSubagentsPerChat]: 20,
+  [SettingKey.SettingAISubagentDefaultWaitMs]: 30000,
+  [SettingKey.SettingAISubagentMaxWaitMs]: 45000,
+  [SettingKey.SettingAIChatHistoryWindow]: 50,
+  [SettingKey.SettingAIMaxScheduledChain]: 10,
+  [SettingKey.SettingAIRunIdleTimeoutMinutes]: 10,
+  [SettingKey.SettingAIToolTimeoutSeconds]: 50,
+  [SettingKey.SettingAIAllowSkillDiscovery]: true,
 }
 export type Preferences = typeof defaults
 

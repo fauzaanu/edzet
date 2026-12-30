@@ -112,7 +112,8 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 		count++
 	}
 	count = max(count, t.ChainDepth, inheritedDepth)
-	if count >= 10 {
+	maxChain := a.agentSettings(ctx).MaxScheduledChain
+	if count >= maxChain {
 		return chat.Schedule{}, invalid("follow-up limit reached, wait for a user message")
 	}
 	wantMode := chat.ScheduleTargetExisting

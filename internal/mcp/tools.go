@@ -404,9 +404,25 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return paginate(items, in, err)
 	})
 	tool(cat, "settings", "update_settings", "Update non-secret settings at their expected versions. accentColor accepts #RRGGBB (default #1a73e8). activeProjectColor and inactiveProjectColor accept #RRGGBB or an empty string for theme defaults.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		Updates []model.SettingUpdate `json:"updates"`
+		Updates []struct {
+			Key     model.SettingKey `json:"key"`
+			Value   any              `json:"value"`
+			Version int              `json:"version"`
+		} `json:"updates"`
 	}) (page[model.Setting], error) {
-		items, err := w.UpdateSettings(ctx, in.Updates)
+		updates := make([]model.SettingUpdate, 0, len(in.Updates))
+		_, isAIRun := ai.GrantOptionsFromContext(ctx)
+		for _, u := range in.Updates {
+			if isAIRun && app.IsAgentSettingKey(u.Key) {
+				return page[model.Setting]{}, &model.Error{Code: model.ErrUnauthorized, Message: "Agent & Chat settings can only be changed by the user in Settings → Agents & Chat."}
+			}
+			raw, err := json.Marshal(u.Value)
+			if err != nil {
+				return page[model.Setting]{}, &model.Error{Code: model.ErrValidation, Message: "invalid setting value"}
+			}
+			updates = append(updates, model.SettingUpdate{Key: u.Key, Value: raw, Version: u.Version})
+		}
+		items, err := w.UpdateSettings(ctx, updates)
 		return page[model.Setting]{Items: items}, err
 	})
 
@@ -416,6 +432,15 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	}) (app.WorkspaceChangedEvent, error) {
 		if len(in.Commands) > app.MaxBatchCommands {
 			return app.WorkspaceChangedEvent{}, &model.Error{Code: model.ErrValidation, Message: "batch must contain 1 to 64 commands"}
+		}
+		if _, isAIRun := ai.GrantOptionsFromContext(ctx); isAIRun {
+			for _, cmd := range in.Commands {
+				for _, u := range cmd.Settings {
+					if app.IsAgentSettingKey(u.Key) {
+						return app.WorkspaceChangedEvent{}, &model.Error{Code: model.ErrUnauthorized, Message: "Agent & Chat settings can only be changed by the user in Settings → Agents & Chat."}
+					}
+				}
+			}
 		}
 		// Publication CSS is part of HTML Design. While that plugin is off a
 		// batch cannot change it, and the saved design is kept.
@@ -554,6 +579,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		}) (skills.Skill, error) {
 			return sk.Toggle(in.Name, in.Enabled)
 		})
+		registerSkillDiscoveryTools(cat, sk)
 	}
 }
 

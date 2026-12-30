@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { isFocusInChat } from '../ai/chatFocus'
   import {
-    CalendarClock, CircleArrowUp, Globe, Image as ImageIcon, Palette, PenLine, Puzzle, RefreshCw, Smartphone, Sparkles, Terminal, X,
+    Bot, CalendarClock, CircleArrowUp, Globe, Image as ImageIcon, Palette, PenLine, Puzzle, RefreshCw, Smartphone, Sparkles, Terminal, X,
   } from '@lucide/svelte'
   import type { ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
   import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
@@ -15,6 +15,7 @@
   import { handleSettingsEscape, settingsNavTarget, studioViewToggleId, type SettingsSection } from '../studioView'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
+  import AgentSettingsPanel from './AgentSettingsPanel.svelte'
   import AppearanceBasics from './AppearanceBasics.svelte'
   import AppearanceSection from './AppearanceSection.svelte'
   import MediaSettingsPanel from './MediaSettingsPanel.svelte'
@@ -34,6 +35,7 @@
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'editor', label: 'Editor', icon: PenLine },
     { id: 'runtimes', label: 'Runtimes', icon: Terminal },
+    { id: 'agents', label: 'Agents & Chat', icon: Bot },
     { id: 'skills', label: 'Skills', icon: Sparkles },
     { id: 'schedules', label: 'Schedules', icon: CalendarClock },
     { id: 'media', label: 'Media', icon: ImageIcon },
@@ -199,6 +201,8 @@
         {:else if section === 'runtimes'}
           <SettingsHeading title="Runtimes" />
           <ScriptRuntimesPanel bind:this={confirmationPanel} onstatuschange={onruntimeschange} />
+        {:else if section === 'agents'}
+          <AgentSettingsPanel />
         {:else if section === 'phone'}
           <SettingsHeading title="Phone" />
           <PhoneSettings bind:this={confirmationPanel} ondone={close} />

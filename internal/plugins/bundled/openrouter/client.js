@@ -451,8 +451,11 @@ export function createClient(api) {
       payload.tools = request.tools.map(tool => ({ type: 'function',
         function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }))
     }
+    const maxRounds = Number.isInteger(request.maxToolRounds) && request.maxToolRounds >= 1 && request.maxToolRounds <= 500
+      ? request.maxToolRounds
+      : MAX_ROUNDS
     let toolStatus = ''
-    for (let round = 0; round < MAX_ROUNDS; round++) {
+    for (let round = 0; round < maxRounds; round++) {
       const turn = await readTurn(await stream(payload, key, ctx.signal), ctx, key)
       ctx.signal.throwIfAborted()
       if (!turn.calls.length) return finish(turn, key, ctx, toolStatus)
@@ -478,7 +481,7 @@ export function createClient(api) {
       // Vision models receive the images in the same format as attachments.
       if (parts.length) messages.push({ role: 'user', content: parts })
     }
-    throw new Error("OpenRouter: the model reached Edzet's limit of " + MAX_ROUNDS + ' tool rounds, so the reply is incomplete.')
+    throw new Error("OpenRouter: the model reached Edzet's limit of " + maxRounds + ' tool rounds, so the reply is incomplete.')
   }
 
   /** One tool call. Mistakes go back to the model so it can correct itself. */

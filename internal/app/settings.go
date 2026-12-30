@@ -21,6 +21,18 @@ var settingDefaults = []model.Setting{
 	{Key: model.SettingPhoneticTyping, Value: json.RawMessage(`false`)},
 	{Key: model.SettingTheme, Value: json.RawMessage(`"light"`)},
 	{Key: model.SettingUIFontFamily, Value: json.RawMessage(`"system-ui"`)},
+	{Key: model.SettingAIMaxToolCallsMain, Value: json.RawMessage(`0`)},
+	{Key: model.SettingAIMaxToolCallsSubagent, Value: json.RawMessage(`0`)},
+	{Key: model.SettingAIMaxToolRounds, Value: json.RawMessage(`128`)},
+	{Key: model.SettingAIMaxConcurrentSubagents, Value: json.RawMessage(`3`)},
+	{Key: model.SettingAIMaxSubagentsPerChat, Value: json.RawMessage(`20`)},
+	{Key: model.SettingAISubagentDefaultWaitMs, Value: json.RawMessage(`30000`)},
+	{Key: model.SettingAISubagentMaxWaitMs, Value: json.RawMessage(`45000`)},
+	{Key: model.SettingAIChatHistoryWindow, Value: json.RawMessage(`50`)},
+	{Key: model.SettingAIMaxScheduledChain, Value: json.RawMessage(`10`)},
+	{Key: model.SettingAIRunIdleTimeoutMinutes, Value: json.RawMessage(`10`)},
+	{Key: model.SettingAIToolTimeoutSeconds, Value: json.RawMessage(`50`)},
+	{Key: model.SettingAIAllowSkillDiscovery, Value: json.RawMessage(`true`)},
 }
 
 func (w *Workspace) GetSettings(ctx context.Context) ([]model.Setting, error) {
@@ -70,6 +82,12 @@ func (w *Workspace) UpdateSettings(ctx context.Context, updates []model.SettingU
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, update := range updates {
+		if IsAgentSettingKey(update.Key) {
+			w.InvalidateAgentSettings()
+			break
+		}
 	}
 	return result, nil
 }

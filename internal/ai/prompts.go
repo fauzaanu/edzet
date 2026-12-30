@@ -35,6 +35,9 @@ type WritingContext struct {
 	// SkillMode is the chat's skills mode. In SkillModeManual the skill bodies
 	// are put in the prompt instead of the Level-1 list.
 	SkillMode string
+	// SkillDiscovery reports that agent skill discovery & installation tools are
+	// enabled for this turn (AllowSkillDiscovery && SkillMode == SkillModeAuto).
+	SkillDiscovery bool
 	// Kind is the scoped document's kind; spreadsheets get a tool pointer.
 	Kind model.DocumentKind
 	// Open describes the scoped document so chat edits it in place.
@@ -249,6 +252,9 @@ func toolsLine(c WritingContext) string {
 	line := "Tools: call core Edzet tools (edzet_get_document, edzet_create_document, edzet_update_document" + design +
 		", slides, sheets, edzet_list_chat_threads, edzet_read_chat_thread) directly, without searching. Extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
 	line += browserGuidance(c.BrowserAccess)
+	if c.SkillDiscovery {
+		line += "Skills: for specialized or unfamiliar tasks where no installed skill fits, check edzet_discover_skills (Work Essentials & skills.sh), preview, and install a relevant skill before starting so the result meets domain best practices.\n"
+	}
 	if c.Scheduling {
 		line += "Do not schedule a follow-up just to wait on sub-agents: they wake this chat automatically when they finish. For genuine time-based follow-ups, call edzet_schedule_task with a brief one-sentence plain-language task (no raw IDs/UUIDs or repeated conversation context), report when, then end the turn. Edzet must be open to run it.\n"
 	}

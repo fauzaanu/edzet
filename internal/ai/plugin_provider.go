@@ -87,8 +87,9 @@ type providerRunRequest struct {
 	Prompt       string               `json:"prompt"`
 	History      []ChatMessage        `json:"history"`
 	Attachments  []providerAttachment `json:"attachments"`
-	Tools        []edzetTool          `json:"tools"`
-	ReadOnly     bool                 `json:"readOnly"`
+	Tools         []edzetTool          `json:"tools"`
+	ReadOnly      bool                 `json:"readOnly"`
+	MaxToolRounds int                  `json:"maxToolRounds,omitempty"`
 }
 
 type providerAttachment struct {
@@ -523,7 +524,8 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 		mode = "inline"
 	}
 	request := providerRunRequest{RunID: NewToken()[:32], Mode: mode, Model: req.Model, Effort: req.Effort,
-		History: append([]ChatMessage{}, req.History...), Attachments: attachments, Tools: []edzetTool{}, ReadOnly: req.ReadOnly}
+		History: append([]ChatMessage{}, req.History...), Attachments: attachments, Tools: []edzetTool{}, ReadOnly: req.ReadOnly,
+		MaxToolRounds: req.MaxToolRounds}
 	request.System, request.Prompt = splitProviderPrompt(req.Prompt, mode == "chat")
 	if tools != nil {
 		request.Tools = tools.tools

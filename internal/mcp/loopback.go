@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"edzet/internal/ai"
@@ -60,10 +62,11 @@ type capability struct {
 type Loopback struct {
 	URL       string
 	Token     string
-	workspace *app.Workspace
-	exports   *app.Exports
-	plugins   *plugins.Manager
-	skills    *skills.Manager
+	workspace   *app.Workspace
+	exports     *app.Exports
+	plugins     *plugins.Manager
+	skills      *skills.Manager
+	marketplace skillMarketplace
 	// subagents is the sub-agent runtime behind the delegation tools. See
 	// SetSubagents.
 	subagents  *app.Subagents
@@ -105,12 +108,29 @@ func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers 
 }
 
 func (l *Loopback) desktopCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
-	cat := buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents, l.dhivehi, l.browser, l.recorder)
+	cat := buildCatalogWithMarketplace(l.workspace, l.exports, l.plugins, l.skills, l.marketplace, files, readOnly, l.subagents, l.dhivehi, l.browser, l.recorder)
 	cat.runtimeMode = RuntimeDesktop
 	if l.appearance != nil {
 		registerAppearanceTools(cat, l.appearance)
 	}
 	return cat
+}
+
+func (l *Loopback) agentSettings(ctx context.Context) app.AgentSettings {
+	if l != nil && l.workspace != nil {
+		return l.workspace.AgentSettings(ctx)
+	}
+	return app.DefaultAgentSettings()
+}
+
+func (l *Loopback) setMarketplace(market skillMarketplace) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.marketplace = market
+	l.rootCatalog = l.desktopCatalog(false, nil)
+	l.root = l.ownerHandlers()
+	l.readOnlyOnce = sync.Once{}
+	l.readOnlyCatalog = nil
 }
 
 // SetAppearance installs the desktop bridge before any run is granted.
@@ -201,7 +221,11 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	rootCatalog := buildCatalog(w, exports, manager, skillsManager, nil, false)
+	var market skillMarketplace
+	if skillsManager != nil {
+		market = skills.NewMarketplace(skillsManager)
+	}
+	rootCatalog := buildCatalogWithMarketplace(w, exports, manager, skillsManager, market, nil, false, nil, nil, nil, nil)
 	rootCatalog.runtimeMode = RuntimeDesktop
 	l := &Loopback{
 		URL:           "http://" + listener.Addr().String() + "/mcp",
@@ -210,6 +234,7 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 		exports:       exports,
 		plugins:       manager,
 		skills:        skillsManager,
+		marketplace:   market,
 		root:          newModeHandlers(rootCatalog, nil),
 		rootCatalog:   rootCatalog,
 		rootPluginRev: manager.ToolsRevision(),
@@ -229,7 +254,9 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 	redact := ai.TextRedactor(l.Token, token)
 	cat := l.runCatalog(readOnly, files)
 	var trackedRunID string
+	depth := 0
 	if options, ok := ai.GrantOptionsFromContext(ctx); ok {
+		depth = options.Depth
 		cat = cat.forRun(options)
 		l.registerSchedules(cat, redact)
 		if !readOnly && options.RunID != "" && l.workspace != nil {
@@ -251,7 +278,15 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 			trackedRunID = options.RunID
 		}
 	}
-	handlers := newModeHandlers(cat, l.observer(cat, emit, redact))
+	var toolCalls atomic.Int64
+	baseObserve := l.observer(cat, emit, redact)
+	observe := func(server *sdk.Server) {
+		l.applyToolCallLimit(server, depth, &toolCalls)
+		if baseObserve != nil {
+			baseObserve(server)
+		}
+	}
+	handlers := newModeHandlers(cat, observe)
 	l.mu.Lock()
 	l.runs[token] = capability{handlers: handlers, ctx: ctx}
 	l.mu.Unlock()
@@ -315,14 +350,24 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stop()
 		handlers = selected.handlers
 	}
-	// The SDK buffers JSON responses until the tool returns. Only a validated
-	// image edit can extend both deadlines. Disconnects and grant revocation
-	// still cancel it through the original request context.
-	timer := time.AfterFunc(requestTimeout, cancel)
+	// Compute live tool call timeout from AgentSettings, always leaving headroom
+	// for wait-mode sub-agent calls. Only a validated image edit can extend both
+	// deadlines further. Disconnects and grant revocation still cancel via ctx.
+	cfg := l.agentSettings(ctx)
+	timeout := time.Duration(cfg.ToolTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = requestTimeout
+	}
+	if minWait := time.Duration(cfg.SubagentMaxWaitMs)*time.Millisecond + 5*time.Second; minWait > timeout {
+		timeout = minWait
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
+	timer := time.AfterFunc(timeout, cancel)
 	defer timer.Stop()
 	ctx = context.WithValue(ctx, imageDeadlineKey{}, func() {
-		timer.Reset(ai.MCPToolTimeout)
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(ai.MCPToolTimeout + 10*time.Second))
+		ext := max(timeout, ai.MCPToolTimeout)
+		timer.Reset(ext)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(ext + 10*time.Second))
 	})
 	r = r.WithContext(ctx)
 	r.Header.Del("Authorization")
@@ -341,6 +386,42 @@ func (l *Loopback) rootHandlers() *modeHandlers {
 		l.rootPluginRev = rev
 	}
 	return l.root
+}
+
+func (l *Loopback) applyToolCallLimit(server *sdk.Server, depth int, counter *atomic.Int64) {
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
+			call, ok := request.(*sdk.CallToolRequest)
+			if !ok || method != "tools/call" || !strings.HasPrefix(call.Params.Name, "edzet_") {
+				return next(ctx, method, request)
+			}
+			cfg := l.agentSettings(ctx)
+			limit := cfg.MaxToolCallsMain
+			roleLabel := "main-agent"
+			if depth >= 1 {
+				limit = cfg.MaxToolCallsSubagent
+				roleLabel = "sub-agent"
+			}
+			if limit > 0 {
+				for {
+					cur := counter.Load()
+					if cur >= int64(limit) {
+						return toolErrorResult(domainError(&model.Error{
+							Code: model.ErrValidation,
+							Message: fmt.Sprintf(
+								"Tool call limit reached: this %s run has used all %d configured Edzet MCP tool calls (Settings → Agents & Chat). Do not call more tools; summarize your progress and conclude your response now.",
+								roleLabel, limit,
+							),
+						}).Error()), nil
+					}
+					if counter.CompareAndSwap(cur, cur+1) {
+						break
+					}
+				}
+			}
+			return next(ctx, method, request)
+		}
+	})
 }
 
 func validToken(token string) bool {

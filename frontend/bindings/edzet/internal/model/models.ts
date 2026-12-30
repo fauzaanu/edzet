@@ -724,6 +724,22 @@ export enum SettingKey {
      * SettingAutoCheckUpdates checks for a new release shortly after start.
      */
     SettingAutoCheckUpdates = "autoCheckUpdates",
+
+    /**
+     * Agent & Chat runtime limits and guardrails.
+     */
+    SettingAIMaxToolCallsMain = "aiMaxToolCallsMain",
+    SettingAIMaxToolCallsSubagent = "aiMaxToolCallsSubagent",
+    SettingAIMaxToolRounds = "aiMaxToolRounds",
+    SettingAIMaxConcurrentSubagents = "aiMaxConcurrentSubagents",
+    SettingAIMaxSubagentsPerChat = "aiMaxSubagentsPerChat",
+    SettingAISubagentDefaultWaitMs = "aiSubagentDefaultWaitMs",
+    SettingAISubagentMaxWaitMs = "aiSubagentMaxWaitMs",
+    SettingAIChatHistoryWindow = "aiChatHistoryWindow",
+    SettingAIMaxScheduledChain = "aiMaxScheduledChain",
+    SettingAIRunIdleTimeoutMinutes = "aiRunIdleTimeoutMinutes",
+    SettingAIToolTimeoutSeconds = "aiToolTimeoutSeconds",
+    SettingAIAllowSkillDiscovery = "aiAllowSkillDiscovery",
 };
 
 export interface SettingUpdate {

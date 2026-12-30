@@ -36,6 +36,12 @@ func (w *Workspace) Batch(ctx context.Context, commands []model.Command) (Worksp
 		}
 		return WorkspaceChangedEvent{}, err
 	}
+	for _, command := range commands {
+		if command.Operation == "update_settings" {
+			w.InvalidateAgentSettings()
+			break
+		}
+	}
 	w.emit(event)
 	return event.WorkspaceChangedEvent, nil
 }

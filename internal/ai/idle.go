@@ -20,7 +20,14 @@ var (
 )
 
 func idleFailure() string {
-	return fmt.Sprintf("The AI provider sent nothing for %s, so Edzet stopped the run. Try again.", idleLabel(idleTimeout))
+	return idleFailureFor(idleTimeout)
+}
+
+func idleFailureFor(d time.Duration) string {
+	if d <= 0 {
+		d = idleTimeout
+	}
+	return fmt.Sprintf("The AI provider sent nothing for %s, so Edzet stopped the run. Try again.", idleLabel(d))
 }
 
 func idleLabel(d time.Duration) string {

@@ -21,6 +21,19 @@ const (
 	SettingDefaultHarness       SettingKey = "defaultHarness"
 	// SettingAutoCheckUpdates checks for a new release shortly after start.
 	SettingAutoCheckUpdates SettingKey = "autoCheckUpdates"
+	// Agent & Chat runtime limits and guardrails.
+	SettingAIMaxToolCallsMain       SettingKey = "aiMaxToolCallsMain"
+	SettingAIMaxToolCallsSubagent   SettingKey = "aiMaxToolCallsSubagent"
+	SettingAIMaxToolRounds          SettingKey = "aiMaxToolRounds"
+	SettingAIMaxConcurrentSubagents SettingKey = "aiMaxConcurrentSubagents"
+	SettingAIMaxSubagentsPerChat    SettingKey = "aiMaxSubagentsPerChat"
+	SettingAISubagentDefaultWaitMs  SettingKey = "aiSubagentDefaultWaitMs"
+	SettingAISubagentMaxWaitMs      SettingKey = "aiSubagentMaxWaitMs"
+	SettingAIChatHistoryWindow      SettingKey = "aiChatHistoryWindow"
+	SettingAIMaxScheduledChain      SettingKey = "aiMaxScheduledChain"
+	SettingAIRunIdleTimeoutMinutes  SettingKey = "aiRunIdleTimeoutMinutes"
+	SettingAIToolTimeoutSeconds     SettingKey = "aiToolTimeoutSeconds"
+	SettingAIAllowSkillDiscovery    SettingKey = "aiAllowSkillDiscovery"
 )
 
 type Setting struct {

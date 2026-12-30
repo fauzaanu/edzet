@@ -101,6 +101,10 @@ type Workspace struct {
 	// scriptRuntimes manages isolated spreadsheet script runtimes under <appDataDir>/runtimes.
 	scriptRuntimesMu sync.Mutex
 	scriptRuntimes   *spreadsheets.RuntimeManager
+	// agentSettingsMu caches live Agent & Chat limits refreshed on UpdateSettings.
+	agentSettingsMu     sync.RWMutex
+	agentSettingsCached bool
+	agentSettings       AgentSettings
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {

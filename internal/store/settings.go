@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -37,6 +38,18 @@ var settingKeys = []model.SettingKey{
 	model.SettingInactiveProjectColor,
 	model.SettingDefaultHarness,
 	model.SettingAutoCheckUpdates,
+	model.SettingAIMaxToolCallsMain,
+	model.SettingAIMaxToolCallsSubagent,
+	model.SettingAIMaxToolRounds,
+	model.SettingAIMaxConcurrentSubagents,
+	model.SettingAIMaxSubagentsPerChat,
+	model.SettingAISubagentDefaultWaitMs,
+	model.SettingAISubagentMaxWaitMs,
+	model.SettingAIChatHistoryWindow,
+	model.SettingAIMaxScheduledChain,
+	model.SettingAIRunIdleTimeoutMinutes,
+	model.SettingAIToolTimeoutSeconds,
+	model.SettingAIAllowSkillDiscovery,
 }
 
 func (s *Store) ListSettings(ctx context.Context) ([]model.Setting, error) {
@@ -137,8 +150,48 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		if height, ok := value.(float64); ok && height >= 1 && height <= 3 {
 			return nil
 		}
-	case model.SettingPhoneticTyping, model.SettingAutoCheckUpdates:
+	case model.SettingPhoneticTyping, model.SettingAutoCheckUpdates, model.SettingAIAllowSkillDiscovery:
 		if _, ok := value.(bool); ok {
+			return nil
+		}
+	case model.SettingAIMaxToolCallsMain, model.SettingAIMaxToolCallsSubagent:
+		if validIntRange(value, 0, 1000) {
+			return nil
+		}
+	case model.SettingAIMaxToolRounds:
+		if validIntRange(value, 1, 500) {
+			return nil
+		}
+	case model.SettingAIMaxConcurrentSubagents:
+		if validIntRange(value, 1, 12) {
+			return nil
+		}
+	case model.SettingAIMaxSubagentsPerChat:
+		if validIntRange(value, 1, 200) {
+			return nil
+		}
+	case model.SettingAISubagentDefaultWaitMs:
+		if validIntRange(value, 5000, 300000) {
+			return nil
+		}
+	case model.SettingAISubagentMaxWaitMs:
+		if validIntRange(value, 5000, 600000) {
+			return nil
+		}
+	case model.SettingAIChatHistoryWindow:
+		if validIntRange(value, 5, 500) {
+			return nil
+		}
+	case model.SettingAIMaxScheduledChain:
+		if validIntRange(value, 1, 100) {
+			return nil
+		}
+	case model.SettingAIRunIdleTimeoutMinutes:
+		if validIntRange(value, 1, 120) {
+			return nil
+		}
+	case model.SettingAIToolTimeoutSeconds:
+		if validIntRange(value, 10, 600) {
 			return nil
 		}
 	case model.SettingActiveProjectColor, model.SettingInactiveProjectColor:
@@ -166,6 +219,15 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		return failure(model.ErrValidation, "unknown setting key")
 	}
 	return failure(model.ErrValidation, "invalid setting value")
+}
+
+func validIntRange(value any, minVal, maxVal int) bool {
+	n, ok := value.(float64)
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
+		return false
+	}
+	v := int(n)
+	return v >= minVal && v <= maxVal
 }
 
 func validFontName(name string) bool {

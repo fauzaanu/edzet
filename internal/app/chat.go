@@ -178,7 +178,11 @@ func (c *Chats) ListMessages(ctx context.Context, threadID, cursor string, limit
 // History returns the latest messages of a thread, oldest first, as the
 // history window of its next turn.
 func (c *Chats) History(ctx context.Context, threadID string) ([]ai.ChatMessage, error) {
-	page, err := c.store().ListChatMessages(ctx, threadID, "", chat.HistoryWindow)
+	limit := chat.HistoryWindow
+	if c.workspace != nil {
+		limit = c.workspace.AgentSettings(ctx).ChatHistoryWindow
+	}
+	page, err := c.store().ListChatMessages(ctx, threadID, "", limit)
 	if err != nil {
 		return nil, err
 	}

@@ -90,6 +90,7 @@ type toolCatalog struct {
 	dhivehi     *dhivehi.Manager
 	browser     *browser.Manager
 	recorder    *recorder.Manager
+	marketplace skillMarketplace
 	entries     []*toolEntry
 	byName      map[string]*toolEntry
 	writeNames  map[string]bool
@@ -150,10 +151,19 @@ func buildCatalogWithDhivehi(workspace *app.Workspace, exports *app.Exports, man
 }
 
 func buildCatalogWithAll(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager, browserMgr *browser.Manager, rec *recorder.Manager) *toolCatalog {
+	return buildCatalogWithMarketplace(workspace, exports, manager, skillsManager, nil, files, readOnly, subagents, dhivehiMgr, browserMgr, rec)
+}
+
+func buildCatalogWithMarketplace(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, market skillMarketplace, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager, browserMgr *browser.Manager, rec *recorder.Manager) *toolCatalog {
 	cat := newToolCatalog(readOnly, workspace, manager)
 	cat.dhivehi = dhivehiMgr
 	cat.browser = browserMgr
 	cat.recorder = rec
+	if market != nil {
+		cat.marketplace = market
+	} else if skillsManager != nil {
+		cat.marketplace = skills.NewMarketplace(skillsManager)
+	}
 	registerTools(cat, workspace, exports, manager, skillsManager)
 	registerDhivehiTools(cat)
 	registerBrowserTools(cat)
@@ -230,6 +240,8 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	})
 	if cat.run != nil {
 		applyRunOptions(server, cat)
+	} else {
+		applyGlobalGates(server, cat)
 	}
 	if mode == ModeFull {
 		// A full catalog lists what is enabled now. A tool whose plugin is
@@ -277,6 +289,7 @@ func readTool(name string) bool {
 		name == "browser_inspect_elements" || name == "browser_list_annotations" ||
 		name == "browser_diagnostics" ||
 		name == "recorder_status" || name == "recorder_list_takes" || name == "recorder_get_markers" ||
+		name == "discover_skills" || name == "preview_discoverable_skill" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
 

@@ -222,6 +222,13 @@ func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	return &AI{workspace: workspace, runner: runner}
 }
 
+func (a *AI) agentSettings(ctx context.Context) AgentSettings {
+	if a == nil || a.workspace == nil {
+		return DefaultAgentSettings()
+	}
+	return a.workspace.AgentSettings(ctx)
+}
+
 func (a *AI) ListHarnesses() []ai.Harness { return a.runner.ListHarnesses() }
 
 // RefreshHarnesses clears cached CLI login state before re-checking available harnesses.
@@ -610,10 +617,13 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 			writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 		}
 	}
+	cfg := a.agentSettings(ctx)
 	readOnly := role == "research" || role == "review"
 	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
 		PromptSummary: summarizePrompt(task),
-		BrowserAccess: writing.BrowserAccess, ReadOnly: readOnly, Prompt: ai.SubagentPrompt(writing, scope, role, task)}
+		BrowserAccess: writing.BrowserAccess, ReadOnly: readOnly, Prompt: ai.SubagentPrompt(writing, scope, role, task),
+		MaxToolRounds: cfg.MaxToolRounds,
+		IdleTimeout:   time.Duration(cfg.RunIdleTimeoutMinutes) * time.Minute}
 	if role == "image" {
 		if folderErr != nil {
 			return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable, "an image sub-agent needs the chat's folder open in Edzet")
@@ -720,7 +730,9 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 	if err != nil {
 		return ai.Request{}, err
 	}
+	cfg := a.agentSettings(ctx)
 	writing.SkillMode = mode
+	writing.SkillDiscovery = cfg.AllowSkillDiscovery && mode == ai.SkillModeAuto
 	writing.Scheduled = scheduled
 	writing.ScheduledContinuation = scheduledContinuation
 	var allowed []string
@@ -754,7 +766,9 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
 		BrowserAccess: writing.BrowserAccess, SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
 		PromptSummary: summarizePrompt(request.Message),
-		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
+		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History,
+		MaxToolRounds: cfg.MaxToolRounds,
+		IdleTimeout:   time.Duration(cfg.RunIdleTimeoutMinutes) * time.Minute}
 	if folderErr == nil {
 		a.applyVault(&run, folder)
 	} else if turn.unlinked {
@@ -904,10 +918,13 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		selection := *target.Selection
 		target.Selection = &selection
 	}
+	cfg := a.agentSettings(ctx)
 	inlineSummary := summarizePrompt(cmp.Or(request.ActionLabel, request.Instruction, request.Action))
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, ReadOnly: true,
 		PromptSummary: inlineSummary,
-		ReviewTarget:  inlineReviewTarget{target: target, action: request.Action, harness: request.Harness, model: request.Model, summary: inlineSummary}}
+		ReviewTarget:  inlineReviewTarget{target: target, action: request.Action, harness: request.Harness, model: request.Model, summary: inlineSummary},
+		MaxToolRounds: cfg.MaxToolRounds,
+		IdleTimeout:   time.Duration(cfg.RunIdleTimeoutMinutes) * time.Minute}
 	if request.Action == "design_html" {
 		writingContext, err := a.writingContext(ctx, scope, nil)
 		if err != nil {

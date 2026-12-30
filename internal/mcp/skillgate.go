@@ -28,11 +28,19 @@ func (cat *toolCatalog) forRun(options ai.GrantOptions) *toolCatalog {
 	return &view
 }
 
-// hidden reports whether the run's skills mode or its sub-agent rights remove
-// a tool.
+// hidden reports whether the run's skills mode, guardrail settings, or
+// sub-agent rights remove a tool.
 func (cat *toolCatalog) hidden(name string) bool {
 	if cat.browserDenied(name) {
 		return true
+	}
+	if slices.Contains(skillDiscoveryTools, name) {
+		if cat.skillDiscoveryDisabled() {
+			return true
+		}
+		if cat.run != nil && cat.run.SkillMode == ai.SkillModeManual {
+			return true
+		}
 	}
 	if cat.run != nil && cat.run.SkillMode == ai.SkillModeManual && slices.Contains(manualHidden, name) {
 		return true
@@ -46,6 +54,12 @@ func (cat *toolCatalog) hiddenTool(name string) *sdk.CallToolResult {
 	if cat.browserDenied(name) {
 		return toolErrorResult("browser tool unavailable in disabled or read-only mode")
 	}
+	if slices.Contains(skillDiscoveryTools, name) && cat.skillDiscoveryDisabled() {
+		return toolErrorResult(domainError(&model.Error{
+			Code:    model.ErrValidation,
+			Message: skillDiscoveryDisabledMessage,
+		}).Error())
+	}
 	if reason, message := cat.delegationRefusal(name); reason != "" {
 		return reasonResult(model.ErrValidation, reason, message)
 	}
@@ -53,15 +67,40 @@ func (cat *toolCatalog) hiddenTool(name string) *sdk.CallToolResult {
 		Message: "tool " + name + " is unavailable: skills are in Manual mode, so only the skills the user selected apply and their instructions are already in the prompt"}).Error())
 }
 
-// applyRunOptions refuses direct calls of hidden tools and hands the run's
-// options to the skill tool handlers.
+// applyGlobalGates enforces live settings guardrails (such as Agent Skill
+// Discovery) on sessions without run GrantOptions.
+func applyGlobalGates(server *sdk.Server, cat *toolCatalog) {
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
+			if call, ok := request.(*sdk.CallToolRequest); ok && method == "tools/call" && cat.hidden(call.Params.Name) {
+				return cat.hiddenTool(call.Params.Name), nil
+			}
+			result, err := next(ctx, method, request)
+			if list, ok := result.(*sdk.ListToolsResult); ok && list != nil {
+				list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
+					return cat.hidden(t.Name)
+				})
+			}
+			return result, err
+		}
+	})
+}
+
+// applyRunOptions refuses direct calls of hidden tools, filters live-gated
+// tools from tools/list, and hands the run's options to the skill tool handlers.
 func applyRunOptions(server *sdk.Server, cat *toolCatalog) {
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
 			if call, ok := request.(*sdk.CallToolRequest); ok && method == "tools/call" && cat.hidden(call.Params.Name) {
 				return cat.hiddenTool(call.Params.Name), nil
 			}
-			return next(ai.WithGrantOptions(ctx, *cat.run), method, request)
+			result, err := next(ai.WithGrantOptions(ctx, *cat.run), method, request)
+			if list, ok := result.(*sdk.ListToolsResult); ok && list != nil {
+				list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
+					return cat.hidden(t.Name)
+				})
+			}
+			return result, err
 		}
 	})
 }

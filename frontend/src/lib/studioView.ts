@@ -9,7 +9,7 @@ export const studioViews = {
 } as const satisfies Record<string, { title: string; toggleId: string }>
 
 export type StudioViewId = keyof typeof studioViews
-export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'skills' | 'schedules' | 'media' | 'phone' | 'updates' | 'plugins' | 'browser'
+export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'agents' | 'skills' | 'schedules' | 'media' | 'phone' | 'updates' | 'plugins' | 'browser'
 
 /** Roving focus follows the orientation and only visits available sections. */
 export function settingsNavTarget(
@@ -113,4 +113,222 @@ export function connectSchedules(open: SchedulesNavigation): () => void {
 export async function openSchedules(id?: string): Promise<void> {
   if (!schedulesNavigation) throw new Error('The workspace is not ready.')
   await schedulesNavigation(id)
+}
+
+export interface AgentSettingsValues {
+  aiMaxToolCallsMain: number
+  aiMaxToolCallsSubagent: number
+  aiMaxToolRounds: number
+  aiMaxConcurrentSubagents: number
+  aiMaxSubagentsPerChat: number
+  aiSubagentDefaultWaitMs: number
+  aiSubagentMaxWaitMs: number
+  aiChatHistoryWindow: number
+  aiMaxScheduledChain: number
+  aiRunIdleTimeoutMinutes: number
+  aiToolTimeoutSeconds: number
+  aiAllowSkillDiscovery: boolean
+}
+
+export type AgentNumericSettingKey = Exclude<keyof AgentSettingsValues, 'aiAllowSkillDiscovery'>
+
+export interface AgentNumericFieldSpec {
+  key: AgentNumericSettingKey
+  group: 'tools' | 'subagents' | 'chat'
+  label: string
+  description: string
+  min: number
+  max: number
+  defaultValue: number
+  unit: string
+  /** Scale factor between UI display units and stored setting values (e.g. 1000 for seconds -> ms). */
+  scale?: number
+  unlimitedZero?: boolean
+}
+
+export const AGENT_SETTINGS_DEFAULTS: Readonly<AgentSettingsValues> = Object.freeze({
+  aiMaxToolCallsMain: 0,
+  aiMaxToolCallsSubagent: 0,
+  aiMaxToolRounds: 128,
+  aiMaxConcurrentSubagents: 3,
+  aiMaxSubagentsPerChat: 20,
+  aiSubagentDefaultWaitMs: 30000,
+  aiSubagentMaxWaitMs: 45000,
+  aiChatHistoryWindow: 50,
+  aiMaxScheduledChain: 10,
+  aiRunIdleTimeoutMinutes: 10,
+  aiToolTimeoutSeconds: 50,
+  aiAllowSkillDiscovery: true,
+})
+
+export const AGENT_NUMERIC_FIELDS: readonly AgentNumericFieldSpec[] = Object.freeze([
+  {
+    key: 'aiMaxToolCallsMain',
+    group: 'tools',
+    label: 'Main agent max tool calls per run',
+    description: '0 = unlimited. Caps Edzet MCP tool calls per main chat turn (0–1000).',
+    min: 0,
+    max: 1000,
+    defaultValue: 0,
+    unit: 'calls',
+    unlimitedZero: true,
+  },
+  {
+    key: 'aiMaxToolCallsSubagent',
+    group: 'tools',
+    label: 'Sub-agent max tool calls per run',
+    description: '0 = unlimited. Caps Edzet MCP tool calls per sub-agent run (0–1000).',
+    min: 0,
+    max: 1000,
+    defaultValue: 0,
+    unit: 'calls',
+    unlimitedZero: true,
+  },
+  {
+    key: 'aiMaxToolRounds',
+    group: 'tools',
+    label: 'API provider max tool rounds',
+    description: 'Tool-calling rounds per request for API providers such as OpenRouter (1–500, default 128).',
+    min: 1,
+    max: 500,
+    defaultValue: 128,
+    unit: 'rounds',
+  },
+  {
+    key: 'aiMaxConcurrentSubagents',
+    group: 'subagents',
+    label: 'Max parallel sub-agents per chat',
+    description: 'How many sub-agents one chat can run at the same time (1–12, default 3).',
+    min: 1,
+    max: 12,
+    defaultValue: 3,
+    unit: 'agents',
+  },
+  {
+    key: 'aiMaxSubagentsPerChat',
+    group: 'subagents',
+    label: 'Max total sub-agents per chat',
+    description: 'Total sub-agents a single chat thread may start (1–200, default 20).',
+    min: 1,
+    max: 200,
+    defaultValue: 20,
+    unit: 'agents',
+  },
+  {
+    key: 'aiSubagentDefaultWaitMs',
+    group: 'subagents',
+    label: 'Default wait timeout',
+    description: 'Default wait time when a parent chat waits on a sub-agent (5–300s, default 30s).',
+    min: 5,
+    max: 300,
+    defaultValue: 30,
+    unit: 'sec',
+    scale: 1000,
+  },
+  {
+    key: 'aiSubagentMaxWaitMs',
+    group: 'subagents',
+    label: 'Max wait timeout',
+    description: 'Maximum wait time for wait-mode sub-agents, always at least default wait (5–600s, default 45s).',
+    min: 5,
+    max: 600,
+    defaultValue: 45,
+    unit: 'sec',
+    scale: 1000,
+  },
+  {
+    key: 'aiChatHistoryWindow',
+    group: 'chat',
+    label: 'Chat history window',
+    description: 'Number of recent stored messages sent per turn (5–500, default 50).',
+    min: 5,
+    max: 500,
+    defaultValue: 50,
+    unit: 'msgs',
+  },
+  {
+    key: 'aiMaxScheduledChain',
+    group: 'chat',
+    label: 'Max consecutive scheduled follow-ups',
+    description: 'Autonomous scheduled turns allowed between user messages (1–100, default 10).',
+    min: 1,
+    max: 100,
+    defaultValue: 10,
+    unit: 'runs',
+  },
+  {
+    key: 'aiRunIdleTimeoutMinutes',
+    group: 'chat',
+    label: 'Run inactivity timeout',
+    description: 'Stops a run if the provider sends no output for this long (1–120m, default 10m).',
+    min: 1,
+    max: 120,
+    defaultValue: 10,
+    unit: 'min',
+  },
+  {
+    key: 'aiToolTimeoutSeconds',
+    group: 'chat',
+    label: 'Tool call timeout',
+    description: 'Maximum duration for a single Edzet MCP tool call (10–600s, default 50s).',
+    min: 10,
+    max: 600,
+    defaultValue: 50,
+    unit: 'sec',
+  },
+])
+
+export function displayAgentValue(spec: AgentNumericFieldSpec, stored: number): number {
+  const scale = spec.scale ?? 1
+  if (!Number.isFinite(stored)) return spec.defaultValue
+  return Math.round(stored / scale)
+}
+
+export function clampAgentDisplayValue(spec: AgentNumericFieldSpec, raw: number): { value: number; clamped: boolean; valid: boolean } {
+  if (!Number.isFinite(raw)) return { value: spec.defaultValue, clamped: false, valid: false }
+  const rounded = Math.round(raw)
+  if (rounded < spec.min) return { value: spec.min, clamped: true, valid: true }
+  if (rounded > spec.max) return { value: spec.max, clamped: true, valid: true }
+  return { value: rounded, clamped: rounded !== raw, valid: true }
+}
+
+/** Builds a save patch for one numeric field, preserving aiSubagentMaxWaitMs >= aiSubagentDefaultWaitMs. */
+export function buildAgentNumericPatch(
+  spec: AgentNumericFieldSpec,
+  displayValue: number,
+  current: Pick<AgentSettingsValues, 'aiSubagentDefaultWaitMs' | 'aiSubagentMaxWaitMs'>,
+): { patch: Partial<AgentSettingsValues>; note: string } {
+  const { value, clamped, valid } = clampAgentDisplayValue(spec, displayValue)
+  if (!valid) return { patch: {}, note: `Enter a whole number between ${spec.min} and ${spec.max}.` }
+  const stored = value * (spec.scale ?? 1)
+  const patch: Partial<AgentSettingsValues> = { [spec.key]: stored }
+  let note = clamped ? `Adjusted to ${value} ${spec.unit} (allowed ${spec.min}–${spec.max}).` : ''
+
+  if (spec.key === 'aiSubagentDefaultWaitMs' && stored > current.aiSubagentMaxWaitMs) {
+    patch.aiSubagentMaxWaitMs = stored
+    note = `Max wait raised to ${value} sec to match default wait.`
+  } else if (spec.key === 'aiSubagentMaxWaitMs' && stored < current.aiSubagentDefaultWaitMs) {
+    const minSec = Math.round(current.aiSubagentDefaultWaitMs / 1000)
+    patch.aiSubagentMaxWaitMs = current.aiSubagentDefaultWaitMs
+    note = `Max wait cannot be below default wait (${minSec} sec).`
+  }
+  return { patch, note }
+}
+
+export function countModifiedAgentSettings(values: AgentSettingsValues): number {
+  let count = 0
+  for (const key of Object.keys(AGENT_SETTINGS_DEFAULTS) as (keyof AgentSettingsValues)[]) {
+    if (values[key] !== AGENT_SETTINGS_DEFAULTS[key]) count++
+  }
+  return count
+}
+
+export function agentSettingsResetPatch(values: AgentSettingsValues): Partial<AgentSettingsValues> {
+  const patch: Partial<AgentSettingsValues> = {}
+  for (const key of Object.keys(AGENT_SETTINGS_DEFAULTS) as (keyof AgentSettingsValues)[]) {
+    if (values[key] !== AGENT_SETTINGS_DEFAULTS[key]) {
+      ;(patch as Record<string, unknown>)[key] = AGENT_SETTINGS_DEFAULTS[key]
+    }
+  }
+  return patch
 }
