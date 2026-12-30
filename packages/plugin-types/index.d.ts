@@ -1093,6 +1093,8 @@ export interface AIProviderRunRequest {
   tools: AIProviderTool[]
   /** True for inline runs: write tools are refused. */
   readOnly: boolean
+  /** Configured max tool-calling rounds for this run (defaults to 128). */
+  maxToolRounds?: number
 }
 
 /** What a run receives beside its request. */

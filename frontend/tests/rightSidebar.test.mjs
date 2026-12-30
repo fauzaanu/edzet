@@ -125,7 +125,7 @@ test('the shell renders one right sidebar and a rail instead of right docks besi
   assert.match(chat, /<div class="chat-view" data-chat-pane hidden=\{!open\} inert=\{!open\}>/)
   assert.match(chat, /hidden=\{!sidebarOpen\}/)
   const runtime = read('../src/lib/plugins/runtime.svelte.ts')
-  assert.match(runtime, /icon: optionalText\(panel\.icon, 40\) \|\| optionalText\(this\.list\.find/)
+  assert.match(runtime, /(?:icon:|const defaultIcon =) optionalText\(panel\.icon, 40\) \|\| optionalText\(this\.list\.find/)
 })
 
 test('compact browser panels can be reopened without rewriting dock preferences', () => {

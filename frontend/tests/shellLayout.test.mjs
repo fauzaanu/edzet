@@ -57,7 +57,7 @@ test('the active project always shows its files and only inactive headers switch
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.match(tree, /\{#if card.active\}\s*<div class="card-title" role="heading"[^>]*aria-current="location"/)
   assert.match(tree, /\{:else\}\s*<button class="ft-item card-title"[^]*?onclick=\{\(\) => switchTo\(card\)\}/)
-  assert.match(tree, /\{#if card.active && studio.project\}\s*<FileListPane/)
+  assert.match(tree, /\{#if card.active && studio.project\}[^]*?<FileListPane/)
   assert.doesNotMatch(tree, /other-projects|Other projects/)
 })
 

@@ -293,20 +293,20 @@
     flex-direction: column;
     gap: 6px;
     padding: 8px 10px 10px;
+    border: 1px solid var(--line);
     border-radius: var(--r-card);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
     min-inline-size: 0;
-    transition: box-shadow 120ms var(--ease), background-color 120ms var(--ease);
+    transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
   }
   .turn-card[data-role='user'] {
     background: color-mix(in srgb, var(--accent-solid) 5%, var(--paper));
   }
   .turn-card:focus-within {
-    box-shadow: inset 0 0 0 1px var(--field-line);
+    border-color: var(--field-line);
   }
   .turn-card.invalid {
-    box-shadow: inset 0 0 0 1px var(--danger);
+    border-color: var(--danger);
   }
 
   .turn-head {
@@ -436,10 +436,9 @@
     gap: 5px;
     min-block-size: var(--h-compact);
     padding: 0 10px;
-    border: 0;
+    border: 1px solid var(--line);
     border-radius: var(--r-control);
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
     color: var(--ink);
     font-size: var(--fs-12);
     font-weight: 500;
@@ -449,7 +448,7 @@
   }
   .add-pair:focus-visible {
     outline: none;
-    box-shadow: inset 0 0 0 1px var(--field-line);
+    border-color: var(--field-line);
   }
   .add-singles {
     display: inline-flex;
