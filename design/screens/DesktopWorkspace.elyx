@@ -11,7 +11,6 @@ import "design/resources/assets/more-horizontal.svg" as dots
 import "design/controls/IconButton.elyx" as icons
 import "design/resources/assets/star.svg" as star
 import "design/controls/Input.elyx" as fields
-import "design/controls/Select.elyx" as selects
 import "design/resources/assets/chevron-down.svg" as chevron
 import "design/blocks/HistorySidebar.elyx" as history
 import "design/controls/Button.elyx" as buttons
@@ -35,7 +34,7 @@ metrics = tokens {
   browser: 320,
   citations: 200,
   rightRail: 40,
-  paperHeight: 812,
+  paperHeight: 856,
   illustration: 122
 }
 
@@ -927,38 +926,169 @@ export desktopWorkspace = frame {
     }
 
     footer = frame {
+      doc: "The floating capsule dims during input. Tools opens formatting, Page mode and Export. Reserve 82px after the final line.",
+      meta: {code: "frontend/src/lib/components/Status.svelte"},
+      left: 0px,
+      bottom: rhythm.spacing.section,
       width: 100%,
-      height: rhythm.height.workspaceHeader,
-      layout: {stack: {justify-content: .space-between, align-items: .center}},
-      fill: colors.surfaces.chrome,
-      border: {color: colors.lines.line, sides: .top},
-      padding: [0px, rhythm.spacing.md],
-      children: [view, pageMode, tools, exportFile],
+      ignore-stack: .true,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      children: capsule,
 
-      view = frame : selects.select {
-        width: 96px,
-        height: rhythm.height.choice,
+      capsule = frame {
+        height: 46px,
+        layout: {stack: {align-items: .center, item-gap: 2px}},
+        fill: colors.surfaces.glass,
+        border: {color: colors.lines.bezel, position: .outside},
+        shadow: [
+          {
+            drop-shadow: {
+              color: colors.lines.bezel,
+              offset: point(0px, 2px),
+              blur-radius: corners.radius.option
+            }
+          },
+          {
+            drop-shadow: {
+              color: colors.surfaces.overlay,
+              offset: point(0px, 7px),
+              blur-radius: 18px,
+              spread: -4px
+            }
+          }
+        ],
+        filter: {type: .background-blur, radius: 14px, saturation: 1.4},
+        corner-radius: corners.radius.full,
+        padding: [0px, rhythm.spacing.base],
+        children: [view, tools, count, direction],
 
-        value {
-          contents: "Editing"
+        view = frame {
+          height: rhythm.height.control,
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          padding: [0px, 7px],
+          children: [pencil, label, arrow],
+
+          pencil = frame {
+            width: 14px,
+            height: 4px,
+            transform: [0.707, 0.707, 0, -0.707, 0.707, 0],
+            border: {color: colors.accent.accent, width: 1.25px},
+            corner-radius: [0px, 2px, 2px, 0px],
+            children: cap,
+
+            cap = frame {
+              right: 3px,
+              width: 1px,
+              height: 100%,
+              fill: colors.accent.accent
+            }
+          }
+
+          label = text {
+            fill: colors.ink.ink,
+            contents: "Editing",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          arrow = asset {
+            width: 12px,
+            height: 12px,
+            fill: colors.ink.ink,
+            contents: chevron,
+            sizing: .fit
+          }
         }
-      }
 
-      tools = frame : icons.iconButton {
-        glyph {
-          contents: sliders
+        tools = frame {
+          height: rhythm.height.control,
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          padding: [0px, 7px],
+          children: [glyph, label],
+
+          glyph = asset {
+            width: 17px,
+            height: 17px,
+            fill: colors.ink.ink,
+            contents: sliders,
+            sizing: .fit
+          }
+
+          label = text {
+            fill: colors.ink.ink,
+            contents: "Tools",
+            font-size: ts.fontSize.fs13,
+            font-style: "Medium"
+          }
         }
-      }
 
-      pageMode = frame : buttons.button {
-        label {
-          contents: "Page mode"
+        count = frame {
+          height: rhythm.spacing.section,
+          layout: {stack: {align-items: .center}},
+          border: [
+            {color: colors.lines.fieldLine, sides: .left},
+            {color: colors.lines.fieldLine, sides: .right}
+          ],
+          padding: [0px, rhythm.spacing.md],
+          children: label,
+
+          label = text {
+            fill: colors.ink.muted,
+            contents: "93w",
+            font-size: ts.fontSize.fs13
+          }
         }
-      }
 
-      exportFile = frame : buttons.button {
-        label {
-          contents: "Export"
+        direction = frame {
+          height: rhythm.height.control,
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          padding: [0px, 7px],
+          children: [align, label, arrow],
+
+          align = frame {
+            width: 14px,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            children: [first, second, third, last],
+
+            first = frame {
+              width: 100%,
+              height: 1.25px,
+              fill: colors.ink.muted
+            }
+
+            second = frame {
+              width: 70%,
+              height: 1.25px,
+              fill: colors.ink.muted
+            }
+
+            third = frame {
+              width: 50%,
+              height: 1.25px,
+              fill: colors.ink.muted
+            }
+
+            last = frame {
+              width: 85%,
+              height: 1.25px,
+              fill: colors.ink.muted
+            }
+          }
+
+          label = text {
+            fill: colors.ink.ink,
+            contents: "Auto",
+            font-size: ts.fontSize.fs13,
+            font-style: "Medium"
+          }
+
+          arrow = asset {
+            width: 12px,
+            height: 12px,
+            fill: colors.ink.ink,
+            contents: chevron,
+            sizing: .fit
+          }
         }
       }
     }

@@ -344,7 +344,7 @@ button.ghost:disabled { background: transparent; }
 /* Keep the keyboard location visible without a browser outline. Do not
    intercept selection events or alter content inside embedded documents. */
 :focus { outline: none; }
-.app :where(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary):focus-visible:where(:not(.primary, .solid, .swatch, .writing-append, .ft-item, .switch, .send.ready, .send.stop, .direction-option[aria-pressed="true"])) {
+.app :where(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary):focus-visible:where(:not(.primary, .solid, .swatch, .writing-append, .ft-item, .switch, .send.ready, .send.stop)) {
   background-color: var(--selection);
   color: var(--accent);
 }
@@ -644,16 +644,19 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   }
   article.sheet {
     margin-block: var(--desk-top) var(--appearance-document-bottom, 48px);
-    padding-block: var(--appearance-document-padding-top, clamp(56px, 9cqi, 72px)) var(--appearance-document-padding-bottom, 96px);
+    padding-block: var(--appearance-document-padding-top, clamp(56px, 9cqi, 72px))
+      max(var(--appearance-document-padding-bottom, 96px), var(--dock-clearance, 0px));
     padding-inline: min(var(--appearance-document-padding, clamp(28px, 8cqi, 68px)),
       max(28px, (var(--sheet-width) - 180px) / 2));
   }
   /* A single inset relative to the pane, even with both sidebars open. */
-  .writing-pane.seamless { background: var(--paper); }
+  .writing-pane.seamless,
+  .canvas-primary:has(> .writing-pane.seamless + .studio-status.docs) { background: var(--paper); }
   .writing-pane.seamless article.sheet {
     inline-size: min(100%, var(--appearance-document-width, 100%));
     margin-block: 0;
-    padding-block: var(--appearance-document-padding-top, 28px) var(--appearance-document-padding-bottom, 32px);
+    padding-block: var(--appearance-document-padding-top, 28px)
+      max(var(--appearance-document-padding-bottom, 32px), var(--dock-clearance, 0px));
     padding-inline: min(var(--appearance-document-padding, var(--page-gutter)), max(22px, 50% - 90px));
     border-radius: 0;
     box-shadow: none;
@@ -798,10 +801,25 @@ button.popover-row:active:enabled { background: var(--pressed); }
 .popover-divider { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
 .popover-note { padding: 4px 8px; font-size: var(--fs-13); overflow-wrap: anywhere; }
 
-/* ==========================================================================
-   Status strip: 28px, pinned under the desk, never over the paper.
-   ========================================================================== */
-.studio-status {
+/* The document scrolls behind the capsule. Reading and replacement views
+   scroll independently, so keep their viewport clear of the dock. */
+@media screen {
+  .canvas-primary:has(> .studio-status.docs) {
+    --dock-overlap: calc(var(--h-control) + 30px);
+    --dock-clearance: calc(var(--dock-overlap) + 20px);
+  }
+  .writing-pane:has(+ .studio-status.docs) {
+    scroll-padding-block-end: var(--dock-clearance);
+  }
+  .writing-pane:has(article.sheet[hidden]) + .studio-status.docs {
+    --dock-overlap: 0px;
+    background: var(--frame);
+    padding-block-start: 8px;
+  }
+}
+
+/* Other workspaces retain their compact plugin strip. */
+.studio-status:not(.docs) {
   flex: none;
   display: flex;
   align-items: center;
@@ -820,65 +838,12 @@ button.popover-row:active:enabled { background: var(--pressed); }
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
 }
-.studio-status .counts { display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0; white-space: nowrap; }
-.studio-status .counts > span { overflow: hidden; text-overflow: ellipsis; }
-.studio-status .counts .sep { flex: none; inline-size: 1px; block-size: 10px; background: var(--field-line); }
-.studio-status .status-meta { min-inline-size: 0; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 10px; }
-/* A container cannot restyle itself from its own query, so the strip's own gap
-   and padding tighten on the window width and its children on the strip width. */
+.studio-status .status-slot.right { margin-inline-start: auto; }
 @container status (max-width: 440px) {
-  .studio-status :is(.counts, .status-meta, .status-slot) { gap: 6px; }
+  .studio-status:not(.docs) .status-slot { gap: 6px; }
 }
 @media (max-width: 440px) {
-  .studio-status { gap: 6px; padding-inline: 8px 6px; }
-}
-.direction-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  block-size: 24px;
-  padding: 2px;
-  border-radius: var(--r-small);
-  background: var(--pill);
-}
-.direction-pill .direction-option {
-  min-block-size: 20px;
-  min-inline-size: 36px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: var(--r-option);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-11);
-  font-weight: 500;
-  line-height: 1;
-}
-.direction-pill .direction-option:hover:not(:disabled):not([aria-pressed="true"]) { color: var(--ink); background: var(--hover); }
-.direction-pill .direction-option:active:enabled { background: var(--pressed); }
-.direction-pill .direction-option[aria-pressed="true"] {
-  background: var(--paper);
-  font-weight: 600;
-  color: var(--ink);
-  box-shadow: var(--raise-1);
-}
-.direction-pill .direction-option[aria-pressed="true"]:focus-visible {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.direction-pill .direction-option:not([aria-pressed="true"]):focus-visible {
-  background-color: var(--selection);
-  color: var(--accent);
-}
-.direction-pill .direction-option:disabled { color: var(--quiet); }
-@container status (max-width: 350px) {
-  .studio-status .counts .reading-time,
-  .studio-status:has(.status-slot) .counts .characters { display: none; }
-  .studio-status .counts { flex: none; }
-}
-@container status (max-width: 300px) {
-  .studio-status .counts .characters { display: none; }
+  .studio-status:not(.docs) { gap: 6px; padding-inline: 8px 6px; }
 }
 .workspace-error {
   display: flex;

@@ -141,7 +141,7 @@ after(async () => {
   await server?.close()
 })
 
-test('ThaanaEditor sets dir=rtl on writing-body while keeping UI chrome LTR and Status renders direction pill', async () => {
+test('ThaanaEditor sets dir=rtl on writing-body while keeping UI chrome LTR and Status exposes the document direction selector', async () => {
   const { render } = await server.ssrLoadModule('svelte/server')
   const { default: ThaanaEditor } = await server.ssrLoadModule('/src/lib/editor/ThaanaEditor.svelte')
   const { default: Status } = await server.ssrLoadModule('/src/lib/components/Status.svelte')
@@ -192,12 +192,15 @@ test('ThaanaEditor sets dir=rtl on writing-body while keeping UI chrome LTR and 
       position: 0,
     },
   }
-  const statusRender = render(Status, { props: { onreview: () => {} } })
-  assert.match(statusRender.body, /role="group" aria-label="Document direction"/)
-  assert.match(statusRender.body, /aria-pressed="true"[^>]*aria-label="Auto-detect document direction \(currently RTL\)"/)
-  assert.match(statusRender.body, />Auto</)
-  assert.match(statusRender.body, />RTL</)
-  assert.match(statusRender.body, />LTR</)
+  const status = () => render(Status).body
+  const auto = status()
+  assert.match(auto, /<select[^>]*aria-label="Document direction"[^>]*title="Auto-detect document direction \(currently RTL\)"/)
+  for (const id of ['rtl', 'ltr', 'auto']) {
+    editor.draft.document.direction = id
+    const markup = status()
+    assert.match(markup, new RegExp('<option value="' + id + '"[^>]*selected[^>]*>'))
+    assert.doesNotMatch(markup, /direction-pill|direction-option/)
+  }
 
   const { default: App } = await server.ssrLoadModule('/src/App.svelte')
   const appRender = render(App)

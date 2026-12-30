@@ -139,6 +139,15 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   const sheet = page.locator('article.sheet')
   const pageMode = page.getByRole('button', { name: 'Page mode', exact: true })
   await sheet.waitFor()
+  const tools = page.getByRole('button', { name: 'Document tools', exact: true })
+  const direction = page.getByRole('combobox', { name: 'Document direction' })
+  for (const value of ['rtl', 'ltr', 'auto']) {
+    await direction.selectOption(value)
+    assert.equal(await page.locator('.writing-body').getAttribute('dir'), value === 'rtl' ? 'rtl' : 'ltr')
+  }
+  assert.equal(await pageMode.count(), 0)
+  await tools.click()
+  await page.locator('#document-tools .export-trigger').waitFor()
   assert.equal(await pageMode.getAttribute('aria-pressed'), 'false')
   assert.ok(await sheet.evaluate(el => {
     const pane = el.closest('.writing-pane')
@@ -154,6 +163,7 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   assert.equal(await pageMode.getAttribute('aria-pressed'), 'true')
   await pageMode.click()
   assert.equal(await pageMode.getAttribute('aria-pressed'), 'false')
+  await tools.click()
 
   // Enable bundled browser plugin so BrowserWorkspace can mount on live-follow.
   await page.evaluate(async () => {

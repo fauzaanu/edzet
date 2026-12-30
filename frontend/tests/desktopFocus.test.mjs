@@ -46,7 +46,7 @@ test('global focus rule stays lower specificity and preserves active control sty
   const css = readFileSync(new URL('app.css', src), 'utf8')
   const match = css.match(/\.app :where\(button[^}]*:focus-visible:where\(:not\(([^)]+)\)\)/)
   assert.ok(match, 'global focus rule uses :where()')
-  for (const excluded of ['.switch', '.send.ready', '.send.stop', '.direction-option[aria-pressed="true"]']) {
+  for (const excluded of ['.switch', '.send.ready', '.send.stop']) {
     assert.ok(match[1].includes(excluded), `excludes ${excluded}`)
   }
   assert.match(css, /input\[type="checkbox"\], input\[type="radio"\].*:focus-visible/)
@@ -65,5 +65,5 @@ test('docked chat stays inside viewport and escape guards respect open popovers'
   assert.match(app, /event\.key === 'Escape' && voice\.active && !document\.querySelector\('dialog:modal, :popover-open'\)/)
   assert.match(exportToast, /dialog:modal, :popover-open/)
   assert.match(followToast, /dialog:modal, :popover-open/)
-  assert.match(status, /\.studio-status :global\(\.document-view\) \{[^}]*padding-inline: 8px 26px;/)
+  assert.match(status, /:global\(select:focus-visible\)[^}]*background: var\(--selection\)/)
 })

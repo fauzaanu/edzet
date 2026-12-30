@@ -410,25 +410,29 @@ test('UI components wire IME guard, Masthead history for all 3 modes, WebKit scr
   assert.match(chat, /Revert/)
 })
 
-test('document status exposes tools on demand and keeps preview read-only', async () => {
+test('document capsule exposes tools on demand and keeps preview read-only', async () => {
   const { render } = await server.ssrLoadModule('svelte/server')
   const { createRawSnippet } = await server.ssrLoadModule('svelte')
   const Status = (await server.ssrLoadModule('/src/lib/components/Status.svelte')).default
   const strip = (toolsOpen, mode = 'documents') => render(Status, { props: {
     mode, toolsOpen, ontoggletools() {},
+    exportMenu: createRawSnippet(() => ({ render: () => '<button>Export</button>' })),
     formatting: createRawSnippet(() => ({ render: () => '<button>Format text</button>' })),
     actions: createRawSnippet(() => ({ render: () => '<button>Page setup</button>' })),
   } }).body
   assert.match(strip(false), /aria-label="Document view"[^]*Reading[^]*Editing[^]*Source/)
   assert.equal(editor.pageMode, false)
-  assert.match(strip(false), /aria-label="Page mode" aria-pressed="false"/)
+  assert.match(strip(false), /class="capsule[^"]*"/)
+  assert.match(strip(false), /title="[^"]*words? · [^"]*characters? · [^"]*"[^>]*>[0-9,]+w</)
+  assert.match(strip(true), /aria-label="Page mode" aria-pressed="false"/)
   editor.togglePageMode()
   assert.match(strip(true), /aria-label="Page mode" aria-pressed="true"/)
   editor.togglePageMode()
   assert.equal(editor.pageMode, false)
   assert.match(strip(false), /aria-label="Document tools" aria-expanded="false"/)
-  assert.doesNotMatch(strip(false), /id="document-tools"|Format text|Page setup/)
-  assert.match(strip(true), /id="document-tools"[^]*Format text[^]*Page setup/)
+  assert.match(strip(false), /title="Document tools, Page mode and Export"/)
+  assert.doesNotMatch(strip(false), /id="document-tools"|Format text|Page setup|aria-label="Page mode"|>Export</)
+  assert.match(strip(true), /id="document-tools"[^]*Format text[^]*Page setup[^]*Page mode[^]*Export/)
   assert.match(strip(true), /aria-expanded="true" aria-controls="document-tools"/)
   for (const mode of ['presentations', 'spreadsheets']) {
     assert.doesNotMatch(strip(true, mode), /Document tools|Page mode|Format text|Page setup/)
@@ -442,4 +446,30 @@ test('document status exposes tools on demand and keeps preview read-only', asyn
     assert.doesNotMatch(strip(true), /Page mode/)
     assert.doesNotMatch(strip(true), /Format text/)
   } finally { editor.view = previous }
+})
+
+test('document typing fades the dock until 1.2s after the last input and resets on teardown', async t => {
+  const { watchDocumentTyping } = await server.ssrLoadModule('/src/lib/components/Status.svelte')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pane = new EventTarget()
+  let typing = false
+  const stop = watchDocumentTyping(pane, value => { typing = value })
+  function input(field) {
+    pane.closest = selector => selector.split(', ').includes(field) ? pane : null
+    pane.dispatchEvent(new Event('input'))
+  }
+  input('.workspace-error')
+  assert.equal(typing, false)
+  input('.writing-body')
+  assert.equal(typing, true)
+  t.mock.timers.tick(1000)
+  input('.markdown-source')
+  t.mock.timers.tick(1199)
+  assert.equal(typing, true)
+  t.mock.timers.tick(1)
+  assert.equal(typing, false)
+  input('.writing-body')
+  stop()
+  input('.writing-body')
+  assert.equal(typing, false)
 })
