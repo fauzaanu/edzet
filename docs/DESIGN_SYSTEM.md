@@ -21,6 +21,15 @@ Interactive mode toggles, radio/segmented controls, tabs, filter states, and hov
 - **Don't** unmount secondary action buttons (`display: none` / `View.GONE`), collapse header or hint row heights, swap leading checkbox/icon slots for plain text, or let hover/active styling nudge neighbors.
 - **Verify `0px` shift automatically.** Assert `0px` horizontal and vertical bounding-box delta across toggled states in Playwright (`getBoundingClientRect()`) and Android instrumentation tests (`DesignSystemTest`).
 
+## Compulsory Vertical Row Spacing Rule (Hard Rule)
+
+Consecutive stacked interactive rows, tree items, menu options, rail items, list/picker/history rows, and cards with hover, focus, pressed, or selected rounded fills must **always** have explicit vertical spacing so adjacent active and hovered pills never touch or fuse together.
+
+- **Desktop/Web:** Use `var(--ui-row-gap)` for vertical `gap` / `row-gap` between consecutive interactive rows in lists, file trees, dropdown/context menus, popovers, modal option lists, side rails, and pickers.
+- **Android Native:** Use explicit `>= 2–4dp` vertical separation (`UI_ROW_GAP_COMPACT` / `UI_ROW_GAP` via `rowParams()`, `space(2..4)`, `ListView.dividerHeight = dp(2..4)`, or vertical margins around hairline dividers) between every consecutive stacked interactive row, menu item, sheet option, or rail destination.
+- **Don't** stack rounded-fill interactive rows at `0px` / `0dp` gap, rely on a flush `0px` edge or unpadded `1dp` divider when hover/selected fills abut, or collapse row spacing in compact density modes.
+- **Verify daylight separation visually.** Check adjacent selected + hovered/focused items in both Light and Dark themes (Desktop Playwright and Android captures) to confirm crisp daylight separation between their rounded pills.
+
 ## Elyx design source
 
 Start with [the design index](../design/index.elyx). Compose controls into blocks, blocks into screens and screens into flows. [elyx.json](../elyx.json) sets project roots, local fonts, assets, color space and exports. [elyx.collections.json](../elyx.collections.json) organizes the corresponding folders and icons in the editor.

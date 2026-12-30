@@ -253,7 +253,7 @@
         aria-expanded="true" aria-controls={id + '-list'} aria-autocomplete="list"
         aria-activedescendant={choices[active] ? id + '-opt-' + active : undefined}
         oninput={() => { active = 0 }} onkeydown={key} />
-      <ul class="options" role="listbox" id={id + '-list'} aria-label={label} bind:this={list}>
+      <ul class="options ui-row-stack" role="listbox" id={id + '-list'} aria-label={label} bind:this={list}>
         {#each choices as choice, index (choice.value + '\u0000' + (choice.note ?? ''))}
           {#if choice.section}
             <li class="group-label" role="presentation">{choice.section}</li>

@@ -1432,7 +1432,7 @@
     z-index: var(--ui-popup-layer);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
   }
 
   .pop-group-label {

@@ -275,6 +275,7 @@
 
   .setup :global(.open-plugins) { justify-self: start; margin-block-start: 8px; }
   .providers, .rows {
+    gap: var(--ui-row-gap);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     margin: 0;

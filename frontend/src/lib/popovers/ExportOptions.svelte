@@ -114,6 +114,7 @@
   .publish-actions :global(button) { min-block-size: 24px; padding: 0 8px; font-size: var(--fs-12); }
   .group-title { padding: 4px 8px 6px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
   :global(button.ui-row.export-row) { gap: 10px; min-block-size: 32px; padding-block: 4px; }
+  :global(.export-row + .export-row) { margin-block-start: var(--ui-row-gap); }
   .format-badge {
     display: grid;
     flex: none;

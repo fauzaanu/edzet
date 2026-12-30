@@ -172,7 +172,7 @@ internal fun StudioUi.optionsPanel(
             list.removeAllViews()
             for (row in rows) {
                 if (!row.text.contains(query, ignoreCase = true)) continue
-                list.addView(row, FULL, WRAP)
+                list.addView(row, list.rowParams(UI_ROW_GAP_COMPACT))
             }
             if (list.childCount == 0) {
                 list.label(if (names.isEmpty()) copy.empty else copy.noMatch, TypeScale.BodySmall, p.muted).apply {

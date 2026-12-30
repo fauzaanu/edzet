@@ -74,9 +74,11 @@
     {/each}
     {#if !loading && !error && !messages.length}<p>No messages yet.</p>{/if}
   {:else}
-    {#each threads as item (item.id)}
-      <ListRow class="thread" disabled={loading} onclick={() => void load(item)}><bdi dir="auto">{item.title || 'Untitled chat'}</bdi></ListRow>
-    {/each}
+    <div class="ui-row-stack">
+      {#each threads as item (item.id)}
+        <ListRow class="thread" disabled={loading} onclick={() => void load(item)}><bdi dir="auto">{item.title || 'Untitled chat'}</bdi></ListRow>
+      {/each}
+    </div>
     {#if !loading && !error && !threads.length}<p>No linked chats.</p>{/if}
   {/if}
   {#if loading}<p role="status">Loading…</p>

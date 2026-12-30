@@ -91,12 +91,12 @@ internal class GalleryComponents(context: Context, private val bilingual: Boolea
             val panel = optionsPanel(skills.take(3), current) {}
             for (box in panel.descendants.filterIsInstance<CheckBox>().toList()) {
                 (box.parent as ViewGroup).removeView(box)
-                addView(box, FULL, WRAP)
+                addView(box, rowParams(UI_ROW_GAP_COMPACT))
             }
         }
         GalleryComponent.Switch -> column().apply {
-            addView(studioSwitch("Show previews", true), FULL, WRAP)
-            addView(studioSwitch("Show hidden files", false), FULL, WRAP)
+            addView(studioSwitch("Show previews", true), rowParams(UI_ROW_GAP_COMPACT))
+            addView(studioSwitch("Show hidden files", false), rowParams(UI_ROW_GAP_COMPACT))
         }
         GalleryComponent.ListRow -> listRows()
         GalleryComponent.PanelHeader -> column().apply {
@@ -189,7 +189,7 @@ internal class GalleryComponents(context: Context, private val bilingual: Boolea
                 // A detached RippleDrawable has no animation clock. Show its settled tint.
                 if (isPressed) foreground = surface(p.pressed, EdzetUi.UI_RADIUS)
                 if (!isEnabled) alpha = .5f
-            }, FULL, WRAP)
+            }, rowParams(UI_ROW_GAP))
         }
     }
 
@@ -202,7 +202,7 @@ internal class GalleryComponents(context: Context, private val bilingual: Boolea
                 foreground = feedback()
                 setOnClickListener { if (name == "Rename") dialog().show() }
                 isEnabled = name != "Move to…"
-            }, FULL, WRAP)
+            }, rowParams(UI_ROW_GAP_COMPACT))
         }
     }
 

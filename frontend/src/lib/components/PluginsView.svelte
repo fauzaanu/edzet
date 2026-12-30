@@ -1006,7 +1006,7 @@
 
       {:else if inspectTab === 'files'}
         <div class="files">
-          <ul class="file-list" aria-label="Plugin files">
+          <ul class="file-list ui-row-stack" aria-label="Plugin files">
             {#each detail?.files ?? [] as file (file.path)}
               <li><Button variant="ghost" size="sm" aria-current={file.path === filePath} dir="ltr" title={file.size + ' bytes'}
                 onclick={() => void openFile(file.path)}>{file.path}</Button></li>

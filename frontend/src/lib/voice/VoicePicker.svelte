@@ -231,7 +231,7 @@
     padding: 0 3px 5px;
   }
   .group, .head, .vp :global(.model) { flex: none; min-inline-size: 0; }
-  .group { display: flex; flex-direction: column; }
+  .group { display: flex; flex-direction: column; gap: var(--ui-row-gap); }
   .group + .group { border-block-start: 1px solid var(--line); margin-block-start: 4px; }
   .head { min-block-size: 34px; padding-inline: 6px 1px; }
   .head strong { font-weight: 610; }

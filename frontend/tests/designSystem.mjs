@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
+import { assertRowSpacing } from './rowSpacing.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const output = resolve(process.env.EDZET_UI_SHOTS ?? '../agentdocs/_verify_design_system/desktop')
@@ -91,6 +92,7 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     const height = await page.locator('main').evaluate(el => el.scrollHeight)
     await page.setViewportSize({ width, height })
     await shot('catalog')
+    await assertRowSpacing(page.locator('.ui-scroll .ui-row'), 'Recent documents')
     await page.setViewportSize({ width, height: 820 })
     const style = (el, property) => el.evaluate((node, key) => getComputedStyle(node)[key], property)
     const radio = name => get('radio', name)
@@ -160,6 +162,7 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     assert.equal(await menu.getByRole('menuitem').first().getAttribute('title'), 'Duplicate file')
     assert.equal(await style(page.locator('body'), 'pointerEvents'), 'auto')
     await shot('menu', menu)
+    await assertRowSpacing(menu.getByRole('menuitem'), 'Dropdown menu')
     await key('End')
     await key('Enter')
     await page.getByText('share', { exact: true }).waitFor()
@@ -191,6 +194,7 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await shot('tools', popover)
     await button('Outline').click()
     assert.equal(await page.locator('#outline-toggle').getAttribute('aria-pressed'), 'true')
+    await assertRowSpacing(popover.locator('[aria-labelledby="more-panels-title"] .ui-row'), 'More tools')
     await shot('outline', popover)
     await key('Escape')
     assert.ok(await button('More tools').evaluate(el => el === document.activeElement))
@@ -233,6 +237,7 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await dialog.getByRole('searchbox').waitFor()
     assert.equal(await style(radio('Manual'), 'fontSize'), '13px')
     assert.equal(await style(dialog.getByRole('checkbox').first(), 'fontSize'), '13px')
+    await assertRowSpacing(dialog.getByRole('checkbox'), 'Chat options')
     await shot('chat', dialog)
     const skill = dialog.getByRole('checkbox').first()
     await skill.focus()
@@ -281,6 +286,7 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await page.locator('.skills-trigger').click()
     const sheet = get('dialog', 'Chat skills')
     await sheet.getByRole('searchbox').waitFor()
+    await assertRowSpacing(sheet.locator('li'), 'Chat skills')
     await shot('skills-manual', sheet)
     const sheetManual = await geometry(sheet, sheetTargets)
     await radio('Auto').click()

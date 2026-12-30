@@ -244,7 +244,7 @@
   .color:hover:not(:has(:global(:disabled))) { background: var(--pill); color: var(--ink); }
   .color :global(input) { position: absolute; inset: 0; opacity: 0; cursor: inherit; inline-size: 100%; block-size: 100%; }
   .color:focus-within { background-color: var(--selection); }
-  .menu { display: flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; }
+  .menu { display: flex; flex-direction: column; gap: var(--ui-row-gap); font-variant-numeric: tabular-nums; }
   .menu :global(.ui-choices) { inline-size: 100%; margin-block-end: 4px; }
   .menu :global(.ui-choices > button) { flex: 1; padding-inline: 5px; font-size: var(--fs-12); }
 </style>

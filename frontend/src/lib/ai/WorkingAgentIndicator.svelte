@@ -174,7 +174,7 @@
   .agents :global(svg), .agents :global(img) { flex: none; }
   .truncate { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :global(button.agent-follow.following), .agents :global(button:focus-visible), .agents :global(.agent-summary:focus-visible) { background: var(--selection); color: var(--accent); outline: none; }
-  .agent-list { display: flex; flex-direction: column; gap: 2px; max-block-size: min(48vh, 21rem); overflow-y: auto; }
+  .agent-list { display: flex; flex-direction: column; gap: var(--ui-row-gap); max-block-size: min(48vh, 21rem); overflow-y: auto; }
   .agent-list :global(.agent-row), :global(button.agent-follow.footer) { inline-size: 100%; flex: none; justify-content: start; gap: 10px; padding: 8px; border-radius: var(--r-control); }
   .details { display: flex; flex-direction: column; flex: 1; min-inline-size: 0; text-align: start; }
   .details bdi { font-size: var(--fs-11); color: var(--muted); text-align: start; }

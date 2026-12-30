@@ -81,7 +81,7 @@ internal fun StudioUi.workspaceModes(doc: Document, mode: String, switch: (Strin
                     popup.dismiss()
                     if (!selected && anchor.isAttachedToWindow) switch(id)
                 }
-            }, FULL, WRAP)
+            }, menu.rowParams(UI_ROW_GAP_COMPACT))
         }
         val detach = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit

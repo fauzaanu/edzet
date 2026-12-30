@@ -116,7 +116,7 @@
     scroll-padding-block: 5px;
   }
   .viewport::-webkit-scrollbar { display: none; }
-  .contents { display: flow-root; padding-block: 3px 5px; padding-inline: 15px 5px; container-type: inline-size; }
+  .contents { display: flow-root; padding-block: var(--ui-row-gap) 5px; padding-inline: 15px 5px; container-type: inline-size; }
   .contents.overflow { padding-inline-end: 17px; }
   .anchor {
     position: sticky;

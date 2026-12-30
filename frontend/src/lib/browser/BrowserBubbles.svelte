@@ -397,8 +397,8 @@
   .controls :global(button[aria-expanded=true]:not(.grip)) { background:var(--pill); }
   .tree { margin-top:8px; }
   .card { height:40px; border-radius:calc(var(--r-card) + 1px); padding-block:0; padding-inline:0 6px; overflow:hidden; }
-  .card + .card { margin-top:3px; }
-  .card + .card.root { margin-top:12px; }
+  .card + .card { margin-block-start: var(--ui-row-gap); }
+  .card + .card.root { margin-block-start: 12px; }
   .card.active, .controls.dot {
     background-color:color-mix(in srgb, var(--paper) 90%, var(--chrome-phosphor));
     --ui-page-glow-shadow:inset 0 0 0 1px var(--chrome-bezel),

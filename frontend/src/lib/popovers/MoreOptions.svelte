@@ -35,7 +35,7 @@
 {/each}
 {#if pluginItems.length}
   <hr class="popover-divider" />
-  <div role="group" aria-label="Plugin actions">
+  <div class="ui-row-stack" role="group" aria-label="Plugin actions">
     <p class="group-title">Plugin actions</p>
     {#each pluginItems as item (item.key)}
       {@const Icon = resolvePluginIcon(item.icon)}
@@ -47,7 +47,7 @@
 {/if}
 {#if outline || leftPluginPanels.length}
   <hr class="popover-divider" />
-  <div role="group" aria-labelledby="more-panels-title">
+  <div class="ui-row-stack" role="group" aria-labelledby="more-panels-title">
     <p class="group-title" id="more-panels-title">{t('panels')}</p>
     {#if outline}
       <ListRow id="outline-toggle" density="compact" aria-pressed={layout.visible('outline')}

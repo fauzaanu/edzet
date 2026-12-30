@@ -93,7 +93,7 @@
         <EmptyState message={copy.noMatch} />
       {:else}
         <ScrollArea label={auto ? 'Enabled skills the AI can read' : 'Skills loaded for this chat'} limit="16rem">
-          <ul class="skills-list">
+          <ul class="skills-list ui-row-stack">
             {#each shown as skill (skill.name)}
               {@const on = auto || loaded.has(skill.name)}
               {@const defaultNote = defaultForLabel(skill.defaultFor)}

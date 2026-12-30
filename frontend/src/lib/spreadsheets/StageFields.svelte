@@ -37,7 +37,7 @@
       <summary>Subtotal rows · {subtotals.length}</summary>
       <p>Choose cells that already contain the running total. Gaps stay empty.</p>
       {#if choices.length}
-        <div class="choices">
+        <div class="choices ui-row-stack">
           {#each choices as row (row.ref)}
             {@const checked = subtotals.includes(row.ref)}
             <label>

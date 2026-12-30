@@ -277,6 +277,11 @@
     border-radius: var(--ui-popup-radius);
     box-shadow: var(--raise-popover);
   }
+  .popover-content:has(> :global(.popover-row)) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-row-gap);
+  }
   .popover-content {
     flex: 1 0 auto;
     min-block-size: 0;

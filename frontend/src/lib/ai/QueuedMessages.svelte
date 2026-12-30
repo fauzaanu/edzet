@@ -97,7 +97,7 @@
   header, li, .actions { display: flex; align-items: center; }
   header { flex-wrap: wrap; }
   header :global(button:first-child) { margin-inline-end: auto; color: var(--ink); }
-  ol { display: flex; flex-direction: column; max-block-size: min(20vh, 160px); overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+  ol { display: flex; flex-direction: column; gap: var(--ui-row-gap); max-block-size: min(20vh, 160px); overflow-y: auto; list-style: none; margin: 0; padding: 0; }
   li { flex: none; gap: 4px; padding-block: 2px; border-top: 1px solid var(--line); }
   .dragging { opacity: .5; }
   section :global(button) { min-block-size: 24px; padding: 0 5px; gap: 3px; border: none; background: transparent; color: inherit; font-size: inherit; box-shadow: none; }

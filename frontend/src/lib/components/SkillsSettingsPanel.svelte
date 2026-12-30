@@ -140,7 +140,7 @@
     {#if !shown.length}
       <p role="status">{loading ? 'Loading skills…' : 'No matching skills.'}</p>
     {:else}
-      <ul aria-label="Agent Skills">
+      <ul class="ui-row-stack" aria-label="Agent Skills">
         {#each shown as skill (skill.name)}
           <li>
             <Button variant="plain" class="skill-open" disabled={busy} aria-label={(skill.editable ? 'Edit ' : 'View ') + skill.name} onclick={() => void open(skill.name)}>

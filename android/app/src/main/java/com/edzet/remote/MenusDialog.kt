@@ -94,7 +94,7 @@ internal class MenusDialog(private val owner: View, title: String) : StudioUi(ow
             body.addView(text("Destination folder", TypeScale.BodySmall, p.muted))
             var selected = doc.folderId
             val confirm = button("Move", true) { move(selected) }.apply { isEnabled = false }
-            val choices = column()
+            val choices = column().apply { inset(4, 4, 4) }
             val marks = mutableMapOf<String, View>()
             for ((id, label) in linkedMapOf("" to "Workspace root") + folders) {
                 choices.addView(row().apply {
@@ -118,7 +118,7 @@ internal class MenusDialog(private val owner: View, title: String) : StudioUi(ow
                         check.visibility = View.VISIBLE
                         confirm.isEnabled = selected != doc.folderId
                     }
-                }, FULL, WRAP)
+                }, choices.rowParams(UI_ROW_GAP_COMPACT))
             }
             body.addView(ScrollView(ctx).apply {
                 background = surface(p.canvas, 8, p.line)

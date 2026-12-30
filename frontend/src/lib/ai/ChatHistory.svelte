@@ -382,7 +382,7 @@
     .search { flex-basis: 100%; }
   }
 
-  .threads { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 4px; border-radius: var(--r-card); box-shadow: var(--raise-1); background: var(--paper); list-style: none; }
+  .threads { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-row-gap); margin: 0; padding: 4px; border-radius: var(--r-card); box-shadow: var(--raise-1); background: var(--paper); list-style: none; }
   .thread { display: flex; flex: none; align-items: center; gap: 4px; min-inline-size: 0; border-radius: var(--r-control); }
   .thread:hover, .thread:focus-within { background: var(--hover); }
   .thread.current { background: var(--selection); }

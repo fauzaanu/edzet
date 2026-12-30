@@ -133,19 +133,21 @@ internal fun StudioUi.revisionHistory() = column().apply {
         space(8)
         label("Today", TypeScale.LabelLarge, p.muted)
         space(8)
+        val revisions = column()
         fun revision(name: String, detail: String, ai: Boolean = false, current: Boolean = false) {
-            addView(ShellRow(ctx, 56).apply {
+            revisions.addView(ShellRow(ctx, 56).apply {
                 inset(10)
                 bind(name, detail, if (ai) R.drawable.activity_sparkles else R.drawable.history_pencil,
                     if (current) p.accent else p.muted)
                 isSelected = current
                 if (current) background = surface(p.tint, EdzetUi.UI_RADIUS)
-            }, FULL, WRAP)
+            }, revisions.rowParams(UI_ROW_GAP))
         }
         revision("Revised opening", "You · Just now", current = true)
         revision("Checked references", "AI · 12m ago", ai = true)
         revision("Dhivehi translation", "AI · 26m ago", ai = true)
         revision("Morning survey", "You · 1h ago")
+        addView(revisions, FULL, WRAP)
     }, FULL, WRAP)
 }
 

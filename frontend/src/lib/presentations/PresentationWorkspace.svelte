@@ -1500,7 +1500,7 @@
   .deck-views { flex: none; margin-inline-end: 3px; --ui-choice-bg: var(--pill); --ui-choice-selected: var(--paper); }
   .deck-views :global(.ui-choices) { flex-wrap: nowrap; gap: 2px; }
   .deck-views :global(.ui-choices > button) { padding-inline: 8px; white-space: nowrap; }
-  .menu, .media-menu, .form { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
+  .menu, .media-menu, .form { display: flex; flex-direction: column; gap: var(--ui-row-gap); padding: 4px; }
   .menu :global(button), .form :global(.wide), .media-menu :global(.wide) { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
   .menu-heading { margin: 6px 8px 2px; color: var(--muted); font-size: var(--fs-12); }
   .media-menu :global(.asset) { font-size: var(--fs-13); }
@@ -1548,7 +1548,7 @@
   .filmstrip-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 2px; padding-block: 4px; padding-inline: 10px 6px; border-block-end: 1px solid var(--line); }
   .filmstrip-head :global(button.sm) { flex: none; gap: 4px; padding-inline: 5px; font-size: var(--fs-12); }
   .filmstrip-count { white-space: nowrap; flex: none; font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
-  .filmstrip, .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .filmstrip, .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-tight); }
   .filmstrip {
     flex: 1;
     min-block-size: 0;
@@ -1560,7 +1560,7 @@
     outline: none;
   }
   .filmstrip li, .sorter li { flex: none; position: relative; display: flex; min-inline-size: 0; }
-  .section-group { flex-direction: column; gap: 3px; margin-block: 5px; }
+  .section-group { flex-direction: column; gap: var(--ui-row-gap); margin-block: 5px; }
   .section-header { display: flex; align-items: center; gap: 1px; margin-inline-end: -6px; padding-block-end: 5px; border-block-end: 1px solid var(--line); }
   .section-header :global(.section-title) {
     flex: 1; display: block; min-inline-size: 0; min-block-size: 24px; padding: 2px 0;

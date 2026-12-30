@@ -175,8 +175,10 @@ internal class StudioNavBar(
                 setLayerGravity(0, Gravity.TOP or Gravity.FILL_HORIZONTAL)
             }
         }
-        destinations.values.forEach {
-            it.cell.layoutParams = if (rail) LayoutParams(FULL, dp(72)) else LayoutParams(0, FULL, 1f)
+        destinations.values.forEachIndexed { index, it ->
+            it.cell.layoutParams = if (rail) LayoutParams(FULL, dp(72)).apply {
+                if (index > 0) topMargin = dp(UI_ROW_GAP)
+            } else LayoutParams(0, FULL, 1f)
         }
         setImeVisible(imeVisible)
     }
@@ -329,7 +331,12 @@ private fun StudioUi.recentCard(project: Project, recent: List<String>, open: (D
     val byId = project.files.associateBy { it.id }
     val latest = recent.mapNotNull(byId::get) + project.files.sortedByDescending { it.updatedAt }
     latest.distinctBy { it.id }.take(5).forEachIndexed { index, doc ->
-        if (index > 0) addView(divider(44))
+        if (index > 0) addView(divider(44).apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
+                topMargin = dp(1)
+                bottomMargin = dp(1)
+            }
+        })
         val kind = doc.fileType
         val detail = listOf(doc.fileLabel, doc.metric).filter(String::isNotBlank).joinToString(" · ")
         addView(ShellRow(ctx, 52).apply {

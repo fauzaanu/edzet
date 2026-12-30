@@ -211,7 +211,7 @@
       <Button size="sm" class="end" aria-pressed={adding} disabled={!!busy} onclick={() => { adding = !adding; choosing = false }}><Plus size={14} />Add GitHub Repo</Button>
     </div>
     {#if choosing}
-      <div class="repos" role="group" aria-label="Knowledge-work GitHub repositories">
+      <div class="repos ui-row-stack" role="group" aria-label="Knowledge-work GitHub repositories">
         {#each registries.filter(item => item.kind === 'github') as item (item.id)}
           <Button variant="ghost" aria-pressed={selected === item.id} disabled={!!busy} onclick={() => { choosing = false; browse(item.id) }}>
             <strong>{item.label}</strong>

@@ -2170,7 +2170,7 @@
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
   }
-  .ft-menu { display: grid; gap: 0; }
+  .ft-menu { display: grid; gap: var(--ui-row-gap); }
   .ft-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
   .ft-menu :global(.ft-menu-row) {
     display: flex;
@@ -2205,7 +2205,14 @@
   }
 
   .ft-branch li, .ft-row, .project { flex: none; }
-  .ft-branch, .cards { list-style: none; margin: 0; padding: 0; }
+  .ft-branch, .cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-row-gap);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
   .project + .project, .cards + .cards { border-block-start: 1px solid var(--line); }
   .project.active { display: flex; flex-direction: column; flex: 0 1 auto; min-block-size: 0; }
   .project-head {
@@ -2268,26 +2275,26 @@
     .ft-row:not(:hover, :focus-within, .menu-open) .ft-actions { opacity: 0; pointer-events: none; }
   }
   .project .ft-branch { border-inline-start: 1px solid var(--line); padding-inline-start: 4px; }
-  .project .folder-children { margin-inline-start: 12px; }
+  .project .folder-children { margin-block-start: var(--ui-row-gap); margin-inline-start: 12px; }
   .project .ft-row { margin-inline: 0; }
   .project .ft-empty { padding-inline: 8px; }
 
   /* Leave the next roots reachable while long file lists scroll independently. */
   .tree-scroll.split {
+    --switcher-height: calc(36px + var(--ui-row-gap));
     display: flex;
+    gap: var(--ui-row-gap);
     flex-direction: column;
     padding-block-end: 0;
     container: project-stack / size;
   }
   .split > .cards:first-child {
-    display: flex;
-    flex-direction: column;
     flex: 0 1 auto;
     min-block-size: 35px;
-    max-block-size: max(35px, 100% - var(--switchers) * 36px);
+    max-block-size: max(35px, 100% - var(--switchers) * var(--switcher-height));
   }
   @container project-stack (max-height: 210px) {
-    .split > .cards:first-child { max-block-size: max(35px, 100% - min(var(--switchers), 1) * 36px); }
+    .split > .cards:first-child { max-block-size: max(35px, 100% - min(var(--switchers), 1) * var(--switcher-height)); }
   }
   .split > .cards + .cards { overflow: auto; flex: 1 1 auto; min-block-size: 36px; }
 
@@ -2458,7 +2465,8 @@
   .document-tree :global(.show-all) { display: inline-flex; align-items: center; border-radius: var(--r-control); min-block-size: var(--h-control); background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .document-tree :global(.show-all:hover) { background: var(--hover); color: var(--ink); }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
-  .group-gap { block-size: 7px; }
+  /* The two row gaps around this spacer already separate the pinned group. */
+  .group-gap { block-size: 1px; }
   .ft-row.file-card {
     isolation: isolate;
     flex-wrap: wrap;

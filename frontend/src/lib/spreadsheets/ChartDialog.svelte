@@ -490,7 +490,7 @@
   .picker summary { color: var(--ink); font-weight: 600; cursor: pointer; padding: 8px 10px; border-radius: var(--r-control); background: var(--surface); }
   .picker summary:focus-visible { text-decoration: underline; }
   .picker :global(input) { margin-block: 6px; inline-size: 100%; }
-  .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+  .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-row-gap) 2px; }
   .choices :global(button) { justify-content: start; min-block-size: 28px; padding: 4px 8px; font-size: var(--fs-12); white-space: normal; text-align: start; }
   .choices :global(button[aria-pressed="true"]) { background: var(--surface); color: var(--accent); }
   .choices span { grid-column: 1 / -1; padding: 4px 8px; }

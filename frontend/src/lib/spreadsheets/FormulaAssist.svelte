@@ -182,7 +182,7 @@
   .assist-list {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: var(--ui-row-gap);
     max-block-size: 264px;
     overflow-y: auto;
     overscroll-behavior: contain;

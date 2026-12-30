@@ -280,6 +280,7 @@
     color: var(--ink);
   }
   .card {
+    gap: var(--ui-row-gap);
     display: flex;
     flex-direction: column;
     border-radius: var(--r-card);

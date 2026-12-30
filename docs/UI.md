@@ -20,6 +20,14 @@ Interactive mode toggles, radio/segmented controls, tabs, filter states, and hov
 - **Don't** conditionally unmount sibling buttons with `{#if}` or `display: none` on mode toggles, collapse fixed-slot rows, or change typography metrics between inactive and active states.
 - **Verify `0px` shift in Playwright.** Measure `getBoundingClientRect()` before and after toggling interactive states (e.g., `Manual ↔ Auto`) to confirm `0px` X/Y shift across sibling controls, list rows, and the host container, alongside screenshot inspection of every state.
 
+## Compulsory Vertical Row Spacing Rule (Hard Rule)
+
+Consecutive stacked interactive rows, file-tree items, menu options, rail buttons, pickers, history entries, and cards with hover, focus, or selected rounded fills must **always** have explicit vertical separation (`var(--ui-row-gap)` on Desktop, `>= 2–4dp` on Android) so adjacent active and hovered pills never touch or fuse together.
+
+- **Do** set vertical `gap: var(--ui-row-gap)` (or `row-gap: var(--ui-row-gap)`) on vertical flex/grid lists, context/dropdown menus, rail stacks, modal option lists, and sidebars.
+- **Don't** stack interactive rounded-fill rows at `0px` gap or strip vertical separation in compact density modes.
+- **Verify daylight separation.** Inspect adjacent selected + hovered/focused rows in Light and Dark Playwright screenshots to confirm clean daylight separation between rounded pills.
+
 ## WebKit / WKWebView CSS rules
 
 macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, and scrollable list/grid:

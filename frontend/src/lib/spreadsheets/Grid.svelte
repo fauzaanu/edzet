@@ -674,7 +674,7 @@
         <Button variant="ghost" size="sm" onclick={() => { menu.checked = new Set(menu.values) }}>All</Button>
         <Button variant="ghost" size="sm" onclick={() => { menu.checked = new Set() }}>None</Button>
       </div>
-      <ul>
+      <ul class="ui-row-stack">
         {#each menu.values as value (value)}
           <li><label><Checkbox checked={menu.checked.has(value)} onchange={event => {
             const next = new Set(menu.checked)

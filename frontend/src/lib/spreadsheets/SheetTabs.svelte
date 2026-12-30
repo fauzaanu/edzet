@@ -192,6 +192,6 @@
   .tabs :global(.tab:hover:not([aria-selected="true"])) { background: var(--pill); color: var(--ink); }
   .tabs :global(.rename) { flex: none; inline-size: min(10rem, 100%); min-block-size: 22px; padding-block: 0; border-radius: var(--r-chip); font-size: var(--fs-13); }
   .tabs :global(.rename[aria-invalid="true"]) { background: var(--danger-tint); color: var(--danger); }
-  .menu { display: flex; flex-direction: column; }
+  .menu { display: flex; flex-direction: column; gap: var(--ui-row-gap); }
   @media print { .sheet-tabs { display: none; } }
 </style>

@@ -1526,7 +1526,7 @@
 {/snippet}
 
 <style>
-  .suggestions { display: flex; flex: none; flex-direction: column; gap: 1px; max-block-size: min(220px, 26vh); overflow: auto; padding: 4px; border-radius: var(--r-control);
+  .suggestions { display: flex; flex: none; flex-direction: column; gap: var(--ui-row-gap); max-block-size: min(220px, 26vh); overflow: auto; padding: 4px; border-radius: var(--r-control);
     background: var(--surface); box-shadow: var(--raise-edge); }
   .suggestions :global(.suggestion) { display: flex; flex: none; justify-content: flex-start; align-items: center; gap: 8px; min-inline-size: 0; padding: 5px 8px; border-radius: var(--r-chip);
     background: none; text-align: start; font-size: var(--fs-13); }

@@ -225,6 +225,7 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --ui-choice-selected: var(--elevated);
   --ui-choice-shadow: var(--raise-1);
   --ui-choice-height: calc(24px * var(--ui-scale) * var(--ui-density));
+  --ui-row-gap: clamp(2px, var(--ui-spacing) * .375, 4px);
   --ui-row-padding: var(--ui-spacing);
   --ui-popup-shadow: var(--raise-popover);
   --ui-popup-radius: calc(var(--r-control) + var(--space-tight) / 2);

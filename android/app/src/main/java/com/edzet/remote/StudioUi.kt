@@ -30,6 +30,8 @@ import androidx.core.graphics.ColorUtils
 
 internal const val FULL = ViewGroup.LayoutParams.MATCH_PARENT
 internal const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+internal const val UI_ROW_GAP = 4
+internal const val UI_ROW_GAP_COMPACT = 2
 
 internal fun studioDialog(context: Context): AlertDialog.Builder = AlertDialog.Builder(context)
 
@@ -95,6 +97,10 @@ internal open class StudioUi(val ctx: Context) {
     fun column() = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     fun row() = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false }
     fun LinearLayout.space(height: Int) = addView(View(ctx), FULL, dp(height))
+    fun LinearLayout.rowParams(gap: Int = UI_ROW_GAP_COMPACT) =
+        LinearLayout.LayoutParams(FULL, WRAP).apply {
+            if (childCount > 0) topMargin = dp(gap)
+        }
     fun LinearLayout.fill(child: View) = addView(child, LinearLayout.LayoutParams(
         if (orientation == LinearLayout.VERTICAL) FULL else 0,
         if (orientation == LinearLayout.VERTICAL) 0 else WRAP, 1f))

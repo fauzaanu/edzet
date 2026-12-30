@@ -57,7 +57,8 @@ internal class ChatPicker(
     private val brands = row()
     private val thinking = row()
     private val list = ListView(ctx).apply {
-        divider = null
+        divider = ColorDrawable(Color.TRANSPARENT)
+        dividerHeight = dp(UI_ROW_GAP_COMPACT)
         setPadding(dp(8), 0, dp(8), dp(8))
         clipToPadding = false
         minimumHeight = dp(80)

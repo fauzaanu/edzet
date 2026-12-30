@@ -137,7 +137,7 @@
           aria-expanded="true" aria-controls={listId} aria-activedescendant={matches[active] ? listId + '-' + active : undefined}
           onkeydown={pickKey} />
         {#if matches.length}
-          <ul id={listId} role="listbox" bind:this={pickList} aria-label={pick.title || 'Choices'}>
+          <ul class="ui-row-stack" id={listId} role="listbox" bind:this={pickList} aria-label={pick.title || 'Choices'}>
             {#each matches as item, index (item.id)}
               {@const Glyph = item.icon ? resolvePluginIcon(item.icon) : null}
               <li id={listId + '-' + index} role="option" aria-selected={index === active}

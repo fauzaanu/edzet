@@ -119,15 +119,16 @@
   .agents-head :global(.heading[aria-expanded=true]) :global(svg:last-child) { transform: rotate(90deg); }
   .agents-head :global(.cancel-all) { flex: none; min-block-size: 24px; padding: 2px 6px; font-size: var(--fs-11-5); color: var(--muted); }
   .agents-head :global(.cancel-all:hover:not(:disabled)) { background: var(--danger-tint); color: var(--danger); }
-  .grouped { margin-inline-start: 7px; min-inline-size: 0; }
+  .grouped { margin-block-start: var(--ui-row-gap); margin-inline-start: 7px; min-inline-size: 0; }
   .branch { display: flex; align-items: center; gap: 2px; min-inline-size: 0; }
   .has-cancel .branch:not(:has(:global(.cancel-task))) { padding-inline-end: 28px; }
+  .branch + .branch { margin-block-start: var(--ui-row-gap); }
   .grouped .branch { position: relative; padding-inline-start: 16px; }
   .grouped .branch::before, .grouped .branch:not(:last-child)::after {
     content: ''; position: absolute; inset-inline-start: 0; top: 0; border-inline-start: 1px solid var(--bezel);
   }
   .grouped .branch::before { width: 12px; height: 16px; border-bottom: 1px solid var(--bezel); border-end-start-radius: var(--r-small); }
-  .grouped .branch:not(:last-child)::after { top: 14px; bottom: 0; }
+  .grouped .branch:not(:last-child)::after { top: 14px; bottom: calc(-1 * var(--ui-row-gap)); }
   .branch :global(.subagent) { flex: 1 1 auto; min-inline-size: 0; justify-content: start; min-block-size: 32px; }
   .branch :global(.cancel-task) { flex: none; inline-size: 26px; min-block-size: 26px; padding: 0; color: var(--muted); }
   .branch :global(.cancel-task:hover:not(:disabled)) { background: var(--danger-tint); color: var(--danger); }

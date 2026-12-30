@@ -728,7 +728,7 @@
   .parsed-list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
     margin: 0;
     padding: 0;
     list-style: none;

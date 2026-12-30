@@ -81,7 +81,7 @@ class SystemControlsTest {
                                     text = label
                                     isEnabled = label == "Rename"
                                     setPadding(dp(8), dp(6), dp(8), dp(6))
-                                })
+                                }, rowParams(UI_ROW_GAP_COMPACT))
                             })
                         })
                     }
@@ -107,7 +107,7 @@ class SystemControlsTest {
                                 isPressed = state != "Hover"
                                 foreground = feedback()
                                 setPadding(dp(8), dp(8), dp(8), dp(8))
-                            })
+                            }, rowParams(UI_ROW_GAP))
                         }
                     }
                     focus.isFocusableInTouchMode = true

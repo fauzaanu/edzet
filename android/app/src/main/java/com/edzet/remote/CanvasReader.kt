@@ -527,7 +527,7 @@ internal class CanvasReader(
                         canvasView.focusObject(obj.id, animated = true)
                     }
                 }
-                listBody.addView(itemRow, FULL, WRAP)
+                listBody.addView(itemRow, listBody.rowParams(UI_ROW_GAP_COMPACT))
             }
         }
 

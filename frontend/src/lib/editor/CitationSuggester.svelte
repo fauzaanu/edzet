@@ -295,7 +295,7 @@
   .options-scroll {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
     max-block-size: min(260px, calc(100vh - 80px));
     padding: 4px;
     overflow-y: auto;

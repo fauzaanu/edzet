@@ -225,6 +225,7 @@
   .summary + p { margin-top: 12px; }
   p.error { color: var(--danger); margin-block-start: 12px; }
   .control-group {
+    gap: var(--ui-row-gap);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     border-radius: var(--r-card);

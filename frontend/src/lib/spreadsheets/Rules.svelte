@@ -74,7 +74,7 @@
 
 <div class="rules">
   {#if rules.length}
-    <ul class="list" aria-label="Rules on this sheet">
+    <ul class="list ui-row-stack" aria-label="Rules on this sheet">
       {#each rules as rule, index (index)}
         <li>
           <span dir="ltr" class="ref">{rule.range}</span>

@@ -210,7 +210,7 @@
   .starter-list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
     max-block-size: 280px;
     overflow-y: auto;
     overflow-x: hidden;

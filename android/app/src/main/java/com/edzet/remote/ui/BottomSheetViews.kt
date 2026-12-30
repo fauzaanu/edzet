@@ -172,8 +172,8 @@ internal class QuickSwitcherView(
                 setPadding(0, dp(32), 0, 0)
             }
             results.apply {
-                divider = InsetDrawable(ColorDrawable(p.line), dp(44), 0, 0, 0)
-                dividerHeight = dp(1)
+                divider = InsetDrawable(ColorDrawable(p.line), dp(44), dp(1), 0, dp(1))
+                dividerHeight = dp(3)
                 selector = feedback()
                 isVerticalScrollBarEnabled = false
                 emptyView = empty

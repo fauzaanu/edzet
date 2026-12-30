@@ -659,7 +659,7 @@
   .field-row :global(input::-webkit-color-swatch) { border: 1px solid var(--line); border-radius: var(--r-link); }
   .stops { display: flex; flex-direction: column; gap: 6px; }
   .row-actions { display: flex; gap: 6px; }
-  .media-list { display: flex; flex-direction: column; gap: 2px; max-block-size: 8rem; overflow-y: auto; }
+  .media-list { display: flex; flex-direction: column; gap: var(--ui-row-gap); max-block-size: 8rem; overflow-y: auto; }
   .media-list :global(.wide) { flex: none; white-space: normal; overflow-wrap: anywhere; inline-size: 100%; justify-content: flex-start; text-align: start; }
 
   .layout-mini {

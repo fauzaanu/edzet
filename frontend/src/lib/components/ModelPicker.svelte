@@ -864,7 +864,7 @@
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
-  .section { display: flex; flex-direction: column; }
+  .section { display: flex; flex-direction: column; gap: var(--ui-row-gap); }
   .section + .section { margin-block-start: 4px; border-block-start: 1px solid var(--line); }
   .section-head {
     display: flex;

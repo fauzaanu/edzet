@@ -382,7 +382,7 @@
   {@const entries = contextMenu.current.entries as MenuItem[]}
   {@const mainIcons = hasIcons(entries)}
   <!-- ui-ignore logical -- The menu uses the pointer’s physical viewport x-coordinate. -->
-  <div class="context-menu" bind:this={surface} popover="manual" role="menu" tabindex="-1" aria-label="Context menu"
+  <div class="context-menu ui-row-stack" bind:this={surface} popover="manual" role="menu" tabindex="-1" aria-label="Context menu"
     style:left={left + 'px'} style:top={top + 'px'} oncontextmenu={event => event.preventDefault()}>
     {#each entries as entry, index (index)}
       {#if entry === 'divider'}
@@ -392,7 +392,7 @@
         {#if isSub(entry) && openSub === index}
           {@const subIcons = hasIcons(entry.submenu)}
           <!-- ui-ignore logical -- The submenu is clamped to physical viewport edges using the item’s bounding rect. -->
-          <div class="submenu" class:flip={subFlip} bind:this={subSurface} popover="manual" role="menu" tabindex="-1" aria-label={entry.label}
+          <div class="submenu ui-row-stack" class:flip={subFlip} bind:this={subSurface} popover="manual" role="menu" tabindex="-1" aria-label={entry.label}
             style:left={subLeft + 'px'} style:top={subTop + 'px'}
             onpointerenter={clearSubTimers}
             onpointerleave={scheduleSubClose}

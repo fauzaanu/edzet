@@ -1,6 +1,7 @@
 package com.edzet.remote
 
 import android.content.Context
+import android.graphics.drawable.InsetDrawable
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -73,12 +74,16 @@ internal class SubagentGroupView(
         removeAllViews()
         visibility = if (tasks.isEmpty()) GONE else VISIBLE
         for (task in tasks) {
-            if (childCount > 0) addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+            if (childCount > 0) addView(View(ctx).apply { setBackgroundColor(p.line) },
+                LayoutParams(FULL, dp(1)).apply {
+                    topMargin = dp(1)
+                    bottomMargin = dp(1)
+                })
             val choice = provider(task)
             addView(row().apply {
                 minimumHeight = dp(56)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
-                foreground = feedback()
+                foreground = InsetDrawable(feedback(), dp(4), dp(1), dp(4), dp(1))
                 isFocusable = true
                 addView(providerIcon(choice.id, 18, source = choice.source, tint = p.ink).apply {
                     contentDescription = choice.label

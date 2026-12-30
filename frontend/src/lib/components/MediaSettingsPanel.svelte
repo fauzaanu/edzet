@@ -290,6 +290,7 @@
   .empty { padding: 14px 0; color: var(--quiet); font-size: var(--fs-13); }
 
   .media-list {
+    gap: var(--ui-row-gap);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;

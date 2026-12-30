@@ -831,7 +831,7 @@
   .style-list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
     max-block-size: 354px;
     margin: 0;
     padding: 4px;

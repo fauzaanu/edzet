@@ -79,6 +79,7 @@
     line-height: 1.4;
   }
   .plugin-suggester:popover-open { display: block; }
+  .option + .option { margin-block-start: var(--ui-row-gap); }
   .option {
     display: flex;
     align-items: center;

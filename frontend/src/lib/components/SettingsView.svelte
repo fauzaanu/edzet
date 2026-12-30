@@ -277,7 +277,7 @@
     overflow-x: hidden;
     border-inline-end: 1px solid var(--line);
   }
-  .nav-list { display: flex; flex: none; flex-direction: column; gap: 3px; padding-block-end: 12px; }
+  .nav-list { display: flex; flex: none; flex-direction: column; gap: var(--ui-row-gap); padding-block-end: 12px; }
   .nav-list :global(.nav-row) {
     justify-content: flex-start;
     flex: none;

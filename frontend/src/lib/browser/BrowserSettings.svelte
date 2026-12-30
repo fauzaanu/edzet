@@ -473,6 +473,7 @@
     color: var(--ink);
   }
   .allowlist {
+    gap: var(--ui-row-gap);
     list-style: none;
     margin: 0;
     padding: 0;

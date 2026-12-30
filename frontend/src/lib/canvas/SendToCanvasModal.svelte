@@ -185,7 +185,7 @@
   .board-list {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: var(--ui-row-gap);
     max-block-size: 210px;
     overflow-y: auto;
     padding: 4px;

@@ -18,7 +18,7 @@
 {/if}
 
 <style>
-  nav { display: grid; gap: 1px; padding-block: 2px 8px; }
+  nav { display: grid; gap: var(--ui-row-gap); padding-block: 2px 8px; }
   nav :global(button) {
     justify-content: start;
     min-inline-size: 0;

@@ -336,7 +336,7 @@
     padding-inline: 4px 8px;
     border-radius: var(--r-control);
   }
-  li + li { margin-block-start: 2px; }
+  li + li { margin-block-start: var(--ui-row-gap); }
   li[aria-selected="true"] { background: var(--selection); }
   li[aria-selected="true"]::before {
     content: '';

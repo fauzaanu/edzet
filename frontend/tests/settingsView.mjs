@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
+import { assertRowSpacing } from './rowSpacing.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 
@@ -29,7 +30,11 @@ test('Settings keeps the requested plugin and tab, follows Appearance, and dismi
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
   await page.addInitScript(() => {
-    window.fixture = { projectId: 'notes', projectName: 'Notes', files: [] }
+    const files = ['Field notes', 'ދިވެހި ލިޔުން'].map((title, i) => ({
+      id: 'note-' + i, projectId: 'notes', title, kind: 'note', direction: 'auto', body: '', version: 1,
+      updatedAt: '2026-12-24T01:00:00Z',
+    }))
+    window.fixture = { projectId: 'notes', projectName: 'Notes', files }
     window.ack = () => {}
   })
   await page.goto(origin)
@@ -37,6 +42,22 @@ test('Settings keeps the requested plugin and tab, follows Appearance, and dismi
     const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
     return studio.projectId && !studio.loading && !studio.switching
   })
+  const files = page.locator('.ft-item[data-document]')
+  await files.first().click()
+  await page.locator('.ft-row.current').waitFor()
+  const rows = page.locator('.ft-row.file-card')
+  const original = await assertRowSpacing(rows, 'Project files')
+  await files.nth(1).click()
+  await rows.nth(1).locator('[aria-current="page"]').waitFor()
+  assert.deepEqual(await assertRowSpacing(rows, 'Project files'), original, 'Selecting a file moved the rows')
+  await files.nth(1).click({ button: 'right' })
+  await assertRowSpacing(page.locator('.context-menu > [role="menuitem"]'), 'Context menu')
+  await page.keyboard.press('Escape')
+  await assertRowSpacing(page.locator('.masthead.docked .workspace-shortcuts > button:visible'), 'Left rail')
+  await assertRowSpacing(page.locator('.right-rail > .rail-button:visible'), 'Right rail')
+  await page.getByRole('button', { name: 'Files view' }).click()
+  await assertRowSpacing(page.locator('.ft-menu-row[aria-pressed]'), 'Files view')
+  await page.keyboard.press('Escape')
   await page.evaluate(async () => {
     const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
     const settingsSchema = [{ key: 'title', label: 'Title', type: 'string' }]
@@ -74,6 +95,7 @@ test('Settings keeps the requested plugin and tab, follows Appearance, and dismi
 
   await page.getByRole('tab', { name: 'Browser', selected: true }).press('Home')
   await page.getByRole('tab', { name: 'Appearance', selected: true }).waitFor()
+  await assertRowSpacing(page.locator('.nav-row'), 'Settings')
   const search = page.getByRole('searchbox', { name: 'Search all controls' })
   await search.fill('document-width')
   await search.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
@@ -84,17 +106,19 @@ test('Settings keeps the requested plugin and tab, follows Appearance, and dismi
   await page.locator('.settings-view').waitFor({ state: 'detached' })
   assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-toggle')
 
-  // The compact composer can cover Settings. Navigation must reveal the
-  // marketplace and leave the Chat session mounted behind the closed rail.
+  // The compact composer opens the marketplace alongside the docked Chat panel.
   await page.setViewportSize({ width: 640, height: 800 })
-  await page.locator('.chat-sidebar.overlay').waitFor({ state: 'attached' })
-  const chat = page.locator('#chat-toggle')
-  if (await chat.getAttribute('aria-pressed') !== 'true') await chat.click()
-  await page.locator('.chat-sidebar.open.overlay').waitFor()
-  await page.locator('.options-trigger, .skills-trigger').first().click()
+  await page.locator('.chat-sidebar').waitFor({ state: 'hidden' })
+  await page.locator('#files-collapse').click()
+  await page.locator('#chat-toggle').click()
+  await page.locator('.chat-sidebar.open').waitFor()
+  await page.locator('.options-trigger:visible, .skills-trigger:visible').first().click()
   await page.getByRole('button', { name: 'Manage & Discover Skills' }).click()
-  await page.getByRole('heading', { name: 'Discover Skills' }).waitFor()
-  assert.equal(await page.locator('.chat-sidebar.open.overlay').count(), 0)
+  const discover = page.getByRole('heading', { name: 'Discover Skills' })
+  await discover.waitFor()
+  const heading = await discover.boundingBox()
+  const sidebar = await page.locator('.chat-sidebar.open').boundingBox()
+  assert.ok(heading.x + heading.width <= sidebar.x, 'Chat must not cover Settings')
   if (process.env.EDZET_SKILL_SCREENSHOTS) {
     await page.screenshot({ path: resolve('../agentdocs/issue-153/compact-navigation.png'), animations: 'disabled' })
   }

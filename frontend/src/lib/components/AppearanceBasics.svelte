@@ -122,6 +122,7 @@
 
 <style>
   .rows {
+    gap: var(--ui-row-gap);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 14px;

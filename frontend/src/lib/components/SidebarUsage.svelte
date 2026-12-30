@@ -225,7 +225,7 @@
       </section>
     {/each}
     {#if concealed.length}
-      <section class="hidden-providers" aria-label={t('usageHidden')}>
+      <section class="hidden-providers ui-row-stack" aria-label={t('usageHidden')}>
         <h4>{t('usageHidden')}</h4>
         {#each concealed as entry (entry.harness)}
           <Button variant="ghost" class="restore" aria-label={t('usageShow') + ' ' + name(entry)}
@@ -263,7 +263,7 @@
       {#if expanded}
         <div class="usage-scroll">{@render details()}</div>
       {:else}
-        <div class="usage-scroll summary">
+        <div class="usage-scroll summary ui-row-stack">
           {@render status()}
           {#each visible as entry (entry.harness)}
             <Button variant="ghost" class="summary-row" title={quotaSummary(entry, now)} onclick={() => expand(entry.harness)}>

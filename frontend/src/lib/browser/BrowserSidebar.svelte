@@ -395,7 +395,7 @@
   }
   .grouped .page {
     border-radius: var(--r-control);
-    margin-block-end: 3px;
+    margin-block-end: var(--ui-row-gap);
   }
   .grouped .page:last-child { margin-block-end: 0; }
   .grouped .page + .page { background: var(--chrome); }

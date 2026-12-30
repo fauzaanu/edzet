@@ -59,6 +59,7 @@ internal class MenusPopup(private val anchor: View, private val style: MenusStyl
     fun divider() {
         val margin = if (contextMenu) 4 else 6
         rows.addView(column().apply {
+            tag = "divider"
             inset(margin + 2, margin, margin)
             addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
         }, FULL, WRAP)
@@ -122,7 +123,12 @@ internal class MenusPopup(private val anchor: View, private val style: MenusStyl
             "Ctrl+D" -> shortcuts[KeyEvent.KEYCODE_D] = control
             "F2" -> shortcuts[KeyEvent.KEYCODE_F2] = control
         }
-        rows.addView(control, FULL, WRAP)
+        val params = android.widget.LinearLayout.LayoutParams(FULL, WRAP).apply {
+            if (rows.childCount > 0 && rows.getChildAt(rows.childCount - 1).tag != "divider") {
+                topMargin = dp(UI_ROW_GAP_COMPACT)
+            }
+        }
+        rows.addView(control, params)
     }
 
     fun dismiss() { popup.dismiss() }

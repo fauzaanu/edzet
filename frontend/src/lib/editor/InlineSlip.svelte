@@ -1017,7 +1017,7 @@
   .ask.adjust :global(button) { color: var(--accent); }
   .ask.adjust :global(input) { min-block-size: 26px; }
 
-  .options { display: flex; flex-direction: column; gap: 1px; max-block-size: 185px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .options { display: flex; flex-direction: column; gap: var(--ui-row-gap); max-block-size: 185px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .options:empty { display: none; }
   .options > :global(.option) {
     display: flex; align-items: center; white-space: nowrap;

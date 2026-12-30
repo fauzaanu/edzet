@@ -371,7 +371,7 @@
   .harness-head, .model, .tasks label, .suite-head { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
   .harness-name { font-weight: 600; font-size: var(--fs-13); }
   .note { color: var(--muted); font-size: var(--fs-12); }
-  .models { list-style: none; margin: 0; padding: 0; padding-inline-start: 24px; display: grid; gap: 2px; }
+  .models { list-style: none; margin: 0; padding: 0; padding-inline-start: 24px; display: grid; gap: var(--ui-row-gap); }
   .models li { display: flex; align-items: center; gap: 8px; min-block-size: 28px; }
   .model { flex: 1; font-size: var(--fs-13); }
   .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

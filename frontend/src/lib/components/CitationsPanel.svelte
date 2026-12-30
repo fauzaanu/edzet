@@ -852,6 +852,7 @@
   }
   .filters :global(button[aria-pressed='true']) { color: var(--accent); background: var(--selection); }
   .entry { flex: none; padding: 12px 15px 10px; }
+  .entry + .entry { margin-block-start: var(--ui-row-gap); }
   .entry + .entry, .secondary { border-block-start: 1px solid var(--line); }
   .entry:hover { background: color-mix(in srgb, var(--paper) 55%, transparent); }
   .heading { color: var(--muted); gap: 6px; }

@@ -174,7 +174,7 @@ internal class UsageFooterView(context: Context, private val refresh: () -> Unit
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val screen = resources.configuration.screenHeightDp
             val cap = if (expanded) ui.dp(screen * 52 / 100)
-                else maxOf(3 * ui.dp(26), ui.dp(screen * 26 / 100))
+                else maxOf(3 * ui.dp(26) + 2 * ui.dp(UI_ROW_GAP_COMPACT), ui.dp(screen * 26 / 100))
             val limit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) cap
                 else minOf(cap, MeasureSpec.getSize(heightMeasureSpec))
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
@@ -284,7 +284,7 @@ internal class UsageFooterView(context: Context, private val refresh: () -> Unit
                     marginStart = dp(6)
                     marginEnd = dp(6)
                 })
-            } else body.addView(summary(entry), FULL, WRAP)
+            } else body.addView(summary(entry), body.rowParams(UI_ROW_GAP_COMPACT))
         }
         if (expanded) body.space(4)
     }

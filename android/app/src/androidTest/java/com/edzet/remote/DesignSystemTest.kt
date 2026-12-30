@@ -111,6 +111,10 @@ class DesignSystemTest {
                     val noneBounds = boundsIn(panel, noneBtn)
                     val doneBounds = boundsIn(panel, doneBtn)
                     val rowBounds = manualRows.map { boundsIn(panel, it) }
+                    for (i in 1 until rowBounds.size) {
+                        val gap = rowBounds[i].y - (rowBounds[i - 1].y + rowBounds[i - 1].h)
+                        check(gap >= ui.dp(UI_ROW_GAP_COMPACT)) { "Expected vertical gap between skill rows at ${width}dp, got ${gap}px" }
+                    }
 
                     radio(ChatOptionsCopy.auto).performClick()
                     layoutPanel(panel, widthPx)

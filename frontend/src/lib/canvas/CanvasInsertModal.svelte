@@ -1462,7 +1462,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
   }
 
   .doc-item {
@@ -1676,7 +1676,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-row-gap);
   }
 
   .target-list-row {

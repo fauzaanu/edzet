@@ -272,7 +272,7 @@
     {:else if !shown.length}
       <p class="empty">No skills match.</p>
     {:else}
-      <ul role="listbox" aria-multiselectable="true" aria-disabled={auto || disabled}
+      <ul class="ui-row-stack" role="listbox" aria-multiselectable="true" aria-disabled={auto || disabled}
         aria-label={auto ? 'Enabled skills the AI can read' : 'Skills loaded for this chat'}>
         {#each shown as skill, index (skill.name)}
           {@const on = auto || loaded.has(skill.name)}

@@ -147,7 +147,7 @@
     </Button>
   {/if}
 
-  <section aria-label="Recordings">
+  <section class="ui-row-stack" aria-label="Recordings">
     <div class="row">
       <strong>Recordings</strong>
       <Button variant="ghost" size="sm" onclick={onopenstudio}>Open Studio</Button>

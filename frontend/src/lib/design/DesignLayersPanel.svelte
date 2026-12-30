@@ -280,7 +280,7 @@
     line-height: 1.5;
   }
   .row {
-    margin-block: 3px;
+    margin-block: var(--ui-row-gap);
     border-radius: var(--r-chip);
     padding: 2px;
   }

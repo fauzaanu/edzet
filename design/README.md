@@ -20,6 +20,13 @@ Interactive mode toggles, radio/segmented controls, tabs, filter states, and hov
 - **Animate genuine progressive disclosure smoothly.** Use `var(--ease)` when revealing or collapsing an expandable region, with a `prefers-reduced-motion` fallback (and `ValueAnimator.areAnimatorsEnabled()` on Android).
 - **Verify zero shift on both platforms.** Check `0px` X/Y shift across state toggles in Playwright and Android `DesignSystemTest`.
 
+## Compulsory vertical row spacing rule
+
+Consecutive stacked interactive rows, tree items, menu options, rail items, picker/history rows, and cards with hover, focus, or selected rounded fills must maintain explicit vertical spacing — `var(--ui-row-gap)` on Desktop and `>= 2–4dp` on Android — so adjacent active and hovered pills never touch or fuse together.
+
+- **Keep explicit vertical rhythm in Elyx boards and code.** Never stack rounded-fill interactive rows at `0px` / `0dp` gap in lists, menus, sheets, sidebars, or rails.
+- **Verify daylight separation.** Confirm adjacent selected + hovered/focused items show crisp daylight between their rounded fills in both Light and Dark previews.
+
 ## Layers and imports
 
 Build in this order. Imports point back toward the foundations. Keep dependencies acyclic and reuse exported instances, including for previews.

@@ -83,7 +83,7 @@
     box-shadow: var(--raise-popover);
     cursor: default;
   }
-  .ft-menu { display: grid; gap: 0; }
+  .ft-menu { display: grid; gap: var(--ui-row-gap); }
   .ft-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
   .ft-menu-label { padding: 6px 8px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
   .ft-menu :global(.ft-menu-row) {
