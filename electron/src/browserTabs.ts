@@ -59,7 +59,14 @@ interface ManagedTab {
   viewport: ViewportSetting;
   bounds?: ViewportRect;
   visible: boolean;
+  viewVisible: boolean;
   attachedToWindow: boolean;
+  userFocusAuthorized: boolean;
+  lastUserPointerDownAt: number;
+  focusBounced: boolean;
+  cdpInputInFlight: number;
+  lastCdpInputEndedAt: number;
+  pendingFocusVerify?: NodeJS.Immediate;
   deviceEmulationEnabled: boolean;
   mobileUserAgentApplied: boolean;
   cdpMessageListener?: (
@@ -83,17 +90,59 @@ export interface BrowserTabManagerOptions {
   getMainWindow: () => BrowserWindow | null;
   originPolicy: OriginPolicy;
   isHeadlessTest: boolean;
+  /** Optional dependency injection hooks for headless unit tests. */
+  createWebContentsView?: (options: Electron.WebContentsViewConstructorOptions) => WebContentsView;
+  getSessionFromPartition?: (partition: string) => Session;
+  now?: () => number;
 }
 
 const ADBLOCK_BATCH_FLUSH_INTERVAL_MS = 300;
 const BEFORE_DOWNLOAD_TIMEOUT_MS = 4_000;
 const FIND_IN_PAGE_TIMEOUT_MS = 1_500;
+const CDP_SYNTHETIC_INPUT_COOLDOWN_MS = 80;
+
+const USER_POINTER_FOCUS_EVENT_TYPES = new Set([
+  'mouseDown',
+  'pointerDown',
+  'touchStart',
+  'gestureTapDown',
+  'gestureTap',
+  'contextMenu',
+]);
+
+const HOST_USER_INTERACTION_EVENT_TYPES = new Set([
+  'mouseDown',
+  'pointerDown',
+  'touchStart',
+  'gestureTapDown',
+  'gestureTap',
+  'contextMenu',
+  'keyDown',
+  'rawKeyDown',
+]);
+
+export function isUserPointerFocusEventType(type: unknown): boolean {
+  return typeof type === 'string' && USER_POINTER_FOCUS_EVENT_TYPES.has(type);
+}
+
+export function isHostUserInteractionEventType(type: unknown): boolean {
+  return typeof type === 'string' && HOST_USER_INTERACTION_EVENT_TYPES.has(type);
+}
+
+export function isCdpSyntheticInputMethod(method: string): boolean {
+  return method.startsWith('Input.');
+}
 
 export class BrowserTabManager {
   private readonly bridge: ShellBridge;
   private readonly getMainWindow: () => BrowserWindow | null;
   private readonly originPolicy: OriginPolicy;
   private readonly isHeadlessTest: boolean;
+  private readonly createWebContentsView: (
+    options: Electron.WebContentsViewConstructorOptions,
+  ) => WebContentsView;
+  private readonly getSessionFromPartition: (partition: string) => Session;
+  private readonly now: () => number;
   private readonly cleanUserAgent: string;
   private readonly adBlockMatcher = new AdBlockMatcher();
   private readonly adBlockTelemetry: AdBlockTelemetryBatcher;
@@ -107,12 +156,20 @@ export class BrowserTabManager {
   private detachWindowListeners: (() => void) | null = null;
   private hostWindowOverride: BrowserWindow | null = null;
   private attachedHostWindow: BrowserWindow | null = null;
+  private topVisibleTabId: string | null = null;
+  private restoringHostFocus = false;
+  private authorizingTabFocus = false;
 
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
     this.getMainWindow = options.getMainWindow;
     this.originPolicy = options.originPolicy;
     this.isHeadlessTest = options.isHeadlessTest;
+    this.createWebContentsView =
+      options.createWebContentsView ?? ((viewOpts) => new WebContentsView(viewOpts));
+    this.getSessionFromPartition =
+      options.getSessionFromPartition ?? ((partition) => session.fromPartition(partition));
+    this.now = options.now ?? (() => Date.now());
     this.cleanUserAgent = buildCleanBrowserUserAgent(process.versions.chrome);
     this.adBlockTelemetry = new AdBlockTelemetryBatcher({
       flushIntervalMs: ADBLOCK_BATCH_FLUSH_INTERVAL_MS,
@@ -176,10 +233,14 @@ export class BrowserTabManager {
     }
 
     this.detachMainWindow();
+    this.topVisibleTabId = null;
 
     for (const tab of this.tabs.values()) {
       if (tab.closed) continue;
+      this.revokeTabFocusAuthorization(tab);
+      this.clearPendingFocusVerify(tab);
       tab.view.setVisible(false);
+      tab.viewVisible = false;
       if (tab.attachedToWindow && prevWin && !prevWin.isDestroyed()) {
         try {
           prevWin.contentView.removeChildView(tab.view);
@@ -190,9 +251,13 @@ export class BrowserTabManager {
       }
       if (targetWin && !targetWin.isDestroyed()) {
         try {
+          const targetHostWasFocused = this.isHostWebContentsFocused(targetWin);
           targetWin.contentView.addChildView(tab.view);
           tab.attachedToWindow = true;
           tab.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+          if (!this.isHeadlessTest) {
+            this.restoreHostFocusIfStolen(tab, targetWin, targetHostWasFocused);
+          }
         } catch {
           tab.attachedToWindow = false;
         }
@@ -205,8 +270,8 @@ export class BrowserTabManager {
   }
 
   /**
-   * Attaches window geometry listeners so visible WebContentsViews never
-   * overflow the active host window frame during resize/maximize/fullscreen transitions.
+   * Attaches window geometry and host focus listeners so visible WebContentsViews
+   * never overflow the active host window frame or silently retain stolen focus.
    */
   attachMainWindow(win: BrowserWindow): void {
     this.detachMainWindow();
@@ -219,10 +284,62 @@ export class BrowserTabManager {
         if (tab.closed || !tab.visible || !tab.bounds) continue;
         const clamped = this.toClampedElectronRect(tab.bounds, win);
         if (clamped.width <= 0 || clamped.height <= 0) {
+          this.revokeTabFocusAuthorization(tab);
+          this.clearPendingFocusVerify(tab);
+          const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
           tab.view.setVisible(false);
+          tab.viewVisible = false;
+          if (this.topVisibleTabId === tab.tabId) {
+            this.topVisibleTabId = null;
+          }
+          this.restoreMainWindowFocusIfNeeded(win, wasFocused);
         } else {
           tab.view.setBounds(clamped);
         }
+      }
+    };
+
+    const onHostWindowFocus = () => {
+      if (win.isDestroyed() || this.isHeadlessTest) return;
+      for (const tab of this.tabs.values()) {
+        if (tab.closed || tab.webContents.isDestroyed()) continue;
+        if (tab.webContents.isFocused() && !this.shouldAllowTabFocus(tab)) {
+          this.bounceUnauthorizedTabFocus(tab);
+          return;
+        }
+      }
+    };
+
+    const onHostWebContentsFocus = () => {
+      if (this.restoringHostFocus || this.authorizingTabFocus) return;
+      for (const tab of this.tabs.values()) {
+        if (
+          tab.userFocusAuthorized &&
+          !tab.closed &&
+          !tab.webContents.isDestroyed() &&
+          tab.webContents.isFocused()
+        ) {
+          continue;
+        }
+        this.revokeTabFocusAuthorization(tab);
+      }
+    };
+
+    const onHostBeforeMouseEvent = (_event: Electron.Event, mouse: Electron.MouseInputEvent) => {
+      if (isHostUserInteractionEventType(mouse?.type)) {
+        this.clearAllTabFocusAuthorizations();
+      }
+    };
+
+    const onHostInputEvent = (_event: Electron.Event, inputEvent: Electron.InputEvent) => {
+      if (isHostUserInteractionEventType(inputEvent?.type)) {
+        this.clearAllTabFocusAuthorizations();
+      }
+    };
+
+    const onHostBeforeInputEvent = (_event: Electron.Event, input: Electron.Input) => {
+      if (isHostUserInteractionEventType(input?.type)) {
+        this.clearAllTabFocusAuthorizations();
       }
     };
 
@@ -238,6 +355,15 @@ export class BrowserTabManager {
     for (const ev of events) {
       win.on(ev as 'resize', clampVisibleTabs);
     }
+    win.on('focus', onHostWindowFocus);
+
+    const hostWc = win.webContents;
+    if (hostWc && typeof hostWc.on === 'function') {
+      hostWc.on('focus', onHostWebContentsFocus);
+      hostWc.on('before-mouse-event', onHostBeforeMouseEvent);
+      hostWc.on('input-event', onHostInputEvent);
+      hostWc.on('before-input-event', onHostBeforeInputEvent);
+    }
 
     const onClosed = () => {
       this.detachMainWindow();
@@ -249,7 +375,14 @@ export class BrowserTabManager {
         for (const ev of events) {
           win.off(ev as 'resize', clampVisibleTabs);
         }
+        win.off('focus', onHostWindowFocus);
         win.off('closed', onClosed);
+        if (hostWc && !hostWc.isDestroyed?.() && typeof hostWc.off === 'function') {
+          hostWc.off('focus', onHostWebContentsFocus);
+          hostWc.off('before-mouse-event', onHostBeforeMouseEvent);
+          hostWc.off('input-event', onHostInputEvent);
+          hostWc.off('before-input-event', onHostBeforeInputEvent);
+        }
       }
     };
   }
@@ -343,10 +476,10 @@ export class BrowserTabManager {
     }
 
     const partition = `persist:edzet-${sanitizeProfilePartition(params.profileDir)}`;
-    const tabSession = session.fromPartition(partition);
+    const tabSession = this.getSessionFromPartition(partition);
     this.ensureSessionHooks(partition, tabSession);
 
-    const view = new WebContentsView({
+    const view = this.createWebContentsView({
       webPreferences: buildBrowserTabWebPreferences(partition),
     });
     const wc = view.webContents;
@@ -383,7 +516,13 @@ export class BrowserTabManager {
       viewport,
       bounds,
       visible,
+      viewVisible: false,
       attachedToWindow: false,
+      userFocusAuthorized: false,
+      lastUserPointerDownAt: 0,
+      focusBounced: false,
+      cdpInputInFlight: 0,
+      lastCdpInputEndedAt: 0,
       deviceEmulationEnabled: false,
       mobileUserAgentApplied: wantsMobileUA,
       lastFindQuery: '',
@@ -397,6 +536,7 @@ export class BrowserTabManager {
 
     // Always hide BEFORE attaching to contentView so background or no-follow
     // agent tabs never flash visibly or steal clicks/focus over the Studio UI.
+    const hostWasFocused = this.isHostWebContentsFocused(hostWindow);
     view.setVisible(false);
     hostWindow.contentView.addChildView(view);
     tab.attachedToWindow = true;
@@ -405,7 +545,10 @@ export class BrowserTabManager {
     } else {
       view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
-    this.applyTabVisibility(tab);
+    this.applyTabVisibility(tab, hostWasFocused);
+    if (!tab.visible && !this.isHeadlessTest) {
+      this.restoreHostFocusIfStolen(tab, hostWindow, hostWasFocused);
+    }
 
     if (zoom !== 1) {
       wc.setZoomFactor(zoom);
@@ -581,21 +724,24 @@ export class BrowserTabManager {
     const rect = this.toClampedElectronRect(bounds, hostWindow);
     if (tab.visible) {
       if (rect.width <= 0 || rect.height <= 0) {
+        this.revokeTabFocusAuthorization(tab);
+        this.clearPendingFocusVerify(tab);
+        const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
         tab.view.setVisible(false);
-        tab.view.setBounds(rect);
-      } else {
-        this.hideOtherTabs(tab.tabId);
-        if (hostWindow && !hostWindow.isDestroyed()) {
-          hostWindow.contentView.addChildView(tab.view);
-          tab.attachedToWindow = true;
+        tab.viewVisible = false;
+        if (this.topVisibleTabId === tab.tabId) {
+          this.topVisibleTabId = null;
         }
         tab.view.setBounds(rect);
-        tab.view.setVisible(true);
+        this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
+      } else {
+        this.showTabView(tab, rect, hostWindow);
       }
     } else {
       // Keep non-empty bounds applied on hidden tabs so background CDP layout
       // and screenshots have accurate viewport dimensions without showing the view.
       tab.view.setVisible(false);
+      tab.viewVisible = false;
       if (rect.width > 0 && rect.height > 0) {
         tab.view.setBounds(rect);
       }
@@ -615,10 +761,138 @@ export class BrowserTabManager {
   private hideOtherTabs(exceptTabId: string): void {
     for (const other of this.tabs.values()) {
       if (other.tabId === exceptTabId || other.closed) continue;
+      this.revokeTabFocusAuthorization(other);
+      this.clearPendingFocusVerify(other);
       if (other.visible) {
         other.visible = false;
       }
       other.view.setVisible(false);
+      other.viewVisible = false;
+      if (this.topVisibleTabId === other.tabId) {
+        this.topVisibleTabId = null;
+      }
+    }
+  }
+
+  private isHostWebContentsFocused(hostWindow: BrowserWindow | null): boolean {
+    if (!hostWindow || hostWindow.isDestroyed() || !hostWindow.isFocused()) {
+      return false;
+    }
+    try {
+      return Boolean(hostWindow.webContents && !hostWindow.webContents.isDestroyed?.() && hostWindow.webContents.isFocused?.());
+    } catch {
+      return false;
+    }
+  }
+
+  private shouldAllowTabFocus(tab: ManagedTab): boolean {
+    return !tab.closed && tab.visible && tab.userFocusAuthorized;
+  }
+
+  private isCdpInputActive(tab: ManagedTab): boolean {
+    if (tab.cdpInputInFlight > 0) {
+      return true;
+    }
+    if (tab.lastCdpInputEndedAt > 0) {
+      const elapsed = this.now() - tab.lastCdpInputEndedAt;
+      if (elapsed >= 0 && elapsed <= CDP_SYNTHETIC_INPUT_COOLDOWN_MS) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private revokeTabFocusAuthorization(tab: ManagedTab): void {
+    tab.userFocusAuthorized = false;
+    tab.lastUserPointerDownAt = 0;
+    tab.focusBounced = false;
+  }
+
+  private clearAllTabFocusAuthorizations(): void {
+    for (const tab of this.tabs.values()) {
+      this.revokeTabFocusAuthorization(tab);
+    }
+  }
+
+  private clearPendingFocusVerify(tab: ManagedTab): void {
+    if (tab.pendingFocusVerify) {
+      clearImmediate(tab.pendingFocusVerify);
+      tab.pendingFocusVerify = undefined;
+    }
+  }
+
+  private authorizeTabFocus(tab: ManagedTab): void {
+    for (const other of this.tabs.values()) {
+      if (other !== tab) {
+        this.revokeTabFocusAuthorization(other);
+      }
+    }
+    this.clearPendingFocusVerify(tab);
+    const wasBounced = tab.focusBounced;
+    tab.focusBounced = false;
+    tab.userFocusAuthorized = true;
+    tab.lastUserPointerDownAt = this.now();
+
+    // On macOS, AppKit can emit `focus` (becomeFirstResponder) just before
+    // `before-mouse-event` (`mouseDown`) on the first click inside a WebContentsView.
+    // If our focus guard just bounced focus back to hostWindow, restore focus to
+    // the clicked browser tab immediately so click + typing work on the first click.
+    if (
+      !this.isHeadlessTest &&
+      !tab.closed &&
+      !tab.webContents.isDestroyed() &&
+      (wasBounced || !tab.webContents.isFocused())
+    ) {
+      const hostWindow = this.getHostWindow();
+      if (hostWindow && !hostWindow.isDestroyed() && hostWindow.isFocused()) {
+        this.authorizingTabFocus = true;
+        try {
+          tab.webContents.focus();
+        } catch {
+          // ignore
+        } finally {
+          this.authorizingTabFocus = false;
+        }
+      }
+    }
+  }
+
+  private bounceUnauthorizedTabFocus(tab: ManagedTab): void {
+    if (tab.closed || this.isHeadlessTest) return;
+    tab.focusBounced = true;
+    const hostWindow = this.getHostWindow();
+    this.restoreMainWindowFocusIfNeeded(hostWindow, true);
+
+    // Re-check once on the next turn in case macOS AppKit ignored a re-entrant
+    // makeFirstResponder: call while finishing the child view's becomeFirstResponder.
+    if (!tab.pendingFocusVerify) {
+      tab.pendingFocusVerify = setImmediate(() => {
+        tab.pendingFocusVerify = undefined;
+        if (tab.closed || this.isHeadlessTest || this.shouldAllowTabFocus(tab)) {
+          return;
+        }
+        if (!tab.webContents.isDestroyed() && tab.webContents.isFocused()) {
+          this.restoreMainWindowFocusIfNeeded(this.getHostWindow(), true);
+        }
+      });
+    }
+  }
+
+  private restoreHostFocusIfStolen(
+    tab: ManagedTab,
+    hostWindow: BrowserWindow | null,
+    hostWasFocused: boolean,
+  ): void {
+    if (tab.closed || this.isHeadlessTest || this.shouldAllowTabFocus(tab)) {
+      return;
+    }
+    if (!hostWindow || hostWindow.isDestroyed() || !hostWindow.isFocused()) {
+      return;
+    }
+    const tabStoleFocus = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
+    const hostLostFocus = hostWasFocused && !this.isHostWebContentsFocused(hostWindow);
+    if (tabStoleFocus || hostLostFocus) {
+      this.bounceUnauthorizedTabFocus(tab);
     }
   }
 
@@ -632,40 +906,73 @@ export class BrowserTabManager {
     ) {
       return;
     }
+    if (this.restoringHostFocus) {
+      return;
+    }
+    this.restoringHostFocus = true;
     try {
       mainWindow.webContents.focus();
     } catch {
       // ignore focus restoration failures
+    } finally {
+      this.restoringHostFocus = false;
     }
   }
 
-  private applyTabVisibility(tab: ManagedTab): void {
-    const hostWindow = this.getHostWindow();
-    if (!tab.visible) {
-      const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
-      tab.view.setVisible(false);
-      this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
-      return;
-    }
-
+  private showTabView(
+    tab: ManagedTab,
+    rect: Electron.Rectangle,
+    hostWindow: BrowserWindow | null,
+    hostWasFocusedOverride?: boolean,
+  ): void {
+    const hostWasFocused = hostWasFocusedOverride ?? this.isHostWebContentsFocused(hostWindow);
     // Never leave multiple WebContentsViews visible at once.
     this.hideOtherTabs(tab.tabId);
 
-    const rect = tab.bounds ? this.toClampedElectronRect(tab.bounds, hostWindow) : null;
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
-      // Keep native view hidden until non-empty bounds are received so a zero-sized
-      // or unpositioned WebContentsView never flashes over the UI.
-      tab.view.setVisible(false);
-      return;
-    }
-
-    if (hostWindow && !hostWindow.isDestroyed()) {
+    const needsPromote = !tab.attachedToWindow || this.topVisibleTabId !== tab.tabId;
+    if (needsPromote && hostWindow && !hostWindow.isDestroyed()) {
       // Re-adding an already attached view brings it to the top of contentView z-order.
       hostWindow.contentView.addChildView(tab.view);
       tab.attachedToWindow = true;
     }
     tab.view.setBounds(rect);
-    tab.view.setVisible(true);
+    if (!tab.viewVisible || needsPromote) {
+      tab.view.setVisible(true);
+      tab.viewVisible = true;
+      this.topVisibleTabId = tab.tabId;
+    }
+    this.restoreHostFocusIfStolen(tab, hostWindow, hostWasFocused);
+  }
+
+  private applyTabVisibility(tab: ManagedTab, hostWasFocusedOverride?: boolean): void {
+    const hostWindow = this.getHostWindow();
+    if (!tab.visible) {
+      this.revokeTabFocusAuthorization(tab);
+      this.clearPendingFocusVerify(tab);
+      const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
+      tab.view.setVisible(false);
+      tab.viewVisible = false;
+      if (this.topVisibleTabId === tab.tabId) {
+        this.topVisibleTabId = null;
+      }
+      this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
+      return;
+    }
+
+    const rect = tab.bounds ? this.toClampedElectronRect(tab.bounds, hostWindow) : null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      // Keep native view hidden until non-empty bounds are received so a zero-sized
+      // or unpositioned WebContentsView never flashes over the UI.
+      this.hideOtherTabs(tab.tabId);
+      tab.view.setVisible(false);
+      tab.viewVisible = false;
+      if (this.topVisibleTabId === tab.tabId) {
+        this.topVisibleTabId = null;
+      }
+      return;
+    }
+
+    this.showTabView(tab, rect, hostWindow, hostWasFocusedOverride);
   }
 
   private toClampedElectronRect(bounds: ViewportRect, mainWindow: BrowserWindow | null): Electron.Rectangle {
@@ -814,6 +1121,10 @@ export class BrowserTabManager {
         ? params.sessionId.trim()
         : undefined;
 
+    const isSyntheticInput = isCdpSyntheticInputMethod(method);
+    if (isSyntheticInput) {
+      tab.cdpInputInFlight += 1;
+    }
     try {
       const dbg = tab.webContents.debugger;
       const result = sessionId
@@ -822,6 +1133,20 @@ export class BrowserTabManager {
       return result === undefined ? {} : result;
     } catch (err) {
       return { cdpError: normalizeCdpCommandError(err) };
+    } finally {
+      if (isSyntheticInput) {
+        tab.cdpInputInFlight = Math.max(0, tab.cdpInputInFlight - 1);
+        tab.lastCdpInputEndedAt = this.now();
+      }
+      if (
+        !tab.closed &&
+        !this.isHeadlessTest &&
+        !this.shouldAllowTabFocus(tab) &&
+        !tab.webContents.isDestroyed() &&
+        tab.webContents.isFocused()
+      ) {
+        this.bounceUnauthorizedTabFocus(tab);
+      }
     }
   }
 
@@ -1127,15 +1452,69 @@ export class BrowserTabManager {
       menu.popup({ window: hostWindow });
     });
 
+    const handleTabPointerInteraction = (eventType: unknown) => {
+      if (tab.closed || !tab.visible) return;
+      if (!isUserPointerFocusEventType(eventType)) return;
+      if (this.isCdpInputActive(tab)) return;
+      this.authorizeTabFocus(tab);
+    };
+
+    wc.on('before-mouse-event', (_event, mouse) => {
+      handleTabPointerInteraction(mouse?.type);
+    });
+
+    wc.on('input-event', (_event, inputEvent) => {
+      handleTabPointerInteraction(inputEvent?.type);
+    });
+
+    wc.on('before-input-event', (_event, input) => {
+      handleTabPointerInteraction(input?.type);
+    });
+
+    const guardSilentLoadFocus = () => {
+      if (tab.closed || this.isHeadlessTest || this.shouldAllowTabFocus(tab)) return;
+      if (!wc.isDestroyed() && wc.isFocused()) {
+        this.bounceUnauthorizedTabFocus(tab);
+      }
+    };
+
+    wc.on('dom-ready', guardSilentLoadFocus);
+    wc.on('did-finish-load', guardSilentLoadFocus);
+
     wc.on('focus', () => {
-      if (tab.closed || tab.visible || this.isHeadlessTest) return;
-      // Prevent hidden/background tabs (e.g. agent pages with autofocus inputs)
-      // from stealing keyboard focus away from the main Studio UI.
+      if (tab.closed || this.isHeadlessTest) return;
+      if (this.shouldAllowTabFocus(tab)) {
+        tab.focusBounced = false;
+        this.clearPendingFocusVerify(tab);
+        return;
+      }
+      // Prevent both hidden/background tabs AND visible tabs without explicit
+      // user pointer intent (e.g. AI browsing in follow mode, addChildView,
+      // setVisible, loadURL, <input autofocus>, page JS .focus(), or CDP input)
+      // from stealing keyboard focus away from the host Studio UI (Chat/Editor).
+      this.bounceUnauthorizedTabFocus(tab);
+    });
+
+    wc.on('blur', () => {
+      if (tab.closed) return;
+      this.clearPendingFocusVerify(tab);
+      if (this.restoringHostFocus || this.authorizingTabFocus) return;
       const hostWindow = this.getHostWindow();
-      this.restoreMainWindowFocusIfNeeded(hostWindow, true);
+      // If focus moved to another view inside the same active host window
+      // (e.g. user clicked back into Chat, Editor, or URL bar), revoke focus
+      // authorization immediately. Keep it across OS app switches where the
+      // whole window deactivated.
+      if (hostWindow && !hostWindow.isDestroyed() && hostWindow.isFocused()) {
+        this.revokeTabFocusAuthorization(tab);
+      }
     });
 
     wc.once('destroyed', () => {
+      this.clearPendingFocusVerify(tab);
+      this.revokeTabFocusAuthorization(tab);
+      if (this.topVisibleTabId === tab.tabId) {
+        this.topVisibleTabId = null;
+      }
       this.removeTabDebuggerListeners(tab);
       this.tabsByWebContentsId.delete(wc.id);
       const current = this.tabs.get(tab.tabId);
@@ -1395,6 +1774,8 @@ export class BrowserTabManager {
     if (!tab) return;
 
     tab.closed = true;
+    this.clearPendingFocusVerify(tab);
+    this.revokeTabFocusAuthorization(tab);
     this.detachTabDebugger(tab);
     this.adBlockTelemetry.flushTab(tabId);
     this.tabs.delete(tabId);
@@ -1404,6 +1785,10 @@ export class BrowserTabManager {
     const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
     const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
     tab.view.setVisible(false);
+    tab.viewVisible = false;
+    if (this.topVisibleTabId === tab.tabId) {
+      this.topVisibleTabId = null;
+    }
     if (tab.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
       try {
         hostWindow.contentView.removeChildView(tab.view);
