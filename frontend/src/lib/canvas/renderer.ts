@@ -181,10 +181,10 @@ const DEFAULT_THEME: CanvasTheme = {
   ink: '#1b1d21',
   muted: '#505764',
   quiet: '#717988',
-  accent: '#1355ac',
-  accentSolid: '#1a72e6',
-  accentTint: 'rgba(26, 114, 230, 0.12)',
-  selectionFill: 'rgba(26, 114, 230, 0.10)',
+  accent: '#065a3e',
+  accentSolid: '#087450',
+  accentTint: 'rgba(8, 116, 80, 0.12)',
+  selectionFill: 'rgba(8, 116, 80, 0.10)',
   cardFill: '#ffffff',
   cardHeaderFill: '#fcfcfd',
   cardBorder: 'rgba(16, 24, 40, 0.13)',
@@ -1361,7 +1361,7 @@ function rgbaColor(color: string, alpha: number, dark: boolean): string {
   if (rgb) {
     return `rgba(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])}, ${a.toFixed(3)})`
   }
-  return dark ? `rgba(147, 197, 253, ${a.toFixed(3)})` : `rgba(26, 114, 230, ${a.toFixed(3)})`
+  return dark ? `rgba(165, 205, 191, ${a.toFixed(3)})` : `rgba(8, 116, 80, ${a.toFixed(3)})`
 }
 
 function tracePolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[]): void {
@@ -1402,7 +1402,7 @@ function drawFlowingConnectorGlow(
   if (sub.length < 2) return
 
   const boost = isHovered ? 1.45 : 1
-  const glowBaseColor = conn.style?.strokeColor || (theme.dark ? '#93c5fd' : theme.accentSolid)
+  const glowBaseColor = conn.style?.strokeColor || theme.accentSolid
   const pStart = sub[0]
   const pEnd = sub[sub.length - 1]
   const canGrad = typeof ctx.createLinearGradient === 'function' && Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y) > 0.5
@@ -1429,7 +1429,7 @@ function drawFlowingConnectorGlow(
 
   // Pass 2: Crisp delicate inner sheen
   const sheenPeak = Math.min(0.72, (theme.dark ? 0.48 : 0.36) * env * boost)
-  const sheenColor = theme.dark ? '#dbeafe' : glowBaseColor
+  const sheenColor = theme.dark ? theme.ink : glowBaseColor
   if (canGrad) {
     const g2 = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y)
     g2.addColorStop(0, rgbaColor(sheenColor, 0, theme.dark))

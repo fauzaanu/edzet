@@ -1,7 +1,7 @@
-export const defaultAccent = '#1a73e8'
+export const defaultAccent = '#087450'
 export const accentPresets = [
-  ['Blue', defaultAccent], ['Violet', '#8052d6'], ['Rose', '#cd3567'],
-  ['Orange', '#d86b17'], ['Green', '#228452'], ['Teal', '#00878c'],
+  ['Emerald', defaultAccent], ['Teal', '#00878c'], ['Violet', '#8052d6'],
+  ['Rose', '#cd3567'], ['Orange', '#d86b17'], ['Blue', '#1a73e8'],
 ]
 
 function luminance(rgb: number[]) {
@@ -37,7 +37,8 @@ export function accentPalette(hex: string) {
   // buttons have white labels, while dark-mode buttons use dark ink.
   return {
     ink: luminance(rgb) > 0.18 ? '#000000' : '#ffffff',
-    light: tone(rgb, 0.098, 0),
+    // Edzet's brand pairs the primary fill with a stronger foreground.
+    light: seed.toLowerCase() === defaultAccent ? '#065a3e' : tone(rgb, 0.098, 0),
     dark: tone(rgb, 0.55, 255),
     fill: tone(rgb, 0.18, 0),
   }

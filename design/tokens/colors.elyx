@@ -13,7 +13,7 @@ export surfaces = tokens {
   masthead: rgb(96.8627%, 97.2549%, 98.0392%, 94%),
   pill: rgb(90.1961%, 91.3725%, 93.3333%),
   glass: rgb(100%, 100%, 100%, 90%),
-  activeProject: rgb(90.5882%, 94.1176%, 100%),
+  activeProject: rgb(90.1961%, 96.4706%, 93.7255%),
   treeActive: rgb(6.2745%, 9.4118%, 15.6863%, 7%),
   overlay: rgb(9.0196%, 12.549%, 18.8235%, 22%)
 }
@@ -36,11 +36,11 @@ export lines = tokens {
 
 @variants(dark.darkAccent)
 export accent = tokens {
-  accent: rgb(7.451%, 33.3333%, 67.451%),
-  accentSolid: rgb(10.1961%, 44.7059%, 90.1961%),
-  accentTint: rgb(10.1961%, 44.7059%, 90.1961%, 10%),
-  selection: rgb(10.1961%, 44.7059%, 90.1961%, 13%),
-  primary: rgb(10.1961%, 44.7059%, 90.1961%),
+  accent: rgb(2.3529%, 35.2941%, 24.3137%),
+  accentSolid: rgb(3.1373%, 45.4902%, 31.3725%),
+  accentTint: rgb(3.1373%, 45.4902%, 31.3725%, 10%),
+  selection: rgb(3.1373%, 45.4902%, 31.3725%, 13%),
+  primary: rgb(3.1373%, 45.4902%, 31.3725%),
   onAccent: .white
 }
 

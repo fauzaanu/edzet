@@ -24,9 +24,9 @@ const shots = import.meta.glob<string>('./android/*.png', { eager: true, query: 
 export const imageUrl = (file: string) => shots['./android/' + file]
 
 export const accents = [
-  { id: 'blue', label: 'Edzet Blue', seed: defaultAccent },
-  { id: 'teal', label: 'Lagoon Teal', seed: accentPresets.find(([name]) => name === 'Teal')![1] },
-  { id: 'emerald', label: 'Forest Emerald', seed: '#188038' },
+  { id: 'emerald', label: 'Edzet Green', seed: defaultAccent },
+  ...accentPresets.filter(([name]) => ['Teal', 'Violet', 'Rose', 'Orange'].includes(name))
+    .map(([name, seed]) => ({ id: name.toLowerCase(), label: name === 'Teal' ? 'Lagoon Teal' : name, seed })),
   { id: 'slate', label: 'Slate', seed: '#475569' },
 ]
 export const sliders = semanticTokens.filter(token => ['ui-scale', 'ui-density', 'ui-radius'].includes(token.id))
@@ -48,7 +48,7 @@ export function readRoute() {
     theme: query.get('theme') === 'dark' ? 'dark' as const : 'light' as const,
     rtl: query.has('rtl') && query.get('rtl') !== '0',
     view: modes.find(mode => query.get('view') === mode) ?? 'parity',
-    accent: accents.find(option => query.get('accent') === option.id)?.id ?? 'blue',
+    accent: accents.find(option => query.get('accent') === option.id)?.id ?? accents[0].id,
   }
 }
 export type Route = ReturnType<typeof readRoute>
@@ -60,7 +60,7 @@ export function routeUrl(route: Route) {
   if (route.theme !== 'light') url.searchParams.set('theme', route.theme)
   if (route.rtl) url.searchParams.set('rtl', '1')
   if (route.view !== 'parity') url.searchParams.set('view', route.view)
-  if (route.accent !== 'blue') url.searchParams.set('accent', route.accent)
+  if (route.accent !== accents[0].id) url.searchParams.set('accent', route.accent)
   for (const { id, defaultValue } of sliders) {
     if (route.appearance[id] !== defaultValue) url.searchParams.set(id, String(route.appearance[id]))
   }

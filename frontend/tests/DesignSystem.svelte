@@ -8,7 +8,7 @@
   import MoreOptions from '../src/lib/popovers/MoreOptions.svelte'
   import { plugins } from '../src/lib/plugins/runtime.svelte'
   import { layout } from '../src/lib/stores/layout.svelte'
-  import { accentPalette } from '../src/lib/accent'
+  import { accentPalette, defaultAccent } from '../src/lib/accent'
   import { semanticCssValues } from '../src/lib/appearance/tokens'
   import type { SkillMode, SkillSelection } from '../src/lib/ai/skillsManager'
 
@@ -16,7 +16,7 @@
   const rtl = params.has('rtl')
   const dir = rtl ? 'rtl' : 'ltr'
   const title = rtl ? 'ދިވެހި ލިޔުން' : 'Island field notes'
-  const accent = accentPalette(rtl ? '#00878c' : '#1a73e8')
+  const accent = accentPalette(rtl ? '#00878c' : defaultAccent)
   const views = [{ id: 'draft', label: 'Draft' }, { id: 'read', label: 'Reading' }]
   layout.register('plugin:notes:panel', 'left', true)
   plugins.panels = [{ key: 'notes:panel', pluginId: 'notes', render: () => {}, dockId: 'plugin:notes:panel', title, icon: 'Notebook' }]

@@ -77,7 +77,7 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --field-line: light-dark(rgb(16 24 40 / 18%), rgb(232 238 255 / 20%));
   --hover: light-dark(rgb(16 24 40 / 5.5%), rgb(232 238 255 / 7%));
   --pressed: light-dark(rgb(16 24 40 / 10%), rgb(232 238 255 / 12%));
-  --active-project: light-dark(#e7f0ff, #233752);
+  --active-project: light-dark(#e6f6ef, #16332a);
   --rail-active-bg: light-dark(#1d2229, #e6ebf2);
   --rail-active-ink: light-dark(#ffffff, #14171c);
   --rail-active-hover: light-dark(#2b313b, #f3f6fa);
@@ -100,8 +100,8 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
     var(--chrome-ridge) 84%, var(--chrome-bezel));
 
   /* Accent */
-  --accent: light-dark(var(--accent-light, #1355ac), var(--accent-dark, #a3c7f6));
-  --accent-solid: light-dark(var(--accent-fill, #1a72e6), var(--accent-dark, #a3c7f6));
+  --accent: light-dark(var(--accent-light, #065a3e), var(--accent-dark, #a5cdbf));
+  --accent-solid: light-dark(var(--accent-fill, #087450), var(--accent-dark, #a5cdbf));
   --accent-tint: color-mix(in srgb, var(--accent-solid) 10%, transparent);
   --selection: color-mix(in srgb, var(--accent-solid) 13%, transparent);
   --primary: var(--accent-solid);

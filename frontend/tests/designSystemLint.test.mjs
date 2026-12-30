@@ -195,7 +195,7 @@ test('generator rejects unsupported colors, aliases, measurements, scales and Ko
     ['--ui-scale: 1;', '--ui-scale: 2;', /Expected unit scale/],
     ['--ui-choice-bg: var(--surface)', '--ui-choice-bg: var(--unknown)', /Unmapped Android component color/],
     ['rgb(23 32 48 / 22%)', '#123456', /Expected alpha/],
-    ['var(--accent-fill, #1a72e6)', 'rgb(12 34 56 / 42%)', /Expected opaque/],
+    ['var(--accent-fill, #087450)', 'rgb(12 34 56 / 42%)', /Expected opaque/],
   ]) assert.throws(() => androidFiles(sheet.replace(from, to), {}), error)
   for (const key of ['not-valid', '3x', 'class', 'when', '_']) {
     assert.throws(() => androidFiles(sheet, { [key]: 'invalid' }), /Invalid Kotlin identifier/)
@@ -203,7 +203,7 @@ test('generator rejects unsupported colors, aliases, measurements, scales and Ko
   for (const value of [{}, [], null, NaN, Infinity]) {
     assert.throws(() => androidFiles(sheet, { key: value }), /Invalid Kotlin value/)
   }
-  const generated = androidFiles(sheet.replace('#1a72e6', '#ABCDEF').replace('13%, transparent', '13.5%, transparent'),
+  const generated = androidFiles(sheet.replace('#087450', '#ABCDEF').replace('13%, transparent', '13.5%, transparent'),
     { label: 'A\f$B\\foo', checked: true, threshold: 5 })
   assert.match(generated['res/values/colors.xml'], /name="tint">#22ABCDEF/)
   assert.ok(generated['java/com/edzet/remote/EdzetUi.kt'].includes('label = "A\\u000c\\$B\\\\foo"'))

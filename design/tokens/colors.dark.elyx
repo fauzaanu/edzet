@@ -13,7 +13,7 @@ export darkSurfaces = tokens : colors.surfaces {
   masthead: rgb(9.8039%, 10.5882%, 12.1569%, 94%),
   pill: rgb(18.8235%, 20.3922%, 23.5294%),
   glass: rgb(16.8627%, 18.0392%, 20.7843%, 92%),
-  activeProject: rgb(13.7255%, 21.5686%, 32.1569%),
+  activeProject: rgb(8.6275%, 20%, 16.4706%),
   treeActive: rgb(100%, 100%, 100%, 8.5%),
   overlay: rgb(1.9608%, 2.7451%, 4.7059%, 44%)
 }
@@ -33,11 +33,11 @@ export darkLines = tokens : colors.lines {
 }
 
 export darkAccent = tokens : colors.accent {
-  accent: rgb(63.9216%, 78.0392%, 96.4706%),
-  accentSolid: rgb(63.9216%, 78.0392%, 96.4706%),
-  accentTint: rgb(63.9216%, 78.0392%, 96.4706%, 10%),
-  selection: rgb(63.9216%, 78.0392%, 96.4706%, 13%),
-  primary: rgb(63.9216%, 78.0392%, 96.4706%),
+  accent: rgb(64.7059%, 80.3922%, 74.902%),
+  accentSolid: rgb(64.7059%, 80.3922%, 74.902%),
+  accentTint: rgb(64.7059%, 80.3922%, 74.902%, 10%),
+  selection: rgb(64.7059%, 80.3922%, 74.902%, 13%),
+  primary: rgb(64.7059%, 80.3922%, 74.902%),
   onAccent: rgb(7.8431%, 8.2353%, 9.4118%)
 }
 

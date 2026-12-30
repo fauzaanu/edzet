@@ -15,7 +15,7 @@
   const card = $derived(preference !== 'accentColor')
   const presets = $derived(card ? cardPresets : accentPresets)
   const fallback = $derived(card ? '' : defaultAccent)
-  const reset = $derived(card ? 'Use theme color' : 'Reset to blue')
+  const reset = $derived(card ? 'Use theme color' : 'Reset to emerald')
   const current = $derived(settings.appearance[preference].toLowerCase())
   const custom = $derived(!!current && !presets.some(([, hex]) => current === hex))
 

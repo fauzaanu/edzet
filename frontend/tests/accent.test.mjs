@@ -27,7 +27,18 @@ test('accent text on selected surfaces and solid button labels keep 4.5:1 contra
   }
 })
 
-test('invalid colors fall back to blue and case does not affect the palette', () => {
+test('Edzet uses brand emerald by default and keeps Blue available as a preference', () => {
+  assert.deepEqual(accentPresets[0], ['Emerald', '#087450'])
+  assert.equal(defaultAccent, accentPresets[0][1])
+  const { light, dark, fill } = accentPalette(defaultAccent)
+  assert.equal(fill, '#087450')
+  assert.equal(light, '#065a3e')
+  for (const surface of ['#ffffff', '#f7f8fa', '#eef0f4']) check(light, surface)
+  for (const surface of ['#1f2227', '#191b1f']) check(dark, surface)
+  assert.equal(accentPresets.find(([name]) => name === 'Blue')[1], '#1a73e8')
+})
+
+test('invalid colors fall back to emerald and case does not affect the palette', () => {
   for (const seed of ['red', '#fff', '#12345678', '#abcdef;', defaultAccent.toUpperCase()]) {
     assert.deepEqual(accentPalette(seed), accentPalette(defaultAccent))
   }

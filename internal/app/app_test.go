@@ -322,7 +322,7 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 		t.Fatalf("missing setting %s", key)
 		return model.Setting{}
 	}
-	if color := readSetting(model.SettingAccentColor); string(color.Value) != `"#1a73e8"` || color.Version != 0 {
+	if color := readSetting(model.SettingAccentColor); string(color.Value) != `"#087450"` || color.Version != 0 {
 		t.Fatal(color)
 	}
 	must[[]model.Setting](t)(w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingAccentColor, Value: json.RawMessage(`"#00CcaA"`)}}))

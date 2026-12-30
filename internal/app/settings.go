@@ -9,7 +9,7 @@ import (
 )
 
 var settingDefaults = []model.Setting{
-	{Key: model.SettingAccentColor, Value: json.RawMessage(`"#1a73e8"`)},
+	{Key: model.SettingAccentColor, Value: json.RawMessage(`"#087450"`)},
 	{Key: model.SettingActiveProjectColor, Value: json.RawMessage(`""`)},
 	{Key: model.SettingInactiveProjectColor, Value: json.RawMessage(`""`)},
 	{Key: model.SettingAutoCheckUpdates, Value: json.RawMessage(`true`)},
