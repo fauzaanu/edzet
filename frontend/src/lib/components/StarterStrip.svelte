@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts" generics="T extends StarterItem">
+  import { Button } from '../ui'
   import type { Snippet } from 'svelte'
   import { Plus } from '@lucide/svelte'
   import PaperThumbnail from './PaperThumbnail.svelte'
@@ -71,7 +72,7 @@
   <div class="gallery" bind:this={gallery} onscroll={measure} aria-busy={busy} role="list" aria-label={label}>
     {#each items as item (item.id)}
       <div class="tile" role="listitem" oncontextmenu={onmenu ? event => onmenu(event, item) : undefined}>
-        <button class="tile-open" class:blank={item.blank} type="button" {disabled} title={item.hint} onclick={() => onpick(item)}>
+        <Button variant="plain" class={['tile-open', { blank: item.blank }]} {disabled} title={item.hint} onclick={() => onpick(item)}>
           <PaperThumbnail body={item.body ?? ''} {ratio} fontSize={5.6} lines={18}>
             {#if item.blank}
               <span class="plus"><Plus size={24} strokeWidth={1.6} /></span>
@@ -80,7 +81,7 @@
             {/if}
           </PaperThumbnail>
           <span class="tile-name" dir="auto">{item.name}</span>
-        </button>
+        </Button>
         {#if actions && !item.blank}<div class="tile-actions">{@render actions(item)}</div>{/if}
       </div>
     {/each}
@@ -119,7 +120,7 @@
   .row .tile { flex: none; inline-size: var(--tile); scroll-snap-align: start; }
 
   /* The whole tile is one button; only the sheet moves. */
-  .tile-open {
+  .tile :global(.tile-open) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     inline-size: 100%;
@@ -136,16 +137,16 @@
     text-align: start;
     font-weight: 400;
   }
-  .tile-open:hover:not(:disabled), .tile-open:active:not(:disabled) { background: transparent; }
-  .tile-open:focus-visible { outline: none; }
-  .tile-open:focus-visible :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
-  .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail),
-  .tile:has(.tile-open:hover:not(:disabled)) .tile-actions {
+  .tile :global(.tile-open:hover:not(:disabled)), .tile :global(.tile-open:active:not(:disabled)) { background: transparent; }
+  .tile :global(.tile-open:focus-visible) { outline: none; }
+  .tile :global(.tile-open:focus-visible) :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
+  .tile:has(:global(.tile-open:hover:not(:disabled))) :global(.paper-thumbnail),
+  .tile:has(:global(.tile-open:hover:not(:disabled))) .tile-actions {
     transform: translateY(-2px);
   }
-  .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
-  .tile-open:disabled { color: inherit; }
-  .tile-open:disabled :global(.paper-thumbnail) { opacity: .7; }
+  .tile:has(:global(.tile-open:hover:not(:disabled))) :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
+  .tile :global(.tile-open:disabled) { color: inherit; }
+  .tile :global(.tile-open:disabled) :global(.paper-thumbnail) { opacity: .7; }
 
   .tile-name {
     overflow: hidden;
@@ -164,16 +165,16 @@
     place-items: center;
     inline-size: 44px;
     block-size: 44px;
-    border-radius: 50%;
+    border-radius: var(--r-circle);
     color: var(--accent);
     background: var(--accent-tint);
     transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 150ms var(--ease);
   }
-  .blank:hover:not(:disabled) :global(.paper-thumbnail) {
+  .tile :global(.blank:hover:not(:disabled)) :global(.paper-thumbnail) {
     box-shadow: var(--raise-popover);
   }
-  .blank:hover:not(:disabled) .plus { color: var(--on-accent); background: var(--accent-solid); }
-  .blank:disabled .plus { color: var(--quiet); background: var(--surface); }
+  :global(.blank:hover:not(:disabled)) .plus { color: var(--on-accent); background: var(--accent-solid); }
+  :global(.blank:disabled) .plus { color: var(--quiet); background: var(--surface); }
 
   .tile-actions {
     position: absolute;

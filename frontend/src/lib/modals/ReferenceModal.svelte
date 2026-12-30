@@ -55,9 +55,9 @@
 </script>
 
 <script lang="ts">
+  import { Button, Input, Modal, Select, Textarea } from '../ui'
   import { Check, Copy, Download, FileUp } from '@lucide/svelte'
   import { Clipboard } from '../core/runtime'
-  import Modal from '../components/Modal.svelte'
   import {
     cleanDOI,
     dateYearString,
@@ -305,20 +305,16 @@
     <div class="ref-modal" dir="ltr" lang="en">
       {#if !editingRef}
         <div class="tabs" role="tablist" aria-label="Reference entry mode">
-          <button
-            type="button"
+          <Button variant="ghost" size="sm"
             role="tab"
-            class="ghost sm"
             aria-selected={tab === 'manual'}
             onclick={() => { tab = 'manual'; localError = '' }}
-          >Manual Entry</button>
-          <button
-            type="button"
+          >Manual Entry</Button>
+          <Button variant="ghost" size="sm"
             role="tab"
-            class="ghost sm"
             aria-selected={tab === 'import'}
             onclick={() => { tab = 'import'; localError = '' }}
-          >Import / Export</button>
+          >Import / Export</Button>
         </div>
       {/if}
 
@@ -331,103 +327,99 @@
           <div class="grid two">
             <label class="field">
               <span>Type</span>
-              <select bind:value={refType}>
+              <Select bind:value={refType}>
                 {#each REFERENCE_TYPES as item (item.id)}
                   <option value={item.id}>{item.label}</option>
                 {/each}
-              </select>
+              </Select>
             </label>
             <label class="field">
               <span>Citekey</span>
-              <input
+              <Input
                 type="text"
                 dir="ltr"
                 bind:value={refId}
-                placeholder={previewKey || 'Auto-generated'}
-              />
+                placeholder={previewKey || 'Auto-generated'} />
             </label>
           </div>
 
           <label class="field">
             <span>Title</span>
-            <input
+            <Input
               type="text"
               dir="auto"
               bind:value={title}
-              placeholder="Coral Reef Resilience in Warming Oceans"
-            />
+              placeholder="Coral Reef Resilience in Warming Oceans" />
           </label>
 
           <div class="grid authors-row">
             <label class="field">
               <span>Authors (one per line: Family, Given)</span>
-              <textarea
-                rows="3"
+              <Textarea
+                rows={3}
                 dir="auto"
                 bind:value={authorsText}
-                placeholder={"Smith, Jane Anne\nHassan, Amina"}
-              ></textarea>
+                placeholder={"Smith, Jane Anne\nHassan, Amina"} />
             </label>
             <div class="side-fields">
               <label class="field">
                 <span>Year</span>
-                <input type="text" dir="ltr" bind:value={yearText} placeholder="2024" />
+                <Input type="text" dir="ltr" bind:value={yearText} placeholder="2024" />
               </label>
               <label class="field">
                 <span>Language</span>
-                <select bind:value={language}>
+                <Select bind:value={language}>
                   <option value="en">English (LTR)</option>
                   <option value="dv">Dhivehi (RTL)</option>
                   <option value="auto">Automatic</option>
-                </select>
+                </Select>
               </label>
             </div>
           </div>
 
           <label class="field">
             <span>Journal / Book / Container Title</span>
-            <input
+            <Input
               type="text"
               dir="auto"
               bind:value={containerTitle}
-              placeholder="Marine Ecology Progress Series"
-            />
+              placeholder="Marine Ecology Progress Series" />
           </label>
 
           <div class="grid three">
             <label class="field">
               <span>Volume</span>
-              <input type="text" dir="ltr" bind:value={volume} placeholder="12" />
+              <Input type="text" dir="ltr" bind:value={volume} placeholder="12" />
             </label>
             <label class="field">
               <span>Issue</span>
-              <input type="text" dir="ltr" bind:value={issue} placeholder="3" />
+              <Input type="text" dir="ltr" bind:value={issue} placeholder="3" />
             </label>
             <label class="field">
               <span>Pages</span>
-              <input type="text" dir="ltr" bind:value={page} placeholder="45-52" />
+              <Input type="text" dir="ltr" bind:value={page} placeholder="45-52" />
             </label>
           </div>
 
           <div class="grid two">
             <label class="field">
               <span>Publisher</span>
-              <input type="text" dir="auto" bind:value={publisher} placeholder="Ocean Press" />
+              <Input type="text" dir="auto" bind:value={publisher} placeholder="Ocean Press" />
             </label>
             <label class="field">
               <span>Publisher Place</span>
-              <input type="text" dir="auto" bind:value={publisherPlace} placeholder="Malé" />
+              <Input type="text" dir="auto" bind:value={publisherPlace} placeholder="Malé" />
             </label>
           </div>
 
           <div class="grid two">
             <label class="field">
               <span>DOI</span>
-              <input type="text" dir="ltr" bind:value={doi} placeholder="10.1000/coral.2024.01" />
+              <Input type="text" dir="ltr" bind:value={doi} placeholder="10.1000/coral.2024.01" />
             </label>
             <label class="field">
               <span>URL</span>
-              <input type="url" dir="ltr" bind:value={url} placeholder="https://example.org/study" />
+              <Input type="url" dir="ltr" bind:value={url} placeholder="https://example.org/study" />
             </label>
           </div>
 
@@ -446,20 +438,19 @@
           <section class="io-card">
             <div class="io-head">
               <h3>Import references</h3>
-              <select aria-label="Import format" bind:value={importFormat}>
+              <Select label="Import format" bind:value={importFormat}>
                 <option value="auto">Auto-detect</option>
                 <option value="bibtex">BibTeX</option>
                 <option value="ris">RIS</option>
                 <option value="csl-json">CSL-JSON</option>
-              </select>
+              </Select>
             </div>
-            <textarea
+            <Textarea
               class="io-input"
-              rows="7"
+              rows={7}
               dir="auto"
               bind:value={importRaw}
-              placeholder={"@article{smith2024coral,\n  author = {Smith, Jane},\n  title = {Coral Reef Resilience},\n  journal = {Marine Ecology},\n  year = {2024}\n}"}
-            ></textarea>
+              placeholder={"@article{smith2024coral,\n  author = {Smith, Jane},\n  title = {Coral Reef Resilience},\n  journal = {Marine Ecology},\n  year = {2024}\n}"} />
             {#if importRaw.trim()}
               <div class="parse-status">
                 {#if parsedImportPreview.error}
@@ -491,52 +482,49 @@
             <div class="io-head">
               <h3>Export library ({existingRefs.length})</h3>
               <div class="export-controls">
-                <select
-                  aria-label="Export format"
+                <Select
+                  label="Export format"
                   value={exportFormat}
                   onchange={event => void refreshExport(event.currentTarget.value as ExportReferenceFormat)}
                 >
                   <option value="bibtex">BibTeX (.bib)</option>
                   <option value="ris">RIS (.ris)</option>
                   <option value="csl-json">CSL-JSON (.json)</option>
-                </select>
-                <button type="button" class="ghost sm" disabled={!existingRefs.length} onclick={() => void copyExport()}>
+                </Select>
+                <Button variant="ghost" size="sm" disabled={!existingRefs.length} onclick={() => void copyExport()}>
                   {#if copiedExport}<Check size={14} strokeWidth={1.75} />Copied{:else}<Copy size={14} strokeWidth={1.75} />Copy{/if}
-                </button>
-                <button type="button" class="ghost sm" disabled={!existingRefs.length} onclick={downloadExport}>
+                </Button>
+                <Button variant="ghost" size="sm" disabled={!existingRefs.length} onclick={downloadExport}>
                   <Download size={14} strokeWidth={1.75} />Save
-                </button>
+                </Button>
               </div>
             </div>
-            <textarea
+            <Textarea
               class="io-output"
-              rows="5"
+              rows={5}
               readonly
               dir="ltr"
               data-selectable
-              value={existingRefs.length ? localExportPreview : 'No references in this document yet.'}
-            ></textarea>
+              value={existingRefs.length ? localExportPreview : 'No references in this document yet.'} />
           </section>
         </div>
       {/if}
     </div>
 
     {#snippet footer()}
-      <button type="button" class="ghost" onclick={onClose}>Cancel</button>
+      <Button variant="ghost" onclick={onClose}>Cancel</Button>
       {#if tab === 'manual'}
-        <button type="submit" form="manual-ref-form" class="primary" disabled={busy}>
+        <Button variant="primary" type="submit" form="manual-ref-form" disabled={busy}>
           {busy ? 'Saving…' : editingRef ? 'Save Changes' : 'Add Reference'}
-        </button>
+        </Button>
       {:else}
-        <button
-          type="button"
-          class="primary"
+        <Button variant="primary"
           disabled={busy || !importRaw.trim() || parsedImportPreview.refs.length === 0}
           onclick={() => void submitImport()}
         >
           <FileUp size={14} strokeWidth={1.75} />
           {busy ? 'Importing…' : `Import ${parsedImportPreview.refs.length || ''}`.trim()}
-        </button>
+        </Button>
       {/if}
     {/snippet}
   </Modal>
@@ -552,7 +540,7 @@
   .tabs {
     position: sticky;
     inset-block-start: -4px;
-    z-index: 2;
+    z-index: var(--z-sticky);
     display: flex;
     gap: 4px;
     margin-inline: -20px;
@@ -561,8 +549,8 @@
     border-block-start: 1px solid var(--line);
     border-block-end: 1px solid var(--line);
   }
-  .tabs button { flex: none; color: var(--muted); }
-  .tabs button[aria-selected='true'] {
+  .tabs :global(button) { flex: none; color: var(--muted); }
+  .tabs :global(button[aria-selected='true']) {
     background: var(--elevated);
     color: var(--ink);
     box-shadow: var(--raise-1);
@@ -572,9 +560,9 @@
     margin: 0;
     padding: 8px 12px;
     border-radius: var(--r-control);
-    border: 1px solid color-mix(in srgb, var(--danger, #c43e3e) 35%, var(--line));
-    background: color-mix(in srgb, var(--danger, #c43e3e) 8%, var(--paper));
-    color: var(--danger, #c43e3e);
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line));
+    background: color-mix(in srgb, var(--danger) 8%, var(--paper));
+    color: var(--danger);
     font-size: var(--fs-13);
   }
 
@@ -599,14 +587,14 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .field :is(input, select, textarea) {
+  .field :global(:is(input, select, textarea)) {
     inline-size: 100%;
     color: var(--ink);
     border-color: var(--line);
     font-size: var(--fs-13);
     font-weight: 400;
   }
-  .field :is(input, select, textarea):focus-visible {
+  .field :global(:is(input, select, textarea)):focus-visible {
     outline: none;
     border-color: var(--field-line);
     background-color: var(--paper);
@@ -641,7 +629,7 @@
   .citekey {
     flex: none;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--pill);
     color: var(--accent);
     font-family: var(--mono-font);
@@ -683,8 +671,8 @@
     gap: 6px;
     flex-wrap: wrap;
   }
-  .io-input,
-  .io-output {
+  .io-card :global(.io-input),
+  .io-card :global(.io-output) {
     inline-size: 100%;
     font-family: var(--mono-font);
     font-size: var(--fs-12);
@@ -692,7 +680,7 @@
     color: var(--ink);
     border-color: var(--line);
   }
-  .io-output {
+  .io-card :global(.io-output) {
     background: var(--chrome);
     color: var(--muted);
   }
@@ -700,7 +688,7 @@
     font-size: var(--fs-12);
   }
   .parse-ok { color: var(--accent); font-weight: 500; }
-  .parse-err { color: var(--danger, #c43e3e); }
+  .parse-err { color: var(--danger); }
 
   .parsed-list-scroll {
     max-block-size: 140px;

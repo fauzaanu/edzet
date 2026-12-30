@@ -44,7 +44,7 @@
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 
 <div class="plugin-suggester" {id} role="listbox" aria-label="Suggestions" dir="ltr" lang="en" popover="manual" use:showInTopLayer
-  bind:this={list} bind:offsetWidth={width} bind:offsetHeight={height} style:left={left + 'px'} style:top={top + 'px'}>
+  bind:this={list} bind:offsetWidth={width} bind:offsetHeight={height} style:inset-inline-start={left + 'px'} style:top={top + 'px'}>
   {#each items as item, index (index)}
     {@const Icon = item.icon ? resolvePluginIcon(item.icon) : null}
     <!-- The canvas keeps focus and handles the keys; the pointer picks directly. -->
@@ -85,7 +85,7 @@
     gap: 8px;
     min-block-size: 28px;
     padding: 3px 8px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     cursor: pointer;
   }
   .option:is(:focus, :focus-visible) { outline: none; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, IconButton, Input } from '../ui'
   import { ChartColumn, VectorSquare, X } from '@lucide/svelte'
   import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte'
   import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
@@ -819,7 +820,7 @@
 <section class="spreadsheet" aria-label={'Spreadsheet ' + title} lang="en" dir="ltr">
   {#if notice}
     <div class="notice-row">
-      <span class="notice" role="alert" dir="auto">{notice}<button type="button" class="icon ghost" aria-label="Dismiss" title="Dismiss" onclick={() => { notice = '' }}><X size={12} strokeWidth={1.75} /></button></span>
+      <span class="notice" role="alert" dir="auto">{notice}<IconButton label="Dismiss" title="Dismiss" onclick={() => { notice = '' }}><X size={12} strokeWidth={1.75} /></IconButton></span>
     </div>
   {/if}
 
@@ -830,13 +831,13 @@
   {#if conflict}
     <div class="conflict" role="alert">
       <p>This spreadsheet changed elsewhere, for example through chat, while it had unsaved edits here.</p>
-      <button type="button" onclick={() => void reload()}>Load the newer version</button>
-      <button type="button" class="primary" onclick={() => void keepMine()}>Keep my edits</button>
+      <Button onclick={() => void reload()}>Load the newer version</Button>
+      <Button variant="primary" onclick={() => void keepMine()}>Keep my edits</Button>
     </div>
   {/if}
 
   {#if loadError}
-    <div class="conflict" role="alert"><p>{loadError}</p><button type="button" onclick={() => void load()}>Retry</button></div>
+    <div class="conflict" role="alert"><p>{loadError}</p><Button onclick={() => void load()}>Retry</Button></div>
   {:else if loaded}
     <Toolbar {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()}
       onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }}
@@ -865,12 +866,12 @@
 
     <div class="formula-row">
       <form class="name-box" onsubmit={jump}>
-        <input dir="ltr" aria-label="Cell reference; type one and press Enter to go there" title="Go to a cell or range" bind:value={nameBox} />
+        <Input dir="ltr" aria-label="Cell reference; type one and press Enter to go there" title="Go to a cell or range" bind:value={nameBox} />
       </form>
       <span class="fx" aria-hidden="true">fx</span>
       <div class="formula-field">
-        <input
-          bind:this={formulaInput}
+        <Input
+          bind:ref={formulaInput}
           class="formula"
           dir={barValue.startsWith('=') ? 'ltr' : 'auto'}
           spellcheck="false"
@@ -906,7 +907,7 @@
         <aside bind:this={chartPanel} class="charts" class:collapsed={!showCharts} aria-label="Charts">
           <div class="charts-head">
             <span>Charts</span>
-            <button type="button" class="icon ghost" aria-label="Hide charts" title="Hide charts" onclick={() => { showCharts = false }}><X size={14} strokeWidth={1.75} /></button>
+            <IconButton label="Hide charts" title="Hide charts" onclick={() => { showCharts = false }}><X size={14} strokeWidth={1.75} /></IconButton>
           </div>
           {#each charts as item (item.chart.id)}
             <div class="chart-card" class:chart-focused={focusedChartId === item.chart.id} data-chart-id={item.chart.id}>
@@ -937,13 +938,13 @@
               <div class="chart-meta">
                 <span dir="ltr">{item.chart.extend ? 'Starting range · ' : ''}{item.chart.range}</span>
                 <div class="chart-actions">
-                  <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => { editingChart = item.chart; dialog = 'chart' }}>Edit</button>
+                  <Button variant="ghost" size="sm" disabled={ctl.locked} onclick={() => { editingChart = item.chart; dialog = 'chart' }}>Edit</Button>
                   <ChartExport disabled={!item.data || !!item.data.problem || !!item.plot?.invalid || conflict} save={format => saveChartFile(item.chart, format)} />
-                  <button type="button" class="ghost sm" title="Place this chart on a Canvas board" onclick={() => sendChartToCanvas(item.chart)}>
+                  <Button variant="ghost" size="sm" title="Place this chart on a Canvas board" onclick={() => sendChartToCanvas(item.chart)}>
                     <VectorSquare size={12} strokeWidth={1.75} />
                     <span>Add to canvas</span>
-                  </button>
-                  <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button>
+                  </Button>
+                  <Button variant="ghost" size="sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</Button>
                 </div>
               </div>
             </div>
@@ -963,7 +964,7 @@
           <span class="readout">{cellRef(active)}<bdi>{formatValue(ctl.value(active), ctl.sheet?.styles?.[cellRef(active)])}</bdi></span>
         {/if}
         {#if charts.length && !showCharts}
-          <button type="button" class="ghost sm" onclick={() => { showCharts = true }}><ChartColumn size={12} strokeWidth={1.75} /> Charts</button>
+          <Button variant="ghost" size="sm" onclick={() => { showCharts = true }}><ChartColumn size={12} strokeWidth={1.75} /> Charts</Button>
         {/if}
       </div>
     </div>
@@ -1014,8 +1015,8 @@
       <Shortcuts />
       <section class="print-options">
         <h3>Printing</h3>
-        <label><input type="checkbox" checked={ctl.sheet.print?.fitWidth} disabled={ctl.locked} onchange={event => setFitWidth(event.currentTarget.checked)} /> Fit columns to the page width</label>
-        <label>Repeat the first <input type="number" min="0" max="20" value={ctl.sheet.print?.repeatRows ?? 0} disabled={ctl.locked}
+        <label><Checkbox checked={ctl.sheet.print?.fitWidth} disabled={ctl.locked} onchange={event => setFitWidth(event.currentTarget.checked)} /> Fit columns to the page width</label>
+        <label>Repeat the first <Input type="number" min="0" max="20" value={ctl.sheet.print?.repeatRows ?? 0} disabled={ctl.locked}
           onchange={event => setRepeatRows(Math.max(0, Math.min(20, Number(event.currentTarget.value) || 0)))} /> rows on every page</label>
       </section>
     {:else if dialog === 'validation' || dialog === 'conditional'}
@@ -1063,13 +1064,13 @@
 <style>
   .spreadsheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; min-inline-size: 0; container-type: inline-size; container-name: sheet; background: var(--frame); }
   .notice-row { display: flex; align-items: center; padding: 4px 12px; }
-  .notice { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 2px 4px 2px 10px; border-radius: var(--r-control); background: var(--warning-tint); font-size: var(--fs-12); }
-  .notice button { min-block-size: 20px; inline-size: 20px; }
+  .notice { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding-block: 2px; padding-inline: 10px 4px; border-radius: var(--r-control); background: var(--warning-tint); font-size: var(--fs-12); }
+  .notice :global(button) { min-block-size: 20px; inline-size: 20px; }
   .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--r-card); background: var(--warning-tint); font-size: var(--fs-13); }
   .conflict p { margin: 0; flex: 1; }
   .formula-row {
     position: relative;
-    z-index: 20;
+    z-index: var(--ui-popup-layer);
     flex: none;
     display: flex;
     align-items: center;
@@ -1078,7 +1079,7 @@
     background: var(--paper);
     border-block-end: 1px solid var(--line);
   }
-  .formula-row input {
+  .formula-row :global(input) {
     block-size: 100%;
     min-block-size: 0;
     padding: 0 12px;
@@ -1088,15 +1089,15 @@
     font: var(--fs-13) var(--mono-font);
     font-variant-numeric: tabular-nums;
   }
-  .formula-row input:focus { background: var(--chrome); box-shadow: inset 0 -2px var(--accent-solid); }
+  .formula-row :global(input:focus) { background: linear-gradient(var(--accent-solid), var(--accent-solid)) bottom / 100% 2px no-repeat var(--chrome); }
   .name-box { flex: none; display: flex; align-items: center; block-size: 100%; }
-  .name-box input { inline-size: 8rem; padding-inline: 6px; text-align: center; font-size: var(--fs-12); font-weight: 600; }
+  .name-box :global(input) { inline-size: 8rem; padding-inline: 6px; text-align: center; font-size: var(--fs-12); font-weight: 600; }
   .fx {
     flex: none;
     padding-inline: 12px;
     border-inline: 1px solid var(--bezel);
     color: var(--muted);
-    font: italic 600 14px/18px Georgia, serif;
+    font: italic 600 var(--fs-14)/18px Georgia, serif;
   }
   .formula-field {
     position: relative;
@@ -1105,26 +1106,20 @@
     block-size: 100%;
     display: flex;
   }
-  .formula { flex: 1; min-inline-size: 0; inline-size: 100%; }
+  .formula-field :global(.formula) { flex: 1; min-inline-size: 0; inline-size: 100%; }
   .body { position: relative; flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
 
-  .body.ai-frame::after { z-index: 3; }
-  .body.ai-frame[data-ai='work']::after {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 28%, transparent), inset 0 0 24px color-mix(in srgb, var(--ai-halo) 12%, transparent);
-  }
-  .body.ai-frame[data-ai='read']::after {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 45%, transparent), inset 0 0 36px color-mix(in srgb, var(--ai-halo) 22%, transparent);
-  }
+  .body.ai-frame::after { z-index: var(--z-workspace); }
   .charts { flex: none; inline-size: min(26rem, 40%); min-inline-size: 0; min-block-size: 0; overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
   .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); transition: box-shadow 0.2s ease; }
-  .chart-card.chart-focused { box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-2); }
+  .chart-card.chart-focused { padding: 8px; border: 2px solid var(--accent-solid); box-shadow: var(--raise-2); }
   .charts.collapsed { display: none; }
   .chart-problem { font-size: var(--fs-12); color: var(--warning); }
   .chart-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-block-start: 8px; padding-block-start: 5px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: var(--fs-12); }
   .chart-meta span { margin-inline-end: auto; font-family: var(--mono-font); overflow-wrap: anywhere; }
   .chart-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; font-family: var(--ui-font); }
-  .chart-meta button:focus-visible { text-decoration: underline; }
+  .chart-meta :global(button:focus-visible) { text-decoration: underline; }
   /* One quiet strip, matching Status.svelte: 28px, 12px muted text, hairline above. */
   .status-row {
     flex: none;
@@ -1152,20 +1147,22 @@
   .stats .readout { flex: 0 1 auto; display: flex; min-inline-size: 0; align-items: center; gap: 9px; }
   .readout bdi { padding-inline: 9px 0; overflow: hidden; text-overflow: ellipsis; }
   .readout bdi:dir(rtl) { border-inline-end: 1px solid var(--bezel); padding-inline: 0 9px; }
-  .stats button { flex: none; min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
-  .stats button:hover { background: var(--pill); color: var(--ink); }
+  .status-row :global {
+    .stats button { flex: none; min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
+    .stats button:hover { background: var(--pill); color: var(--ink); }
+  }
   .loading { padding: 24px; color: var(--muted); }
   .print-options { display: grid; gap: 8px; margin-block-start: 16px; font-size: var(--fs-13); }
   .print-options h3 { margin: 0; font-size: var(--fs-13); color: var(--muted); }
   .print-options label { display: flex; align-items: center; gap: 6px; }
-  .print-options input[type="number"] { inline-size: 4rem; }
+  .print-options :global(input[type="number"]) { inline-size: 4rem; }
   .print-sheet { display: none; }
 
   /* A narrow sheet (Files and Chat open beside it): charts move under the grid. */
   @container sheet (max-width: 680px) {
     .body { flex-direction: column; }
     .charts { inline-size: 100%; max-block-size: 42%; border-inline-start: 0; border-block-start: 1px solid var(--line); }
-    .name-box input { inline-size: 5.5rem; }
+    .name-box :global(input) { inline-size: 5.5rem; }
   }
 
   @container sheet (max-width: 510px) {
@@ -1176,16 +1173,16 @@
   @media print {
     :global(.masthead), :global(.dock-slot), :global(.chat-sidebar), :global(.status) { display: none !important; }
     .notice-row, .formula-row, .status-row, .conflict, .charts-head, .chart-meta { display: none; }
-    .spreadsheet { block-size: auto; background: none; }
+    .spreadsheet { color-scheme: light; block-size: auto; background: none; }
     .body { display: block; flex: none; }
     .body > :global(:not(.charts)) { display: none; }
     .charts, .charts.collapsed { display: block; inline-size: 100%; max-block-size: none; overflow: visible; border: 0; padding: 0; background: none; }
-    .chart-card { max-inline-size: 150mm; margin: 0 auto 8mm; break-inside: avoid; box-shadow: none; background: white; }
-    .print-sheet { display: table; color-scheme: light; color: black; background: white; border-collapse: collapse; font-size: 10pt; font-family: var(--writing-font, var(--ui-font)); }
+    .chart-card { max-inline-size: 150mm; margin: 0 auto 8mm; break-inside: avoid; box-shadow: none; background: var(--paper); }
+    .print-sheet { display: table; color-scheme: light; color: var(--ink); background: var(--paper); border-collapse: collapse; font-size: var(--fs-control); font-family: var(--writing-font, var(--ui-font)); }
     .print-sheet.fit { inline-size: 100%; table-layout: fixed; }
-    .print-sheet th, .print-sheet td { padding: 2pt 4pt; border: 0.5pt solid #999; overflow-wrap: anywhere; vertical-align: top; }
+    .print-sheet th, .print-sheet td { padding: 2pt 4pt; border: 0.5pt solid color-mix(in srgb, var(--ink) 45%, var(--paper)); overflow-wrap: anywhere; vertical-align: top; }
     .print-sheet thead { display: table-header-group; }
-    .print-sheet thead th { background: #eee; font-weight: 700; }
+    .print-sheet thead th { background: var(--surface); font-weight: 700; }
     .print-sheet tr { break-inside: avoid; }
   }
 </style>

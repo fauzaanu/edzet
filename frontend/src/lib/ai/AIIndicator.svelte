@@ -25,21 +25,22 @@
     border-radius: inherit;
     pointer-events: none;
   }
-  .file-glow { z-index: 1; }
+  .file-glow { z-index: var(--z-sticky); }
   /* Keep the rim stationary. Only the diffuse light outside the card changes. */
   .file-glow::before {
     content: '';
     padding: 1px;
     background: var(--ai-rim);
     opacity: 0.55;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask: linear-gradient(var(--shade) 0 0) content-box, linear-gradient(var(--shade) 0 0);
     -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(var(--shade) 0 0) content-box, linear-gradient(var(--shade) 0 0);
     mask-composite: exclude;
   }
   .file-glow::after {
     content: '';
-    box-shadow: 0 0 6px var(--ai-halo);
+    --ui-halo-shadow: 0 0 6px var(--ai-halo);
+    box-shadow: var(--ui-halo-shadow);
     opacity: 0.16;
   }
   @media (prefers-reduced-motion: no-preference) {
@@ -50,10 +51,13 @@
     50% { opacity: 0.24; }
   }
   .file-glow.inner {
-    z-index: -1;
+    --z-inner-glow: -1;
+    z-index: var(--z-inner-glow);
     overflow: hidden;
-    border: 1px solid #2bc99080;
-    box-shadow: inset 0 0 15px #14ed9640, inset 0 0 5px #41e7b92a;
+    border: 1px solid color-mix(in srgb, var(--ai-green) 50%, transparent);
+    --ui-inner-glow-shadow: inset 0 0 15px color-mix(in srgb, var(--ai-halo) 25%, transparent),
+      inset 0 0 5px color-mix(in srgb, var(--ai-teal) 16%, transparent);
+    box-shadow: var(--ui-inner-glow-shadow);
   }
   .file-glow.inner::before {
     content: '';
@@ -64,9 +68,9 @@
     -webkit-mask: none;
     mask: none;
     background:
-      radial-gradient(ellipse at 22% 18%, #61f7b558, transparent 46%),
-      radial-gradient(ellipse at 78% 86%, #38edd552, transparent 45%),
-      radial-gradient(ellipse at 44% 88%, #b2f96b30, transparent 36%);
+      radial-gradient(ellipse at 22% 18%, color-mix(in srgb, var(--ai-halo) 34%, transparent), transparent 46%),
+      radial-gradient(ellipse at 78% 86%, color-mix(in srgb, var(--ai-teal) 32%, transparent), transparent 45%),
+      radial-gradient(ellipse at 44% 88%, color-mix(in srgb, var(--ai-lime) 19%, transparent), transparent 36%);
     opacity: 0.88;
     transform: translate3d(-10%, 0, 0);
     will-change: transform, opacity;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { t } from '../i18n.svelte'
   import { Bold, ChevronsDownUp, ChevronsUpDown, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, Type, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
@@ -3411,10 +3412,10 @@
 {#snippet formatButtons()}
   {#each tools as tool (tool.id)}
     {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
-    <button class="ghost icon" type="button" aria-label={tool.label} title={description} disabled={!canFormat}
+    <Button variant="ghost" class="icon" aria-label={tool.label} title={description} disabled={!canFormat}
       onpointerdown={event => event.preventDefault()} onclick={() => void toolbarFormat(tool.id)}>
       <tool.icon size={15} strokeWidth={1.75} />
-    </button>
+    </Button>
   {/each}
 {/snippet}
 
@@ -3422,8 +3423,8 @@
   <div class="document-formats" role="group" aria-label={t('formatText')} onfocusout={checkBlur}
     title={canFormat || disabled ? undefined : 'Select text or click a paragraph to format it'}>
     {@render formatButtons()}
-    <button class="ghost icon" type="button" title="Text and paragraph styles" aria-label="Text and paragraph styles" disabled={!canFormat}
-      onpointerdown={event => event.preventDefault()} onclick={() => void toolbarFormat('style')}><Type size={15} /></button>
+    <Button variant="ghost" class="icon" title="Text and paragraph styles" aria-label="Text and paragraph styles" disabled={!canFormat}
+      onpointerdown={event => event.preventDefault()} onclick={() => void toolbarFormat('style')}><Type size={15} /></Button>
   </div>
 {/snippet}
 
@@ -3447,13 +3448,13 @@
 
 
 {#snippet mark(selected: boolean, top: number | null, line: boolean, open: () => void)}
-  <button type="button" class="margin-mark" class:selected tabindex="-1" style:top={top === null ? undefined : top + 'px'}
+  <Button variant="plain" class={['margin-mark', { selected }]} tabindex={-1} style={top === null ? undefined : `top: ${top}px`}
     aria-label={selected ? 'Selection actions' : line ? 'New line actions' : 'Paragraph actions'}
     title={(selected ? 'Selection actions' : 'Actions') + ' (' + command + 'K)'} aria-keyshortcuts="Meta+K Control+K"
     disabled={disabled || slipBusy} onpointerdown={event => event.preventDefault()}
     onmousedown={event => event.preventDefault()} onclick={event => { event.stopPropagation(); open() }}>
     {#if line}<Plus size={15} strokeWidth={1.9} />{:else}<PenLine size={14} strokeWidth={1.9} />{/if}
-  </button>
+  </Button>
 {/snippet}
 
 {#snippet notes(block: BlockRange, items: PlacedDecoration[])}
@@ -3464,13 +3465,13 @@
   {@const severity = topSeverity(items)}
   {@const Icon = severity === 'error' ? CircleAlert : severity === 'warning' ? TriangleAlert : Info}
   {@const summary = items.map(item => severityLabel[item.severity] + (item.message ? ': ' + item.message : '')).join('\n')}
-  <button type="button" class="margin-note" data-severity={severity} aria-expanded={diagnostic === block.start}
+  <Button variant="plain" class="margin-note" data-severity={severity} aria-expanded={diagnostic === block.start}
     aria-label={items.length + (items.length === 1 ? ' note' : ' notes') + ', ' + severityLabel[severity]} title={summary}
     onpointerdown={event => event.preventDefault()} onmousedown={event => event.preventDefault()}
     onclick={event => { event.stopPropagation(); diagnostic = diagnostic === block.start ? null : block.start }}
     onkeydown={event => { if (event.key === 'Escape') closeDiagnostic(event); event.stopPropagation() }}>
     <Icon size={13} strokeWidth={2} />
-  </button>
+  </Button>
   {#if diagnostic === block.start}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Clicks are only stopped from reaching the block; the buttons inside are the controls.) -->
     <div class="diagnostic" role="dialog" tabindex="-1" aria-label="Notes" dir="ltr" lang="en"
@@ -3485,8 +3486,8 @@
             {#if item.fixes?.length}
               <div class="diagnostic-fixes">
                 {#each item.fixes as fix, index (index)}
-                  <button type="button" class="ghost" disabled={disabled || slipBusy}
-                    title={'Replace with “' + fix.text + '”'} onclick={() => applyFix(item, fix)}>{fix.label}</button>
+                  <Button variant="ghost" disabled={disabled || slipBusy}
+                    title={'Replace with “' + fix.text + '”'} onclick={() => applyFix(item, fix)}>{fix.label}</Button>
                 {/each}
               </div>
             {/if}
@@ -3503,23 +3504,23 @@
   {#if fold || markers.length}
     {@const closed = !!fold && folded.has(foldId(fold))}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (Clicks are only stopped from reaching the block; the buttons inside are the controls.) -->
-    <span class="plugin-gutter" dir="ltr" lang="en" onclick={event => event.stopPropagation()}>
+    <span class="plugin-gutter" lang="en" onclick={event => event.stopPropagation()}>
       {#if fold}
         {@const count = foldCount(fold)}
         {@const what = (fold.label || 'section') + ' · ' + count + (count === 1 ? ' block' : ' blocks')}
-        <button type="button" class="gutter-item" aria-expanded={!closed} aria-label={(closed ? 'Unfold ' : 'Fold ') + what}
+        <Button variant="plain" class="gutter-item" aria-expanded={!closed} aria-label={(closed ? 'Unfold ' : 'Fold ') + what}
           title={(closed ? 'Unfold ' : 'Fold ') + what} onpointerdown={event => event.preventDefault()}
           onkeydown={event => event.stopPropagation()} onclick={() => toggleFold(fold)}>
           {#if closed}<ChevronsUpDown size={13} strokeWidth={2} />{:else}<ChevronsDownUp size={13} strokeWidth={2} />{/if}
-        </button>
+        </Button>
       {/if}
       {#each markers as marker (marker.key)}
         {@const MarkerIcon = marker.icon ? resolvePluginIcon(marker.icon) : null}
         {#if marker.onClick}
-          <button type="button" class="gutter-item" title={marker.title || undefined} aria-label={marker.title || marker.text || 'Margin mark'}
+          <Button variant="plain" class="gutter-item" title={marker.title || undefined} aria-label={marker.title || marker.text || 'Margin mark'}
             onpointerdown={event => event.preventDefault()} onkeydown={event => event.stopPropagation()} onclick={marker.onClick}>
             {#if MarkerIcon}<MarkerIcon size={13} strokeWidth={2} />{:else}<span dir="auto">{marker.text}</span>{/if}
-          </button>
+          </Button>
         {:else}
           <span class="gutter-item" title={marker.title || undefined}>
             {#if MarkerIcon}<MarkerIcon size={13} strokeWidth={2} aria-hidden="true" />{:else}<span dir="auto">{marker.text}</span>{/if}
@@ -3529,10 +3530,10 @@
     </span>
     {#if fold && closed}
       {@const count = foldCount(fold)}
-      <button type="button" class="fold-note" dir="ltr" lang="en" title="Unfold" onpointerdown={event => event.preventDefault()}
+      <Button variant="plain" class="fold-note" dir="ltr" lang="en" title="Unfold" onpointerdown={event => event.preventDefault()}
         onkeydown={event => event.stopPropagation()} onclick={event => { event.stopPropagation(); toggleFold(fold) }}>
         {count} {count === 1 ? 'block' : 'blocks'} folded
-      </button>
+      </Button>
     {/if}
   {/if}
 {/snippet}
@@ -3610,21 +3611,21 @@
         onactive={index => { if (suggester) suggester = { ...suggester, active: index } }} />
     {/if}
     {#if bubbleOpen && anchor}
-      <div class="format-bubble" role="group" aria-label={t('formatText')}
+      <div class="format-bubble" dir="ltr" role="group" aria-label={t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
-        style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
+        style:inset-inline-start={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
         style:top={Math.max(8, Math.min(
           anchor.top >= bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
           viewportHeight - bubbleHeight - 8)) + 'px'}
         onfocusout={checkBlur}>
         {#if !toolsOpen}
           {@render formatButtons()}
-          <button class="ghost plugin-action" type="button" title={'Format (' + command + shift + 'F)'}
-            onpointerdown={event => event.preventDefault()} onclick={() => openFormat()}>Format</button>
+          <Button variant="ghost" class="plugin-action" title={'Format (' + command + shift + 'F)'}
+            onpointerdown={event => event.preventDefault()} onclick={() => openFormat()}>Format</Button>
         {/if}
         {#each plugins.selectionActions as action (action.key)}
-          <button class="ghost plugin-action" type="button" title={action.title || action.label}
-            onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</button>
+          <Button variant="ghost" class="plugin-action" title={action.title || action.label}
+            onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</Button>
         {/each}
       </div>
     {/if}
@@ -3721,8 +3722,8 @@
 {/snippet}
 
 {#snippet emptyWrapper(offset: number)}
-  <button type="button" class="ghost sm empty-wrapper" disabled={disabled || slipBusy}
-    onclick={() => void startEmptyBlock(editing && offset > prefix.length ? offset - skeleton.length + body.length : offset)}>Add text</button>
+  <Button variant="ghost" size="sm" class="empty-wrapper" disabled={disabled || slipBusy}
+    onclick={() => void startEmptyBlock(editing && offset > prefix.length ? offset - skeleton.length + body.length : offset)}>Add text</Button>
 {/snippet}
 
 {#snippet richUnit(index: number)}
@@ -3746,9 +3747,9 @@
     {/each}
   {/if}
   {#if slipIndex === stableBlocks.length}{@render slipSurface()}{/if}
-  <button class="writing-append ghost" type="button" aria-label={t('appendBlock')}
+  <Button variant="ghost" class="writing-append" aria-label={t('appendBlock')}
     disabled={disabled || slipBusy} onclick={() => void startEmptyBlock()}
-    ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></button>
+    ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></Button>
 </div>
 {/snippet}
 
@@ -3798,14 +3799,20 @@
       zoom: var(--editor-type-scale, 1);
     }
   }
-  .empty-wrapper { font-family: var(--ui-font, inherit); }
+  .writing-body :global(.empty-wrapper) { font-family: var(--ui-font, inherit); }
   /* Without page setup the document keeps the theme's ink. */
   .writing-body:not(.paged) :global(.ez-rich .ez-doc), .writing-body:not(.paged) :global(.ez-rich [class*='ez-style-']) { color: inherit; }
-  .writing-body.paged { color: #111111; }
-  .writing-body.paged :is(.margin-mark, .target-text) { color-scheme: light; }
+  .writing-body.paged {
+    /* ui-ignore color -- Paged text uses the printed document ink in both themes. */
+    color: #111111;
+  }
+  .writing-body.paged :global(.margin-mark), .writing-body.paged .target-text { color-scheme: light; }
   .writing-body :global([data-wrapper]) { min-inline-size: 0; }
   /* Paper-coloured wrappers keep dark ink in every theme. */
-  .writing-body :global(.ez-callout) { color: #111111; }
+  .writing-body :global(.ez-callout) {
+    /* ui-ignore color -- Callouts render on fixed paper fills even in dark mode. */
+    color: #111111;
+  }
   .writing-body :global(.ez-pagebreak) {
     display: flex; align-items: center; gap: 8px; color: var(--quiet); font: var(--fs-12) var(--ui-font, sans-serif);
   }
@@ -3831,32 +3838,32 @@
     color: var(--ink);
   }
   .format-bubble:popover-open { display: flex; flex-wrap: wrap; align-items: center; }
-  .format-bubble > button {
+  .format-bubble > :global(button) {
     inline-size: 28px;
     min-block-size: 28px;
     padding: 0;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     color: var(--muted);
   }
-  .format-bubble > button:hover:not(:disabled) { color: var(--ink); }
-  .format-bubble > .plugin-action { inline-size: auto; padding-inline: 8px; font-size: var(--fs-13); }
+  .format-bubble > :global(button:hover:not(:disabled)) { color: var(--ink); }
+  .format-bubble > :global(.plugin-action) { inline-size: auto; padding-inline: 8px; font-size: var(--fs-13); }
 
   /* Blocks are focusable so the keyboard can reach them. Focus shows as a rule
      in the margin, never as a box drawn around the text. */
   .writing-preview { position: relative; }
   .writing-preview:is(:focus, :focus-visible) { outline: none; }
-  .writing-preview:focus-visible { border-radius: 0; box-shadow: inset 2px 0 0 var(--accent); }
-  .writing-body[dir='rtl'] .writing-preview:focus-visible { box-shadow: inset -2px 0 0 var(--accent); }
-  .writing-append:is(:focus, :focus-visible) { outline: none; }
-  .writing-append:focus-visible { background: linear-gradient(var(--accent), var(--accent)) no-repeat left top / 2px 1.6em; }
-  .writing-body[dir='rtl'] .writing-append:focus-visible { background-position: right top; }
+  .writing-preview:focus-visible { border-radius: 0; background: linear-gradient(var(--accent), var(--accent)) no-repeat left / 2px 100%; }
+  .writing-body[dir='rtl'] .writing-preview:focus-visible { background-position: right; }
+  .writing-body :global(.writing-append:is(:focus, :focus-visible)) { outline: none; }
+  .writing-body :global(.writing-append:focus-visible) { background: linear-gradient(var(--accent), var(--accent)) no-repeat left top / 2px 1.6em; }
+  .writing-body[dir='rtl'] :global(.writing-append:focus-visible) { background-position: right top; }
 
   /* Keep the transparent button in the gutter so moving directly onto it
      reveals the same action as hovering the corresponding text. */
-  .margin-mark {
+  .writing-body :global(.margin-mark) {
     position: absolute;
     top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
-    left: -20px;
+    inset-inline-start: -20px;
     display: grid;
     place-items: center;
     inline-size: 20px;
@@ -3864,7 +3871,7 @@
     min-block-size: 0;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: transparent;
     box-shadow: none;
     color: var(--muted);
@@ -3874,20 +3881,18 @@
     cursor: pointer;
     transition: opacity 120ms var(--ease), top 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
   }
-  .writing-body[dir='rtl'] .margin-mark { left: auto; right: -20px; }
   /* On a narrow desk the sheet's side padding is at its 28px floor, so the
      mark sits closer to the text and stays clear of the paper's edge. */
   @container desk (max-width: 520px) {
-    .margin-mark { left: -18px; inline-size: 18px; }
-    .writing-body[dir='rtl'] .margin-mark { left: auto; right: -18px; }
+    .writing-body :global(.margin-mark) { inset-inline-start: -18px; inline-size: 18px; }
   }
-  .writing-body:not(.keyboard-marks) .writing-preview:hover > .margin-mark:enabled,
-  .writing-body.keyboard-marks .writing-preview:focus-within > .margin-mark:enabled { opacity: 1; }
-  .margin-mark:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); }
-  .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) {
+  .writing-body:not(.keyboard-marks) .writing-preview:hover > :global(.margin-mark:enabled),
+  .writing-body.keyboard-marks .writing-preview:focus-within > :global(.margin-mark:enabled) { opacity: 1; }
+  .writing-body :global(.margin-mark:hover:not(:disabled)) { background: var(--accent-tint); color: var(--accent); }
+  .writing-body :global(.margin-mark.selected), .writing-body :global(.margin-mark.selected:hover:not(:disabled)) {
     background: var(--accent-solid); color: var(--on-accent); box-shadow: var(--raise-1);
   }
-  .margin-mark:disabled { pointer-events: none; }
+  .writing-body :global(.margin-mark:disabled) { pointer-events: none; }
   /* Rendered headings carry their own top margin and line size. */
   .writing-preview[data-block='h1'] { --mark-line: 2.4em; }
   .writing-preview[data-block='h2'] { --mark-gap: 2.32em; --mark-line: 1.885em; }
@@ -3906,27 +3911,27 @@
   .writing-target { cursor: default; }
   @media screen {
     /* Spacing belongs inside the rail. A margin here would break the join. */
-    .writing-target { padding-block-end: 6px; border-radius: 0; box-shadow: inset 2px 0 0 var(--accent-solid); }
-    .writing-target:dir(rtl) { box-shadow: inset -2px 0 0 var(--accent-solid); }
+    .writing-target { padding-block-end: 6px; border-radius: 0; background: linear-gradient(var(--accent-solid), var(--accent-solid)) no-repeat left / 2px 100%; }
+    .writing-target:dir(rtl) { background-position: right; }
     .writing-target + :global(section.inline-slip) { margin-block-start: 0; }
   }
   .target-text { padding: 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
   .target-text mark {
     padding-block: 2px;
-    border-radius: 3px;
+    border-radius: var(--r-link);
     background: var(--accent-tint);
     color: inherit;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
   /* Each change is a toggle: kept, or reverted to the original words. */
-  .change { padding-block: 2px; border-radius: 4px; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .change { padding-block: 2px; border-radius: var(--r-paper); cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .change:hover { background: var(--hover); }
   .change:is(:focus, :focus-visible) { outline: none; }
-  .change:focus-visible { box-shadow: inset 0 -2px var(--accent-solid); }
+  .change:focus-visible { background-image: linear-gradient(var(--accent-solid), var(--accent-solid)); background-repeat: no-repeat; background-position: bottom; background-size: 100% 2px; }
   .change :is(del, ins) {
     padding: 1px 2px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
@@ -3951,25 +3956,25 @@
   /* AI presence: a rounded emerald glow on the paragraph an AI run works on.
      Reading is a soft halo with a light sweep; writing adds a gradient rim and
      a breathing glow. It sits behind the text and never changes its layout. */
-  .ai-glow { isolation: isolate; }
-  .ai-glow > .margin-mark { visibility: hidden; }
+  .ai-glow { isolation: isolate; --z-glow: -1; }
+  .ai-glow > :global(.margin-mark) { visibility: hidden; }
   .ai-glow::before, .ai-glow::after {
     content: '';
     position: absolute;
-    z-index: -1;
+    z-index: var(--z-glow);
     inset: -6px -12px;
-    border-radius: 14px;
+    border-radius: var(--r-modal);
     pointer-events: none;
   }
   .ai-glow::before {
     background:
       linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--ai-green) 22%, transparent) 46%, color-mix(in srgb, var(--ai-green) 26%, transparent) 50%, color-mix(in srgb, var(--ai-green) 22%, transparent) 54%, transparent 70%) 0 0 / 250% 100% no-repeat,
       linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 9%, transparent), color-mix(in srgb, var(--ai-teal) 6%, transparent));
-    box-shadow: 0 0 22px 2px color-mix(in srgb, var(--ai-halo) 20%, transparent);
+    box-shadow: var(--ui-ai-shadow);
   }
   .ai-glow[data-ai='write']::before {
     background: linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 16%, transparent), color-mix(in srgb, var(--ai-teal) 12%, transparent) 50%, color-mix(in srgb, var(--ai-lime) 10%, transparent));
-    box-shadow: 0 0 30px 6px color-mix(in srgb, var(--ai-halo) 32%, transparent);
+    box-shadow: var(--ui-ai-read-shadow);
   }
   /* Writing draws a gradient rim around the paragraph. */
   .ai-glow[data-ai='write']::after {
@@ -3986,14 +3991,14 @@
     .ai-glow[data-ai='write']::before { animation: ai-pulse 1.4s ease-in-out infinite alternate; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .margin-mark { transition: none; }
+    .writing-body :global(.margin-mark) { transition: none; }
   }
   /* Plugin notes: a quiet icon in the end margin and a subtle underline on the
      decorated words. Severity shows as the icon shape and its label. */
-  .margin-note {
+  .writing-body :global(.margin-note) {
     position: absolute;
     top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
-    right: -22px;
+    inset-inline-end: -22px;
     display: grid;
     place-items: center;
     inline-size: 20px;
@@ -4001,24 +4006,22 @@
     min-block-size: 0;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: transparent;
     box-shadow: none;
     color: var(--muted);
     cursor: pointer;
   }
-  .writing-body[dir='rtl'] .margin-note { right: auto; left: -22px; }
   /* Match .margin-mark on narrow desks so the note stays clear of the paper's edge. */
   @container desk (max-width: 520px) {
-    .margin-note { right: -18px; inline-size: 18px; }
-    .writing-body[dir='rtl'] .margin-note { right: auto; left: -18px; }
+    .writing-body :global(.margin-note) { inset-inline-end: -18px; inline-size: 18px; }
   }
-  .margin-note[data-severity='warning'] { color: var(--warning, var(--ink)); }
-  .margin-note[data-severity='error'] { color: var(--danger); }
-  .margin-note:hover { background: var(--hover); }
-  .margin-note:is(:focus, :focus-visible) { outline: none; }
-  .margin-note:focus-visible { background-color: var(--selection); }
-  .ai-glow > .margin-note { visibility: hidden; }
+  .writing-body :global(.margin-note[data-severity='warning']) { color: var(--warning, var(--ink)); }
+  .writing-body :global(.margin-note[data-severity='error']) { color: var(--danger); }
+  .writing-body :global(.margin-note:hover) { background: var(--hover); }
+  .writing-body :global(.margin-note:is(:focus, :focus-visible)) { outline: none; }
+  .writing-body :global(.margin-note:focus-visible) { background-color: var(--selection); }
+  .ai-glow > :global(.margin-note) { visibility: hidden; }
   .diagnostic {
     position: fixed;
     inset: auto;
@@ -4036,7 +4039,7 @@
     font-family: var(--ui-font, inherit);
     font-size: var(--fs-13);
     line-height: 1.45;
-    text-align: left;
+    text-align: start;
   }
   .diagnostic:popover-open { display: block; }
   .diagnostic-list { display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; }
@@ -4045,9 +4048,9 @@
   .diagnostic-item[data-severity='error'] strong { color: var(--danger); }
   .diagnostic-item p { margin: 0; text-align: start; }
   .diagnostic-fixes { display: flex; flex-wrap: wrap; gap: 4px; }
-  .diagnostic-fixes button { min-block-size: 26px; padding-inline: 8px; font-size: var(--fs-13); }
+  .diagnostic-fixes :global(button) { min-block-size: 26px; padding-inline: 8px; font-size: var(--fs-13); }
   :global(::highlight(edzet-info)) { text-decoration: underline dotted; text-decoration-color: var(--muted); text-underline-offset: 4px; }
-  :global(::highlight(edzet-warning)) { text-decoration: underline wavy; text-decoration-color: var(--warning, #c8891a); text-underline-offset: 4px; }
+  :global(::highlight(edzet-warning)) { text-decoration: underline wavy; text-decoration-color: var(--warning); text-underline-offset: 4px; }
   :global(::highlight(edzet-error)) { text-decoration: underline wavy; text-decoration-color: var(--danger); text-underline-offset: 4px; }
 
   /* Plugin margin marks and fold controls: a quiet row in the start margin,
@@ -4055,19 +4058,18 @@
   .plugin-gutter {
     position: absolute;
     top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
-    right: calc(100% + 22px);
+    inset-inline-end: calc(100% + 22px);
     display: flex;
     flex-direction: row-reverse;
     align-items: center;
     gap: 2px;
     block-size: 22px;
     font-family: var(--ui-font, inherit);
-    font-size: 11px;
+    font-size: var(--fs-11);
     line-height: 1;
     color: var(--muted);
   }
-  .writing-body[dir='rtl'] .plugin-gutter { right: auto; left: calc(100% + 22px); flex-direction: row; }
-  .gutter-item {
+  .plugin-gutter :global(.gutter-item) {
     display: grid;
     place-items: center;
     min-inline-size: 18px;
@@ -4075,34 +4077,32 @@
     min-block-size: 0;
     padding: 0 2px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: transparent;
     box-shadow: none;
     color: inherit;
     font: inherit;
     opacity: .55;
   }
-  button.gutter-item { cursor: pointer; }
-  :is(.writing-preview:hover, .writing-preview:focus-within) > .plugin-gutter .gutter-item,
-  .gutter-item[aria-expanded='false'] { opacity: 1; }
-  button.gutter-item:hover { background: var(--hover); color: var(--ink); }
-  button.gutter-item:is(:focus, :focus-visible) { outline: none; }
-  button.gutter-item:focus-visible { background-color: var(--selection); }
+  .plugin-gutter :global(button.gutter-item) { cursor: pointer; }
+  :is(.writing-preview:hover, .writing-preview:focus-within) > .plugin-gutter :global(.gutter-item), .plugin-gutter :global(.gutter-item[aria-expanded='false']) { opacity: 1; }
+  .plugin-gutter :global(button.gutter-item:hover) { background: var(--hover); color: var(--ink); }
+  .plugin-gutter :global(button.gutter-item:is(:focus, :focus-visible)) { outline: none; }
+  .plugin-gutter :global(button.gutter-item:focus-visible) { background-color: var(--selection); }
   .ai-glow > .plugin-gutter { visibility: hidden; }
   /* On a narrow desk the margin holds one column, so the row drops under the margin mark. */
   @container desk (max-width: 520px) {
-    .plugin-gutter { top: calc(26px + var(--mark-gap, 0em)); right: 100%; flex-direction: column; block-size: auto; }
-    .writing-body[dir='rtl'] .plugin-gutter { right: auto; left: 100%; flex-direction: column; }
+    .plugin-gutter { top: calc(26px + var(--mark-gap, 0em)); inset-inline-end: 100%; flex-direction: column; block-size: auto; }
   }
   /* A closed fold hides its blocks and says so under the block it folds under. */
   .writing-preview.folded { display: none; }
-  .fold-note {
+  .writing-body :global(.fold-note) {
     display: block;
     min-block-size: 0;
     margin: 2px 0 6px;
     padding: 1px 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--hover);
     box-shadow: none;
     color: var(--muted);
@@ -4111,19 +4111,19 @@
     line-height: 1.5;
     cursor: pointer;
   }
-  .fold-note:hover { color: var(--ink); }
-  .fold-note:is(:focus, :focus-visible) { outline: none; }
-  .fold-note:focus-visible { background-color: var(--selection); }
+  .writing-body :global(.fold-note:hover) { color: var(--ink); }
+  .writing-body :global(.fold-note:is(:focus, :focus-visible)) { outline: none; }
+  .writing-body :global(.fold-note:focus-visible) { background-color: var(--selection); }
   /* Folds and margin marks are for the screen: paper gets the whole text and none of the controls. */
   @media print {
-    .plugin-gutter, .fold-note { display: none; }
+    .plugin-gutter, .writing-body :global(.fold-note) { display: none; }
     .writing-preview.folded { display: block; }
   }
 
   /* Live formatted citations and hanging-indent bibliography in Editing mode. */
   .writing-preview :global(.ez-cite) {
     unicode-bidi: isolate;
-    border-radius: 3px;
+    border-radius: var(--r-link);
     padding-inline: 1.5px;
     transition: background-color 120ms var(--ease), color 120ms var(--ease);
   }
@@ -4145,7 +4145,7 @@
     color: var(--accent);
     text-decoration: none;
     padding-inline: 1px;
-    border-radius: 2px;
+    border-radius: var(--r-mark);
   }
   .writing-preview :global(.ez-cite-fnref a:hover) {
     background: var(--accent-tint);
@@ -4155,7 +4155,7 @@
   }
   .writing-preview :global(.ez-bib-title) {
     font-weight: 700;
-    font-size: 1.25em;
+    font-size: calc(var(--fs-normal) * 1.25);
     margin-block: 0 0.5em;
   }
   .writing-preview :global(.ez-bib-entry) {
@@ -4166,11 +4166,11 @@
   .writing-preview :global(.ez-bib-empty) {
     color: var(--muted);
     font-style: italic;
-    font-size: 0.92em;
+    font-size: calc(var(--fs-normal) * .92);
   }
 
   /* Marks and AI glows belong to the editor and never reach paper. */
-  @media print { .margin-mark, .ai-glow::before, .ai-glow::after { display: none; } }
+  @media print { .writing-body :global(.margin-mark), .ai-glow::before, .ai-glow::after { display: none; } }
   /* Citations print cleanly without editor chrome or empty bibliography placeholders. */
   @media print {
     .writing-preview :global(.ez-cite),
@@ -4179,7 +4179,7 @@
   }
   /* Plugin notes and their underlines never reach paper either. */
   @media print {
-    .margin-note, .diagnostic { display: none; }
+    .writing-body :global(.margin-note), .diagnostic { display: none; }
     :global(::highlight(edzet-info)), :global(::highlight(edzet-warning)), :global(::highlight(edzet-error)) { text-decoration: none; }
   }
 </style>

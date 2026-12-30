@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { ArrowLeft, Ban, Bot, Check, ChevronRight, CircleX, ClipboardCheck, Clock, Image, Loader, LockKeyhole, Search, Square, Workflow } from '@lucide/svelte'
   import { onDestroy, tick } from 'svelte'
   import type { Subagent } from '../api/chat'
@@ -120,13 +121,13 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape bubbles from all controls in this thread.) -->
 <div class="inspector" data-subagent-thread role="region" aria-label="Sub-agent" onkeydown={keydown}>
   <header class="chat-header">
-    <button bind:this={back} type="button" class="ghost back" title="Back to {parentTitle}" aria-label="Back to {parentTitle}" onclick={onback}>
+    <Button bind:ref={back} variant="ghost" class="back" title="Back to {parentTitle}" aria-label="Back to {parentTitle}" onclick={onback}>
       <ArrowLeft size={16} aria-hidden="true" />
       <span class="titles">
         <strong dir="auto">{card.title}</strong>
         <span class="parent">Sub-agent of <bdi dir="auto">{parentTitle}</bdi></span>
       </span>
-    </button>
+    </Button>
     <div class="target">
       <span class="status {card.tone}" class:live={card.statusIcon === 'loader' || isCancelling}>
         {#if isCancelling}
@@ -145,9 +146,9 @@
     <div class="column">
       <section class="task" aria-label="Task">
         {#if delegation}
-          <button type="button" class="ghost delegation" aria-expanded={showDelegation} onclick={() => showDelegation = !showDelegation}>
+          <Button variant="ghost" class="delegation" aria-expanded={showDelegation} onclick={() => showDelegation = !showDelegation}>
             <Workflow size={13} aria-hidden="true" />Delegation<ChevronRight size={12} aria-hidden="true" />
-          </button>
+          </Button>
           {#if showDelegation}<MCPActivity call={delegation} />{/if}
         {/if}
         <p class="prompt" dir="auto" data-selectable>{task.task}</p>
@@ -159,7 +160,7 @@
       </div>
 
       {#if thread?.nextCursor}
-        <button type="button" class="ghost sm earlier" disabled={thread.loadingOlder} onclick={() => void earlier()}>Load earlier</button>
+        <Button variant="ghost" size="sm" class="earlier" disabled={thread.loadingOlder} onclick={() => void earlier()}>Load earlier</Button>
       {/if}
       {#each entries as entry (entry.id)}
         {#if entry.role === 'user'}
@@ -204,19 +205,19 @@
     {#if failure}<p class="error" role="alert" dir="auto" data-selectable>{failure}</p>{/if}
     {#if isCancelling && card.canCancel}
       <span class="note"><LockKeyhole size={12} aria-hidden="true" />Read-only thread</span>
-      <button type="button" class="sm stop" disabled>
+      <Button size="sm" class="stop" disabled>
         <Loader size={11} class="spin" aria-hidden="true" />Cancelling…
-      </button>
+      </Button>
     {:else if confirming && card.canCancel}
       <span>Cancel task?</span>
-      <button bind:this={keepButton} type="button" class="sm" disabled={isCancelling} onclick={() => void confirmCancel(false)}>Keep task</button>
-      <button type="button" class="sm stop" disabled={isCancelling} onclick={() => void cancel()}>Cancel task</button>
+      <Button bind:ref={keepButton} size="sm" disabled={isCancelling} onclick={() => void confirmCancel(false)}>Keep task</Button>
+      <Button size="sm" class="stop" disabled={isCancelling} onclick={() => void cancel()}>Cancel task</Button>
     {:else}
       <span class="note"><LockKeyhole size={12} aria-hidden="true" />Read-only thread{delivery ? ' · ' + delivery : ''}</span>
       {#if card.canCancel}
-        <button bind:this={cancelButton} type="button" class="sm" onclick={() => void confirmCancel(true)}>
+        <Button bind:ref={cancelButton} size="sm" onclick={() => void confirmCancel(true)}>
           <Square size={11} aria-hidden="true" />Cancel task
-        </button>
+        </Button>
       {/if}
     {/if}
   </footer>
@@ -242,18 +243,18 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .back { flex: 1 1 auto; justify-content: start; min-inline-size: 0; gap: 8px; padding: 8px 4px; }
+  .inspector :global(.back) { flex: 1 1 auto; justify-content: start; min-inline-size: 0; gap: 8px; padding: 8px 4px; }
   .titles { display: grid; text-align: start; min-inline-size: 0; gap: 2px; }
   strong, .parent, .model { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  strong { font-size: 14px; font-weight: 600; }
-  .parent { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+  strong { font-size: var(--fs-14); font-weight: 600; }
+  .parent { color: var(--muted); font-size: var(--fs-11-5); font-weight: 400; }
   .parent bdi { color: var(--accent); }
-  .back:hover bdi { text-decoration: underline; }
+  .inspector :global(.back:hover bdi) { text-decoration: underline; }
   .target { display: grid; justify-items: end; flex: none; }
-  .identity { display: flex; align-items: center; gap: 7px; font-size: 12px; min-inline-size: 0; }
+  .identity { display: flex; align-items: center; gap: 7px; font-size: var(--fs-12); min-inline-size: 0; }
   .model { font-weight: 600; }
   .role { display: flex; flex: none; align-items: center; gap: 4px; padding-inline-start: 7px; border-inline-start: 1px solid var(--bezel); color: var(--muted); white-space: nowrap; }
-  .status { display: flex; flex: none; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .status { display: flex; flex: none; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-11-5); white-space: nowrap; }
   .status.danger { color: var(--danger); }
   .status.live :global(svg) { color: var(--ai-teal); animation: inspector-spin 1.1s linear infinite; }
 
@@ -279,8 +280,8 @@
     overflow-wrap: anywhere;
   }
   .task { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-  .delegation { justify-self: end; color: var(--muted); font-size: 11.5px; padding: 2px 4px; min-block-size: 24px; }
-  .delegation[aria-expanded=true] :global(svg:last-child) { transform: rotate(90deg); }
+  .inspector :global(.delegation) { justify-self: end; color: var(--muted); font-size: var(--fs-11-5); padding: 2px 4px; min-block-size: 24px; }
+  .inspector :global(.delegation[aria-expanded=true]) :global(svg:last-child) { transform: rotate(90deg); }
   .prompt {
     justify-self: end;
     max-inline-size: 85%;
@@ -288,24 +289,24 @@
     overflow-wrap: anywhere;
     margin: 0;
     padding: 8px 14px;
-    border-radius: 14px 14px 4px 14px;
+    border-radius: var(--r-modal) var(--r-modal) var(--r-paper) var(--r-modal);
     background: color-mix(in srgb, var(--accent-solid) 10%, var(--surface));
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
     white-space: pre-wrap;
-    font-size: 14.5px;
+    font-size: calc((var(--fs-14) + var(--fs-15)) / 2);
     line-height: 1.55;
   }
   .prompt:dir(rtl) { font-family: var(--writing-font); }
-  .earlier { justify-self: center; color: var(--muted); }
+  .inspector :global(.earlier) { justify-self: center; color: var(--muted); }
   .reply-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-inline-size: 0; }
   .reply { min-inline-size: 0; }
-  .reply :global(.markdown-content) { font-size: 14.5px; line-height: 1.6; color: var(--ink); }
+  .reply :global(.markdown-content) { font-size: calc((var(--fs-14) + var(--fs-15)) / 2); line-height: 1.6; color: var(--ink); }
   .reply :global(.markdown-content > :last-child) { margin-block-end: 0; }
   .reply :global(.markdown-content p) { margin-block: 0 .7em; }
   .reply :global(.markdown-content :is(ul, ol)) { margin-block: 0 .7em; }
-  .reply :global(.markdown-content :is(h1, h2, h3, h4, h5, h6)) { margin-block: 1.1em .4em; font-size: 1.06em; letter-spacing: 0; }
-  .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: .84em; }
-  .reply :global(.markdown-content pre) { background: var(--surface); border-radius: 10px; font-size: 12.5px; }
+  .reply :global(.markdown-content :is(h1, h2, h3, h4, h5, h6)) { margin-block: 1.1em .4em; font-size: calc(var(--fs-normal) * 1.06); letter-spacing: 0; }
+  .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: var(--fs-code); }
+  .reply :global(.markdown-content pre) { background: var(--surface); border-radius: var(--r-control); font-size: var(--fs-12-5); }
   .note { margin: 0; color: var(--muted); font-size: var(--fs-12); }
   .error { -webkit-user-select: text; user-select: text; margin: 0; font-size: var(--fs-13); }
 
@@ -313,21 +314,21 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 12px;
+    font-size: var(--fs-12);
     flex-wrap: wrap;
     gap: 8px;
     min-block-size: 44px;
-    padding: 8px 12px 0 16px;
+    padding-block: 8px 0; padding-inline: 16px 12px;
     border-block-start: 1px solid var(--line);
   }
   .foot .note { flex: 1 1 120px; display: flex; align-items: center; gap: 6px; }
-  .foot button { font-size: 12px; padding-inline: 8px; }
-  .foot .stop { background: var(--danger-tint); color: var(--danger); }
-  .foot .stop :global(.spin) { animation: inspector-spin 1.1s linear infinite; }
+  .foot :global(button) { font-size: var(--fs-12); padding-inline: 8px; }
+  .foot :global(.stop) { background: var(--danger-tint); color: var(--danger); }
+  .foot :global(.stop) :global(.spin) { animation: inspector-spin 1.1s linear infinite; }
   .foot .error { flex: 1 1 100%; }
   @keyframes inspector-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .status.live :global(svg) { animation: none; }
-    .foot .stop :global(.spin) { animation: none; }
+    .foot :global(.stop) :global(.spin) { animation: none; }
   }
 </style>

@@ -35,6 +35,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Input, Select } from '../ui'
   import {
     duplicateLabelCounts,
     MAX_HIERARCHY_PATH_SEP_BYTES,
@@ -118,18 +119,14 @@
 
 <div class="hierarchy-fields">
   <div class="mode-switch" role="group" aria-label="Hierarchy structure mode">
-    <button
-      type="button"
-      class="ghost sm"
+    <Button variant="ghost" size="sm"
       aria-pressed={!pathMode}
       onclick={() => setMode('parent')}
-    >Parent ID</button>
-    <button
-      type="button"
-      class="ghost sm"
+    >Parent ID</Button>
+    <Button variant="ghost" size="sm"
       aria-pressed={pathMode}
       onclick={() => setMode('path')}
-    >Path separator</button>
+    >Path separator</Button>
   </div>
 
   <p class="hint">
@@ -142,7 +139,7 @@
 
   <label class="role">
     {pathMode ? 'Path ID column' : 'Node ID'}
-    <select aria-label={pathMode ? 'Path ID column' : 'Node ID column'} value={draft.id ?? ''} onchange={e => setRole('id', e.currentTarget.value)}>
+    <Select aria-label={pathMode ? 'Path ID column' : 'Node ID column'} value={draft.id ?? ''} onchange={e => setRole('id', e.currentTarget.value)}>
       <option value="">Choose column…</option>
       {#if draft.id && !colLetters.includes(draft.id)}
         <option value={draft.id} disabled>Outside range · {draft.id}</option>
@@ -152,13 +149,13 @@
           {field.column} · {field.name}
         </option>
       {/each}
-    </select>
+    </Select>
   </label>
 
   {#if pathMode}
     <label class="role">
       Path separator
-      <input
+      <Input
         type="text"
         dir="ltr"
         aria-label="Path separator"
@@ -171,7 +168,7 @@
   {:else}
     <label class="role">
       Parent ID (optional)
-      <select aria-label="Parent ID column" value={draft.parent ?? ''} onchange={e => setRole('parent', e.currentTarget.value)}>
+      <Select aria-label="Parent ID column" value={draft.parent ?? ''} onchange={e => setRole('parent', e.currentTarget.value)}>
         <option value="">None (flat roots)</option>
         {#if draft.parent && !colLetters.includes(draft.parent)}
           <option value={draft.parent} disabled>Outside range · {draft.parent}</option>
@@ -181,13 +178,13 @@
             {field.column} · {field.name}
           </option>
         {/each}
-      </select>
+      </Select>
     </label>
   {/if}
 
   <label class="role">
     Value
-    <select aria-label="Value column" value={draft.value ?? ''} onchange={e => setRole('value', e.currentTarget.value)}>
+    <Select aria-label="Value column" value={draft.value ?? ''} onchange={e => setRole('value', e.currentTarget.value)}>
       <option value="">Choose column…</option>
       {#if draft.value && !colLetters.includes(draft.value)}
         <option value={draft.value} disabled>Outside range · {draft.value}</option>
@@ -197,12 +194,12 @@
           {field.column} · {field.name}
         </option>
       {/each}
-    </select>
+    </Select>
   </label>
 
   <label class="role">
     Display label (optional)
-    <select aria-label="Display label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
+    <Select aria-label="Display label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
       <option value="">Use node ID</option>
       {#if draft.label && !colLetters.includes(draft.label)}
         <option value={draft.label} disabled>Outside range · {draft.label}</option>
@@ -212,23 +209,23 @@
           {field.column} · {field.name}
         </option>
       {/each}
-    </select>
+    </Select>
   </label>
 
   <label class="role">
     Sibling sort
-    <select aria-label="Sibling sort" value={draft.sort || 'source'} onchange={e => setSort(e.currentTarget.value)}>
+    <Select aria-label="Sibling sort" value={draft.sort || 'source'} onchange={e => setSort(e.currentTarget.value)}>
       <option value="source">Source</option>
       <option value="descending">Descending</option>
       <option value="ascending">Ascending</option>
-    </select>
+    </Select>
   </label>
 
   <div class="drill-row">
     <label class="role">
       Drill root
       {#if branchNodes.length > 0}
-        <select aria-label="Drill root" value={draft.rootId ?? ''} onchange={e => setRootId(e.currentTarget.value)}>
+        <Select aria-label="Drill root" value={draft.rootId ?? ''} onchange={e => setRootId(e.currentTarget.value)}>
           <option value="">All roots</option>
           {#if draft.rootId && !branchNodes.some(n => n.id === draft.rootId)}
             <option value={draft.rootId}>{draft.rootId}</option>
@@ -236,9 +233,9 @@
           {#each branchNodes as node (node.id)}
             <option value={node.id}>{nodeOptionLabel(node)}</option>
           {/each}
-        </select>
+        </Select>
       {:else}
-        <input
+        <Input
           type="text"
           dir="auto"
           aria-label="Drill root"
@@ -249,7 +246,7 @@
       {/if}
     </label>
     {#if draft.rootId}
-      <button type="button" class="ghost sm reset-root" onclick={() => setRootId('')}>Reset root</button>
+      <Button variant="ghost" size="sm" class="reset-root" onclick={() => setRootId('')}>Reset root</Button>
     {/if}
   </div>
 </div>
@@ -258,11 +255,11 @@
   .hierarchy-fields { display: grid; gap: 10px; min-inline-size: 0; }
   .hint { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.45; }
   .mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
-  .mode-switch button { min-block-size: var(--h-compact); padding: 4px 8px; font-size: var(--fs-12); border-radius: var(--r-chip); color: var(--muted); }
-  .mode-switch button[aria-pressed='true'] { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: var(--raise-1); }
-  .mode-switch button:focus-visible, .reset-root:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .mode-switch :global(button) { min-block-size: var(--h-compact); padding: 4px 8px; font-size: var(--fs-12); border-radius: var(--r-chip); color: var(--muted); }
+  .mode-switch :global(button[aria-pressed='true']) { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: var(--raise-1); }
+  .mode-switch :global(button:focus-visible), .hierarchy-fields :global(.reset-root:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .role { display: grid; min-inline-size: 0; gap: 4px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
-  .role select, .role input { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
+  .role :global(select), .role :global(input) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
   .drill-row { display: grid; gap: 6px; min-inline-size: 0; }
-  .reset-root { justify-self: start; }
+  .hierarchy-fields :global(.reset-root) { justify-self: start; }
 </style>

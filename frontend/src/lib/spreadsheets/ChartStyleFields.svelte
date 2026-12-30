@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, ColorInput, Input, Select } from '../ui'
   import type { ChartData } from './chart'
   import { categoryCounts, chartPalette, type ChartPoint } from './chartStyle'
 
@@ -23,24 +24,24 @@
 <details>
   <summary>Colors{points.length ? ' · ' + points.length + ' custom' : ''}</summary>
   <label>Palette
-    <select aria-label="Palette" bind:value={theme}>
+    <Select aria-label="Palette" bind:value={theme}>
       <option value="">Automatic</option>
       <option value="classic">Classic</option>
       <option value="ocean">Ocean</option>
       <option value="ember">Ember</option>
-    </select>
+    </Select>
   </label>
   <div class="swatches" aria-hidden="true">{#each palette as color (color)}<span style:background={color}></span>{/each}</div>
   {#if field && data.labels.length}
     {#if fields.length > 1}
       <label>Value column
-        <select aria-label="Value column" value={field.column} onchange={e => column = e.currentTarget.value}>
+        <Select aria-label="Value column" value={field.column} onchange={e => column = e.currentTarget.value}>
           {#each fields as f (f.column)}<option value={f.column}>{f.column} · {f.name}</option>{/each}
-        </select>
+        </Select>
       </label>
     {/if}
     <label>Source row
-      <input aria-label="Source row" type="number" min={data.firstRow} max={data.firstRow + data.labels.length - 1} value={row + data.firstRow}
+      <Input aria-label="Source row" type="number" min={data.firstRow} max={data.firstRow + data.labels.length - 1} value={row + data.firstRow}
         onchange={e => row = Math.max(0, Math.min(data.labels.length - 1, Math.trunc(e.currentTarget.valueAsNumber || 1) - data.firstRow))} />
     </label>
     {#if !category.trim() || counts.get(category) !== 1 || new TextEncoder().encode(category).length > 512}
@@ -49,13 +50,13 @@
       <p>This row has no plotted value.</p>
     {:else}
       <label><bdi>{category}</bdi>{active ? 'Custom color' : 'Palette color'}
-        <input type="color" aria-label="Point color" value={active?.color ?? palette[ordinal % palette.length]}
+        <ColorInput aria-label="Point color" value={active?.color ?? palette[ordinal % palette.length]}
           disabled={!active && points.length >= 256} oninput={e => setColor(e.currentTarget.value)} />
       </label>
-      {#if active}<button type="button" onclick={() => setColor()}>Use palette color</button>{/if}
+      {#if active}<Button onclick={() => setColor()}>Use palette color</Button>{/if}
     {/if}
   {/if}
-  {#if points.length}<button type="button" onclick={() => points = []}>Reset all point colors</button>{/if}
+  {#if points.length}<Button onclick={() => points = []}>Reset all point colors</Button>{/if}
 </details>
 
 <style>
@@ -63,10 +64,10 @@
   summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   label { display: grid; gap: 5px; margin-block-start: 10px; color: var(--muted); }
   bdi { color: var(--ink); overflow-wrap: anywhere; }
-  input, select { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); }
-  input[type="color"] { cursor: pointer; padding: 3px; }
+  details :global(input), details :global(select) { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); }
+  details :global(input[type="color"]) { cursor: pointer; padding: 3px; }
   .swatches { display: flex; gap: 3px; margin-block-start: 6px; }
-  span { flex: 1; height: 10px; border-radius: 2px; }
+  span { flex: 1; height: 10px; border-radius: var(--r-mark); }
   p { color: var(--muted); }
-  button { margin-block-start: 6px; font-size: inherit; }
+  details :global(button) { margin-block-start: 6px; font-size: inherit; }
 </style>

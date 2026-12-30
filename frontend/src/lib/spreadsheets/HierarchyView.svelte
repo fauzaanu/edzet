@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { AlertTriangle, CheckCircle2, ChevronRight, FolderTree, RotateCcw } from '@lucide/svelte'
   import {
     buildHierarchyBreadcrumbs,
@@ -144,28 +145,23 @@
     <nav class="breadcrumbs" aria-label="Hierarchy drill path">
       <FolderTree size={14} strokeWidth={1.75} aria-hidden="true" />
       {#if ondrillroot}
-        <button
-          type="button"
-          class="crumb"
-          class:current={breadcrumbs.length === 0}
+        <Button variant="plain" class={['crumb', breadcrumbs.length === 0 && 'current']}
           aria-current={breadcrumbs.length === 0 ? 'location' : undefined}
           onclick={() => ondrillroot?.('')}
-        >All roots</button>
+        >All roots</Button>
       {:else}
         <span class="crumb static" class:current={breadcrumbs.length === 0}>All roots</span>
       {/if}
       {#each breadcrumbs as crumb (crumb.id)}
         <ChevronRight size={13} strokeWidth={1.75} class="sep" aria-hidden="true" />
         {#if ondrillroot && !crumb.current}
-          <button
-            type="button"
-            class="crumb"
+          <Button variant="plain" class="crumb"
             title={`Drill to ${crumb.label} (${crumb.id})`}
             onclick={() => ondrillroot?.(crumb.id)}
           >
             <bdi>{crumb.label}</bdi>
             {#if crumb.label !== crumb.id}<span class="crumb-id" dir="ltr">{crumb.id}</span>{/if}
-          </button>
+          </Button>
         {:else}
           <span
             class="crumb static"
@@ -349,16 +345,16 @@
       </div>
       <div class="inspector-actions">
         {#if ondrillroot && !selectedNode.leaf && scene.summary.rootId !== selectedNode.id}
-          <button type="button" class="ghost sm" onclick={() => ondrillroot?.(selectedNode.id)}>Drill into branch</button>
+          <Button variant="ghost" size="sm" onclick={() => ondrillroot?.(selectedNode.id)}>Drill into branch</Button>
         {/if}
         {#if ondrillroot && scene.summary.rootId}
-          <button type="button" class="ghost sm" onclick={() => ondrillroot?.('')}>
+          <Button variant="ghost" size="sm" onclick={() => ondrillroot?.('')}>
             <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
             All roots
-          </button>
+          </Button>
         {/if}
         {#if ondrill && selectedNode.ref}
-          <button type="button" class="ghost sm" onclick={() => ondrill?.(selectedNode.ref)}>Go to {selectedNode.ref}</button>
+          <Button variant="ghost" size="sm" onclick={() => ondrill?.(selectedNode.ref)}>Go to {selectedNode.ref}</Button>
         {/if}
       </div>
     </div>
@@ -369,8 +365,8 @@
     {#if totalPages > 1}
       <div class="pager">
         <span>Showing {tablePage * rowsPerPage + 1}–{Math.min(scene.nodes.length, (tablePage + 1) * rowsPerPage)} of {scene.nodes.length}</span>
-        <button type="button" class="ghost sm" disabled={tablePage === 0} onclick={() => { tablePage = Math.max(0, tablePage - 1) }}>Previous</button>
-        <button type="button" class="ghost sm" disabled={tablePage >= totalPages - 1} onclick={() => { tablePage = Math.min(totalPages - 1, tablePage + 1) }}>Next</button>
+        <Button variant="ghost" size="sm" disabled={tablePage === 0} onclick={() => { tablePage = Math.max(0, tablePage - 1) }}>Previous</Button>
+        <Button variant="ghost" size="sm" disabled={tablePage >= totalPages - 1} onclick={() => { tablePage = Math.min(totalPages - 1, tablePage + 1) }}>Next</Button>
       </div>
     {/if}
     <div class="scroll" data-selectable>
@@ -392,16 +388,14 @@
             {@const dup = isDuplicateLabel(node)}
             <tr class:selected={isSelected}>
               <th scope="row">
-                <button
-                  type="button"
-                  class="row-btn"
+                <Button variant="plain" class="row-btn"
                   aria-pressed={isSelected}
                   onclick={() => toggleSelect(node.id)}
                 >
                   <bdi>{node.label}</bdi>
                   {#if dup}<span class="dup-tag" dir="ltr">#{node.id}</span>{/if}
                   {#if !node.leaf}<span class="kind-tag">Branch</span>{/if}
-                </button>
+                </Button>
               </th>
               <td dir="ltr" class="mono">{node.id}</td>
               <td dir="ltr" class="mono">{node.parentId || '—'}</td>
@@ -410,12 +404,10 @@
               <td dir="ltr" class="num">{hierarchyPercent(node.share)}</td>
               <td dir="ltr">
                 {#if ondrill && node.ref}
-                  <button
-                    type="button"
-                    class="ref-link"
+                  <Button variant="plain" class="ref-link"
                     aria-label={`Go to ${node.ref} for ${node.label}`}
                     onclick={() => ondrill?.(node.ref)}
-                  >{node.ref}</button>
+                  >{node.ref}</Button>
                 {:else}
                   {node.ref || '—'}
                 {/if}
@@ -434,10 +426,10 @@
   .toolbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-inline-size: 0; }
   .breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--muted); min-inline-size: 0; }
   .breadcrumbs :global(.sep) { flex: none; color: var(--quiet); }
-  .crumb { display: inline-flex; align-items: center; gap: 4px; min-block-size: 24px; padding: 2px 7px; border-radius: var(--r-chip); background: transparent; border: 0; color: var(--accent); font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
+  .hierarchy-view :global(.crumb) { display: inline-flex; align-items: center; gap: 4px; min-block-size: 24px; padding: 2px 7px; border-radius: var(--r-chip); background: transparent; border: 0; color: var(--accent); font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
   .crumb.static { color: var(--muted); cursor: default; }
-  .crumb.current { background: var(--surface); color: var(--ink); font-weight: 600; }
-  .crumb:not(.static):hover, .crumb:not(.static):focus-visible { background: var(--selection); text-decoration: underline; }
+  .hierarchy-view :global(.crumb.current) { background: var(--surface); color: var(--ink); font-weight: 600; }
+  .hierarchy-view :global(.crumb:not(.static):hover), .hierarchy-view :global(.crumb:not(.static):focus-visible) { background: var(--selection); text-decoration: underline; }
   .crumb-id { font-family: var(--mono-font); font-size: var(--fs-11); color: var(--quiet); }
   .reconcile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--r-chip); background: var(--surface); color: var(--muted); font-size: var(--fs-11); font-weight: 500; white-space: nowrap; }
@@ -451,12 +443,12 @@
   .mark:hover rect, .mark:hover path { filter: brightness(1.06); }
   .mark:focus-visible { outline: none; }
   .mark:focus-visible rect, .mark:focus-visible path { stroke: var(--accent); stroke-width: 2.5; }
-  .tile-label { fill: #ffffff; font-size: 11px; font-weight: 600; pointer-events: none; font-family: var(--ui-font); }
-  .tile-value { fill: rgb(255 255 255 / 92%); font-size: 10px; pointer-events: none; font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
-  .sector-label { fill: #ffffff; font-size: 10px; font-weight: 600; pointer-events: none; font-family: var(--ui-font); }
+  .tile-label { fill: var(--control-white); font-size: var(--fs-11); font-weight: 600; pointer-events: none; font-family: var(--ui-font); }
+  .tile-value { fill: var(--control-white); fill-opacity: 0.92; font-size: var(--fs-10); pointer-events: none; font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
+  .sector-label { fill: var(--control-white); font-size: var(--fs-10); font-weight: 600; pointer-events: none; font-family: var(--ui-font); }
   .hub-circle { fill: var(--paper); stroke: var(--line); stroke-width: 1.2; }
-  .hub-value { fill: var(--ink); font-size: 12px; font-weight: 600; font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
-  .hub-sub { fill: var(--accent); font-size: 10px; font-weight: 600; font-family: var(--ui-font); }
+  .hub-value { fill: var(--ink); font-size: var(--fs-12); font-weight: 600; font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
+  .hub-sub { fill: var(--accent); font-size: var(--fs-10); font-weight: 600; font-family: var(--ui-font); }
   .center-hub.clickable { cursor: pointer; }
   .center-hub.clickable:hover .hub-circle, .center-hub.clickable:focus-visible .hub-circle { fill: var(--selection); stroke: var(--accent); }
   .center-hub:focus-visible { outline: none; }
@@ -468,7 +460,7 @@
   .inspector-facts { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: var(--fs-12); }
   .path-fact { overflow-wrap: anywhere; }
   .inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .inspector-actions button:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .inspector-actions :global(button:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
 
   .nodes-section { min-inline-size: 0; }
   summary { cursor: pointer; color: var(--accent); font-weight: 600; margin-block-end: 6px; }
@@ -478,15 +470,15 @@
   .scroll { max-block-size: 16rem; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); }
   table { inline-size: 100%; border-spacing: 0; font-variant-numeric: tabular-nums; font-size: var(--fs-12); }
   th, td { padding: 5px 7px; text-align: start; border-block-end: 1px solid var(--line); }
-  thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); color: var(--muted); font-weight: 600; white-space: nowrap; }
+  thead th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--chrome); color: var(--muted); font-weight: 600; white-space: nowrap; }
   th.num, td.num { text-align: end; white-space: nowrap; }
   td.mono { font-family: var(--mono-font); font-size: var(--fs-11); color: var(--muted); white-space: nowrap; }
   tbody tr:hover { background: var(--hover); }
   tbody tr.selected { background: var(--selection); }
-  .row-btn { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: start; gap: 5px; padding: 1px 4px; min-block-size: 22px; background: transparent; border: 0; color: var(--ink); font: inherit; font-weight: 500; text-align: start; white-space: normal; cursor: pointer; border-radius: var(--r-chip); }
-  .row-btn:hover, .row-btn:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .hierarchy-view :global(.row-btn) { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: start; gap: 5px; padding: 1px 4px; min-block-size: 22px; background: transparent; border: 0; color: var(--ink); font: inherit; font-weight: 500; text-align: start; white-space: normal; cursor: pointer; border-radius: var(--r-chip); }
+  .hierarchy-view :global(.row-btn:hover), .hierarchy-view :global(.row-btn:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .dup-tag { font-family: var(--mono-font); font-size: var(--fs-11); color: var(--accent); background: var(--accent-tint); padding: 0 5px; border-radius: var(--r-chip); }
   .kind-tag { font-size: var(--fs-11); color: var(--muted); background: var(--pill); padding: 0 5px; border-radius: var(--r-chip); font-weight: 500; }
-  .ref-link { padding: 1px 4px; min-block-size: 22px; background: transparent; border: 0; color: var(--accent); font-family: var(--mono-font); font-size: var(--fs-11); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; border-radius: var(--r-chip); }
-  .ref-link:hover, .ref-link:focus-visible { background: var(--selection); }
+  .hierarchy-view :global(.ref-link) { padding: 1px 4px; min-block-size: 22px; background: transparent; border: 0; color: var(--accent); font-family: var(--mono-font); font-size: var(--fs-11); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; border-radius: var(--r-chip); }
+  .hierarchy-view :global(.ref-link:hover), .hierarchy-view :global(.ref-link:focus-visible) { background: var(--selection); }
 </style>

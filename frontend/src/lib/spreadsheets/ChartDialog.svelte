@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, ColorInput, Input, Select } from '../ui'
   import { tick, untrack } from 'svelte'
   import DistributionFields, { distributionDraft, prepareDistribution } from './DistributionFields.svelte'
   import GraphFields, { graphDraft } from './GraphFields.svelte'
@@ -241,11 +242,11 @@
   <div class="fields" class:combo={type === 'combo' || xyChart(type)}>
     <details class="picker" bind:open={picker}>
       <summary bind:this={trigger}>Chart type · {selectedType?.label}</summary>
-      <input type="search" aria-label="Search chart types" placeholder="Search chart types" bind:value={query}
+      <Input type="search" aria-label="Search chart types" placeholder="Search chart types" bind:value={query}
         onkeydown={event => { if (event.key === 'Enter') event.preventDefault() }} />
       <div class="choices" role="group" aria-label="Chart type">
         {#each choices as item (item.value)}
-          <button type="button" class="ghost" aria-pressed={type === item.value} onclick={() => {
+          <Button variant="ghost" aria-pressed={type === item.value} onclick={() => {
             const prevType = type
             type = item.value
             if (isGraphChart(item.value)) {
@@ -270,7 +271,7 @@
             picker = false
             query = ''
             void tick().then(() => trigger?.focus())
-          }}>{item.label}</button>
+          }}>{item.label}</Button>
         {:else}
           <span role="status">No matching charts</span>
         {/each}
@@ -278,11 +279,11 @@
     </details>
     {#if stackable(type)}
       <label>Stacking
-        <select aria-label="Stacking" bind:value={stacking}>
+        <Select aria-label="Stacking" bind:value={stacking}>
           <option value="grouped">{type === 'column' || type === 'horizontal' ? 'Grouped' : 'Unstacked'}</option>
           <option value="stacked">Stacked</option>
           <option value="percent">100% stacked</option>
-        </select>
+        </Select>
       </label>
     {/if}
     {#if supportsScale(type, stacking)}
@@ -290,50 +291,50 @@
     {/if}
     {#if supportsElapsed(type)}
       <label>Horizontal spacing
-        <select aria-label="Horizontal spacing" bind:value={spacing}>
+        <Select aria-label="Horizontal spacing" bind:value={spacing}>
           <option value="category">Equal spacing</option>
           <option value="elapsed">Elapsed time</option>
-        </select>
+        </Select>
       </label>
     {/if}
     {#if type === 'line'}
-      <div class="options"><label><input type="checkbox" bind:checked={showMarkers} /> Show line markers</label></div>
+      <div class="options"><label><Checkbox bind:checked={showMarkers} /> Show line markers</label></div>
     {/if}
     {#if ctl.sheets.length > 1 || missingSource}
       <label>Source sheet
-        <select aria-label="Source sheet" bind:value={sourceSheet}>
+        <Select aria-label="Source sheet" bind:value={sourceSheet}>
           <option value="">This sheet · {sheet.name}</option>
           {#if missingSource}<option value={sourceSheet} disabled>Missing · {sourceSheet}</option>{/if}
           {#each ctl.sheets as tab, i (tab.name)}
             {#if i !== index}<option value={tab.name} dir="auto">{tab.name}</option>{/if}
           {/each}
-        </select>
+        </Select>
       </label>
     {/if}
     {#if selectedType?.options.rowSeries}
       <label>Series in
-        <select aria-label="Series in" bind:value={direction}>
+        <Select aria-label="Series in" bind:value={direction}>
           <option value="columns">Columns</option>
           <option value="rows">Rows</option>
-        </select>
+        </Select>
       </label>
     {/if}
     <div class="source">
-      <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
+      <label>Range <Input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
       <span id="source-hint">{sourceHint}</span>
     </div>
     <div class="source">
-      <div class="options"><label><input type="checkbox" bind:checked={extend} aria-describedby={extend ? 'growth-hint' : undefined} /> Extend automatically</label></div>
+      <div class="options"><label><Checkbox bind:checked={extend} aria-describedby={extend ? 'growth-hint' : undefined} /> Extend automatically</label></div>
       {#if extend}
         <span id="growth-hint">Include new {rowSeries ? 'columns' : 'rows'} until the first empty one in the selected range. Formulas count even when they display nothing.</span>
       {/if}
     </div>
     <label>Headers
-      <select aria-label="Headers" bind:value={headers}>
+      <Select aria-label="Headers" bind:value={headers}>
         <option value="auto">Detect automatically</option>
         <option value="first">{rowSeries ? 'Use first column' : 'Use first row'}</option>
         <option value="none">No headers</option>
-      </select>
+      </Select>
     </label>
     {#if selectedType?.family === 'distribution'}
       <DistributionFields {type} bind:draft={distributionForm} />
@@ -341,11 +342,11 @@
       <StageFields {type} {data} bind:subtotals={subtotalCells} />
     {:else if type === 'radar'}
       <label>Radar style
-        <select aria-label="Radar style" bind:value={radarStyle}>
+        <Select aria-label="Radar style" bind:value={radarStyle}>
           <option value="plain">Lines</option>
           <option value="markers">Lines and markers</option>
           <option value="filled">Filled</option>
-        </select>
+        </Select>
       </label>
       {#if radarStyle === 'filled' && data?.series.some(s => s.gaps.some(Boolean))}
         <p>Only complete series have a fill.</p>
@@ -374,7 +375,7 @@
         bind:draft={hierarchyForm}
       />
     {/if}
-    <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
+    <label>Title <Input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}
       <ChartStyleFields {data} {fields} bind:points bind:theme round={type === 'pie' || type === 'doughnut'} />
       {#if rowSeries && points.length}
@@ -383,11 +384,11 @@
         <p class="problem">Saving this binding will remove colors for points outside it.</p>
       {/if}
     {/if}
-    <label>Alt text <input dir="auto" bind:value={description} maxlength={MAX_CELL_TEXT} placeholder="Describe the chart" /></label>
+    <label>Alt text <Input dir="auto" bind:value={description} maxlength={MAX_CELL_TEXT} placeholder="Describe the chart" /></label>
     {#if xyChart(type)}
       <div class="pair">
-        <label>Y axis title <input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
-        <label>X axis title <input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+        <label>Y axis title <Input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+        <label>X axis title <Input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
       </div>
       {#if data}
         {#key type}
@@ -395,46 +396,46 @@
         {/key}
       {/if}
     {:else if type === 'combo'}
-      <div class="options"><label><input type="checkbox" bind:checked={stackAreas} /> Stack area series</label></div>
+      <div class="options"><label><Checkbox bind:checked={stackAreas} /> Stack area series</label></div>
       <div class="pair">
-        <label>Left axis title <input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
-        <label>Right axis title <input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+        <label>Left axis title <Input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+        <label>Right axis title <Input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
       </div>
       {#if data && selected}
         <label class="series">Series
-          <select aria-label="Series" value={selected.column} onchange={event => { selectedColumn = event.currentTarget.value }}>
+          <Select aria-label="Series" value={selected.column} onchange={event => { selectedColumn = event.currentTarget.value }}>
             {#each data.series as field (field.column)}
               <option value={field.column}>{field.column} · {field.name}</option>
             {/each}
-          </select>
+          </Select>
         </label>
         <div class="pair">
           <label>Mark
-            <select aria-label="Mark" value={active?.mark || 'column'} onchange={event => patch({ mark: event.currentTarget.value })}>
+            <Select aria-label="Mark" value={active?.mark || 'column'} onchange={event => patch({ mark: event.currentTarget.value })}>
               <option value="column">Column</option>
               <option value="line">Line</option>
               <option value="area">Area</option>
-            </select>
+            </Select>
           </label>
           <label>Axis
-            <select aria-label="Axis" value={active?.axis || 'primary'} onchange={event => patch({ axis: event.currentTarget.value })}>
+            <Select aria-label="Axis" value={active?.axis || 'primary'} onchange={event => patch({ axis: event.currentTarget.value })}>
               <option value="primary">Left</option>
               <option value="secondary">Right</option>
-            </select>
+            </Select>
           </label>
         </div>
         <div class="pair">
           <label>Color
-            <input type="color" value={active?.color || defaultColor} oninput={event => patch({ color: event.currentTarget.value })} />
+            <ColorInput value={active?.color || defaultColor} oninput={event => patch({ color: event.currentTarget.value })} />
           </label>
           <label>Constant error ±
-            <input type="number" min="0" step="any" placeholder="None" disabled={stackedArea && !active?.error} value={active?.error || ''}
+            <Input type="number" min="0" step="any" placeholder="None" disabled={stackedArea && !active?.error} value={active?.error || ''}
               oninput={event => patch({ error: event.currentTarget.valueAsNumber || undefined })} />
           </label>
         </div>
         <div class="options">
-          <label><input type="checkbox" disabled={stackedArea && !active?.trend} checked={!!active?.trend} onchange={event => patch({ trend: event.currentTarget.checked })} /> Linear trend</label>
-          <button type="button" class="ghost sm" disabled={!active} onclick={() => { overrides = overrides.filter(s => s.column !== selected?.column) }}>Reset series</button>
+          <label><Checkbox disabled={stackedArea && !active?.trend} checked={!!active?.trend} onchange={event => patch({ trend: event.currentTarget.checked })} /> Linear trend</label>
+          <Button variant="ghost" size="sm" disabled={!active} onclick={() => { overrides = overrides.filter(s => s.column !== selected?.column) }}>Reset series</Button>
         </div>
       {/if}
     {/if}
@@ -459,7 +460,7 @@
         <p class="problem" role="alert">The workbook changed elsewhere. Resolve the conflict before editing charts.</p>
       {:else if review?.problem}
         <p class="problem" role="alert">{review.problem}</p>
-        <button type="button" class="ghost sm" onclick={() => refresh++}>Refresh preview</button>
+        <Button variant="ghost" size="sm" onclick={() => refresh++}>Refresh preview</Button>
       {:else if review?.busy && !review?.graphLoading && !review?.mapLoading && !review?.hierarchyLoading}
         <p class="checking" role="status">Checking chart data…</p>
       {/if}
@@ -468,9 +469,9 @@
     <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : missingSource ? 'Source sheet unavailable. Choose another sheet to reconnect this chart.' : source.problem || prepared.problem}</p>
   {/if}
   <div class="actions">
-    <button type="button" class="ghost" onclick={reset}>Reset</button>
-    <button type="button" onclick={() => ondone()}>Cancel</button>
-    <button type="submit" class="primary" {disabled}>{initial ? 'Save changes' : 'Insert chart'}</button>
+    <Button variant="ghost" onclick={reset}>Reset</Button>
+    <Button onclick={() => ondone()}>Cancel</Button>
+    <Button variant="primary" type="submit" {disabled}>{initial ? 'Save changes' : 'Insert chart'}</Button>
   </div>
 </form>
 
@@ -479,27 +480,27 @@
   .chart-dialog { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr); gap: 16px; font-variant-numeric: tabular-nums; }
   .fields { display: grid; align-content: start; gap: 14px; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
-  label input, label select { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
+  label :global(input), label :global(select) { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
   .source { display: grid; gap: 4px; color: var(--muted); font-size: var(--fs-12); min-inline-size: 0; }
   .combo { gap: 9px; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .series { padding-block-start: 9px; border-block-start: 1px solid var(--line); }
   .options, .options label { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
-  .options input { inline-size: auto; min-block-size: 0; }
-  input[type="color"] { cursor: pointer; padding: 3px; }
+  .options :global(input) { inline-size: auto; min-block-size: 0; }
+  .chart-dialog :global(input[type="color"]) { cursor: pointer; padding: 3px; }
   .picker { min-inline-size: 0; color: var(--muted); font-size: var(--fs-12); }
   .picker summary { color: var(--ink); font-weight: 600; cursor: pointer; padding: 8px 10px; border-radius: var(--r-control); background: var(--surface); }
   .picker summary:focus-visible { text-decoration: underline; }
-  .picker input { margin-block: 6px; inline-size: 100%; }
+  .picker :global(input) { margin-block: 6px; inline-size: 100%; }
   .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
-  .choices button { justify-content: start; min-block-size: 28px; padding: 4px 8px; font-size: var(--fs-12); white-space: normal; text-align: start; }
-  .choices button[aria-pressed="true"] { background: var(--surface); color: var(--accent); font-weight: 600; }
+  .choices :global(button) { justify-content: start; min-block-size: 28px; padding: 4px 8px; font-size: var(--fs-12); white-space: normal; text-align: start; }
+  .choices :global(button[aria-pressed="true"]) { background: var(--surface); color: var(--accent); font-weight: 600; }
   .choices span { grid-column: 1 / -1; padding: 4px 8px; }
   .preview, .empty { min-inline-size: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); overflow-wrap: anywhere; }
   .checking, .problem { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-12); }
   .problem { color: var(--warning); }
   .empty { display: grid; align-content: center; margin: 0; color: var(--muted); text-align: center; font-size: var(--fs-13); }
-  button:focus-visible { text-decoration: underline; }
+  .chart-dialog :global(button:focus-visible) { text-decoration: underline; }
   .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
   @media (max-width: 720px) { .chart-dialog { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, IconButton, Input, Modal, Radio, Select, Textarea } from '../../ui'
   import { Download, ExternalLink, ImagePlus, Languages, Play, Trash2 } from '@lucide/svelte'
   import { Browser } from '../../core/runtime'
   import { ai } from '../../api/ai'
@@ -9,7 +10,6 @@
   import { THINKING_LABELS, dhivehiFit, pickInitialLevel, type ModelEntry, type ThinkingLevel } from '../../ai/modelPicker'
   import type { HarnessId } from '../../ai/providers'
   import { FENVARU_TASKS, FENVARU_URL, MAX_TARGETS, SUITE_NAMES, SUITE_ORDER, TASK_ORDER, benchmarkEntries, type BenchmarkSuite, benchmarkTarget, itemsPerTarget, totalTurns } from '../../benchmark/helpers'
-  import Modal from '../Modal.svelte'
   import ProviderIcon from '../ProviderIcon.svelte'
 
   let { catalog = $bindable(), busy = false, onstart }: {
@@ -18,6 +18,7 @@
     onstart: (cfg: { name: string; targets: Target[]; tasks: TaskKind[]; size: RunSize; autoDownloadFenvaru: boolean }) => void
   } = $props()
 
+  const id = $props.id()
   type Row = { entry: ModelEntry; key: string }
   let models = $state<Record<string, Row[]>>({})
   let modelLoading = $state<Record<string, boolean>>({})
@@ -187,9 +188,9 @@
       <h2 id="bench-models">Models</h2>
       <span class="count" class:full={count >= MAX_TARGETS}>{count} / {MAX_TARGETS} selected</span>
       <div class="quick">
-        <button class="ghost sm" type="button" title="One model per available CLI, its Dhivehi pick when it has one" onclick={selectOnePerCLI}>One per CLI</button>
-        <button class="ghost sm" type="button" title="Models marked great at Dhivehi" onclick={selectPicks}>Dhivehi picks</button>
-        <button class="ghost sm" type="button" title="Clear the selection" onclick={() => { selected = {} }}>Clear</button>
+        <Button variant="ghost" size="sm" title="One model per available CLI, its Dhivehi pick when it has one" onclick={selectOnePerCLI}>One per CLI</Button>
+        <Button variant="ghost" size="sm" title="Models marked great at Dhivehi" onclick={selectPicks}>Dhivehi picks</Button>
+        <Button variant="ghost" size="sm" title="Clear the selection" onclick={() => { selected = {} }}>Clear</Button>
       </div>
     </header>
     {#each harnesses as harness (harness.id)}
@@ -197,7 +198,7 @@
       {@const chosen = rows.filter(row => row.key in selected).length}
       <div class="harness" class:off={!harness.available}>
         <label class="harness-head">
-          <input type="checkbox" disabled={!harness.available || !rows.length}
+          <Checkbox disabled={!harness.available || !rows.length}
             checked={rows.length > 0 && chosen === rows.length} indeterminate={chosen > 0 && chosen < rows.length}
             onchange={event => toggleHarness(harness.id, event.currentTarget.checked)} />
           <ProviderIcon provider={harness.id as HarnessId} size={16} />
@@ -214,7 +215,7 @@
               {@const on = row.key in selected}
               <li>
                 <label class="model">
-                  <input type="checkbox" checked={on} disabled={!on && count >= MAX_TARGETS}
+                  <Checkbox checked={on} disabled={!on && count >= MAX_TARGETS}
                     onchange={event => toggle(row, event.currentTarget.checked)} />
                   <span class="model-name" title={row.entry.baseId}>{row.entry.label || row.entry.baseId}</span>
                   {#if f.great}
@@ -226,9 +227,9 @@
                   {/if}
                 </label>
                 {#if on && row.entry.levels.length}
-                  <select class="effort" aria-label={'Thinking level for ' + row.entry.label} bind:value={selected[row.key]}>
+                  <Select class="effort" label={'Thinking level for ' + row.entry.label} bind:value={selected[row.key]}>
                     {#each row.entry.levels as level (level)}<option value={level}>{THINKING_LABELS[level]}</option>{/each}
-                  </select>
+                  </Select>
                 {/if}
               </li>
             {/each}
@@ -242,26 +243,26 @@
     <header class="card-head"><h2 id="bench-suites">Benchmark</h2><span class="note">One benchmark per run</span></header>
     <div class="picker" role="radiogroup" aria-label="Benchmark">
       {#each SUITE_ORDER as option (option)}
-        <button type="button" role="radio" aria-checked={suite === option} class:on={suite === option}
-          onclick={() => { suite = option }}>
+        <label class:on={suite === option}>
+          <Radio name={id + '-suite'} value={option} bind:group={suite} />
           <strong>{SUITE_NAMES[option]}</strong><small>{suiteBy[option]}</small>
-        </button>
+        </label>
       {/each}
     </div>
     {#if suite === 'fenvaru'}
     <div class="suite">
       <div class="suite-head">
         <span class="note">{fenvaru.downloaded ? `Ready · ${fenvaru.totalItems} items` : 'Not downloaded'}</span>
-        <button class="ghost sm" type="button" disabled={downloading}
+        <Button variant="ghost" size="sm" disabled={downloading}
           title={fenvaru.downloaded ? 'Download the dataset again' : 'Download the dataset (a run also downloads it)'} onclick={download}>
           <Download size={14} strokeWidth={1.75} />{downloading ? 'Downloading' : fenvaru.downloaded ? 'Refresh' : 'Download'}
-        </button>
+        </Button>
       </div>
       {#if downloadError || fenvaru.error}<p class="error" role="alert">{downloadError || fenvaru.error}</p>{/if}
       <div class="tasks">
         {#each FENVARU_TASKS as task (task)}
           <label title={taskInfo(task)?.description ?? ''}>
-            <input type="checkbox" checked={fenvaruTasks.includes(task as TaskKind)}
+            <Checkbox checked={fenvaruTasks.includes(task as TaskKind)}
               onchange={event => toggleTask(task as TaskKind, event.currentTarget.checked)} />
             {shortTask[task]}
           </label>
@@ -270,18 +271,18 @@
       <p class="attribution">
         Datasets and the 4-task methodology are Mohamed Jailam's FENVARU; Edzet ports the scoring to Go
         (MT uses chrF++, NER adds non-O entity F1, QA uses FENVARU Thaana normalization).
-        <button class="link" type="button" title="Open FENVARU on GitHub" onclick={() => void Browser.OpenURL(FENVARU_URL).catch(() => undefined)}>
+        <Button variant="plain" class="link" title="Open FENVARU on GitHub" onclick={() => void Browser.OpenURL(FENVARU_URL).catch(() => undefined)}>
           github.com/muhammedjailam/fenvaru<ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        </Button>
       </p>
     </div>
     {:else if suite === 'ocr'}
     <div class="suite">
       <div class="suite-head">
         <span class="note">{builtInOcr} built-in{customOcr.length ? ` + ${customOcr.length} custom` : ''}</span>
-        <button class="ghost sm" type="button" title="Add your own image and its exact text" onclick={openAdd}>
+        <Button variant="ghost" size="sm" title="Add your own image and its exact text" onclick={openAdd}>
           <ImagePlus size={14} strokeWidth={1.75} />Add image
-        </button>
+        </Button>
       </div>
       <p class="attribution">
         Rendered Thaana passages across clean, calligraphic, and scan styles, scored by character accuracy (100 − CER).
@@ -294,8 +295,8 @@
               {#if pair.imageDataUrl}<img src={pair.imageDataUrl} alt="" />{/if}
               <span class="custom-title" dir="auto">{pair.title || pair.imageName}</span>
               <span class="custom-ref" dir="auto">{pair.reference}</span>
-              <button class="ghost icon sm" type="button" aria-label={'Delete ' + (pair.title || pair.imageName)}
-                title="Delete this pair" onclick={() => removePair(pair.id)}><Trash2 size={14} strokeWidth={1.75} /></button>
+              <IconButton size="sm" label={'Delete ' + (pair.title || pair.imageName)}
+                title="Delete this pair" onclick={() => removePair(pair.id)}><Trash2 size={14} strokeWidth={1.75} /></IconButton>
             </li>
           {/each}
         </ul>
@@ -312,20 +313,20 @@
 
     <div class="sizes" role="radiogroup" aria-label="Run size">
       {#each sizeOptions as info (info.id)}
-        <button type="button" role="radio" aria-checked={size === info.id} class="size" class:on={size === info.id}
-          onclick={() => { size = info.id }}>
+        <label class="size" class:on={size === info.id}>
+          <Radio name={id + '-size'} value={info.id} bind:group={size} />
           <span>{sizeHint(info)}</span>
           <small>{itemsPerTarget(info.id, tasks, catalog.sizes ?? [], available, customOcr.length)} items</small>
-        </button>
+        </label>
       {/each}
     </div>
 
     <div class="go">
-      <input type="text" dir="auto" placeholder="Auto-named" aria-label="Run name" bind:value={name} />
-      <button class="primary" type="button" disabled={busy || !count || !tasks.length || !turns}
+      <Input type="text" dir="auto" placeholder="Auto-named" label="Run name" bind:value={name} />
+      <Button variant="primary" disabled={busy || !count || !tasks.length || !turns}
         title={count ? `${count} models × ${perTarget} items` : 'Select at least one model'} onclick={start}>
         <Play size={15} strokeWidth={1.75} />Run · {turns} turns
-      </button>
+      </Button>
     </div>
   </section>
 </div>
@@ -334,22 +335,22 @@
   <Modal title="Add OCR image" onclose={() => { if (!ocrBusy) adding = false }}>
     <form class="ocr-form" onsubmit={event => { event.preventDefault(); void addPair() }}>
       <div class="pick">
-        <button class="ghost sm" type="button" onclick={choose}><ImagePlus size={14} strokeWidth={1.75} />Choose image</button>
+        <Button variant="ghost" size="sm" onclick={choose}><ImagePlus size={14} strokeWidth={1.75} />Choose image</Button>
         {#if picked}<span class="note" title={picked.name}>{picked.name}</span>{/if}
       </div>
       {#if picked?.dataUrl}<div class="preview"><img src={picked.dataUrl} alt={'Preview of ' + picked.name} /></div>{/if}
       <label class="field">
         <span>Title</span>
-        <input type="text" dir="auto" placeholder="Auto from filename" bind:value={ocrTitle} />
+        <Input type="text" dir="auto" placeholder="Auto from filename" bind:value={ocrTitle} />
       </label>
       <label class="field">
         <span>Exact text in the image</span>
-        <textarea dir="auto" rows="6" class="dv" bind:value={ocrReference}></textarea>
+        <Textarea dir="auto" rows={6} class="dv" bind:value={ocrReference} />
       </label>
       {#if ocrError}<p class="error" role="alert">{ocrError}</p>{/if}
       <div class="form-actions">
-        <button class="ghost" type="button" disabled={ocrBusy} onclick={() => { adding = false }}>Cancel</button>
-        <button class="primary" type="submit" disabled={ocrBusy || !picked || !ocrReference.trim()}>{ocrBusy ? 'Adding' : 'Add pair'}</button>
+        <Button variant="ghost" disabled={ocrBusy} onclick={() => { adding = false }}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={ocrBusy || !picked || !ocrReference.trim()}>{ocrBusy ? 'Adding' : 'Add pair'}</Button>
       </div>
     </form>
   </Modal>
@@ -370,43 +371,47 @@
   .harness-head, .model, .tasks label, .suite-head { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
   .harness-name { font-weight: 600; font-size: var(--fs-13); }
   .note { color: var(--muted); font-size: var(--fs-12); }
-  .models { list-style: none; margin: 0; padding: 0 0 0 24px; display: grid; gap: 2px; }
+  .models { list-style: none; margin: 0; padding: 0; padding-inline-start: 24px; display: grid; gap: 2px; }
   .models li { display: flex; align-items: center; gap: 8px; min-block-size: 28px; }
   .model { flex: 1; font-size: var(--fs-13); }
   .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fit { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-size: var(--fs-11); flex: none; }
-  .effort { block-size: 26px; font-size: var(--fs-12); padding-inline: 6px; }
+  .models :global(.effort) { block-size: 26px; font-size: var(--fs-12); padding-inline: 6px; }
   .suite { display: grid; gap: 8px; padding: 12px; border-radius: var(--r-control); background: var(--surface); }
   .suite-head .note { flex: 1; }
   .tasks { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--fs-13); }
   .attribution { color: var(--muted); font-size: var(--fs-12); line-height: 1.45; }
-  .link { display: inline-flex; gap: 3px; align-items: center; padding: 0; min-block-size: 0; border: 0; background: none; color: var(--accent); font-size: var(--fs-12); }
-  .link:hover:not(:disabled) { background: none; text-decoration: underline; }
+  .attribution :global(.link) { display: inline-flex; gap: 3px; align-items: center; padding: 0; min-block-size: 0; border: 0; background: none; color: var(--accent); font-size: var(--fs-12); }
+  .attribution :global(.link):hover:not(:disabled) { background: none; text-decoration: underline; }
   .sizes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
-  .size { display: grid; gap: 2px; justify-items: center; padding: 8px 6px; border-radius: var(--r-control); background: var(--surface); }
+  .size, .picker label { position: relative; align-content: center; text-align: center; line-height: 1.35; }
+  .tasks-card :global(.ui-radio) { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; }
+  .size:has(:focus-visible), .picker label:has(:focus-visible) { text-decoration: underline; }
+  .size:not(.on):hover, .picker label:not(.on):hover { background: var(--hover); }
+  .size { display: grid; color: var(--ink); gap: 2px; justify-items: center; padding: 8px 6px; border-radius: var(--r-control); background: var(--surface); }
   .size small { color: var(--muted); font-size: var(--fs-11); }
   .size.on { background: var(--selection); color: var(--accent); }
   .go { display: flex; flex-wrap: wrap; gap: 8px; }
-  .go input { flex: 1 1 140px; min-inline-size: 0; block-size: var(--h-control); }
-  .go .primary { block-size: var(--h-control); }
+  .go :global(input) { flex: 1 1 140px; min-inline-size: 0; block-size: var(--h-control); }
+  .go :global(.primary) { block-size: var(--h-control); }
   .error { font-size: var(--fs-12); }
   .picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
-  .picker button { display: grid; gap: 1px; justify-items: center; min-inline-size: 0; padding: 6px 4px; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); }
-  .picker button strong { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-inline-size: 100%; }
-  .picker button small { font-size: var(--fs-11); color: var(--quiet); }
-  .picker button.on { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .picker label { display: grid; gap: 1px; justify-items: center; min-inline-size: 0; padding: 6px 4px; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); }
+  .picker label strong { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-inline-size: 100%; }
+  .picker label small { font-size: var(--fs-11); color: var(--quiet); }
+  .picker label.on { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .custom { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   .custom li { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-size: var(--fs-12); }
-  .custom img { inline-size: 40px; block-size: 28px; object-fit: contain; flex: none; border-radius: 3px; background: #fff; border: 1px solid var(--line); }
+  .custom img { inline-size: 40px; block-size: 28px; object-fit: contain; flex: none; border-radius: var(--r-link); background: var(--control-white); border: 1px solid var(--line); }
   .custom-title { flex: none; max-inline-size: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .custom-ref { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--writing-font); }
   .ocr-form { display: grid; gap: 12px; }
   .pick { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
   .pick .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .preview { display: flex; justify-content: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; }
+  .preview { display: flex; justify-content: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--control-white); }
   .preview img { display: block; max-inline-size: 100%; max-block-size: 240px; object-fit: contain; }
   .field { display: grid; gap: 4px; font-size: var(--fs-12); color: var(--muted); }
-  .field input, .field textarea { color: var(--ink); font-size: var(--fs-13); }
-  .field textarea.dv { font-family: var(--font-dhivehi, var(--writing-font)); font-size: var(--fs-15); line-height: 1.75; resize: vertical; }
+  .field :global(input), .field :global(textarea) { color: var(--ink); font-size: var(--fs-13); }
+  .field :global(textarea.dv) { font-family: var(--font-dhivehi, var(--writing-font)); font-size: var(--fs-15); line-height: 1.75; resize: vertical; }
   .form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { onDestroy, tick, untrack } from 'svelte'
   import {
     Check, ChevronDown, ChevronRight, ChevronUp, Ellipsis, FilePlus2, Globe, GripHorizontal,
@@ -286,32 +287,32 @@
     else (e.target as HTMLElement).closest('.card')?.querySelector<HTMLButtonElement>('[data-trail-node]')?.focus()
   }}>
   <div class="rail" class:idle={!revealed && !drag && !mode && !!activeId} bind:this={rail} bind:offsetHeight={railHeight}
-    style:left="{left}px" style:top="{top}px" style:width="{railWidth}px"
+    style:inset-inline-start="{left}px" style:top="{top}px" style:width="{railWidth}px"
     style:visibility={replace ? 'hidden' : 'visible'}
     onwheel={wheel}>
     <div class="controls" class:dot={!expanded} data-browser-cutout={replace ? undefined : expanded ? 15 : 20}>
-      <button class="ghost grip" onpointerdown={begin} onpointermove={move} onlostpointercapture={finish}
+      <Button variant="plain" class="grip" onpointerdown={begin} onpointermove={move} onlostpointercapture={finish}
         onkeydown={reposition} onclick={toggle} aria-expanded={expanded}
         aria-label={expanded ? 'Move or collapse pages' : 'Expand pages'}
         title={expanded ? 'Drag or use arrows to move · Click to collapse' : 'Expand pages · Drag to move'}>
         {#if expanded}<GripHorizontal size={17} />{:else}{@render favicon(active)}{/if}
-      </button>
+      </Button>
       {#if expanded}
-        <button class="ghost" aria-label="Search pages" title="Search pages" aria-expanded={mode === 'search'}
+        <Button variant="plain" aria-label="Search pages" title="Search pages" aria-expanded={mode === 'search'}
           data-bubble-flyout-trigger
-          onclick={e => open('search', e.currentTarget)}><Search size={15}/></button>
-        <button class="ghost" aria-label="New branch" title="New branch (Cmd/Ctrl+T)"
-          onclick={() => void store.addNewTrailBranch()}><Plus size={17}/></button>
+          onclick={e => open('search', e.currentTarget)}><Search size={15}/></Button>
+        <Button variant="plain" aria-label="New branch" title="New branch (Cmd/Ctrl+T)"
+          onclick={() => void store.addNewTrailBranch()}><Plus size={17}/></Button>
         {#if hidden}
-          <button class="ghost" title="Reveal active tab" aria-label="Reveal active tab" onclick={reveal}><LocateFixed size={15}/></button>
+          <Button variant="plain" title="Reveal active tab" aria-label="Reveal active tab" onclick={reveal}><LocateFixed size={15}/></Button>
         {/if}
         {#if last}
-          <button class="ghost" title="Previous pages" aria-label="Previous pages" disabled={!start} onclick={() => scrollByRows(-capacity)}><ChevronUp size={15}/></button>
-          <button class="ghost" title="Next pages" aria-label="Next pages" disabled={start === last} onclick={() => scrollByRows(capacity)}><ChevronDown size={15}/></button>
+          <Button variant="plain" title="Previous pages" aria-label="Previous pages" disabled={!start} onclick={() => scrollByRows(-capacity)}><ChevronUp size={15}/></Button>
+          <Button variant="plain" title="Next pages" aria-label="Next pages" disabled={start === last} onclick={() => scrollByRows(capacity)}><ChevronDown size={15}/></Button>
         {/if}
-        <button class="ghost" title="Browser tools" aria-label="Browser tools" aria-expanded={mode === 'tools'}
+        <Button variant="plain" title="Browser tools" aria-label="Browser tools" aria-expanded={mode === 'tools'}
           data-bubble-flyout-trigger
-          onclick={e => open('tools', e.currentTarget)}><Ellipsis size={17}/></button>
+          onclick={e => open('tools', e.currentTarget)}><Ellipsis size={17}/></Button>
       {/if}
     </div>
     {#if expanded}
@@ -324,29 +325,29 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="card" class:root={!row.depth} class:active={node.id === activeId}
             data-browser-cutout={replace ? undefined : 13}
-            style:margin-left="{Math.min(4, row.depth)*step}px" style:width="calc(100% - {indent}px)"
+            style:margin-inline-start="{Math.min(4, row.depth)*step}px" style:width="calc(100% - {indent}px)"
             oncontextmenu={e => openNodeMenu(e, node)}>
-            <button class="ghost page" data-trail-node={node.id} title={label} aria-label={label}
+            <Button variant="plain" class="page" data-trail-node={node.id} title={label} aria-label={label}
               aria-current={node.id === activeId ? 'page' : undefined}
               aria-expanded={row.children.length ? !folded : undefined}
               aria-keyshortcuts="F2" onkeydown={e => navigate(e, start + i)}
               onclick={() => { mode = null; void store.switchTrailNode(node.id) }}>
               {@render favicon(node)}
               <span class="page-title" dir="auto">{info.title}</span>
-            </button>
+            </Button>
             <div class="actions">
-              <button class="ghost" title="Save page as standalone browser file" aria-label="Save page"
+              <Button variant="plain" title="Save page as standalone browser file" aria-label="Save page"
                 onclick={async () => { if (await store.extractTrailNode(node.id)) markSaved(node.id) }}>
                 {#if saved === node.id}<Check size={14}/>{:else}<FilePlus2 size={14}/>{/if}
-              </button>
-              <button class="ghost" title="Close page" aria-label="Close page"
-                onclick={() => void store.closeTrailNode(node.id)}><X size={14}/></button>
+              </Button>
+              <Button variant="plain" title="Close page" aria-label="Close page"
+                onclick={() => void store.closeTrailNode(node.id)}><X size={14}/></Button>
             </div>
             {#if row.children.length}
-              <button class="ghost fold" aria-expanded={!folded} title={folded ? 'Expand branch' : 'Fold branch'}
+              <Button variant="plain" class="fold" aria-expanded={!folded} title={folded ? 'Expand branch' : 'Fold branch'}
                 aria-label={folded ? 'Expand branch' : 'Fold branch'} onclick={() => store.toggleTrailNodeCollapsed(node.id)}>
                 {#if folded}<ChevronRight size={14}/>{:else}<ChevronDown size={14}/>{/if}
-              </button>
+              </Button>
             {/if}
           </div>
         {/each}
@@ -355,9 +356,9 @@
   </div>
   {#if expanded && mode}
     <div class="flyout" bind:this={flyout} bind:offsetHeight={flyHeight} data-browser-cutout="14"
-      style:left="{flyLeft}px" style:top="{flyTop}px" style:width="{flyWidth}px" role="group" aria-label="Page options">
+      style:inset-inline-start="{flyLeft}px" style:top="{flyTop}px" style:width="{flyWidth}px" role="group" aria-label="Page options">
       <div class="heading">{mode === 'tools' ? 'Browser tools' : 'Search pages'}
-        <button class="ghost" aria-label="Close" onclick={() => dismiss()}><X size={14}/></button>
+        <Button variant="plain" aria-label="Close" onclick={() => dismiss()}><X size={14}/></Button>
       </div>
       <BrowserSidebar {mode} {store} {compact} {onswitchsurface} ondismiss={() => dismiss()} />
     </div>
@@ -365,52 +366,56 @@
 </div>
 
 <style>
-  .bubble-layer { position:absolute; inset:0; pointer-events:none; z-index:2; color:var(--ink); }
+  .bubble-layer { position:absolute; inset:0; pointer-events:none; z-index:var(--z-dock); color:var(--ink); }
   .rail, .flyout { position:absolute; display:flex; flex-direction:column; }
   .controls, .card, .flyout {
     display:flex; pointer-events:auto; background:var(--paper);
-    box-shadow:inset 0 0 0 1px var(--line);
+    --ui-cutout-shadow:inset 0 0 0 1px var(--line);
+    box-shadow:var(--ui-cutout-shadow);
   }
   /* Native page masks expose the app surface, never the live web page.
      Keep the sheen and glow inside each cutout. */
   .controls, .card {
     align-items:center;
     background-color:color-mix(in srgb, var(--paper) 91%, transparent);
-    background-image:linear-gradient(125deg, #ffffff36, transparent 42%, #74a5ac21);
+    background-image:linear-gradient(125deg, color-mix(in srgb, var(--control-white) 21%, transparent), transparent 42%, color-mix(in srgb, var(--ai-teal) 8%, transparent));
     -webkit-backdrop-filter:blur(18px) saturate(130%);
     backdrop-filter:blur(18px) saturate(130%);
-    box-shadow:inset 0 0 0 1px var(--line), inset 0 2px 1px #ffffff45;
+    box-shadow:var(--ui-cutout-shadow), var(--sheen);
   }
-  .controls { align-self:flex-start; max-width:100%; height:30px; padding:2px 4px; border-radius:15px; }
-  .controls.dot { width:40px; height:40px; border-radius:50%; padding:0; }
-  .rail button.ghost, .heading button.ghost {
+  .controls { align-self:flex-start; max-width:100%; height:30px; padding:2px 4px; border-radius:var(--r-full); }
+  .controls.dot { width:40px; height:40px; border-radius:var(--r-circle); padding:0; }
+  .rail :global(button.plain), .heading :global(button.plain) {
+    display:inline-flex; align-items:center; justify-content:center;
     min-block-size:0; min-width:0; width:27px; height:26px; padding:0;
-    border-radius:50%; color:var(--muted);
+    border-radius:var(--r-circle); color:var(--muted);
   }
-  .controls button.grip { cursor:grab; touch-action:none; width:32px; }
-  .controls button.grip:active { cursor:grabbing; }
-  .dot button.grip { width:40px; height:40px; }
-  .controls button[aria-expanded=true]:not(.grip) { background:var(--pill); }
+  .rail :global(button.plain:hover:enabled:not(.page)), .heading :global(button.plain:hover:enabled) { background:var(--hover); }
+  .controls :global(button.grip) { cursor:grab; touch-action:none; width:32px; }
+  .controls :global(button.grip:active) { cursor:grabbing; }
+  .dot :global(button.grip) { width:40px; height:40px; }
+  .controls :global(button[aria-expanded=true]:not(.grip)) { background:var(--pill); }
   .tree { margin-top:8px; }
-  .card { height:40px; border-radius:13px; padding:0 6px 0 0; overflow:hidden; }
+  .card { height:40px; border-radius:calc(var(--r-card) + 1px); padding-block:0; padding-inline:0 6px; overflow:hidden; }
   .card + .card { margin-top:3px; }
   .card + .card.root { margin-top:12px; }
   .card.active, .controls.dot {
     background-color:color-mix(in srgb, var(--paper) 87%, var(--ai-green));
-    box-shadow:inset 0 0 0 1.5px var(--ai-green),
+    --ui-page-glow-shadow:inset 0 0 0 1.5px var(--ai-green),
       inset 0 0 14px color-mix(in srgb, var(--ai-green) 48%, transparent),
-      inset 0 3px 3px #ffffff60;
+      var(--sheen);
+    box-shadow:var(--ui-page-glow-shadow);
   }
   /* Pointer clicks can leave focus on a page after the pointer leaves.
      Only keyboard focus should hold the reveal open. */
   @media (prefers-contrast: no-preference) and (forced-colors: none) {
     .rail.idle:not(:hover,:has(:focus-visible)) .card:not(.active) {
-      background-color:light-dark(#97b2bb40, #748d952b);
-      box-shadow:inset 0 0 0 1px #829da833, inset 0 2px 1px #ffffff32;
-      & button { opacity:.28; }
+      background-color:color-mix(in srgb, var(--muted) 20%, transparent);
+      box-shadow:var(--ui-cutout-shadow), var(--sheen);
+      & :global(button) { opacity:.28; }
       @media (prefers-reduced-motion: no-preference) {
         transition:background-color 650ms ease, box-shadow 650ms ease;
-        & button { transition:opacity 650ms ease; }
+        & :global(button) { transition:opacity 650ms ease; }
       }
     }
   }
@@ -418,24 +423,24 @@
     .card, .controls { background:var(--paper); border:1px solid currentColor; }
     .card.active, .controls.dot { border-width:2px; }
   }
-  .card button.page {
-    flex:1 1 auto; min-inline-size:0; justify-content:flex-start; height:100%; gap:9px; padding:0 5px 0 12px;
-    border-radius:13px; color:var(--ink); font-size:var(--fs-13); font-weight:500;
+  .card :global(button.page) {
+    flex:1 1 auto; min-inline-size:0; justify-content:flex-start; height:100%; gap:9px; padding-block:0; padding-inline:12px 5px;
+    border-radius:calc(var(--r-card) + 1px); color:var(--ink); font-size:var(--fs-13); font-weight:500;
     background:transparent;
   }
-  .card.active button.page { font-weight:600; }
+  .card.active :global(button.page) { font-weight:600; }
   .card:not(.active):hover { background-color:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
-  .page .page-title { flex:1 1 auto; min-inline-size:0; text-align:start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .rail img { flex:none; border-radius:4px; }
+  .card :global(.page .page-title) { flex:1 1 auto; min-inline-size:0; text-align:start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rail img { flex:none; border-radius:var(--r-paper); }
   .actions { display:flex; flex:none; width:0; opacity:0; overflow:hidden; pointer-events:none; }
   .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; overflow:visible; pointer-events:auto; }
-  .actions button, .card button.fold { flex:none; }
+  .actions :global(button), .card :global(button.fold) { flex:none; }
   .flyout {
     max-height:calc(100% - 16px); overflow:auto; overscroll-behavior:contain;
-    background:var(--chrome); border-radius:14px; padding:1px;
+    background:var(--chrome); border-radius:var(--r-modal); padding:1px;
   }
   .heading {
     display:flex; align-items:center; flex:none; justify-content:space-between;
-    padding:3px 6px 0 12px; font-size:var(--fs-12); font-weight:600;
+    padding-block:3px 0; padding-inline:12px 6px; font-size:var(--fs-12); font-weight:600;
   }
 </style>

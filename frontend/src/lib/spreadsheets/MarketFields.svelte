@@ -26,6 +26,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Checkbox, Select } from '../ui'
   import type { ChartData } from './chart'
 
   let { data, draft = $bindable() }: { data: ChartData | null; draft: MarketOptions } = $props()
@@ -41,7 +42,7 @@
       {@const current = draft[role] ?? ''}
       {@const optional = role === 'open' || role === 'volume'}
       <label>{roles[role]}
-        <select aria-label={roles[role]} value={current} onchange={e => draft = assignMarketField(draft, role, e.currentTarget.value)}>
+        <Select aria-label={roles[role]} value={current} onchange={e => draft = assignMarketField(draft, role, e.currentTarget.value)}>
           <option value="">{optional ? 'None' : 'Choose a column…'}</option>
           {#if current && !fields.some(field => field.column === current)}
             <option value={current} disabled>Outside range · {current}</option>
@@ -49,11 +50,11 @@
           {#each fields as field}
             <option value={field.column} disabled={current !== field.column && assigned.includes(field.column)}>{field.column} · {field.name}</option>
           {/each}
-        </select>
+        </Select>
       </label>
     {/each}
     <label class="candles">
-      <input type="checkbox" disabled={!draft.open} checked={!!draft.candles}
+      <Checkbox disabled={!draft.open} checked={!!draft.candles}
         onchange={e => draft = { ...draft, candles: e.currentTarget.checked || undefined }} />
       Candlesticks
     </label>
@@ -61,7 +62,7 @@
     {#if !draft.open}<p>Choose an opening price to enable candlesticks.</p>{/if}
     <p>Missing labels or values leave a gap for the whole observation, including volume.</p>
     {#if assigned.length}
-      <button type="button" class="ghost sm" onclick={() => draft = marketDraft()}>Clear assignments</button>
+      <Button variant="ghost" size="sm" onclick={() => draft = marketDraft()}>Clear assignments</Button>
     {/if}
   {/if}
 </div>
@@ -71,7 +72,7 @@
   .market:empty { display: none; }
   p { margin: 0; color: var(--muted); line-height: 1.4; }
   label { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 6px; align-items: center; }
-  select { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
+  label :global(select) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
   .candles { display: flex; }
-  button:focus-visible { text-decoration: underline; }
+  .market :global(button:focus-visible) { text-decoration: underline; }
 </style>

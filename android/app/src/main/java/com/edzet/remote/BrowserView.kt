@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
@@ -206,7 +205,7 @@ internal class BrowserPanel(
     private val bitmapPool = FrameBitmapPool()
     private val page = BrowserPage(context, browserV2, ::act, ::onUserCanvasInteraction)
     private val status = ui.text("", lines = 1).apply {
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
     var documentTitle = ""
@@ -250,7 +249,7 @@ internal class BrowserPanel(
     private val autoCollapse = Runnable { setPillExpanded(false) }
 
     init {
-        setBackgroundColor(if (fullscreen) Color.BLACK else ui.p.paper)
+        setBackgroundColor(if (fullscreen) ui.p.frame else ui.p.paper)
         if (fullscreen) {
             addView(page, FULL, FULL)
             addView(notice, FULL, FULL)

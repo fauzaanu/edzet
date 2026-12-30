@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, FileInput, Select } from '../ui'
   import {
     ArrowDown,
     ArrowRight,
@@ -164,7 +165,7 @@
   let loadingImages = $state(false)
   let imageLoadError = $state('')
   let vaultImages = $state<{ path: string; name: string }[]>([])
-  let uploadInputEl = $state<HTMLInputElement | null>(null)
+  let uploadInputEl = $state<HTMLInputElement>()
 
   $effect(() => {
     if ((!showAutoFlowPopover && !showImagePopover) || !browserFeature.enabled) return
@@ -414,32 +415,29 @@
 
 <div bind:this={toolbarEl} class="toolbar-stack" dir="ltr">
   <div class="tool-pill" role="toolbar" aria-label="Canvas tools">
-    <button
-      type="button"
-      class="tool-btn"
+    <Button
+      variant="plain" class="tool-btn"
       aria-pressed={activeTool === 'select'}
       aria-label="Select tool"
       title="Select (V)"
       onclick={() => onselecttool('select')}
     >
       <MousePointer2 size={17} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="tool-btn"
+    </Button>
+    <Button
+      variant="plain" class="tool-btn"
       aria-pressed={activeTool === 'hand'}
       aria-label="Hand pan tool"
       title="Hand pan (H or Space)"
       onclick={() => onselecttool('hand')}
     >
       <Hand size={17} strokeWidth={1.75} />
-    </button>
+    </Button>
 
     <span class="pill-sep" aria-hidden="true"></span>
 
-    <button
-      type="button"
-      class="tool-btn"
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'pen'}
       aria-label="Pen tool"
@@ -447,10 +445,9 @@
       onclick={() => onselecttool('pen')}
     >
       <Pencil size={17} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="tool-btn"
+    </Button>
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'eraser'}
       aria-label="Eraser tool"
@@ -458,13 +455,12 @@
       onclick={() => onselecttool('eraser')}
     >
       <Eraser size={17} strokeWidth={1.75} />
-    </button>
+    </Button>
 
     <span class="pill-sep" aria-hidden="true"></span>
 
-    <button
-      type="button"
-      class="tool-btn"
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'text'}
       aria-label="Text tool"
@@ -472,10 +468,9 @@
       onclick={() => onselecttool('text')}
     >
       <Type size={17} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="tool-btn"
+    </Button>
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'note'}
       aria-label="Sticky note tool"
@@ -483,10 +478,9 @@
       onclick={() => onselecttool('note')}
     >
       <StickyNote size={17} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="tool-btn"
+    </Button>
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'shape'}
       aria-label="Shape tool"
@@ -494,10 +488,9 @@
       onclick={() => onselecttool('shape')}
     >
       <Shapes size={17} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="tool-btn"
+    </Button>
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'connector'}
       aria-label="Connector tool"
@@ -505,10 +498,9 @@
       onclick={() => onselecttool('connector')}
     >
       <ArrowUpRight size={17} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="tool-btn"
+    </Button>
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-pressed={activeTool === 'frame'}
       aria-label="Frame tool"
@@ -516,53 +508,49 @@
       onclick={() => onselecttool('frame')}
     >
       <Frame size={17} strokeWidth={1.75} />
-    </button>
+    </Button>
 
     <span class="pill-sep" aria-hidden="true"></span>
 
-    <button
-      type="button"
-      class="tool-btn"
+    <Button
+      variant="plain" class="tool-btn"
       disabled={readOnly}
       aria-label="Insert card or import canvas"
       title="Insert vault card, web link, or import .canvas"
       onclick={onopeninsert}
     >
       <Plus size={18} strokeWidth={1.85} />
-    </button>
+    </Button>
 
     {#if onundo || onredo || onbackground || ontoggleanimateconnectors || onautoflow}
       <span class="pill-sep" aria-hidden="true"></span>
     {/if}
 
     {#if onundo}
-      <button
-        type="button"
-        class="tool-btn"
+      <Button
+        variant="plain" class="tool-btn"
         disabled={readOnly || !canUndo}
         aria-label="Undo"
         title="Undo (Cmd/Ctrl+Z)"
         onclick={onundo}
       >
         <Undo2 size={16} strokeWidth={1.75} />
-      </button>
+      </Button>
     {/if}
     {#if onredo}
-      <button
-        type="button"
-        class="tool-btn"
+      <Button
+        variant="plain" class="tool-btn"
         disabled={readOnly || !canRedo}
         aria-label="Redo"
         title="Redo (Cmd/Ctrl+Shift+Z)"
         onclick={onredo}
       >
         <Redo2 size={16} strokeWidth={1.75} />
-      </button>
+      </Button>
     {/if}
     {#if onbackground}
-      <button
-        type="button"
-        class="tool-btn"
+      <Button
+        variant="plain" class="tool-btn"
         disabled={readOnly}
         aria-label={`Board background: ${background}`}
         title={`Background: ${background} (click to switch dots / grid / plain)`}
@@ -575,12 +563,11 @@
         {:else}
           <Grip size={16} strokeWidth={1.75} />
         {/if}
-      </button>
+      </Button>
     {/if}
     {#if ontoggleanimateconnectors}
-      <button
-        type="button"
-        class="tool-btn"
+      <Button
+        variant="plain" class="tool-btn"
         disabled={readOnly}
         aria-pressed={animateConnectors}
         aria-label={animateConnectors ? 'Animate arrows: on' : 'Animate arrows: off'}
@@ -588,12 +575,11 @@
         onclick={ontoggleanimateconnectors}
       >
         <Sparkles size={15} strokeWidth={1.75} />
-      </button>
+      </Button>
     {/if}
     {#if onautoflow}
-      <button
-        type="button"
-        class="tool-btn autoflow-trigger"
+      <Button
+        variant="plain" class="tool-btn autoflow-trigger"
         disabled={readOnly || !canAutoFlow}
         aria-expanded={showAutoFlowPopover}
         aria-pressed={showAutoFlowPopover}
@@ -603,7 +589,7 @@
         onclick={toggleAutoFlowPopover}
       >
         <LayoutGrid size={16} strokeWidth={1.75} />
-      </button>
+      </Button>
     {/if}
   </div>
 
@@ -613,30 +599,28 @@
         <div class="ctx-group">
           {#each INK_COLORS as c (c.key)}
             {@const hex = dark ? c.dark : c.light}
-            <button
-              type="button"
-              class="swatch-btn"
-              class:active={activePenColor.toLowerCase() === hex.toLowerCase()}
+            <Button
+              variant="plain" class="swatch-btn"
+              aria-pressed={activePenColor.toLowerCase() === hex.toLowerCase()}
               aria-label={`Ink ${c.label}`}
               title={c.label}
               onclick={() => onpencolor(hex)}
             >
               <span class="swatch-chip" style:background={hex}></span>
-            </button>
+            </Button>
           {/each}
         </div>
         <span class="ctx-sep" aria-hidden="true"></span>
         <div class="ctx-group">
           {#each STROKE_WIDTHS as sw (sw.value)}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               aria-pressed={Math.abs(activePenWidth - sw.value) < 0.6}
               title={`${sw.label} stroke`}
               onclick={() => onpenwidth(sw.value)}
             >
               {sw.label}
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -645,10 +629,9 @@
         <div class="ctx-group">
           {#each NOTE_KEYS as key (key)}
             {@const swatch = dark ? NOTE_PALETTE[key].dark : NOTE_PALETTE[key].light}
-            <button
-              type="button"
-              class="swatch-btn"
-              class:active={activeNoteColor === key}
+            <Button
+              variant="plain" class="swatch-btn"
+              aria-pressed={activeNoteColor === key}
               aria-label={`Note color ${key}`}
               title={key.charAt(0).toUpperCase() + key.slice(1)}
               onclick={() => onnotecolor(key)}
@@ -658,15 +641,14 @@
                 style:background={swatch.fill}
                 style:border-color={swatch.border}
               ></span>
-            </button>
+            </Button>
           {/each}
         </div>
         {#if canAddRichImage}
           <span class="ctx-sep" aria-hidden="true"></span>
           <div class="ctx-group">
-            <button
-              type="button"
-              class="ctx-text-btn add-image-trigger"
+            <Button
+              variant="plain" class="ctx-text-btn add-image-trigger"
               aria-expanded={showImagePopover}
               aria-pressed={showImagePopover}
               disabled={!anyUnlocked}
@@ -675,7 +657,7 @@
             >
               <ImagePlus size={13} strokeWidth={1.75} />
               <span>Image</span>
-            </button>
+            </Button>
           </div>
         {/if}
       {/if}
@@ -683,9 +665,8 @@
       {#if showShapeProps}
         <div class="ctx-group">
           {#each SHAPE_KINDS as sk (sk.kind)}
-            <button
-              type="button"
-              class="ctx-icon-btn"
+            <Button
+              variant="plain" class="ctx-icon-btn"
               aria-pressed={activeShapeKind === sk.kind}
               aria-label={sk.label}
               title={sk.label}
@@ -704,17 +685,16 @@
               {:else}
                 <Triangle size={14} strokeWidth={1.75} />
               {/if}
-            </button>
+            </Button>
           {/each}
         </div>
         <span class="ctx-sep" aria-hidden="true"></span>
         <div class="ctx-group">
           {#each SHAPE_PALETTE_KEYS as pk (pk)}
             {@const swatch = dark ? SHAPE_PALETTE[pk].dark : SHAPE_PALETTE[pk].light}
-            <button
-              type="button"
-              class="swatch-btn"
-              class:active={activeShapePalette === pk}
+            <Button
+              variant="plain" class="swatch-btn"
+              aria-pressed={activeShapePalette === pk}
               aria-label={`Shape style ${pk}`}
               title={pk.charAt(0).toUpperCase() + pk.slice(1)}
               onclick={() => onshapepalette(pk)}
@@ -724,7 +704,7 @@
                 style:background={swatch.fill}
                 style:border-color={swatch.border}
               ></span>
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -732,27 +712,25 @@
       {#if showConnectorProps}
         <div class="ctx-group">
           {#each (['curved', 'straight', 'elbow'] as const) as r (r)}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               aria-pressed={activeRouting === r}
               onclick={() => onconnectorrouting(r)}
             >
               {r.charAt(0).toUpperCase() + r.slice(1)}
-            </button>
+            </Button>
           {/each}
         </div>
         <span class="ctx-sep" aria-hidden="true"></span>
         <div class="ctx-group">
           {#each (['arrow', 'dot', 'none'] as const) as a (a)}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               aria-pressed={activeEndArrow === a}
               onclick={() => onconnectorarrow(a)}
             >
               {a === 'none' ? 'Plain' : a.charAt(0).toUpperCase() + a.slice(1)}
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -760,36 +738,33 @@
       {#if showTextProps}
         <div class="ctx-group">
           {#each [{ label: 'S', size: 14 }, { label: 'M', size: 18 }, { label: 'L', size: 28 }] as fs (fs.size)}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               aria-pressed={Math.abs(activeFontSize - fs.size) <= 3}
               title={`Font size ${fs.size}px`}
               onclick={() => ontextstyle({ fontSize: fs.size })}
             >
               {fs.label}
-            </button>
+            </Button>
           {/each}
         </div>
         <span class="ctx-sep" aria-hidden="true"></span>
         <div class="ctx-group">
           {#each (['sans', 'serif', 'mono'] as const) as ff (ff)}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               aria-pressed={activeFontFamily === ff}
               onclick={() => ontextstyle({ fontFamily: ff })}
             >
               {ff.charAt(0).toUpperCase() + ff.slice(1)}
-            </button>
+            </Button>
           {/each}
         </div>
         {#if canAddRichImage}
           <span class="ctx-sep" aria-hidden="true"></span>
           <div class="ctx-group">
-            <button
-              type="button"
-              class="ctx-text-btn add-image-trigger"
+            <Button
+              variant="plain" class="ctx-text-btn add-image-trigger"
               aria-expanded={showImagePopover}
               aria-pressed={showImagePopover}
               disabled={!anyUnlocked}
@@ -798,37 +773,34 @@
             >
               <ImagePlus size={13} strokeWidth={1.75} />
               <span>Image</span>
-            </button>
+            </Button>
           </div>
         {/if}
       {/if}
 
       {#if showCardActions}
         <div class="ctx-group">
-          <button
-            type="button"
-            class="ctx-text-btn"
+          <Button
+            variant="plain" class="ctx-text-btn"
             title="Inspect card (I)"
             onclick={() => oninspectcard?.()}
           >
             <Eye size={13} strokeWidth={1.75} />
             <span>Inspect</span>
-          </button>
+          </Button>
           {#if primarySelected?.type === 'card'}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               title={primarySelected.cardKind === 'url' || primarySelected.cardKind === 'browser' ? 'Open in Browser' : 'Open linked source (Enter)'}
               onclick={() => onopencard?.()}
             >
               <ExternalLink size={13} strokeWidth={1.75} />
               <span>{primarySelected.cardKind === 'url' || primarySelected.cardKind === 'browser' ? 'Browser' : 'Open'}</span>
-            </button>
+            </Button>
           {/if}
           {#if !readOnly && canFixImageRatio && ontoggleimageratio}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               aria-pressed={imageRatioLocked}
               disabled={!anyUnlocked}
               title={imageRatioLocked ? 'Fixed to image ratio — click to unlock free resize' : 'Fit card to image aspect ratio and lock ratio'}
@@ -836,7 +808,7 @@
             >
               <Ratio size={13} strokeWidth={1.75} />
               <span>Fix ratio</span>
-            </button>
+            </Button>
           {/if}
         </div>
       {/if}
@@ -846,9 +818,8 @@
           <span class="ctx-sep" aria-hidden="true"></span>
         {/if}
         <div class="ctx-group">
-          <button
-            type="button"
-            class="ctx-icon-btn"
+          <Button
+            variant="plain" class="ctx-icon-btn"
             aria-pressed={allLocked}
             aria-label={allLocked ? 'Unlock selection' : 'Lock selection'}
             title={allLocked ? 'Unlock (Cmd/Ctrl+L)' : 'Lock (Cmd/Ctrl+L)'}
@@ -859,53 +830,49 @@
             {:else}
               <LockOpen size={14} strokeWidth={1.75} />
             {/if}
-          </button>
-          <button
-            type="button"
-            class="ctx-icon-btn"
+          </Button>
+          <Button
+            variant="plain" class="ctx-icon-btn"
             disabled={!anyUnlocked}
             aria-label="Duplicate selection"
             title="Duplicate (Cmd/Ctrl+D)"
             onclick={onduplicate}
           >
             <Copy size={14} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            class="ctx-icon-btn"
+          </Button>
+          <Button
+            variant="plain" class="ctx-icon-btn"
             disabled={!anyUnlocked}
             aria-label="Bring forward"
             title="Bring forward (])"
             onclick={() => onreorder('forward')}
           >
             <ArrowUp size={14} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            class="ctx-icon-btn"
+          </Button>
+          <Button
+            variant="plain" class="ctx-icon-btn"
             disabled={!anyUnlocked}
             aria-label="Send backward"
             title="Send backward ([)"
             onclick={() => onreorder('backward')}
           >
             <ArrowDown size={14} strokeWidth={1.75} />
-          </button>
+          </Button>
 
           {#if ongroupframe && selectedObjects.some(o => o.type !== 'frame')}
-            <button
-              type="button"
-              class="ctx-text-btn"
+            <Button
+              variant="plain" class="ctx-text-btn"
               disabled={!anyUnlocked}
               title="Group selected items into a new frame"
               onclick={ongroupframe}
             >
               <Frame size={13} strokeWidth={1.75} />
               <span>Group</span>
-            </button>
+            </Button>
           {/if}
 
           {#if canAssignFrame}
-            <select
+            <Select
               class="frame-select"
               aria-label="Frame membership"
               title="Attach to or detach from a frame"
@@ -917,19 +884,18 @@
               {#each frames as fr (fr.id)}
                 <option value={fr.id}>{fr.title || 'Untitled frame'}</option>
               {/each}
-            </select>
+            </Select>
           {/if}
 
-          <button
-            type="button"
-            class="ctx-icon-btn danger-btn"
+          <Button
+            variant="plain" class="ctx-icon-btn danger-btn"
             disabled={!anyUnlocked}
             aria-label="Delete selection"
             title="Delete (Backspace)"
             onclick={ondelete}
           >
             <Trash size={14} strokeWidth={1.75} />
-          </button>
+          </Button>
         </div>
       {/if}
     </div>
@@ -950,9 +916,8 @@
         {/if}
       </div>
       <div class="af-list">
-        <button
-          type="button"
-          class="af-option af-primary"
+        <Button
+          variant="plain" class="af-option af-primary"
           role="menuitem"
           onclick={() => triggerAutoFlow('smart')}
         >
@@ -964,10 +929,9 @@
             </span>
             <span class="af-desc">Groups frames &amp; arrows, fits in one view</span>
           </span>
-        </button>
-        <button
-          type="button"
-          class="af-option"
+        </Button>
+        <Button
+          variant="plain" class="af-option"
           role="menuitem"
           onclick={() => triggerAutoFlow('flow-lr')}
         >
@@ -976,10 +940,9 @@
             <span class="af-label">Flow Left → Right</span>
             <span class="af-desc">Connected graph left to right</span>
           </span>
-        </button>
-        <button
-          type="button"
-          class="af-option"
+        </Button>
+        <Button
+          variant="plain" class="af-option"
           role="menuitem"
           onclick={() => triggerAutoFlow('flow-tb')}
         >
@@ -988,10 +951,9 @@
             <span class="af-label">Flow Top → Bottom</span>
             <span class="af-desc">Connected graph top to bottom</span>
           </span>
-        </button>
-        <button
-          type="button"
-          class="af-option"
+        </Button>
+        <Button
+          variant="plain" class="af-option"
           role="menuitem"
           onclick={() => triggerAutoFlow('grid')}
         >
@@ -1000,7 +962,7 @@
             <span class="af-label">Compact Grid</span>
             <span class="af-desc">Pack all items into one view</span>
           </span>
-        </button>
+        </Button>
       </div>
     </div>
   {/if}
@@ -1016,17 +978,15 @@
       <div class="img-pop-header">
         <span class="img-pop-title">Vault images</span>
         {#if onuploadimage}
-          <button
-            type="button"
-            class="img-upload-btn"
+          <Button
+            variant="plain" class="img-upload-btn"
             onclick={() => uploadInputEl?.click()}
           >
             <Upload size={12} strokeWidth={1.85} />
             <span>Upload image…</span>
-          </button>
-          <input
-            bind:this={uploadInputEl}
-            type="file"
+          </Button>
+          <FileInput
+            bind:ref={uploadInputEl}
             accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
             hidden
             onchange={(e) => void handleUploadFileChange(e)}
@@ -1044,9 +1004,8 @@
         <div class="img-pop-scroll">
           <div class="img-pop-grid">
             {#each vaultImages as item (item.path)}
-              <button
-                type="button"
-                class="img-thumb-btn"
+              <Button
+                variant="plain" class="img-thumb-btn"
                 title={item.name}
                 onclick={() => {
                   showImagePopover = false
@@ -1063,7 +1022,7 @@
                   />
                   <span class="img-thumb-label">{item.name}</span>
                 </span>
-              </button>
+              </Button>
             {/each}
           </div>
         </div>
@@ -1082,7 +1041,7 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    z-index: 28;
+    z-index: var(--z-canvas-tools);
     pointer-events: none;
     max-inline-size: calc(100% - 28px);
   }
@@ -1107,7 +1066,7 @@
     gap: 6px;
   }
 
-  .tool-btn {
+  .toolbar-stack :global(.tool-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1123,11 +1082,11 @@
     white-space: nowrap;
   }
 
-  .tool-btn:hover:not(:disabled) {
+  .toolbar-stack :global(.tool-btn:hover:not(:disabled)) {
     background: var(--hover);
   }
 
-  .tool-btn[aria-pressed="true"] {
+  .toolbar-stack :global(.tool-btn[aria-pressed="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
@@ -1154,7 +1113,7 @@
     flex: none;
   }
 
-  .swatch-btn {
+  .toolbar-stack :global(.swatch-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1164,16 +1123,16 @@
     min-block-size: 24px;
     padding: 0;
     border: 1.5px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: transparent;
     white-space: nowrap;
   }
 
-  .swatch-btn:hover {
+  .toolbar-stack :global(.swatch-btn:hover) {
     background: var(--hover);
   }
 
-  .swatch-btn.active {
+  .toolbar-stack :global(.swatch-btn[aria-pressed="true"]) {
     border-color: var(--accent-solid);
     background: var(--accent-tint);
   }
@@ -1182,11 +1141,11 @@
     display: block;
     inline-size: 14px;
     block-size: 14px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     border: 1px solid var(--bezel);
   }
 
-  .ctx-icon-btn {
+  .toolbar-stack :global(.ctx-icon-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1202,21 +1161,21 @@
     white-space: nowrap;
   }
 
-  .ctx-icon-btn:hover:not(:disabled) {
+  .toolbar-stack :global(.ctx-icon-btn:hover:not(:disabled)) {
     background: var(--hover);
   }
 
-  .ctx-icon-btn[aria-pressed="true"] {
+  .toolbar-stack :global(.ctx-icon-btn[aria-pressed="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
 
-  .ctx-icon-btn.danger-btn:hover:not(:disabled) {
+  .toolbar-stack :global(.ctx-icon-btn.danger-btn:hover:not(:disabled)) {
     background: var(--danger-tint);
     color: var(--danger);
   }
 
-  .ctx-text-btn {
+  .toolbar-stack :global(.ctx-text-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1234,11 +1193,11 @@
     white-space: nowrap;
   }
 
-  .ctx-text-btn:hover:not(:disabled) {
+  .toolbar-stack :global(.ctx-text-btn:hover:not(:disabled)) {
     background: var(--hover);
   }
 
-  .ctx-text-btn[aria-pressed="true"] {
+  .toolbar-stack :global(.ctx-text-btn[aria-pressed="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
@@ -1248,15 +1207,16 @@
     inline-size: 14px;
     block-size: 9px;
     border: 1.5px solid currentColor;
-    border-radius: 999px;
+    border-radius: var(--r-full);
   }
 
-  .frame-select {
+  .toolbar-stack :global(.frame-select) {
     flex: none;
     max-inline-size: 140px;
     min-block-size: 26px;
     block-size: 26px;
-    padding: 0 28px 0 8px;
+    padding-block: 0;
+    padding-inline: 8px 28px;
     border: 1px solid var(--line);
     border-radius: var(--r-chip);
     background-color: var(--surface);
@@ -1290,7 +1250,7 @@
     color: var(--muted);
   }
 
-  .img-upload-btn {
+  .image-picker-popover :global(.img-upload-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1308,7 +1268,7 @@
     white-space: nowrap;
   }
 
-  .img-upload-btn:hover {
+  .image-picker-popover :global(.img-upload-btn:hover) {
     background: var(--hover);
   }
 
@@ -1333,7 +1293,7 @@
     gap: 6px;
   }
 
-  .img-thumb-btn {
+  .image-picker-popover :global(.img-thumb-btn) {
     display: block;
     inline-size: 100%;
     min-block-size: 0;
@@ -1345,7 +1305,7 @@
     text-align: start;
   }
 
-  .img-thumb-btn:hover {
+  .image-picker-popover :global(.img-thumb-btn:hover) {
     border-color: var(--accent-solid);
     background: var(--hover);
   }
@@ -1362,7 +1322,7 @@
     inline-size: 100%;
     block-size: 54px;
     object-fit: cover;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--paper);
   }
 
@@ -1416,7 +1376,7 @@
     gap: 2px;
   }
 
-  .af-option {
+  .af-list :global(.af-option) {
     flex: none;
     display: flex;
     align-items: flex-start;
@@ -1433,22 +1393,22 @@
     white-space: normal;
   }
 
-  .af-option:hover {
+  .af-list :global(.af-option:hover) {
     background: var(--hover);
   }
 
-  .af-option:focus-visible {
+  .af-list :global(.af-option:focus-visible) {
     outline: none;
     box-shadow: none;
     background: var(--hover);
   }
 
-  .af-option.af-primary {
+  .af-list :global(.af-option.af-primary) {
     background: var(--surface);
   }
 
-  .af-option.af-primary:hover,
-  .af-option.af-primary:focus-visible {
+  .af-list :global(.af-option.af-primary:hover),
+  .af-list :global(.af-option.af-primary:focus-visible) {
     background: var(--selection);
   }
 
@@ -1465,7 +1425,7 @@
     margin-block-start: 1px;
   }
 
-  .af-option.af-primary .af-icon {
+  .af-list :global(.af-option.af-primary .af-icon) {
     background: var(--accent-tint);
     color: var(--accent);
   }

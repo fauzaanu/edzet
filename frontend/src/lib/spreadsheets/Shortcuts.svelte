@@ -53,5 +53,5 @@
   h3 { margin: 0 0 6px; font-size: var(--fs-13); color: var(--muted); }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
   dt, dd { margin: 0; font-size: var(--fs-13); }
-  kbd { font-family: var(--mono-font); font-size: var(--fs-12); padding: 1px 6px; border-radius: 4px; background: var(--hover); }
+  kbd { font-family: var(--mono-font); font-size: var(--fs-12); padding: 1px 6px; border-radius: var(--r-option); background: var(--hover); }
 </style>

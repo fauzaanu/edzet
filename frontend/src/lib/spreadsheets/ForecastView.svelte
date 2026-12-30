@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox } from '../ui'
   import { analysisLimit, forecastDuplicates, forecastGaps, forecastGrains, forecastModels, type AnalysisResult } from './analysis'
   import {
     buildForecastComparison,
@@ -113,7 +114,7 @@
         · Duplicates: {dupLabel} · Gaps: {gapLabel}
       </p>
     </div>
-    <button type="button" class="ghost sm" onclick={() => drillTo(0)}>Inspect source rows</button>
+    <Button variant="ghost" size="sm" onclick={() => drillTo(0)}>Inspect source rows</Button>
   </header>
 
   <div class="card">
@@ -408,7 +409,7 @@
   <div class="card">
     <div class="card-head">
       <h3>Forecast values &amp; prediction bands</h3>
-      <label class="precision"><input type="checkbox" bind:checked={full} /> Full precision</label>
+      <label class="precision"><Checkbox bind:checked={full} /> Full precision</label>
     </div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (WebKit needs focus on the scroll region for keyboard navigation.) -->
     <div class="scroll" role="region" aria-label="Forecast table" tabindex="0">
@@ -439,12 +440,10 @@
               <td dir="ltr">{fmt(h.upper95)}</td>
               <td dir="ltr">{fmt(h.naive)}</td>
               <td>
-                <button
-                  type="button"
-                  class="ghost sm"
+                <Button variant="ghost" size="sm"
                   aria-label={`Horizon ${h.horizon} · Inspect contributing source rows`}
                   onclick={() => drillTo(i)}
-                >Inspect</button>
+                >Inspect</Button>
               </td>
             </tr>
           {/each}
@@ -455,7 +454,11 @@
 </section>
 
 <style>
-  .forecast-view { display: grid; gap: 12px; min-inline-size: 0; font-size: var(--fs-12); }
+  .forecast-view {
+    /* ui-ignore color -- Keep the naive baseline distinct from imputed points and the fitted series. */
+    --naive-series: light-dark(#b45309, #f59e0b);
+    display: grid; gap: 12px; min-inline-size: 0; font-size: var(--fs-12);
+  }
   .summary-head { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   .summary-copy { display: grid; gap: 4px; min-inline-size: 0; flex: 1 1 220px; }
   .summary-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--fs-13); color: var(--ink); }
@@ -469,9 +472,9 @@
   svg { display: block; inline-size: 100%; block-size: auto; font-variant-numeric: tabular-nums; }
   .grid-line { stroke: var(--line); stroke-width: 1; }
   .axis-rule { stroke: var(--field-line); stroke-width: 1; }
-  .axis-label { fill: var(--muted); font-size: 10px; font-family: var(--ui-font); }
+  .axis-label { fill: var(--muted); font-size: var(--fs-10); font-family: var(--ui-font); }
   .boundary-line { stroke: var(--field-line); stroke-width: 1; stroke-dasharray: 3 3; }
-  .boundary-label { fill: var(--muted); font-size: 10px; font-weight: 500; font-family: var(--ui-font); }
+  .boundary-label { fill: var(--muted); font-size: var(--fs-10); font-weight: 500; font-family: var(--ui-font); }
   .band95, .sw-band95 { fill: color-mix(in srgb, var(--accent-solid) 15%, transparent); }
   .band80, .sw-band80 { fill: color-mix(in srgb, var(--accent-solid) 28%, transparent); }
   .single-band95 { stroke: color-mix(in srgb, var(--accent-solid) 32%, transparent); stroke-width: 8; stroke-linecap: butt; }
@@ -480,10 +483,10 @@
   .history-line, .sw-history { fill: none; stroke: var(--ink); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
   .model-line, .sw-model { fill: none; stroke: var(--accent-solid); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
   .connector-model { fill: none; stroke: var(--accent-solid); stroke-width: 1.3; stroke-dasharray: 2 3; opacity: 0.55; }
-  .naive-line, .sw-naive { fill: none; stroke: light-dark(#b45309, #f59e0b); stroke-width: 1.65; stroke-dasharray: 5 4; stroke-linejoin: round; }
-  .connector-naive { fill: none; stroke: light-dark(#b45309, #f59e0b); stroke-width: 1.1; stroke-dasharray: 2 3; opacity: 0.45; }
+  .naive-line, .sw-naive { fill: none; stroke: var(--naive-series); stroke-width: 1.65; stroke-dasharray: 5 4; stroke-linejoin: round; }
+  .connector-naive { fill: none; stroke: var(--naive-series); stroke-width: 1.1; stroke-dasharray: 2 3; opacity: 0.45; }
   .model-point { fill: var(--accent-solid); stroke: var(--paper); stroke-width: 1; }
-  .naive-point { fill: light-dark(#b45309, #f59e0b); stroke: var(--paper); stroke-width: 1; }
+  .naive-point { fill: var(--naive-series); stroke: var(--paper); stroke-width: 1; }
   .imputed-mark, .sw-imputed { fill: var(--paper); stroke: var(--warning); stroke-width: 1.75; }
 
   .corr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; min-inline-size: 0; }
@@ -509,9 +512,9 @@
   th, td { text-align: end; padding: 5px 6px; }
   th:first-child, td:first-child { text-align: start; }
   td.status-cell, td.time-cell { text-align: start; }
-  thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); font-weight: 600; color: var(--ink); }
+  thead th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--chrome); font-weight: 600; color: var(--ink); }
   tbody tr + tr > * { border-block-start: 1px solid var(--line); }
   tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
-  button { cursor: pointer; color: var(--accent); }
-  button:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .forecast-view :global(button) { cursor: pointer; color: var(--accent); }
+  .forecast-view :global(button:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Slider } from '../ui'
   import { reasons, type ChartData } from './chart'
   import type { RadarPlot } from './chartRadar'
   import { chartCellRef } from './chartSource'
@@ -55,7 +56,7 @@
     {/each}
   </svg>
   <p>Inner to outer · {radar.rings.map(r => short(r.value)).join(' · ')}</p>
-  <input type="range" aria-label="Radar spoke" aria-valuetext={index + 1 + ' · ' + selected.label}
+  <Slider aria-label="Radar spoke" aria-valuetext={index + 1 + ' · ' + selected.label}
     min="0" max={count-1} value={index} oninput={e => requested = e.currentTarget.valueAsNumber} />
   <strong>{index+1} / {count} · <bdi>{selected.label}</bdi></strong>
   {#if data.categoryColumn}{@render source(data.categoryColumn)}{/if}
@@ -74,7 +75,7 @@
 {#snippet source(column: string)}
   {@const ref = chartCellRef(data, column, index)}
   {#if ondrill}
-    <button type="button" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</button>
+    <Button variant="plain" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</Button>
   {:else}
     <small>{ref}</small>
   {/if}
@@ -82,13 +83,13 @@
 
 <style>
   .radar { font-size: var(--fs-12); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  svg { display: block; width: 100%; font: 13px var(--ui-font); fill: currentColor; }
+  svg { display: block; width: 100%; font: var(--fs-13) var(--ui-font); fill: currentColor; }
   p, small { color: var(--muted); margin: 4px 0; }
-  input { display: block; padding: 0; margin: 6px 0; width: 100%; accent-color: var(--accent); }
+  .radar :global(input) { display: block; padding: 0; margin: 6px 0; width: 100%; accent-color: var(--accent); }
   .values { margin-block-start: 4px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 4px 8px; }
   span { display: inline-block; width: 18px; border-top: 3px solid; vertical-align: middle; }
   span.dashed { border-top-style: dashed; }
-  button { font: inherit; color: var(--accent); padding: 0 2px; min-block-size: 0; }
-  button:hover, button:focus-visible { text-decoration: underline; }
-  @media print { input { display: none; } }
+  .radar :global(button) { font: inherit; color: var(--accent); padding: 0 2px; min-block-size: 0; }
+  .radar :global(button:hover), .radar :global(button:focus-visible) { text-decoration: underline; }
+  @media print { .radar :global(input) { display: none; } }
 </style>

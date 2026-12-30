@@ -106,7 +106,7 @@
     min-block-size: 46px;
     margin: 0 8px 8px;
     border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
-    border-radius: 12px;
+    border-radius: var(--r-card);
     background: var(--file-panel);
     overflow: hidden;
   }
@@ -126,7 +126,7 @@
     position: sticky;
     inset-block-start: 0;
     block-size: 0;
-    z-index: 1;
+    z-index: var(--z-sticky);
   }
   .rail {
     position: absolute;
@@ -139,7 +139,7 @@
   .rail::before, .thumb {
     position: absolute;
     inset-inline: 5px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: color-mix(in srgb, var(--ink) 6%, transparent);
   }
   .rail::before { content: ''; inset-block: 0; }

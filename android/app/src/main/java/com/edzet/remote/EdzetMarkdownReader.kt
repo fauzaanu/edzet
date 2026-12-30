@@ -13,13 +13,14 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import org.json.JSONArray
 import org.json.JSONObject
 
 // Mirror the writing-preview rules in app.css. Source mode has no media
 // transport. Render alt text and captions, never resolve src or href here.
 internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) : StudioUi(context) {
-    private val bodySize = if (rich) 16f else 20f
+    private val bodySize = if (rich) EdzetUi.FS_16 else EdzetUi.FS_20
 
     fun document(blocks: JSONArray): View = column().apply {
         setPadding(dp(20), dp(18), dp(20), dp(22))
@@ -85,7 +86,7 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
 
     private fun note(value: String) = TextView(ctx).apply {
         text = value
-        textSize = 14f
+        textSize = EdzetUi.FS_14
         setTextColor(p.muted)
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         textAlignment = View.TEXT_ALIGNMENT_TEXT_START
@@ -162,7 +163,7 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
             gravity = Gravity.TOP
             val body = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
             if (rtl) addView(text, body)
-            val bar = View(ctx).apply { setBackgroundColor(ctx.getColor(R.color.field_line)) }
+            val bar = View(ctx).apply { setBackgroundColor(p.fieldLine) }
             val barParams = LinearLayout.LayoutParams(dp(3), MATCH_PARENT).apply {
                 if (rtl) leftMargin = dp(bodySize.toInt()) else rightMargin = dp(bodySize.toInt())
             }
@@ -212,14 +213,14 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
                 run.optString("u") !in listOf("", "false", "none")) span(UnderlineSpan())
             val code = run.optBoolean("code")
             val bg = run.rgb("highlight") ?: run.rgb("bg") ?: when {
-                run.optBoolean("highlight") -> if (p.dark) 0x3dfdd663 else 0x73fdd663
+                run.optBoolean("highlight") -> ColorUtils.setAlphaComponent(p.warning, if (p.dark) 61 else 48)
                 code -> p.container
                 else -> null
             }
             if (bg != null) span(BackgroundColorSpan(bg))
             val color = run.rgb("color") ?: if (link) p.accent else null
             if (color != null || bg != null) span(ForegroundColorSpan(legible(color ?: p.ink,
-                androidx.core.graphics.ColorUtils.compositeColors(bg ?: Color.TRANSPARENT, fill))))
+                ColorUtils.compositeColors(bg ?: Color.TRANSPARENT, fill))))
             if (code) span(TypefaceSpan("monospace"))
             else {
                 val en = run.optString("enFont", run.optString("font"))
@@ -262,7 +263,7 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
         if (columns == 0) return note("No saved cells")
         val rtl = block.optBoolean("rtl")
         val grid = EdzetMarkdownGrid(ctx, columns, rows.length(), rtl, rich,
-            if (rich) androidx.core.graphics.ColorUtils.setAlphaComponent(p.ink, 89) else p.line)
+            if (rich) ColorUtils.setAlphaComponent(p.ink, 89) else p.line)
         for (r in 0 until rows.length()) {
             val row = rows.getJSONArray(r)
             for (c in 0 until row.length()) {
@@ -292,5 +293,5 @@ private fun JSONObject.rgb(key: String): Int? {
 }
 
 private fun legible(color: Int, fill: Int): Int =
-    if (androidx.core.graphics.ColorUtils.calculateContrast(color, fill) >= 3) color
+    if (ColorUtils.calculateContrast(color, fill) >= 3) color
     else if (Color.luminance(fill) > .18) Color.BLACK else Color.WHITE

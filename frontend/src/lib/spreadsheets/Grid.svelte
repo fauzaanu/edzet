@@ -26,6 +26,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Checkbox, IconButton, Input, Select, Textarea } from '../ui'
   import { Funnel } from '@lucide/svelte'
   import { tick } from 'svelte'
   import type { SheetController } from './controller.svelte'
@@ -108,6 +109,13 @@
   const filter = $derived(ctl.filters[ctl.sheetIndex])
   const editing = $derived(ctl.editing && ctl.editing.sheet === ctl.sheetIndex ? ctl.editing : null)
   const box = $derived(cellBox(cols, rows, active, scroll, frozen))
+  let listChoice = $state('')
+  async function chooseValue(value: string) {
+    ctl.setInput(active, value)
+    focus()
+    await tick()
+    listChoice = ''
+  }
   const listRule = $derived(sheet ? validationFor(sheet, active) : undefined)
   const wholeCols = $derived(isWholeColumns(range))
   const wholeRows = $derived(isWholeRows(range))
@@ -560,11 +568,11 @@
       {:else}<span dir="auto">{formatValue(value, baseStyle)}</span>{/if}
     {/if}
     {#if filter && row === filter.range.start.row && col >= filter.range.start.col && col <= filter.range.end.col}
-      <button type="button" class="filter-button ghost" class:on={filter.columns.some(c => c.col === col)}
+      <IconButton class={['filter-button', filter.columns.some(c => c.col === col) && 'on']}
         disabled={ctl.locked}
-        aria-label={'Filter column ' + columnName(col)} aria-expanded={filterMenu?.col === col} title={ctl.locked ? 'Filtering is disabled while locked' : 'Filter'} onclick={() => openFilter(col)}>
+        label={'Filter column ' + columnName(col)} aria-expanded={filterMenu?.col === col} title={ctl.locked ? 'Filtering is disabled while locked' : 'Filter'} onclick={() => openFilter(col)}>
         <Funnel size={11} strokeWidth={2} aria-hidden="true" />
-      </button>
+      </IconButton>
     {/if}
   </div>
 {/snippet}
@@ -629,24 +637,25 @@
         {#if frozen.rows}<div class="freeze-line rows" style:top={HEADER_HEIGHT + frozenHeight + 'px'}></div>{/if}
         {#if frozen.cols}<div class="freeze-line cols" style:inset-inline-start={HEADER_WIDTH + frozenWidth + 'px'}></div>{/if}
 
-        <textarea bind:this={input} class="cell-input" class:open={!!editing} dir={inputDir} spellcheck="false" autocomplete="off"
-          aria-label={'Cell ' + cellRef(active) + (editing ? ', editing' : '')} readonly={ctl.locked}
-          value={editing?.value ?? ''} {oninput} onkeydown={keydown} oncompositionstart={compositionstart}
-          oncopy={copy} oncut={cut} onpaste={paste}
-          style={styleCss({ fill: editStyle?.fill, color: editStyle?.color }, rtl)}
-          style:right={rtl ? box.inline + 'px' : undefined} style:left={rtl ? undefined : box.inline + 'px'} style:top={box.block + 'px'}
-          style:min-inline-size={box.width + 'px'} style:min-block-size={box.height + 'px'}></textarea>
+        <!-- The sheet anchors the editor independently of the typed text direction. -->
+        <div class="editor-anchor" style:inset-inline-start={box.inline + 'px'} style:inset-block-start={box.block + 'px'}
+          style:--cell-width={box.width + 'px'} style:--cell-height={box.height + 'px'}>
+          <Textarea class={['cell-input', !!editing && 'open']} bind:ref={input} dir={inputDir} spellcheck="false" autocomplete="off"
+            aria-label={'Cell ' + cellRef(active) + (editing ? ', editing' : '')} readonly={ctl.locked}
+            value={editing?.value ?? ''} {oninput} onkeydown={keydown} oncompositionstart={compositionstart}
+            oncopy={copy} oncut={cut} onpaste={paste}
+            style={styleCss({ fill: editStyle?.fill, color: editStyle?.color }, rtl)} />
+        </div>
 
         {#if listRule?.type === 'list' && !editing && !ctl.locked && box.width > 0}
           {@const pickWidth = Math.min(22, box.width)}
-          <select class="list-pick" aria-label={'Choose a value for ' + cellRef(active)} title="Choose a value"
-            style:inset-inline-start={box.inline + Math.max(0, box.width - pickWidth) + 'px'}
-            style:inline-size={pickWidth + 'px'}
-            style:top={box.block + 'px'} style:block-size={box.height + 'px'}
-            value="" onchange={event => { ctl.setInput(active, event.currentTarget.value); focus() }}>
+          <Select class="list-pick"
+            style="inset-inline-start: {box.inline + Math.max(0, box.width - pickWidth)}px; inline-size: {pickWidth}px; inset-block-start: {box.block}px; block-size: {box.height}px"
+            aria-label={'Choose a value for ' + cellRef(active)} title="Choose a value"
+            bind:value={listChoice} onchange={event => chooseValue(event.currentTarget.value)}>
             <option value="" disabled>Choose</option>
             {#each listRule.values ?? [] as option (option)}<option value={option}>{option}</option>{/each}
-          </select>
+          </Select>
         {/if}
       </div>
     </div>
@@ -660,14 +669,14 @@
       style:--below={anchor.block + anchor.height + 4 + 'px'}
       onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); filterMenu = null; focus() } }}>
       <strong>Filter column {columnName(menu.col)}</strong>
-      <input bind:this={filterField} type="search" placeholder="Contains" dir="auto" bind:value={menu.contains} aria-label="Show rows that contain" />
+      <Input bind:ref={filterField} type="search" placeholder="Contains" dir="auto" bind:value={menu.contains} aria-label="Show rows that contain" />
       <div class="filter-actions">
-        <button type="button" class="ghost sm" onclick={() => { menu.checked = new Set(menu.values) }}>All</button>
-        <button type="button" class="ghost sm" onclick={() => { menu.checked = new Set() }}>None</button>
+        <Button variant="ghost" size="sm" onclick={() => { menu.checked = new Set(menu.values) }}>All</Button>
+        <Button variant="ghost" size="sm" onclick={() => { menu.checked = new Set() }}>None</Button>
       </div>
       <ul>
         {#each menu.values as value (value)}
-          <li><label><input type="checkbox" checked={menu.checked.has(value)} onchange={event => {
+          <li><label><Checkbox checked={menu.checked.has(value)} onchange={event => {
             const next = new Set(menu.checked)
             if (event.currentTarget.checked) next.add(value)
             else next.delete(value)
@@ -676,8 +685,8 @@
         {/each}
       </ul>
       <div class="filter-actions">
-        <button type="button" onclick={() => { filterMenu = null; focus() }}>Cancel</button>
-        <button type="button" class="primary" onclick={applyFilter}>Apply</button>
+        <Button onclick={() => { filterMenu = null; focus() }}>Cancel</Button>
+        <Button variant="primary" onclick={applyFilter}>Apply</Button>
       </div>
     </div>
   {/if}
@@ -721,7 +730,7 @@
   .cell.wrap > span { white-space: pre-wrap; overflow-wrap: anywhere; }
   .cell.error { color: var(--danger); }
   .cell.selected:not(.active)::before { content: ''; position: absolute; inset: 0; background: var(--selection); pointer-events: none; }
-  .cell.active { box-shadow: inset 0 0 0 2px var(--accent-solid); }
+  .cell.active { outline: 2px solid var(--accent-solid); outline-offset: -2px; }
   .fill-handle {
     position: absolute;
     inset-inline-end: 0;
@@ -731,7 +740,7 @@
     border: 1px solid var(--paper);
     background: var(--accent-solid);
     cursor: crosshair;
-    z-index: 1;
+    z-index: var(--z-sticky);
   }
   .header {
     position: absolute;
@@ -764,18 +773,24 @@
     border-block-end: 10px solid var(--quiet);
   }
   .corner-header:hover::after { border-block-end-color: var(--accent); }
-  .resize { position: absolute; z-index: 1; }
+  .resize { position: absolute; z-index: var(--z-sticky); }
   .header.col .resize { inset-block: 0; inset-inline-end: -3px; inline-size: 6px; cursor: col-resize; }
   .header.row .resize { inset-inline: 0; bottom: -3px; block-size: 6px; cursor: row-resize; }
   .freeze-line { position: absolute; background: color-mix(in srgb, var(--muted) 60%, transparent); pointer-events: none; }
   .freeze-line.rows { inset-inline: 0; block-size: 2px; margin-top: -1px; }
   .freeze-line.cols { inset-block: 0; inline-size: 2px; margin-inline-start: -1px; }
-  .cell-input {
+  .editor-anchor {
     position: absolute;
-    z-index: 2;
+    inline-size: 60%;
+    pointer-events: none;
+  }
+  .editor-anchor :global(.cell-input) {
+    position: absolute;
+    z-index: var(--z-dock);
     box-sizing: border-box;
-    min-block-size: 0;
-    max-inline-size: 60%;
+    min-inline-size: var(--cell-width);
+    min-block-size: var(--cell-height);
+    max-inline-size: 100%;
     margin: 0;
     padding: 3px 6px;
     border: 0;
@@ -795,22 +810,25 @@
     transition: none;
     outline: none;
   }
-  .cell-input.open { opacity: 1; pointer-events: auto; box-shadow: inset 0 0 0 2px var(--accent-solid), var(--raise-1); }
+  .editor-anchor :global(.cell-input.open) { opacity: 1; pointer-events: auto; outline: 2px solid var(--accent-solid); outline-offset: -2px; box-shadow: var(--raise-1); }
   @supports not (field-sizing: content) {
-    .cell-input { overflow: auto; }
+    .editor-anchor :global(.cell-input) { overflow: auto; }
   }
-  .list-pick {
+  .viewport :global(.list-pick) {
     position: absolute;
-    z-index: 2;
+    z-index: var(--z-dock);
     inline-size: 22px;
     min-block-size: 0;
     padding: 0;
     border: 0;
-    background: transparent;
+    background-color: transparent;
+    background-position: calc(50% - 2px) center, calc(50% + 2px) center;
+    text-indent: 100%;
     color: var(--muted);
     cursor: pointer;
   }
-  .cell .filter-button {
+  .viewport :global(.list-pick option) { text-indent: 0; }
+  .cell :global(.filter-button) {
     flex: none;
     inline-size: 18px;
     min-block-size: 18px;
@@ -819,16 +837,16 @@
     color: var(--muted);
     background: var(--chrome);
     border: 1px solid var(--bezel);
-    border-radius: 4px;
+    border-radius: var(--r-option);
   }
-  .cell .filter-button:disabled { opacity: 0.45; cursor: default; }
-  .cell .filter-button:is(.on, :hover:not(:disabled), [aria-expanded="true"]) { color: var(--on-accent); background: var(--accent-solid); }
+  .cell :global(.filter-button:disabled) { opacity: 0.45; cursor: default; }
+  .cell :global(.filter-button:is(.on, :hover:not(:disabled), [aria-expanded="true"])) { color: var(--on-accent); background: var(--accent-solid); }
   .filter-menu {
     --width: min(17rem, 100% - 16px);
     position: absolute;
-    z-index: 5;
+    z-index: var(--z-rail);
     top: clamp(8px, var(--below), 100% - min(23rem, 80%) - 8px);
-    left: clamp(8px, var(--anchor) - var(--width) / 2, 100% - var(--width) - 8px);
+    inset-inline-start: clamp(8px, var(--anchor) - var(--width) / 2, 100% - var(--width) - 8px);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -841,7 +859,7 @@
     font: var(--fs-13) var(--ui-font);
     font-variant-numeric: tabular-nums;
   }
-  .filter-menu input[type="search"] { border-color: var(--bezel); }
+  .filter-menu :global(input[type="search"]) { border-color: var(--bezel); }
   .filter-menu ul { min-block-size: 0; overflow: auto; margin: 0; padding: 4px 0; list-style: none; border-block: 1px solid var(--line); }
   .filter-menu li { flex: none; }
   .filter-menu label { display: flex; gap: 7px; align-items: center; min-block-size: 27px; padding-inline: 4px; border-radius: var(--r-chip); }

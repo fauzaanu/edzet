@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { Globe, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { innerWidth } from 'svelte/reactivity/window'
@@ -438,9 +439,9 @@
           {activeTab.crashReason || 'The browser renderer exited unexpectedly. Reloading the tab will start a fresh process.'}
         </p>
         <div class="notice-actions">
-          <button type="button" class="primary sm" onclick={() => void store.reload(false, activeTab.id)}>
+          <Button variant="primary" size="sm" onclick={() => void store.reload(false, activeTab.id)}>
             <RotateCw size={14} strokeWidth={1.75} />Reload Tab
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -453,9 +454,9 @@
         <h3>No open tab</h3>
         <p>Open a tab to browse pages inside Edzet.</p>
         <div class="notice-actions">
-          <button type="button" class="primary sm" onclick={() => void store.openTab()}>
+          <Button variant="primary" size="sm" onclick={() => void store.openTab()}>
             <Plus size={14} strokeWidth={1.75} />New Tab
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -472,14 +473,13 @@
         <span class="emulation-label">{emulatedPreset.label}</span>
         <span class="emulation-dims">{emulatedPreset.width} × {emulatedPreset.height}</span>
       </span>
-      <button
-        type="button"
-        class="ghost sm emulation-reset"
+      <Button
+        variant="ghost" size="sm" class="emulation-reset"
         title="Switch back to Responsive viewport"
         onclick={() => void store.setViewport('responsive')}
       >
         <Maximize2 size={12} strokeWidth={1.75} />Responsive
-      </button>
+      </Button>
     </div>
     <div class="emulation-stage">
       <div
@@ -555,7 +555,7 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .emulation-reset {
+  .emulation-bar :global(.emulation-reset) {
     flex: none;
     min-block-size: 22px;
     padding: 0 7px;
@@ -634,7 +634,7 @@
     block-size: 36px;
     display: grid;
     place-items: center;
-    border-radius: 10px;
+    border-radius: var(--r-control);
   }
   .notice-icon.danger {
     background: var(--danger-tint);

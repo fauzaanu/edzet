@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Select } from '../ui'
   import { groupLabel, metricLabel, statusLabel, type AnalysisResult } from './analysis'
   import { matrixColumn, matrixPair, scatterPoints } from './analysisMatrix'
 
@@ -45,16 +46,16 @@
     <div class="controls">
       {#each ['heatmap', 'scatter', 'missingness'] as option}
         {#if correlation || option !== 'heatmap'}
-          <button type="button" class="ghost sm" aria-pressed={mode === option}
-            onclick={() => view = option}>{option === 'heatmap' ? 'Heatmap' : option === 'scatter' ? 'Scatter matrix' : 'Missingness'}</button>
+          <Button variant="ghost" size="sm" aria-pressed={mode === option}
+            onclick={() => view = option}>{option === 'heatmap' ? 'Heatmap' : option === 'scatter' ? 'Scatter matrix' : 'Missingness'}</Button>
         {/if}
       {/each}
       {#if mode === 'heatmap'}
-        <select aria-label="Correlation measure" bind:value={metric}>
+        <Select aria-label="Correlation measure" bind:value={metric}>
           {#each ['pearson', 'spearman', 'kendall'] as key}
             <option value={key}>{metricLabel(key)}</option>
           {/each}
-        </select>
+        </Select>
       {/if}
     </div>
     <p><strong><bdi>{visual.group?.length ? groupLabel(visual.group, result.spec.groups) : 'All rows'}</bdi></strong> · {rows.length} source rows</p>
@@ -63,8 +64,8 @@
       {#if rows.length > step}
         <div class="controls">
           <span role="status">{start + 1}–{Math.min(rows.length, start + step)} of {rows.length}</span>
-          <button type="button" class="ghost sm" disabled={!start} onclick={() => page = { data: visual, start: start - step }}>Previous</button>
-          <button type="button" class="ghost sm" disabled={start + step >= rows.length} onclick={() => page = { data: visual, start: start + step }}>Next</button>
+          <Button variant="ghost" size="sm" disabled={!start} onclick={() => page = { data: visual, start: start - step }}>Previous</Button>
+          <Button variant="ghost" size="sm" disabled={start + step >= rows.length} onclick={() => page = { data: visual, start: start + step }}>Next</Button>
         </div>
       {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (WebKit needs focus on the scroll region for keyboard navigation.) -->
@@ -134,7 +135,7 @@
                       {:else}No pairs{/if}
                     {/snippet}
                     {#if correlation && index != null && count}
-                      <button type="button" class="ghost sm" aria-label={'Inspect ' + label} onclick={() => onselect(index)}>{@render plot()}</button>
+                      <Button variant="ghost" size="sm" aria-label={'Inspect ' + label} onclick={() => onselect(index)}>{@render plot()}</Button>
                     {:else}
                       {@render plot()}
                     {/if}
@@ -152,25 +153,31 @@
 <style>
   section { font-size: var(--fs-12); min-inline-size: 0; overflow-wrap: anywhere; margin-block-end: 12px; }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block-end: 6px; }
-  .controls button[aria-pressed=true] { color: var(--accent); background: var(--selection); }
-  .controls select { min-block-size: var(--h-compact); padding: 2px 26px 2px 8px; font-size: var(--fs-12); border-color: var(--bezel); }
+  .controls :global(button[aria-pressed=true]) { color: var(--accent); background: var(--selection); }
+  .controls :global(select) { min-block-size: var(--h-compact); padding-block: 2px; padding-inline: 8px 26px; font-size: var(--fs-12); border-color: var(--bezel); }
   p { color: var(--muted); margin: 3px 0; }
-  p span { padding: 1px 6px; border-radius: 3px; color: var(--ink); }
-  .scroll { overflow: auto; max-block-size: 44vh; margin-block-start: 6px; border: 1px solid var(--line); border-radius: var(--r-control); scroll-padding: 36px 0 0 60px; }
+  p span { padding: 1px 6px; border-radius: var(--r-link); color: var(--ink); }
+  .scroll { overflow: auto; max-block-size: 44vh; margin-block-start: 6px; border: 1px solid var(--line); border-radius: var(--r-control); scroll-padding-block-start: 36px; scroll-padding-inline-start: 60px; }
   table { font: inherit; color: var(--ink); border-spacing: 0; min-inline-size: 100%; font-variant-numeric: tabular-nums; white-space: nowrap; }
   th, td { padding: 5px 8px; text-align: center; border: 1px solid var(--paper); }
-  th { background: var(--chrome); position: sticky; z-index: 1; }
+  th { background: var(--chrome); position: sticky; z-index: var(--z-sticky); }
   thead th { top: 0; }
-  th:first-child { left: 0; }
-  thead th:first-child { z-index: 2; }
+  th:first-child { inset-inline-start: 0; }
+  thead th:first-child { z-index: var(--z-dock); }
   .diagonal { background: var(--surface); }
   .pair { padding: 0; min-inline-size: 74px; background: var(--paper); }
-  .pair button { display: block; inline-size: 100%; border-radius: 0; font: inherit; color: inherit; padding: 6px; cursor: pointer; }
+  .pair :global(button) { display: block; inline-size: 100%; border-radius: 0; font: inherit; color: inherit; padding: 6px; cursor: pointer; }
   .scroll:focus-visible { border-color: var(--accent); }
-  section button:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
-  .pair button:focus-visible { background: color-mix(in srgb, var(--accent-solid) 20%, transparent); color: var(--ink); text-decoration: underline; }
-  .negative, .absent { background: color-mix(in srgb, #e47731 var(--strength, 48%), var(--paper)); }
-  .positive { background: color-mix(in srgb, #368ecb var(--strength, 48%), var(--paper)); }
+  section :global(button:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .pair :global(button:focus-visible) { background: color-mix(in srgb, var(--accent-solid) 20%, transparent); color: var(--ink); text-decoration: underline; }
+  .negative, .absent {
+    /* ui-ignore color -- Fixed orange pole of the diverging correlation scale. */
+    background: color-mix(in srgb, #e47731 var(--strength, 48%), var(--paper));
+  }
+  .positive {
+    /* ui-ignore color -- Fixed blue pole of the diverging correlation scale. */
+    background: color-mix(in srgb, #368ecb var(--strength, 48%), var(--paper));
+  }
   canvas { display: block; inline-size: 95px; block-size: 65px; margin: 0 auto; }
   .bins { display: flex; align-items: end; justify-content: center; gap: 2px; block-size: 52px; min-inline-size: 95px; }
   .bins span { background: var(--accent); flex: 1; max-inline-size: 18px; }

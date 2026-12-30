@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { Settings, Shield, ShieldCheck, ShieldOff, X } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
@@ -60,18 +61,16 @@
 
   <div class="bar-actions">
     {#if !enabled}
-      <button
-        type="button"
-        class="primary sm bar-btn"
+      <Button
+        variant="primary" size="sm" class="bar-btn"
         onclick={() => void handleEnableGlobal()}
       >
         <Shield size={12} strokeWidth={1.9} />
         <span>Enable</span>
-      </button>
+      </Button>
     {:else if hasSite}
-      <button
-        type="button"
-        class={paused ? 'primary sm bar-btn' : 'sm bar-btn'}
+      <Button
+        size="sm" class="bar-btn" variant={paused ? 'primary' : 'secondary'}
         title={paused ? `Resume ad blocker on ${host}` : `Pause ad blocker on ${host}`}
         onclick={() => void handleToggleSite()}
       >
@@ -82,28 +81,26 @@
           <ShieldOff size={12} strokeWidth={1.85} />
           <span class="btn-truncate">Pause on {host}</span>
         {/if}
-      </button>
+      </Button>
     {/if}
 
-    <button
-      type="button"
-      class="ghost sm bar-btn settings-btn"
+    <Button
+      variant="ghost" size="sm" class="bar-btn settings-btn"
       title="Open Browser settings"
       onclick={handleOpenSettings}
     >
       <Settings size={12} strokeWidth={1.75} />
       <span>Settings</span>
-    </button>
+    </Button>
 
-    <button
-      type="button"
-      class="ghost sm icon close-btn"
-      aria-label="Close ad blocker bar"
+    <IconButton
+      size="sm" class="close-btn"
+      label="Close ad blocker bar"
       title="Close (Escape)"
       onclick={() => store.closeToolbarBar()}
     >
       <X size={13} strokeWidth={1.85} />
-    </button>
+    </IconButton>
   </div>
 </div>
 
@@ -192,7 +189,7 @@
     max-inline-size: 100%;
   }
 
-  .bar-btn {
+  .adblock-bar :global(.bar-btn) {
     flex: none;
     min-block-size: 26px;
     padding: 2px 8px;
@@ -201,7 +198,7 @@
     max-inline-size: 210px;
   }
 
-  .bar-btn:not(.settings-btn) {
+  .adblock-bar :global(.bar-btn:not(.settings-btn)) {
     flex-shrink: 1;
     min-inline-size: 0;
   }
@@ -213,14 +210,14 @@
     white-space: nowrap;
   }
 
-  .settings-btn {
+  .adblock-bar :global(.settings-btn) {
     color: var(--muted);
   }
-  .settings-btn:hover:not(:disabled) {
+  .adblock-bar :global(.settings-btn:hover:not(:disabled)) {
     color: var(--ink);
   }
 
-  .close-btn {
+  .adblock-bar :global(.close-btn) {
     flex: none;
     inline-size: 26px;
     min-block-size: 26px;

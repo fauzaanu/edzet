@@ -22,6 +22,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Input, Select, Textarea } from '../ui'
   import {
     ArrowLeftRight, ArrowRight, Braces, Check, ChevronDown, ChevronUp, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
     Repeat, RotateCcw, Sparkles, SpellCheck, Square, TextCursorInput, TriangleAlert, X,
@@ -694,8 +695,8 @@
 <svelte:window onkeydown={shortcuts} />
 
 {#snippet close(label: string)}
-  <button type="button" class="ghost sm icon close" disabled={applying} aria-label={label} title={label + ' (Esc)'}
-    aria-keyshortcuts="Escape" onclick={() => onclose(false, true)}><X size={14} strokeWidth={1.75} /></button>
+  <Button variant="ghost" size="sm" class="icon close" disabled={applying} aria-label={label} title={label + ' (Esc)'}
+    aria-keyshortcuts="Escape" onclick={() => onclose(false, true)}><X size={14} strokeWidth={1.75} /></Button>
 {/snippet}
 
 <!-- One action bar for a finished result: what it is, Apply, Retry, an adjust field and one close. -->
@@ -704,17 +705,17 @@
     <span class="chip" aria-live="polite">{note}</span>
     <form class="ask adjust" onsubmit={rerun}>
       <PenLine size={14} strokeWidth={1.75} />
-      <input bind:value={refine} type="text" dir="auto" autocomplete="off" spellcheck="false" disabled={applying}
+      <Input bind:value={refine} type="text" dir="auto" autocomplete="off" spellcheck="false" disabled={applying}
         aria-label="Adjust and rerun" title={title} placeholder="Refine the result" />
-      {#if refine.trim()}<button class="ghost sm" disabled={applying}>Refine</button>{/if}
+      {#if refine.trim()}<Button variant="ghost" size="sm" type="submit" disabled={applying}>Refine</Button>{/if}
     </form>
-    <button type="button" class="ghost sm icon" disabled={applying} aria-label={t('retry')} title={t('retry')} onclick={retry}>
+    <Button variant="ghost" size="sm" class="icon" disabled={applying} aria-label={t('retry')} title={t('retry')} onclick={retry}>
       <RotateCcw size={14} strokeWidth={1.9} />
-    </button>
-    <button type="button" class="ghost sm" disabled={applying} aria-keyshortcuts="Escape"
-      title="Discard (Esc)" onclick={() => onclose(false, true)}>Discard</button>
-    <button type="button" class="primary sm" data-focus disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
-      title="Apply (⌘Enter / Ctrl+Enter)" onclick={() => void apply()}><Check size={14} strokeWidth={1.9} />Apply</button>
+    </Button>
+    <Button variant="ghost" size="sm" disabled={applying} aria-keyshortcuts="Escape"
+      title="Discard (Esc)" onclick={() => onclose(false, true)}>Discard</Button>
+    <Button variant="primary" size="sm" data-focus disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
+      title="Apply (⌘Enter / Ctrl+Enter)" onclick={() => void apply()}><Check size={14} strokeWidth={1.9} />Apply</Button>
   </div>
 {/snippet}
 
@@ -724,7 +725,7 @@
       <div class="ask">
         <span class="chip scope">{scopeLabel(target.kind, target.scope.text)}</span>
         {#if prompting}<span class="chip verb">{verbLabels[prompting]}</span>{/if}
-        <input bind:value={query} data-focus type="text" dir="auto" autocomplete="off" spellcheck="false" role="combobox"
+        <Input bind:value={query} data-focus type="text" dir="auto" autocomplete="off" spellcheck="false" role="combobox"
           aria-expanded={!!options.length} aria-controls={id + '-options'} aria-autocomplete="list"
           aria-activedescendant={options.length ? id + '-option-' + current : undefined}
           aria-label={prompting ? 'Prompt' : 'Ask, or pick an action'}
@@ -736,20 +737,20 @@
       <div class="options" id={id + '-options'} role="listbox" aria-label="Actions">
         {#each options as option, index (option.id)}
           {@const Glyph = icon(option)}
-          <button type="button" class="option" role="option" id={id + '-option-' + index} tabindex="-1"
+          <Button variant="plain" class="option" role="option" id={id + '-option-' + index} tabindex={-1}
             aria-selected={index === current} onpointermove={() => { active = index }}
             onmousedown={event => event.preventDefault()} onclick={() => choose(index)}>
             <span class="glyph" aria-hidden="true">{#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}</span>
             <span class="name" dir="auto">{option.label}</span>
             <span class="hint" dir="auto">{option.hint}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     {:else if mode === 'merge-field'}
       <form class="merge-form" onsubmit={applyMergeField}>
         <span class="chip verb"><Braces size={12} strokeWidth={2} />Field</span>
         <div class="merge-input-wrap">
-          <input
+          <Input
             bind:value={mergeFieldName}
             data-focus
             type="text"
@@ -760,7 +761,7 @@
             placeholder="field_name"
           />
         </div>
-        <select
+        <Select
           class="merge-format"
           bind:value={mergeFieldFormat}
           aria-label="Field format"
@@ -768,21 +769,19 @@
           {#each mergeFormatOptions as fmt (fmt.value)}
             <option value={fmt.value}>{fmt.label}</option>
           {/each}
-        </select>
+        </Select>
         {#if docDir === 'rtl'}
-          <button
-            type="button"
-            class="ghost sm"
+          <Button variant="ghost" size="sm"
             aria-pressed={mergeFieldLTR}
             title="Isolate field value left-to-right inside RTL text"
             onclick={() => { mergeFieldLTR = !mergeFieldLTR }}
-          >LTR</button>
+          >LTR</Button>
         {/if}
         <div class="merge-actions">
-          <button type="button" class="ghost sm" onclick={() => { mode = 'ask' }}>Back</button>
-          <button type="submit" class="primary sm" disabled={!mergeFieldName.trim()}>
+          <Button variant="ghost" size="sm" onclick={() => { mode = 'ask' }}>Back</Button>
+          <Button variant="primary" size="sm" type="submit" disabled={!mergeFieldName.trim()}>
             <Braces size={13} strokeWidth={1.9} />Insert <code dir="auto">{`{{${mergePreviewField}}}`}</code>
-          </button>
+          </Button>
           {@render close('Close')}
         </div>
       </form>
@@ -795,9 +794,9 @@
         {#if calls.length}
           <span class="chip" title={callsTitle} aria-label={t('mcpActivity') + ': ' + calls.length}>{calls.length} {calls.length === 1 ? 'call' : 'calls'}</span>
         {/if}
-        <button type="button" class="sm" data-focus disabled={run?.stopRequested} onclick={stop}>
+        <Button size="sm" data-focus disabled={run?.stopRequested} onclick={stop}>
           <Square size={11} strokeWidth={2} />{t('stop')}
-        </button>
+        </Button>
       </div>
     {:else if mode === 'review' && review}
       {#if reviewWarnings.length}
@@ -810,7 +809,7 @@
       {:else}
         <div class="grow-text proposed" dir="auto">
           <div class="text-measure" aria-hidden="true">{proposed + '​'}</div>
-          <textarea bind:value={proposed} dir="auto" spellcheck="false" aria-label="Proposed text" disabled={applying}></textarea>
+          <Textarea bind:value={proposed} dir="auto" spellcheck="false" aria-label="Proposed text" disabled={applying} />
         </div>
         {#if reviewWarnings.length}
           {@render warningBanner()}
@@ -821,22 +820,22 @@
       <div class="row strip" role="status">
         <span class="title"><Check size={14} strokeWidth={1.9} />No changes suggested</span>
         <span class="grow"></span>
-        <button type="button" class="sm" data-focus onclick={backToAsk}>Ask again</button>
+        <Button size="sm" data-focus onclick={backToAsk}>Ask again</Button>
         {@render close('Close')}
       </div>
     {:else if failure}
       <div class="row strip" role="alert">
         <span class="title warn"><TriangleAlert size={14} strokeWidth={1.9} />{failure.title}</span>
         <span class="status" dir="auto" title={failure.message + (title ? '\n' + title : '')}>{failure.message}</span>
-        <button type="button" class="primary sm" data-focus onclick={retry}>
+        <Button variant="primary" size="sm" data-focus onclick={retry}>
           <RotateCcw size={14} strokeWidth={1.9} />{failure.stale ? 'Rerun' : t('retry')}
-        </button>
+        </Button>
         {#if nextProvider && !failure.stale}
-          <button type="button" class="sm" title={'Run the same request with ' + nextProvider.label} onclick={swap}>
+          <Button size="sm" title={'Run the same request with ' + nextProvider.label} onclick={swap}>
             <ArrowLeftRight size={14} strokeWidth={1.9} />Try {nextProvider.label}
-          </button>
+          </Button>
         {/if}
-        {#if !failure.stale}<button type="button" class="ghost sm" title="Your request is kept" onclick={backToAsk}>Edit request</button>{/if}
+        {#if !failure.stale}<Button variant="ghost" size="sm" title="Your request is kept" onclick={backToAsk}>Edit request</Button>{/if}
         {@render close('Discard')}
       </div>
     {/if}
@@ -845,9 +844,7 @@
 
 {#snippet warningBanner()}
   <div class="dhivehi-warnings">
-    <button
-      type="button"
-      class="dhivehi-warn-pill"
+    <Button variant="plain" class="dhivehi-warn-pill"
       aria-expanded={warningsOpen}
       onclick={() => { warningsOpen = !warningsOpen }}
     >
@@ -858,7 +855,7 @@
       {:else}
         <ChevronDown size={13} strokeWidth={2} />
       {/if}
-    </button>
+    </Button>
     {#if warningsOpen}
       <ul class="dhivehi-warn-list">
         {#each reviewWarnings as item}
@@ -881,10 +878,10 @@
     position: relative;
     flex: none;
     border-inline-start: 2px solid var(--accent-solid);
-    border-start-end-radius: 10px;
-    border-end-end-radius: 10px;
+    border-start-end-radius: var(--ui-popup-radius);
+    border-end-end-radius: var(--ui-popup-radius);
     background: var(--elevated);
-    box-shadow: var(--raise-2), 0 7px 16px -6px light-dark(rgb(16 24 40 / 12%), rgb(0 0 0 / 32%));
+    box-shadow: var(--raise-popover);
     container: slip / inline-size;
     color: var(--ink);
     font-family: var(--ui-font);
@@ -919,7 +916,7 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .chip.scope { max-inline-size: 38%; overflow: hidden; text-overflow: ellipsis; box-shadow: inset 0 0 0 1px var(--hover); }
+  .chip.scope { max-inline-size: 38%; overflow: hidden; text-overflow: ellipsis; box-shadow: var(--ui-pill-shadow); }
   .chip.verb { background: var(--accent-tint); color: var(--accent); display: inline-flex; align-items: center; gap: 4px; }
   .merge-form {
     display: flex;
@@ -936,11 +933,11 @@
     display: flex;
     align-items: center;
     padding-inline: 8px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--surface);
   }
   .merge-input-wrap:focus-within { box-shadow: var(--slip-underline); }
-  .merge-input-wrap input {
+  .merge-input-wrap :global(input) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: 28px;
@@ -952,14 +949,14 @@
     font-family: var(--mono-font);
     font-size: var(--fs-12);
   }
-  .merge-input-wrap input:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
-  .merge-format {
+  .merge-input-wrap :global(input:is(:focus, :focus-visible, :hover)) { outline: none; border: 0; box-shadow: none; }
+  .merge-form :global(.merge-format) {
     flex: 0 1 auto;
     max-inline-size: 150px;
     min-block-size: 28px;
     padding: 2px 8px;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--paper);
     color: var(--ink);
     font-size: var(--fs-12);
@@ -971,7 +968,7 @@
     margin-inline-start: auto;
     flex: none;
   }
-  .merge-form button code {
+  .merge-form :global(button code) {
     font-family: var(--mono-font);
     font-size: var(--fs-11);
     font-weight: 500;
@@ -981,9 +978,9 @@
   .title.warn { flex: none; }
   .title.warn :global(svg) { color: var(--danger); }
   .status { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-12); }
-  .row button { flex: none; }
-  .row button:not(.primary, .ghost) { border-color: var(--line); background: var(--paper); }
-  .close { color: var(--muted); }
+  .row :global(button.ui-button) { flex: none; }
+  .row :global(button.ui-button:not(.primary, .ghost)) { border-color: var(--line); background: var(--paper); }
+  .slip-body :global(button.close) { color: var(--muted); }
 
   /* One field filters the actions and takes a free instruction. */
   .ask {
@@ -994,15 +991,15 @@
     min-block-size: 36px;
     padding-block: 1px 6px;
     padding-inline: 3px 0;
-    box-shadow: inset 0 -1px var(--line);
+    border-block-end: 1px solid var(--line);
     color: var(--muted);
   }
-  .ask:focus-within { box-shadow: var(--slip-underline); }
+  .ask:focus-within { border-block-end-color: var(--accent); }
   .ask > :global(svg) { flex: none; }
   .ask :global(.picker-trigger.slip) { block-size: 26px; background: var(--surface); border-color: transparent; }
   .ask :global(.picker-trigger.slip:is(:hover, [aria-expanded="true"])) { background: var(--selection); }
-  .ask .close { flex: none; }
-  .ask input {
+  .ask :global(.close) { flex: none; }
+  .ask > :global(input) {
     flex: 1 1 6rem;
     min-inline-size: 0;
     min-block-size: 28px;
@@ -1015,15 +1012,15 @@
     font-size: var(--fs-13);
   }
   /* The field's container shows focus, so the input itself draws nothing. */
-  .ask input:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
-  .ask.adjust { flex: 1 1 10rem; min-block-size: 28px; padding-block: 0; padding-inline: 8px 2px; border-radius: 6px; background: var(--surface); }
-  .ask.adjust button { color: var(--accent); }
-  .ask.adjust input { min-block-size: 26px; }
+  .ask > :global(input:is(:focus, :focus-visible, :hover)) { outline: none; border: 0; box-shadow: none; }
+  .ask.adjust { flex: 1 1 10rem; min-block-size: 28px; padding-block: 0; padding-inline: 8px 2px; border-radius: var(--r-chip); background: var(--surface); }
+  .ask.adjust :global(button) { color: var(--accent); }
+  .ask.adjust :global(input) { min-block-size: 26px; }
 
   .options { display: flex; flex-direction: column; gap: 1px; max-block-size: 185px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .options:empty { display: none; }
-  .option {
-    display: flex;
+  .options > :global(.option) {
+    display: flex; align-items: center; white-space: nowrap;
     flex: none;
     justify-content: flex-start;
     gap: 9px;
@@ -1031,7 +1028,7 @@
     min-block-size: 30px;
     padding: 4px 9px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: transparent;
     box-shadow: none;
     color: var(--ink);
@@ -1039,13 +1036,13 @@
     font-weight: 450;
     text-align: start;
   }
-  .option:hover:not(:disabled) { background: transparent; }
-  .option[aria-selected='true'], .option[aria-selected='true']:hover {
+  .options > :global(.option:hover:not(:disabled)) { background: transparent; }
+  .options > :global(.option[aria-selected='true']), .options > :global(.option[aria-selected='true']:hover) {
     background: var(--selection);
     font-weight: 550;
   }
   .glyph { display: grid; place-items: center; flex: none; inline-size: 16px; color: var(--muted); }
-  .option[aria-selected='true'] .glyph { color: var(--accent); }
+  .options > :global(.option[aria-selected='true'] .glyph) { color: var(--accent); }
   .name { flex: none; max-inline-size: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hint { min-inline-size: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
 
@@ -1063,7 +1060,7 @@
 
   /* Proposed text that replaces or joins the page. It stays editable. */
   .proposed {
-    border-radius: 7px;
+    border-radius: var(--r-small);
     background: var(--success-tint);
     font-family: var(--writing-font);
     font-size: var(--writing-size);
@@ -1072,9 +1069,9 @@
   }
   .proposed:focus-within { box-shadow: var(--slip-underline); }
   .proposed.image { padding: 6px 10px; }
-  .proposed textarea, .proposed .text-measure { margin: 0; padding: 6px 10px; border: 0; }
-  .proposed textarea { overflow: hidden; border-radius: 7px; background: transparent; color: var(--ink); }
-  .proposed textarea:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
+  .proposed > :global(textarea), .proposed .text-measure { margin: 0; padding: 6px 10px; border: 0; }
+  .proposed > :global(textarea) { overflow: hidden; border-radius: var(--r-small); background: transparent; color: var(--ink); }
+  .proposed > :global(textarea:is(:focus, :focus-visible, :hover)) { outline: none; border: 0; box-shadow: none; }
 
   .dhivehi-warnings {
     display: flex;
@@ -1082,24 +1079,24 @@
     gap: 6px;
     padding: 4px 2px 2px;
   }
-  .dhivehi-warn-pill {
+  .dhivehi-warnings :global(.dhivehi-warn-pill) {
     align-self: flex-start;
     display: inline-flex;
     align-items: center;
     gap: 5px;
     min-block-size: 24px;
     padding: 3px 9px;
-    border: 1px solid color-mix(in srgb, var(--warning, #c8891a) 35%, var(--line));
-    border-radius: var(--r-pill, 999px);
-    background: color-mix(in srgb, var(--warning, #c8891a) 10%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line));
+    border-radius: var(--r-full);
+    background: color-mix(in srgb, var(--warning) 10%, var(--surface));
     color: var(--ink);
     font-size: var(--fs-12);
     font-weight: 500;
     cursor: pointer;
     outline: none;
   }
-  .dhivehi-warn-pill:hover {
-    background: color-mix(in srgb, var(--warning, #c8891a) 16%, var(--surface));
+  .dhivehi-warnings :global(.dhivehi-warn-pill:hover) {
+    background: color-mix(in srgb, var(--warning) 16%, var(--surface));
   }
   .dhivehi-warn-list {
     margin: 0;
@@ -1110,7 +1107,7 @@
     gap: 4px;
     max-block-size: 140px;
     overflow-y: auto;
-    border-radius: 7px;
+    border-radius: var(--r-small);
     border: 1px solid var(--line);
     background: var(--surface);
     font-size: var(--fs-12);

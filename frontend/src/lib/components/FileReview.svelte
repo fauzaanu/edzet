@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, ListRow } from '../ui'
   import { onMount } from 'svelte'
   import { chat, type Thread, type Message } from '../api/chat'
   import { writing } from '../api/writing'
@@ -65,7 +66,7 @@
     {#each findings as finding}<p dir="auto">{finding}</p>{/each}
     {#if !loading && !error && !findings.length}<p>No issues found.</p>{/if}
   {:else if thread}
-    <button disabled={loading} onclick={() => void load()}>Back to chats</button>
+    <Button disabled={loading} onclick={() => void load()}>Back to chats</Button>
     <h3 dir="auto">{thread.title}</h3>
     {#each messages as message (message.id)}
       <small>{message.role}</small>
@@ -74,17 +75,16 @@
     {#if !loading && !error && !messages.length}<p>No messages yet.</p>{/if}
   {:else}
     {#each threads as item (item.id)}
-      <button class="thread" disabled={loading} onclick={() => void load(item)}><bdi dir="auto">{item.title || 'Untitled chat'}</bdi></button>
+      <ListRow class="thread" disabled={loading} onclick={() => void load(item)}><bdi dir="auto">{item.title || 'Untitled chat'}</bdi></ListRow>
     {/each}
     {#if !loading && !error && !threads.length}<p>No linked chats.</p>{/if}
   {/if}
   {#if loading}<p role="status">Loading…</p>
   {:else if error}<p role="alert" class="error">{error}</p>
-  {:else if cursor}<button onclick={() => void load(thread, true)}>Load more</button>{/if}
+  {:else if cursor}<Button onclick={() => void load(thread, true)}>Load more</Button>{/if}
 </Modal>
 
 <style>
-  .thread { justify-content: start; inline-size: 100%; white-space: normal; text-align: start; }
   p, bdi, strong, h3 { overflow-wrap: anywhere; user-select: text; }
   p { white-space: pre-wrap; }
 </style>

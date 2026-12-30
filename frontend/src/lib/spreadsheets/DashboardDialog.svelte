@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Select } from '../ui'
   import { BookOpen, LayoutDashboard } from '@lucide/svelte'
   import { onDestroy, tick, untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
@@ -464,34 +465,30 @@
   <!-- Top switcher: Dashboards vs Stories + saved spec picker -->
   <div class="dialog-top">
     <div class="tab-strip" role="tablist" aria-label="Workspace mode">
-      <button
-        type="button"
+      <Button variant="ghost" class="tab-btn"
         role="tab"
-        class="ghost tab-btn"
         aria-selected={activeTab === 'dashboards'}
         onclick={() => switchTab('dashboards')}
       >
         <LayoutDashboard size={14} strokeWidth={1.75} aria-hidden="true" />
         Dashboards
         <span class="tab-count" dir="ltr">{dashboards.length}</span>
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button variant="ghost" class="tab-btn"
         role="tab"
-        class="ghost tab-btn"
         aria-selected={activeTab === 'stories'}
         onclick={() => switchTab('stories')}
       >
         <BookOpen size={14} strokeWidth={1.75} aria-hidden="true" />
         Stories
         <span class="tab-count" dir="ltr">{stories.length}</span>
-      </button>
+      </Button>
     </div>
 
     {#if activeTab === 'dashboards' && dashboards.length > 0}
       <label class="spec-picker">
         <span>Dashboard</span>
-        <select
+        <Select
           aria-label="Select dashboard"
           value={selectedDashboardId}
           onchange={e => {
@@ -504,12 +501,12 @@
           {#each dashboards as d (d.id)}
             <option value={d.id}>{d.title || d.id}</option>
           {/each}
-        </select>
+        </Select>
       </label>
     {:else if activeTab === 'stories' && stories.length > 0}
       <label class="spec-picker">
         <span>Story</span>
-        <select
+        <Select
           aria-label="Select story"
           value={selectedStoryId}
           onchange={e => {
@@ -522,7 +519,7 @@
           {#each stories as s (s.id)}
             <option value={s.id}>{s.title || s.id}</option>
           {/each}
-        </select>
+        </Select>
       </label>
     {/if}
   </div>
@@ -586,7 +583,7 @@
 </div>
 
 <div class="toolbar">
-  <button type="button" class="ghost" onclick={ondone}>Close</button>
+  <Button variant="ghost" onclick={ondone}>Close</Button>
 </div>
 
 <style>
@@ -616,7 +613,7 @@
     gap: 4px;
   }
 
-  .tab-btn {
+  .dashboard-dialog :global(.tab-btn) {
     position: relative;
     min-block-size: var(--h-compact);
     padding: 4px 10px;
@@ -625,18 +622,18 @@
     font-size: var(--fs-13);
     font-weight: 500;
   }
-  .tab-btn[aria-selected='true'] {
+  .dashboard-dialog :global(.tab-btn[aria-selected='true']) {
     color: var(--ink);
     font-weight: 600;
   }
-  .tab-btn[aria-selected='true']::after {
+  .dashboard-dialog :global(.tab-btn[aria-selected='true'])::after {
     content: '';
     position: absolute;
     inset-inline: 8px;
     inset-block-end: -9px;
     block-size: 2px;
     background: var(--accent-solid);
-    border-radius: 1px;
+    border-radius: calc(var(--r-mark) / 2);
   }
   .tab-count {
     padding: 0 5px;
@@ -655,7 +652,7 @@
     color: var(--muted);
     min-inline-size: 0;
   }
-  .spec-picker select {
+  .spec-picker :global(select) {
     min-block-size: var(--h-compact);
     max-inline-size: 260px;
     border-color: var(--bezel);
@@ -701,7 +698,7 @@
     line-height: 1.5;
   }
 
-  button:focus-visible {
+  .dashboard-dialog :global(button:focus-visible), .toolbar :global(button:focus-visible) {
     text-decoration: underline;
   }
 </style>

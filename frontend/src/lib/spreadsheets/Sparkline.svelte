@@ -26,6 +26,6 @@
   .sparkline { display: block; inline-size: 100%; min-inline-size: 0; block-size: min(22px, 100%); direction: ltr; overflow: hidden; }
   path { vector-effect: non-scaling-stroke; }
   @media print {
-    .sparkline { inline-size: 72pt; max-inline-size: 100%; block-size: 15pt; color: black; --danger: #555; --paper: white; }
+    .sparkline { inline-size: 72pt; max-inline-size: 100%; block-size: 15pt; color-scheme: light; color: var(--ink); --danger: var(--muted); }
   }
 </style>

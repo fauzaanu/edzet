@@ -32,6 +32,7 @@
 </script>
 
 <script lang="ts">
+  import { Button } from '../ui'
   // The card a plugin or Dhivehi hover provider shows beside the pointer.
   // When actions, phrase alternatives, or an active AI lookup are present it
   // becomes interactive so the pointer can move in without collapsing the card.
@@ -97,7 +98,7 @@
   use:showInTopLayer
   bind:offsetWidth={width}
   bind:offsetHeight={height}
-  style:left={left + 'px'}
+  style:inset-inline-start={left + 'px'}
   style:top={Math.max(8, top) + 'px'}
   onpointerenter={() => onpointerenter?.()}
   onpointerleave={() => onpointerleave?.()}
@@ -155,9 +156,9 @@
           <span>{card.busyLabel || 'Explaining…'}</span>
         </span>
         {#if card.onStop}
-          <button type="button" class="hover-action stop-btn" onclick={() => card.onStop?.()}>
+          <Button variant="plain" class="hover-action stop-btn" onclick={() => card.onStop?.()}>
             <Square size={10} strokeWidth={2.2} />Stop
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}
@@ -168,9 +169,7 @@
         <div class="alts-list">
           {#each card.alternatives as alt, idx (alt.original + ':' + alt.replacement + ':' + idx)}
             {@const rtlAlt = isRtl(alt.original) || isRtl(alt.replacement)}
-            <button
-              type="button"
-              class="phrase-alt-btn"
+            <Button variant="plain" class="phrase-alt-btn"
               dir={rtlAlt ? 'rtl' : 'ltr'}
               title={[alt.register, alt.reason].filter(Boolean).join(' · ') || 'Replace phrase'}
               onclick={() => void alt.run()}
@@ -178,7 +177,7 @@
               <span class="alt-orig" dir="auto">{alt.original}</span>
               <span class="alt-arrow" dir="ltr" aria-hidden="true">{rtlAlt ? '←' : '→'}</span>
               <span class="alt-repl" dir="auto">{alt.replacement}</span>
-            </button>
+            </Button>
           {/each}
         </div>
       </div>
@@ -188,15 +187,12 @@
   {#if card.actions?.length}
     <div class="card-actions" dir="ltr">
       {#each card.actions as action}
-        <button
-          type="button"
-          class="hover-action"
-          class:primary={action.kind === 'primary'}
+        <Button variant="plain" class={['hover-action', { primary: action.kind === 'primary' }]}
           dir="auto"
           onclick={() => void action.run()}
         >
           {action.label}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -251,7 +247,7 @@
     gap: 6px;
   }
   .card-title {
-    font-size: 15px;
+    font-size: var(--fs-15);
     font-weight: 600;
     text-align: start;
     overflow-wrap: anywhere;
@@ -268,10 +264,10 @@
   }
   .card-badge {
     padding: 1px 7px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     line-height: 1.4;
   }
@@ -311,7 +307,7 @@
     text-decoration: none;
     background: var(--accent-tint);
     padding: 0 4px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
   }
   .diff-arrow {
     color: var(--quiet);
@@ -406,7 +402,7 @@
     padding-block-start: 2px;
   }
   .alts-label {
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
@@ -417,7 +413,7 @@
     flex-direction: column;
     gap: 4px;
   }
-  .phrase-alt-btn {
+  .alts-list :global(.phrase-alt-btn) {
     flex: none;
     display: flex;
     flex-wrap: wrap;
@@ -438,7 +434,7 @@
     cursor: pointer;
     outline: none;
   }
-  .phrase-alt-btn:hover {
+  .alts-list :global(.phrase-alt-btn:hover) {
     background: var(--pill);
     border-color: var(--accent);
   }
@@ -460,14 +456,14 @@
     border-block-start: 1px solid var(--line);
     flex: none;
   }
-  .hover-action {
+  .plugin-hover-card :global(.hover-action) {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-block-size: 24px;
     padding: 3px 9px;
     border: 1px solid var(--line);
-    border-radius: var(--r-pill, 999px);
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--ink);
     font-size: var(--fs-12);
@@ -476,19 +472,19 @@
     cursor: pointer;
     outline: none;
   }
-  .hover-action:hover {
+  .plugin-hover-card :global(.hover-action:hover) {
     background: var(--surface);
     border-color: var(--muted);
   }
-  .hover-action.primary {
+  .plugin-hover-card :global(.hover-action.primary) {
     background: var(--primary, var(--accent-solid));
     border-color: var(--primary, var(--accent-solid));
-    color: var(--on-accent, #fff);
+    color: var(--on-accent);
   }
-  .hover-action.primary:hover {
+  .plugin-hover-card :global(.hover-action.primary:hover) {
     filter: brightness(0.95);
   }
-  .hover-action.stop-btn {
+  .plugin-hover-card :global(.hover-action.stop-btn) {
     min-block-size: 22px;
     padding: 2px 8px;
   }

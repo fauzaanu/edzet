@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, ColorInput, Select, Slider } from '../ui'
   import { onDestroy, tick, untrack } from 'svelte'
   import { Download, Mic, Monitor, ScreenShare, Trash2, PanelRightOpen, RefreshCw } from '@lucide/svelte'
   import PreviewStage, { paint, clock } from './PreviewStage.svelte'
@@ -137,14 +138,14 @@
 </script>
 
 {#snippet controls(empty: boolean)}
-  <button class:primary={empty} class="sm" onclick={onopensidebar}>
+  <Button variant={empty ? 'primary' : 'secondary'} size="sm" onclick={onopensidebar}>
     <PanelRightOpen size={15}/>Open Recorder Sidebar
-  </button>
+  </Button>
 {/snippet}
 
 {#snippet slider(name: string, value: number, max: number, unit: string, update: (v: number) => void)}
   <label class="slider"><span>{name}</span><span>{Math.round(value)}{unit}</span>
-    <input type="range" min="0" {max} value={Math.round(value)} aria-label={name}
+    <Slider min="0" {max} value={Math.round(value)} aria-label={name}
       oninput={e => { update(e.currentTarget.valueAsNumber); changed() }}/>
   </label>
 {/snippet}
@@ -152,7 +153,7 @@
 <div class="recorder-studio" lang="en" dir="ltr">
   {#if store.error || failed}
     <div role="alert">{store.error || 'Could not save changes.'}
-      {#if failed}<button class="sm" onclick={() => { changed(); void flush() }}>Retry save</button>{/if}
+      {#if failed}<Button size="sm" onclick={() => { changed(); void flush() }}>Retry save</Button>{/if}
     </div>
   {/if}
   {#if store.state.warning}<div class="notice" role="status">{store.state.warning}</div>{/if}
@@ -171,26 +172,26 @@
     {@const gradient = bg.kind === 'gradient'}
     <header inert={locked}>
       <div class="picker">
-        <select aria-label="Take" dir="auto" value={meta.takeId}
+        <Select aria-label="Take" dir="auto" value={meta.takeId}
           onchange={e => { const id = e.currentTarget.value; e.currentTarget.value = meta.takeId; void afterSave(() => store.selectTake(id)) }}>
           {#each ready as item}
             <option value={item.takeId} dir="auto">{item.title} · {new Date(item.createdAt).toLocaleDateString()} · {clock(item.durationMediaMs)}</option>
           {/each}
-        </select>
+        </Select>
         <div class="meta">{meta.capture.width} × {meta.capture.height} · {meta.capture.fps} fps
           {#if meta.capture.desktopAudio}<span><Monitor size={12}/>Desktop</span>{/if}
           {#if meta.capture.microphone}<span><Mic size={12}/>Mic</span>{/if}
         </div>
       </div>
       {@render controls(false)}
-      <button class="sm ghost danger" title="Delete Take" aria-label={confirmDelete ? 'Confirm delete' : 'Delete Take'}
+      <Button variant="danger" size="sm" title="Delete Take" aria-label={confirmDelete ? 'Confirm delete' : 'Delete Take'}
         disabled={job?.status === 'running' && job.takeId === meta.takeId} onclick={remove} onblur={() => { confirmDelete = false }}>
         <Trash2 size={15}/>{#if confirmDelete}Delete?{/if}
-      </button>
-      <button class="sm primary" disabled={job?.status === 'running' || !draft.segments.some(s => s.action !== 'cut')}
+      </Button>
+      <Button variant="primary" size="sm" disabled={job?.status === 'running' || !draft.segments.some(s => s.action !== 'cut')}
         onclick={() => void afterSave(id => store.startExport({ takeId:id, aspectRatio:canvas.aspectRatio }))}>
         <Download size={14}/>Export MP4
-      </button>
+      </Button>
     </header>
     <div class="body">
       <div class="editor" inert={locked}>
@@ -206,10 +207,10 @@
             {#if job.status === 'running'}
               <strong>Exporting · {Math.round(job.progress * 100)}%</strong>
               <progress value={job.progress} max="1"></progress>
-              <button class="sm" onclick={() => void store.cancelExport()}>Cancel</button>
+              <Button size="sm" onclick={() => void store.cancelExport()}>Cancel</Button>
             {:else if job.status === 'done' && job.outputPath}
               <strong dir="auto">{job.outputPath.split(/[\\/]/).pop()}</strong>
-              <button class="sm" onclick={() => void store.revealFile(job.outputPath!)}>Reveal in Finder</button>
+              <Button size="sm" onclick={() => void store.revealFile(job.outputPath!)}>Reveal in Finder</Button>
             {:else if job.status === 'failed'}{job.error || 'Export failed.'}{/if}
           </section>
         {/if}
@@ -218,35 +219,35 @@
             <strong>Frame &amp; Aspect</strong>
             <div class="choices">
               {#each ['16:9','9:16','1:1','4:3'] as ratio}
-                <button aria-pressed={canvas.aspectRatio === ratio} onclick={() => framing(ratio as CanvasSpec['aspectRatio'])}>{ratio}</button>
+                <Button aria-pressed={canvas.aspectRatio === ratio} onclick={() => framing(ratio as CanvasSpec['aspectRatio'])}>{ratio}</Button>
               {/each}
             </div>
             {#if canvas.aspectRatio === '9:16'}
               <div class="choices" role="group" aria-label="Vertical framing">
-                <button aria-pressed={canvas.verticalFraming === 'auto-follow'}
-                  onclick={() => framing('9:16', 'auto-follow')}>Auto-Follow</button>
-                <button aria-pressed={canvas.verticalFraming === 'fit'} onclick={() => framing('9:16', 'fit')}>Fit</button>
+                <Button aria-pressed={canvas.verticalFraming === 'auto-follow'}
+                  onclick={() => framing('9:16', 'auto-follow')}>Auto-Follow</Button>
+                <Button aria-pressed={canvas.verticalFraming === 'fit'} onclick={() => framing('9:16', 'fit')}>Fit</Button>
               </div>
-              <button class="sm" disabled={canvas.verticalFraming === 'fit'} onclick={camera}><RefreshCw size={13}/>Regenerate Camera</button>
+              <Button size="sm" disabled={canvas.verticalFraming === 'fit'} onclick={camera}><RefreshCw size={13}/>Regenerate Camera</Button>
             {/if}
           </section>
           <section>
             <strong>Background</strong>
             <div class="swatches">
               {#each BACKGROUND_PRESETS as preset}
-                <button aria-label={preset.name} title={preset.name} aria-pressed={bg.presetId === preset.id}
-                  style:background={paint(preset)} onclick={() => {
+                <Button variant="plain" aria-label={preset.name} title={preset.name} aria-pressed={bg.presetId === preset.id}
+                  style="background: {paint(preset)}" onclick={() => {
                     canvas.background = { presetId:preset.id, kind:preset.kind, colors:[...preset.colors], angleDeg:preset.angleDeg }
                     changed()
-                  }}></button>
+                  }}></Button>
               {/each}
             </div>
             <div class="colors">
-              <select aria-label="Background type" value={bg.kind} onchange={e => custom(e.currentTarget.value === 'gradient')}>
+              <Select aria-label="Background type" value={bg.kind} onchange={e => custom(e.currentTarget.value === 'gradient')}>
                 <option value="solid">Solid</option><option value="gradient">Gradient</option>
-              </select>
+              </Select>
               {#each gradient ? [0,1] : [0] as i}
-                <input type="color" aria-label={'Color ' + (i + 1)} value={i ? bg.colors.at(-1) : bg.colors[0]}
+                <ColorInput aria-label={'Color ' + (i + 1)} value={i ? bg.colors.at(-1) : bg.colors[0]}
                   oninput={e => custom(gradient, i, e.currentTarget.value)}/>
               {/each}
             </div>
@@ -260,7 +261,7 @@
             {@render slider('Corner radius', canvas.cornerRadiusPx, 64, ' px', v => canvas.cornerRadiusPx = v)}
             <div class="choices" role="group" aria-label="Shadow">
               {#each ['none','subtle','elevated'] as shadow}
-                <button aria-pressed={canvas.shadow === shadow} onclick={() => { canvas.shadow = shadow as CanvasSpec['shadow']; changed() }}>{shadow}</button>
+                <Button aria-pressed={canvas.shadow === shadow} onclick={() => { canvas.shadow = shadow as CanvasSpec['shadow']; changed() }}>{shadow}</Button>
               {/each}
             </div>
           </section>
@@ -271,9 +272,9 @@
               {#if meta.capture.desktopAudio}{@render slider('Desktop Audio', audio.desktopVolume * 100, 200, '%', v => audio.desktopVolume = v / 100)}{/if}
               {#if meta.capture.microphone}{@render slider('Microphone', audio.micVolume * 100, 200, '%', v => audio.micVolume = v / 100)}{/if}
               <label class="colors">Mute above
-                <select value={audio.muteAboveSpeed} onchange={e => { audio.muteAboveSpeed = Number(e.currentTarget.value); changed() }}>
+                <Select value={audio.muteAboveSpeed} onchange={e => { audio.muteAboveSpeed = Number(e.currentTarget.value); changed() }}>
                   <option value={2}>2×</option><option value={4}>4×</option><option value={10}>Never</option>
-                </select>
+                </Select>
               </label>
             </section>
           {/if}
@@ -288,7 +289,7 @@
   {:else if store.busy || take}
     <div class="empty" role="status">Loading recording…</div>
   {:else if ready.length}
-    <div class="empty">{#each ready as item}<button dir="auto" onclick={() => void store.selectTake(item.takeId)}>{item.title}</button>{/each}</div>
+    <div class="empty">{#each ready as item}<Button dir="auto" onclick={() => void store.selectTake(item.takeId)}>{item.title}</Button>{/each}</div>
   {:else}
     <div class="empty">
       <ScreenShare size={32} strokeWidth={1.4}/>
@@ -298,12 +299,12 @@
       {:else if store.permissions && !store.permissions.granted}
         {#if store.permissions.needsRelaunch}
           <p>{store.permissions.hint || 'Quit and reopen Edzet Electron for macOS Screen Recording permission to take effect.'}</p>
-          <button class="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</button>
+          <Button size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</Button>
         {:else}
           <p>{store.permissions.hint || 'Allow Edzet Electron to record your screen in System Settings.'}</p>
           <div class="empty-actions">
-            <button class="sm" disabled={store.busy} onclick={() => void store.requestPermissions({ screen: true })}>Allow Screen Recording</button>
-            <button class="sm ghost" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</button>
+            <Button size="sm" disabled={store.busy} onclick={() => void store.requestPermissions({ screen: true })}>Allow Screen Recording</Button>
+            <Button variant="ghost" size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</Button>
           </div>
         {/if}
       {/if}
@@ -313,39 +314,38 @@
 </div>
 
 <style>
-  .recorder-studio { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--surface); container-type:inline-size; font-size:12px; overflow:auto }
+  .recorder-studio { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--surface); container-type:inline-size; font-size:var(--fs-12); overflow:auto }
   .notice { padding:8px 14px; background:var(--pill); color:var(--ink) }
-  small { color:var(--muted); font-size:11px; margin-top:-8px }
+  small { color:var(--muted); font-size:var(--fs-11); margin-top:-8px }
   header, .colors, .meta, .meta span, .choices { display:flex; align-items:center; gap:6px }
   header { flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line) }
   .picker { flex:1; min-width:160px; max-width:100% }
-  select { min-width:0; font-size:12px; min-height:28px }
-  .picker select { width:100%; max-width:390px; padding:0 20px 0 0; font-weight:600; font-size:13px; text-overflow:ellipsis }
-  .meta { color:var(--muted); font-size:11px; flex-wrap:wrap }
-  .meta span { background:var(--pill); padding:2px 5px; border-radius:4px; gap:4px }
+  .picker :global(select) { min-width:0; min-height:var(--h-compact); width:100%; max-width:390px; padding-block:0; padding-inline:0 20px; font-weight:600; font-size:var(--fs-13); text-overflow:ellipsis }
+  .meta { color:var(--muted); font-size:var(--fs-11); flex-wrap:wrap }
+  .meta span { background:var(--pill); padding:2px 5px; border-radius:var(--r-paper); gap:4px }
   .body { display:flex; flex:1; min-height:0 }
   .editor { min-height:330px; flex:1; display:flex; flex-direction:column; min-width:0; background:var(--frame) }
-  aside { width:clamp(220px,24cqw,275px); border-left:1px solid var(--line); overflow:auto }
+  aside { width:clamp(220px,24cqw,275px); border-inline-start:1px solid var(--line); overflow:auto }
   section { display:flex; flex-direction:column; gap:12px; padding:16px; border-bottom:1px solid var(--line) }
-  strong { font-size:13px; overflow-wrap:anywhere }
+  strong { font-size:var(--fs-13); overflow-wrap:anywhere }
   .choices { gap:2px; background:var(--pill); border-radius:var(--r-control); padding:2px }
-  .choices button { flex:1; min-width:0; min-height:26px; padding:2px 4px; font-size:12px; background:transparent; text-transform:capitalize }
-  .choices button[aria-pressed=true] { background:var(--surface); color:var(--accent); font-weight:600 }
+  .choices :global(button) { flex:1; min-width:0; min-height:26px; padding:2px 4px; font-size:var(--fs-12); background:transparent; text-transform:capitalize }
+  .choices :global(button[aria-pressed=true]) { background:var(--surface); color:var(--accent); font-weight:600 }
   .swatches { display:grid; grid-template-columns:repeat(3,1fr); gap:7px }
-  .swatches button { height:32px; border:1px solid var(--line); border-radius:6px }
-  .swatches button:focus-visible { border:2px solid var(--accent) }
-  .swatches button[aria-pressed=true] { border:2px solid var(--ink); box-shadow:inset 0 0 0 2px var(--surface) }
+  .swatches :global(button) { height:32px; border:1px solid var(--line); border-radius:var(--r-chip) }
+  .swatches :global(button:focus-visible) { border:2px solid var(--accent) }
+  .swatches :global(button[aria-pressed=true]) { border:2px solid var(--ink); --ui-swatch-shadow:inset 0 0 0 2px var(--surface); box-shadow:var(--ui-swatch-shadow) }
   .colors { justify-content:space-between }
-  .colors select { flex:1 }
-  input[type=color] { width:30px; height:28px; padding:0; border:0; background:transparent }
+  .colors :global(select) { flex:1; min-width:0; font-size:var(--fs-12); min-height:var(--h-compact) }
+  .recorder-studio :global(input[type=color]) { width:30px; height:28px; padding:0; border:0; background:transparent }
   .slider { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:5px; font-variant-numeric:tabular-nums }
   .slider span:last-of-type { color:var(--muted) }
-  input[type=range], progress { width:100%; margin:0; accent-color:var(--accent-solid) }
+  .slider :global(input[type=range]), progress { width:100%; margin:0; accent-color:var(--accent-solid) }
   .empty { display:flex; align-items:center; text-align:center; flex-direction:column; gap:14px; margin:auto; padding:32px; max-width:400px }
   .empty-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px }
   h2,p { margin:0 }
-  p { color:var(--muted); line-height:1.6; font-size:14px }
-  [role=alert] { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 14px; color:light-dark(#9c2424, #ffadad) }
+  p { color:var(--muted); line-height:1.6; font-size:var(--fs-14) }
+  [role=alert] { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 14px; color:var(--danger) }
   @container (max-width:720px) {
     .body { flex-direction:column; flex:none }
     .editor { flex:none; height:clamp(450px,70vh,700px) }

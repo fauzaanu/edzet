@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Input, Textarea } from '../ui'
   import { tick } from 'svelte'
   import { dimensions, resolved, type Deck, type Slide } from './deck'
   import type { DeckEditor } from './editor.svelte'
@@ -216,34 +217,35 @@
     {#each elements.filter(el => !el.master) as el (el.id)}
       {@const box = displayBox(el)}
       <div class="outline" class:selected={el.id === editor.selected && el.id !== editing} aria-hidden="true"
-        style:left={px(box.x)} style:top={px(box.y)} style:width={px(box.w)} style:height={px(box.h)}></div>
+        style:inset-inline-start={px(box.x)} style:top={px(box.y)} style:width={px(box.w)} style:height={px(box.h)}></div>
     {/each}
     {#if selected && editing !== selected.id && !disabled}
       {@const box = displayBox(selected)}
       {#each handles as handle (handle)}
         <span class="handle {handle}" data-handle={handle} aria-hidden="true"
-          style:left={px(box.x + (handle.includes('w') ? 0 : handle.includes('e') ? box.w : box.w / 2))}
+          style:inset-inline-start={px(box.x + (handle.includes('w') ? 0 : handle.includes('e') ? box.w : box.w / 2))}
           style:top={px(box.y + (handle.includes('n') ? 0 : handle.includes('s') ? box.h : box.h / 2))}></span>
       {/each}
     {/if}
     {#if editingElement && editingElement.type !== 'table'}
       {@const style = editingElement.style ?? {}}
-      <textarea bind:this={field} class="text-edit" class:heading={editingElement.placeholder === 'title'} dir="auto" spellcheck="true" aria-label="Slide text"
-        style:left={px(editingElement.x)} style:top={px(editingElement.y)} style:width={px(editingElement.w)} style:height={px(editingElement.h)}
-        style:font-size={(style.fontSize ?? 24) * scale + 'px'} style:font-weight={style.bold ? '700' : '400'}
-        style:font-style={style.italic ? 'italic' : 'normal'}
-        style:text-align={style.align === 'center' ? 'center' : style.align === 'end' ? 'end' : 'start'}
+      <!-- ui-ignore logical -- Slide x is measured from the left edge even while editing RTL text. -->
+      <Textarea bind:ref={field} class={['text-edit', { heading: editingElement.placeholder === 'title' }]}
+        dir="auto" spellcheck="true" aria-label="Slide text"
+        style="left: {px(editingElement.x)}; top: {px(editingElement.y)}; width: {px(editingElement.w)}; height: {px(editingElement.h)};
+          font-size: {px(style.fontSize ?? 24)}; font-weight: {style.bold ? '700' : '400'};
+          font-style: {style.italic ? 'italic' : 'normal'}; text-align: {style.align === 'center' ? 'center' : style.align === 'end' ? 'end' : 'start'}"
         value={editingElement.text ?? ''} oninput={event => editor.updateElement(editingElement.id, { text: event.currentTarget.value }, 'text')}
-        onkeydown={editKeys} onblur={event => { if (!(event.relatedTarget as HTMLElement | null)?.closest('.format-bar')) stopEditing() }}></textarea>
+        onkeydown={editKeys} onblur={event => { if (!(event.relatedTarget as HTMLElement | null)?.closest('.format-bar')) stopEditing() }} />
     {:else if editingElement?.table}
       {@const rows = editingElement.table}
       {@const columns = Math.max(1, ...rows.map(row => row.length))}
       <div class="cell-grid" role="grid" aria-label="Table cells" onkeydown={editKeys} tabindex="-1"
-        style:left={px(editingElement.x)} style:top={px(editingElement.y)} style:width={px(editingElement.w)} style:height={px(editingElement.h)}
+        style:inset-inline-start={px(editingElement.x)} style:top={px(editingElement.y)} style:width={px(editingElement.w)} style:height={px(editingElement.h)}
         style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}>
         {#each rows as row, r (r)}
           {#each Array.from({ length: columns }) as _, c (c)}
-            <input dir="auto" aria-label={`Row ${r + 1}, column ${c + 1}`} value={row[c] ?? ''} class:head={r === 0}
+            <Input dir="auto" aria-label={`Row ${r + 1}, column ${c + 1}`} value={row[c] ?? ''} class={{ head: r === 0 }}
               oninput={event => cellInput(r, c, event.currentTarget.value)} />
           {/each}
         {/each}
@@ -253,30 +255,34 @@
 </div>
 
 <style>
-  .canvas-frame { position: relative; flex: none; box-shadow: var(--paper-shadow), 0 8px 22px -8px var(--overlay); }
+  .canvas-frame { position: relative; flex: none; box-shadow: var(--paper-shadow); }
   .stage { position: absolute; inset: 0; overflow: clip; overflow-clip-margin: 6px; outline: none; touch-action: none; direction: ltr; }
   .slide-scale { position: absolute; inset-block-start: 0; inset-inline-start: 0; transform-origin: 0 0; }
   .outline { position: absolute; pointer-events: none; outline: 1px dashed transparent; }
   .stage:hover:not(:focus-within) .outline { outline-color: color-mix(in srgb, var(--accent-solid) 26%, transparent); }
-  .outline.selected, .stage:hover .outline.selected { outline: 1px solid var(--accent-solid); box-shadow: 0 0 0 2px rgb(255 255 255 / 60%); }
+  .outline.selected, .stage:hover .outline.selected { outline: 1px solid var(--accent-solid); }
+  .outline.selected::after {
+    content: ''; position: absolute; inset: -2px;
+    border: 1px solid color-mix(in srgb, var(--control-white) 60%, transparent);
+  }
   .handle {
     position: absolute;
-    z-index: 2;
+    z-index: var(--z-dock);
     inline-size: 10px;
     block-size: 10px;
     translate: -50% -50%;
     border: 1px solid var(--accent-solid);
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
+    border-radius: var(--r-circle);
+    background: var(--control-white);
+    box-shadow: var(--ui-thumb-shadow);
   }
   .handle.n, .handle.s { cursor: ns-resize; }
   .handle.e, .handle.w { cursor: ew-resize; }
   .handle.ne, .handle.sw { cursor: nesw-resize; }
   .handle.nw, .handle.se { cursor: nwse-resize; }
-  .text-edit {
+  .stage > :global(.text-edit) {
     position: absolute;
-    z-index: 3;
+    z-index: var(--z-workspace);
     box-sizing: border-box;
     margin: 0;
     padding: .2em .35em;
@@ -292,12 +298,12 @@
     resize: none;
     box-shadow: none;
   }
-  .text-edit.heading { line-height: 1.18; letter-spacing: -0.02em; text-wrap: balance; }
-  .text-edit:dir(rtl) { line-height: 1.65; letter-spacing: 0; }
-  .text-edit.heading:dir(rtl) { line-height: 1.5; letter-spacing: 0; }
+  .stage > :global(.text-edit.heading) { line-height: 1.18; letter-spacing: -0.02em; text-wrap: balance; }
+  .stage > :global(.text-edit:dir(rtl)) { line-height: 1.65; letter-spacing: 0; }
+  .stage > :global(.text-edit.heading:dir(rtl)) { line-height: 1.5; letter-spacing: 0; }
   .cell-grid {
     position: absolute;
-    z-index: 3;
+    z-index: var(--z-workspace);
     display: grid;
     gap: 2px;
     padding: 2px;
@@ -305,6 +311,6 @@
     background: var(--paper);
     overflow: auto;
   }
-  .cell-grid input { min-block-size: 0; block-size: 100%; padding: 2px 6px; font-family: var(--writing-font); }
-  .cell-grid input.head { font-weight: 700; }
+  .cell-grid :global(input) { min-block-size: 0; block-size: 100%; padding: 2px 6px; font-family: var(--writing-font); }
+  .cell-grid :global(input.head) { font-weight: 700; }
 </style>

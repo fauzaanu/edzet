@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../ui/Button.svelte'
   import type { Snippet } from 'svelte'
   import { useOverlay } from '../ui/overlay.svelte'
 
@@ -17,8 +18,11 @@
     children: Snippet<[close: () => void]>
   } = $props()
 
+  const triggerVariant = $derived(triggerClass.split(/\s+/).find(
+    name => name === 'primary' || name === 'secondary' || name === 'ghost' || name === 'danger' || name === 'plain',
+  ) ?? 'secondary')
   const id = $props.id()
-  let anchor: HTMLButtonElement
+  let triggerButton = $state<HTMLButtonElement>()
   let surface = $state<HTMLDivElement>()
   let open = $state(false)
   let pointerOpen = $state(false)
@@ -52,13 +56,14 @@
     open = false
     hidePopoverSafe(surface)
     onclose?.()
-    if (restoreFocus) anchor.focus({ preventScroll: true })
+    if (restoreFocus) triggerButton?.focus({ preventScroll: true })
   }
 
   useOverlay(() => open)
 
   $effect(() => {
-    if (!surface) return
+    if (!surface || !triggerButton) return
+    const anchor = triggerButton
     const panel: HTMLDivElement = surface
 
     const host = fitTo ? anchor.closest(fitTo) : null
@@ -242,11 +247,11 @@
   })
 </script>
 
-<button bind:this={anchor} type="button" class={triggerClass} {disabled} {title} aria-label={label}
+<Button variant={triggerVariant} bind:ref={triggerButton} class={triggerClass} {disabled} {title} aria-label={label}
   aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
   onclick={event => { if (open) close(); else openPopover(event.detail > 0) }}>
   {@render trigger()}
-</button>
+</Button>
 {#if open}
   <div class:pointerOpen bind:this={surface} {id} popover="manual" role="dialog" aria-label={label} tabindex="-1" style:--popover-width={width}>
     <div class="popover-content">{@render children(close)}</div>

@@ -28,7 +28,7 @@ internal fun previewView(context: Context, doc: Document, reply: JSONObject): Vi
 private fun JSONObject.color(key: String, fallback: Int): Int {
     val raw = optString(key)
     if (raw.length != 7 || raw[0] != '#') return fallback
-    return raw.drop(1).toIntOrNull(16)?.or(0xff000000.toInt()) ?: fallback
+    return raw.drop(1).toIntOrNull(16)?.or(Color.BLACK) ?: fallback
 }
 
 private fun JSONObject.style(): Int =
@@ -41,10 +41,10 @@ private class Preview(private val context: Context) {
 
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-    private fun textView(value: CharSequence, size: Int, color: Int = palette.ink) =
+    private fun textView(value: CharSequence, size: Float, color: Int = palette.ink) =
         TextView(context).apply {
             text = value
-            textSize = size.toFloat()
+            textSize = size
             setTextColor(color)
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             textAlignment = View.TEXT_ALIGNMENT_TEXT_START
@@ -98,7 +98,7 @@ private class Preview(private val context: Context) {
         }
     }
 
-    private fun caption(label: String) = textView(label, 14, palette.muted).apply {
+    private fun caption(label: String) = textView(label, EdzetUi.FS_14, palette.muted).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setPadding(dp(4), dp(4), dp(4), dp(8))
     }
@@ -141,7 +141,7 @@ internal class Slide(slide: JSONObject) {
             val layout = if (text.isEmpty()) null else {
                 val font = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                     typeface = Typeface.create(Typeface.DEFAULT, part.style())
-                    textSize = part.optInt("size").takeIf { it > 0 }?.coerceIn(8, 200)?.toFloat() ?: 22f
+                    textSize = part.optInt("size").takeIf { it > 0 }?.coerceIn(8, 200)?.toFloat() ?: EdzetUi.FS_22
                     color = part.color("color", Color.BLACK)
                 }
                 val align = when (part.optString("align")) {

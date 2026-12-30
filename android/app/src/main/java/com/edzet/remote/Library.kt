@@ -6,7 +6,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import androidx.core.widget.doAfterTextChanged
 
 internal class Library(
@@ -44,7 +43,7 @@ internal class Library(
         setPadding(dp(10), 0, dp(10), dp(6))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val search = EditText(ctx)
+    private val search = studioInput("Search files", EdzetUi.FS_13, singleLine = true, hintColor = p.muted)
     private val announcement = text("", TypeScale.BodySmall, p.accent)
     private var hits = emptyMap<String, String>()
     private var rows = emptyList<ProjectRow>()
@@ -248,20 +247,10 @@ internal class Library(
             addView(magnifier)
             addView(View(ctx), dp(8), 1)
             fill(search.apply {
-                background = null
-                minimumHeight = dp(48)
-                setPadding(0, 0, 0, 0)
-                textSize = 13f
                 setOnFocusChangeListener { _, focused -> paintField(focused) }
-                setHintTextColor(p.muted)
-                setTextColor(p.ink)
-                hint = "Search files"
                 contentDescription = "Search file names and text"
-                isSingleLine = true
-                isSaveEnabled = false
-                userText()
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                imeOptions = imeOptions or EditorInfo.IME_ACTION_SEARCH
                 setOnEditorActionListener { _, _, _ ->
                     hideKeyboard()
                     if (filter.query.isNotBlank()) rows.filterIsInstance<ProjectRow.File>().firstOrNull()?.let { select(it.doc) }

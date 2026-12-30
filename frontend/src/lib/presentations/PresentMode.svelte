@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import { onMount, tick, untrack } from 'svelte'
   import { fade, fly } from 'svelte/transition'
   import { ChevronLeft, ChevronRight, Monitor, Pause, Play, RotateCcw, X } from '@lucide/svelte'
@@ -202,26 +203,26 @@
     <header class="presenter-bar">
       <div class="timer" role="timer" aria-label="Elapsed time">
         <strong>{formatDuration(elapsed)}</strong>
-        <button type="button" class="ghost icon" title={running ? 'Pause timer' : 'Start timer'} aria-label={running ? 'Pause timer' : 'Start timer'}
+        <Button variant="ghost" class="icon" title={running ? 'Pause timer' : 'Start timer'} aria-label={running ? 'Pause timer' : 'Start timer'}
           onclick={() => { watch.toggle(); running = watch.running }}>
           {#if running}<Pause size={15} />{:else}<Play size={15} />{/if}
-        </button>
-        <button type="button" class="ghost icon" title="Reset timer" aria-label="Reset timer" onclick={() => { watch.reset(); elapsed = 0 }}>
+        </Button>
+        <Button variant="ghost" class="icon" title="Reset timer" aria-label="Reset timer" onclick={() => { watch.reset(); elapsed = 0 }}>
           <RotateCcw size={15} />
-        </button>
+        </Button>
       </div>
       <span class="clock" title="Clock">{clock}</span>
       <span class="count">Slide {position} of {visibleCount}</span>
       <form class="jump" onsubmit={submitJump}>
-        <input type="number" min="1" max={deck.slides.length} bind:value={jump} placeholder="Go to" aria-label="Go to slide number" />
+        <Input type="number" min="1" max={deck.slides.length} bind:value={jump} placeholder="Go to" aria-label="Go to slide number" />
       </form>
       <div class="spacer"></div>
       {#if view === 'presenter'}
-        <button type="button" class="ghost labelled" title="Open slides in a second window for the audience" onclick={openAudience}>
+        <Button variant="ghost" class="labelled" title="Open slides in a second window for the audience" onclick={openAudience}>
           <Monitor size={15} />Audience
-        </button>
+        </Button>
       {/if}
-      <button type="button" class="ghost labelled" onclick={exit} title="End (Escape)"><X size={15} />End</button>
+      <Button variant="ghost" class="labelled" onclick={exit} title="End (Escape)"><X size={15} />End</Button>
     </header>
     {#if audienceNotice}<p class="notice" role="status">{audienceNotice}</p>{/if}
     <div class="presenter-body">
@@ -249,8 +250,8 @@
           <div class="notes-text" dir="auto">{slide?.notes || 'No speaker notes for this slide.'}</div>
         </div>
         <div class="nav">
-          <button type="button" class="secondary" onclick={back} aria-label="Previous slide"><ChevronLeft size={16} />Back</button>
-          <button type="button" class="primary" onclick={next} aria-label="Next slide">Next<ChevronRight size={16} /></button>
+          <Button onclick={back} aria-label="Previous slide"><ChevronLeft size={16} />Back</Button>
+          <Button variant="primary" onclick={next} aria-label="Next slide">Next<ChevronRight size={16} /></Button>
         </div>
       </aside>
     </div>
@@ -259,43 +260,44 @@
 
 <style>
   .present {
+    color-scheme: dark;
     position: fixed;
-    z-index: 50;
+    z-index: var(--ui-popup-layer);
     inset: 0;
     display: flex;
     flex-direction: column;
-    background: #000;
-    color: #fff;
+    background: var(--shade);
+    color: var(--control-white);
     outline: none;
   }
-  .present.presenter { background: #141519; color: #e8eaed; }
+  .present.presenter { background: var(--frame); color: var(--ink); }
   .show-stage { position: relative; flex: 1; display: grid; place-items: center; overflow: hidden; cursor: none; }
   .show-stage:hover { cursor: default; }
   .show-current { position: relative; grid-area: 1 / 1; }
   .show-stage > .show-current { display: grid; place-items: center; }
-  .blank { position: absolute; inset: 0; z-index: 2; }
-  .blank.black { background: #000; }
-  .blank.white { background: #fff; }
-  .presenter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-inline-size: 0; padding: 8px 14px; border-bottom: 1px solid rgb(255 255 255 / 10%); }
-  .presenter-bar button { color: inherit; }
+  .blank { position: absolute; inset: 0; z-index: var(--z-dock); }
+  .blank.black { background: var(--shade); }
+  .blank.white { background: var(--control-white); }
+  .presenter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-inline-size: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  .presenter-bar :global(button) { color: inherit; }
   .timer { display: inline-flex; align-items: center; gap: 4px; }
-  .timer strong { font-size: 22px; font-variant-numeric: tabular-nums; min-inline-size: 4.5ch; }
-  .clock, .count { color: #a6abb3; font-variant-numeric: tabular-nums; }
-  .jump input { inline-size: 6rem; background: rgb(255 255 255 / 8%); color: inherit; border: 0; }
+  .timer strong { font-size: var(--fs-22); font-variant-numeric: tabular-nums; min-inline-size: 4.5ch; }
+  .clock, .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .jump :global(input) { inline-size: 6rem; background: var(--hover); color: inherit; border: 0; }
   .spacer { flex: 1; }
-  .notice { margin: 0; padding: 6px 14px; color: #a6abb3; font-size: var(--fs-13); }
+  .notice { margin: 0; padding: 6px 14px; color: var(--muted); font-size: var(--fs-13); }
   .presenter-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 16px; }
   .current-pane { min-block-size: 0; min-inline-size: 0; display: grid; place-items: center; align-content: center; gap: 12px; overflow: hidden; }
   .side-pane { min-block-size: 0; min-inline-size: 0; display: flex; flex-direction: column; gap: 16px; }
-  h3 { margin: 0 0 6px; color: #a6abb3; font-size: var(--fs-12); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-  .next-title { margin: 6px 0 0; color: #a6abb3; font-size: var(--fs-13); }
+  h3 { margin: 0 0 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .next-title { margin: 6px 0 0; color: var(--muted); font-size: var(--fs-13); }
   .notes { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
-  .notes-text { flex: 1; overflow: auto; white-space: pre-wrap; font-family: var(--writing-font); font-size: 18px; line-height: 1.6; }
+  .notes-text { flex: 1; overflow: auto; white-space: pre-wrap; font-family: var(--writing-font); font-size: var(--fs-18); line-height: 1.6; }
   .notes-text:dir(rtl) { line-height: 1.8; letter-spacing: 0; }
   .nav { display: flex; gap: 8px; }
-  .nav button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
-  .muted { color: #7d828c; }
-  .finished { color: #a6abb3; }
+  .nav :global(button) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+  .muted { color: var(--quiet); }
+  .finished { color: var(--muted); }
   @media (max-width: 760px) {
     .presenter-body { grid-template-columns: 1fr; overflow: auto; }
   }

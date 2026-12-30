@@ -297,7 +297,7 @@ test('D5#12: ShowKeys returns unblank action instead of flipping white screen to
 
 test('D5#3: CanvasWorkspace keeps inline file input mounted outside conditional inline editor', () => {
   const src = read('../src/lib/canvas/CanvasWorkspace.svelte')
-  const inputIdx = src.indexOf('bind:this={inlineUploadInputEl}')
+  const inputIdx = src.search(/<FileInput\s+bind:ref=\{inlineUploadInputEl\}/)
   const editIfIdx = src.indexOf('{#if editingObject && inlineEditStyle}')
   assert.ok(inputIdx > 0 && editIfIdx > 0, 'both markers must exist')
   assert.ok(inputIdx < editIfIdx, 'inlineUploadInputEl must be mounted outside {#if editingObject && inlineEditStyle}')

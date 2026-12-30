@@ -8,7 +8,6 @@ import android.text.TextDirectionHeuristics
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.core.graphics.ColorUtils
@@ -30,18 +29,9 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
         foreground = feedback()
     }
     private val debounce = Runnable { render() }
-    private val search = EditText(ctx).apply {
-        hint = "Search pages"
-        setHintTextColor(p.muted)
-        setTextColor(p.ink)
-        textSize = 12f
-        userText()
-        background = null
+    private val search = studioInput("Search pages", EdzetUi.FS_12, singleLine = true, hintColor = p.muted).apply {
         setPadding(dp(6), 0, 0, 0)
-        setSingleLine()
-        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        minimumHeight = dp(48)
+        imeOptions = imeOptions or EditorInfo.IME_ACTION_DONE
         doAfterTextChanged {
             removeCallbacks(debounce)
             if (isAttachedToWindow && !it.isNullOrEmpty()) postDelayed(debounce, 150)
@@ -146,7 +136,7 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
         fill(column().apply {
             inset(10, 7, 7)
             label(title, lines = 2).apply {
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 includeFontPadding = false
                 if (selected || (grouped && root)) typeface = Typeface.create(typeface, 600, false)
             }
@@ -162,7 +152,7 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
                     if (selected) append("  ·  Active")
                 }
                 addView(text(metadata, color = p.muted).apply {
-                    textSize = 11f
+                    textSize = EdzetUi.FS_11
                     includeFontPadding = false
                     setPadding(dp(5), 0, 0, 0)
                 })
@@ -179,7 +169,7 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
             foreground = feedback()
             contentDescription = (if (closed) "Expand " else "Collapse ") + title + ", $count " +
                 if (count == 1) "direct child" else "direct children"
-            addView(text(count.toString()).apply { textSize = 11f })
+            addView(text(count.toString()).apply { textSize = EdzetUi.FS_11 })
             addView(icon(R.drawable.project_card_chevron_down, p.ink, 13).apply {
                 rotation = if (closed) -90f else 0f
             })

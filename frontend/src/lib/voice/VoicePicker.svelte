@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, Select, Switch } from '../ui'
   import { Check, ChevronDown, ChevronUp, Languages, Search, Settings, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import Popover from '../components/Popover.svelte'
@@ -79,23 +80,23 @@
     <div class="vp" lang="en" dir="ltr">
       <div class="search">
         <Search size={14} aria-hidden="true" />
-        <input type="text" bind:this={search} bind:value={query} role="combobox" dir="auto"
+        <Input type="text" bind:ref={search} bind:value={query} role="combobox" dir="auto"
           aria-label="Search voice models and providers" placeholder="Search voice models…" spellcheck="false"
           aria-expanded="true" aria-controls={uid} aria-autocomplete="list" autocomplete="off"
           aria-activedescendant={rows[highlighted] ? uid + '-' + highlighted : undefined}
           oninput={resetList} onkeydown={event => keydown(event, close)} />
         {#if query}
-          <button type="button" class="mini" aria-label="Clear search" onclick={() => { query = ''; resetList() }}><X size={14} /></button>
+          <Button variant="plain" class="mini" aria-label="Clear search" onclick={() => { query = ''; resetList() }}><X size={14} /></Button>
         {/if}
       </div>
       {#if voice.providers.length > 1}
         <div class="filters" role="group" aria-label="Filter by voice provider">
-          <button type="button" aria-pressed={!filter} onclick={() => { filter = ''; resetList() }}>All</button>
+          <Button variant="plain" aria-pressed={!filter} onclick={() => { filter = ''; resetList() }}>All</Button>
           {#each voice.providers as provider (provider.key)}
-            <button type="button" aria-pressed={filter === provider.key} title={provider.name}
+            <Button variant="plain" aria-pressed={filter === provider.key} title={provider.name}
               onclick={() => { filter = filter === provider.key ? '' : provider.key; resetList() }}>
               <span dir="auto">{provider.name}</span>
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -109,24 +110,24 @@
               <strong dir="auto">{provider.name}</strong>
               <span class="status" title={status?.message}>{status && !status.ready ? 'Setup needed' : provider.local ? 'Offline' : 'Cloud'}</span>
               {#if provider.settingsTab}
-                <button type="button" class="mini" title={'Configure ' + provider.name} aria-label={'Configure ' + provider.name}
+                <Button variant="plain" class="mini" title={'Configure ' + provider.name} aria-label={'Configure ' + provider.name}
                   onclick={() => { close(); plugins.openPluginSettings(provider.pluginId, provider.settingsTab) }}>
                   <Settings size={14} aria-hidden="true" />
-                </button>
+                </Button>
               {/if}
             </div>
             {#each section.rows as row (row.model.id)}
-              <button type="button" class="model" role="option" aria-selected={row.selected}
-                id={uid + '-' + row.index} class:highlighted={highlighted === row.index}
+              <Button variant="plain" class={['model', { highlighted: highlighted === row.index }]} role="option" aria-selected={row.selected}
+                id={uid + '-' + row.index}
                 title={row.model.description || row.model.label} onclick={() => pick(row.index, close)}>
                 <span class="label" dir="auto">{row.model.label}</span>
                 {#if row.model.sizeLabel}<span class="size">{row.model.sizeLabel}</span>{/if}
                 {#if row.model.installed}<span class="badge">Installed</span>{/if}
                 <span class="check">{#if row.selected}<Check size={15} strokeWidth={2.3} aria-hidden="true" />{/if}</span>
-              </button>
+              </Button>
             {/each}
             {#if section.collapsible}
-              <button type="button" class="more" aria-expanded={!section.hidden}
+              <Button variant="plain" class="more" aria-expanded={!section.hidden}
                 onclick={() => {
                   const next = new Set(expanded)
                   if (section.hidden) next.add(provider.key)
@@ -136,7 +137,7 @@
                   search?.focus({ preventScroll: true })
                 }}>
                 {#if section.hidden}<ChevronDown size={13} />Show {section.hidden} more{:else}<ChevronUp size={13} />Show less{/if}
-              </button>
+              </Button>
             {/if}
           </div>
         {:else}
@@ -147,18 +148,18 @@
         {#if active?.languages.length}
           <label class="language">
             <Languages size={14} aria-hidden="true" />
-            <select aria-label="Dictation language" value={voice.selectedLanguage(active)}
+            <Select aria-label="Dictation language" value={voice.selectedLanguage(active)}
               onchange={event => voice.setLanguage(active.key, event.currentTarget.value)}>
               {#if !active.languages.some(lang => lang.code === 'auto')}<option value="auto">Auto-detect</option>{/if}
               {#each active.languages as lang (lang.code)}
                 <option value={lang.code}>{lang.label}</option>
               {/each}
-            </select>
+            </Select>
           </label>
         {/if}
         <span class="hold" title={'Hold ' + shortcut + ' to talk'}>Hold to talk</span>
-        <button type="button" class="switch" role="switch" aria-checked={voice.holdToTalk}
-          aria-label="Hold to talk" title={'Hold ' + shortcut + ' to talk'} onclick={() => voice.setHoldToTalk(!voice.holdToTalk)}></button>
+        <Switch checked={voice.holdToTalk}
+          label="Hold to talk" title={'Hold ' + shortcut + ' to talk'} onchange={enabled => voice.setHoldToTalk(enabled)} />
       </div>
     </div>
   {/snippet}
@@ -184,7 +185,7 @@
     color: var(--muted);
   }
   .search:focus-within { background: var(--paper); border-color: var(--field-line); box-shadow: var(--sheen); }
-  .search input[type="text"] {
+  .search :global(input[type="text"]) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: 0;
@@ -196,7 +197,15 @@
     color: var(--ink);
   }
   .filters { flex: none; gap: 4px; padding: 2px 5px 6px; flex-wrap: wrap; max-block-size: 72px; overflow-y: auto; }
-  .vp button:not(.switch) {
+  .vp :global(button:not(.switch)) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid transparent;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
     flex: none;
     max-inline-size: 100%;
     min-block-size: 24px;
@@ -206,13 +215,13 @@
     color: var(--muted);
     font-size: var(--fs-12);
   }
-  .vp .filters button { border-radius: 999px; background: var(--surface); }
-  .vp button:not(.switch):hover { background: var(--hover); color: var(--ink); }
-  .vp button[aria-pressed="true"], .vp button.highlighted, .vp button[aria-selected="true"] {
+  .vp .filters :global(button) { border-radius: var(--r-full); background: var(--surface); }
+  .vp :global(button:not(.switch):hover) { background: var(--hover); color: var(--ink); }
+  .vp :global(button[aria-pressed="true"]), .vp :global(button.highlighted), .vp :global(button[aria-selected="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
-  .vp .filters button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 23%, transparent); }
+  .vp .filters :global(button[aria-pressed="true"]) { border-color: color-mix(in srgb, var(--accent) 23%, transparent); }
   .vp-scroll {
     display: flex;
     flex-direction: column;
@@ -221,14 +230,14 @@
     overscroll-behavior: contain;
     padding: 0 3px 5px;
   }
-  .group, .head, .model { flex: none; min-inline-size: 0; }
+  .group, .head, .vp :global(.model) { flex: none; min-inline-size: 0; }
   .group { display: flex; flex-direction: column; }
   .group + .group { border-block-start: 1px solid var(--line); margin-block-start: 4px; }
   .head { min-block-size: 34px; padding-inline: 6px 1px; }
   .head strong { font-weight: 610; }
   .status { flex: none; margin-inline-start: auto; font-size: var(--fs-11); color: var(--muted); }
-  .vp button.mini { inline-size: 24px; padding: 0; }
-  .vp button.model {
+  .vp :global(button.mini) { inline-size: 24px; padding: 0; }
+  .vp :global(button.model) {
     min-block-size: 30px;
     justify-content: flex-start;
     padding-inline: 27px 6px;
@@ -236,18 +245,18 @@
     color: var(--ink);
     font-weight: 450;
   }
-  .vp button.model.highlighted { background: var(--hover); }
+  .vp :global(button.model.highlighted) { background: var(--hover); }
   .label, .head strong, .filters span, .size { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .label { flex: 1; text-align: start; }
   .check { flex: none; inline-size: 15px; display: inline-flex; color: var(--accent); }
   .size, .badge { color: var(--muted); font-size: var(--fs-11); }
-  .badge { flex: none; border-radius: 5px; background: var(--elevated); padding: 2px 5px; }
-  .vp button.more { align-self: flex-start; margin-inline-start: 19px; }
+  .badge { flex: none; border-radius: var(--r-option); background: var(--elevated); padding: 2px 5px; }
+  .vp :global(button.more) { align-self: flex-start; margin-inline-start: 19px; }
   p { margin: 18px 0; text-align: center; color: var(--muted); }
   .footer { flex: none; border-block-start: 1px solid var(--line); padding: 8px 6px 4px; font-size: var(--fs-12); }
   .language { min-inline-size: 0; gap: 5px; color: var(--muted); }
   .language :global(svg) { flex: none; }
-  .language select {
+  .language :global(select) {
     max-inline-size: 10rem;
     min-block-size: 26px;
     text-overflow: ellipsis;
@@ -255,7 +264,7 @@
     padding-inline-start: 8px;
     border-color: var(--line);
     color: var(--ink);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     font-size: var(--fs-12);
   }
   .hold { flex: none; margin-inline-start: auto; color: var(--muted); }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, Input, Select, Textarea } from '../ui'
   import { onDestroy, tick } from 'svelte'
   import { ai } from '../api/ai'
   import { errorMessage } from '../api/errors'
@@ -173,10 +174,10 @@
       : 'Set up an image editing model in Settings → Plugins → OpenRouter.'}
   </p>
   <div class="row">
-    <button onclick={() => plugins.openPluginSettings('openrouter', 'openrouter-settings')}>
+    <Button onclick={() => plugins.openPluginSettings('openrouter', 'openrouter-settings')}>
       Set up OpenRouter
-    </button>
-    <button class="ghost" onclick={discover}>Refresh</button>
+    </Button>
+    <Button variant="ghost" onclick={discover}>Refresh</Button>
   </div>
 {/snippet}
 
@@ -198,31 +199,31 @@
       {#if splitting}
         {#if model}
           <label>
-            Model<select class="locked-model" disabled title={model.label}>
+            Model<Select class="locked-model" disabled title={model.label}>
               <option value={model.model}>Google: Nano Banana 3</option>
-            </select>
+            </Select>
           </label>
         {/if}
       {:else}
         <label>
-          Model<select bind:value={modelIndex} title={model?.label}>
+          Model<Select bind:value={modelIndex} title={model?.label}>
             {#each models as item, i}
               <option value={i}>{isSplitModel(item) ? 'OpenRouter · Nano Banana 3' : item.label}</option>
             {/each}
-          </select>
+          </Select>
         </label>
       {/if}
       <div class="actions">
         {#each actions as [id, name, text]}
-          <button
-            class="ghost"
+          <Button
+            variant="ghost"
             aria-pressed={action === id}
             disabled={id === 'inpaint' && !hasMask}
             title={id === 'inpaint' && !hasMask ? 'Add a raster mask first' : text || name}
             onclick={() => choose(id, text)}
           >
             {name}
-          </button>
+          </Button>
         {/each}
       </div>
     </fieldset>
@@ -232,12 +233,12 @@
       <fieldset class="options" disabled={disabled || !!active}>
         {#if splitting}
           <label>
-            Layers, back to front<textarea
-              rows="2"
+            Layers, back to front<Textarea
+              rows={2}
               dir="auto"
               aria-invalid={invalidPlanes}
               bind:value={planes}
-            ></textarea>
+            ></Textarea>
           </label>
           {#if invalidPlanes}
             <p role="alert">Enter 2–4 layer names, one per line.</p>
@@ -246,91 +247,91 @@
           {/if}
         {/if}
         <label>
-          Prompt<textarea rows={splitting ? 2 : 3} dir="auto" bind:value={prompt} placeholder="Describe the change to this layer"
-          ></textarea>
+          Prompt<Textarea rows={splitting ? 2 : 3} dir="auto" bind:value={prompt} placeholder="Describe the change to this layer"
+          ></Textarea>
         </label>
         <div class="row">
           <label>
-            Aspect ratio<select bind:value={aspect}>
+            Aspect ratio<Select bind:value={aspect}>
               <option value="layer">Match Layer</option><option value="artboard">Match Artboard</option>
               {#each ratios as value}<option>{value}</option>{/each}
-            </select>
+            </Select>
           </label>
           <label>
-            Resolution<select bind:value={size}><option>1K</option><option>2K</option><option>4K</option>
+            Resolution<Select bind:value={size}><option>1K</option><option>2K</option><option>4K</option>
               {#if supports8K}<option>8K</option>{/if}
-            </select>
+            </Select>
           </label>
         </div>
         {#if action === 'variations'}
           {#if model?.native}
             <label>
-              Variants<select bind:value={count}><option value={2}>2</option><option value={4}>4</option></select>
+              Variants<Select bind:value={count}><option value={2}>2</option><option value={4}>4</option></Select>
             </label>
             <small>May use one model request per variant.</small>
           {:else}<small>This provider returns one variation per request.</small>{/if}
         {/if}
-        <label class="toggle"><input type="checkbox" bind:checked={context} />Include artboard context</label>
+        <label class="toggle"><Checkbox bind:checked={context} />Include artboard context</label>
         <label class="toggle">
-          <input type="checkbox" disabled={!hasMask || action === 'inpaint'} bind:checked={useMask} />Use layer mask
+          <Checkbox disabled={!hasMask || action === 'inpaint'} bind:checked={useMask} />Use layer mask
         </label>
         {#if !splitting}<label>
-          Output<select bind:value={mode}>
+          Output<Select bind:value={mode}>
             {#if results.length > 1}<option value="cutouts">
                 Add All as Cutout Layers
               </option>{/if}
             <option value="new_layer">New Layer Above</option>
             <option value="replace">Replace Layer</option>
-          </select>
+          </Select>
         </label>{/if}
       </fieldset>
       {#if active}
         <div class="row progress">
           <span role="status">{splitting ? 'Splitting into layers…' : 'Generating…'}</span>
-          <button onclick={() => active?.abort()}>Cancel generation</button>
+          <Button onclick={() => active?.abort()}>Cancel generation</Button>
         </div>
       {:else}
-        <button
+        <Button
           class="generate"
-          class:primary={!results.length}
+          variant={results.length ? 'secondary' : 'primary'}
           disabled={disabled || !prompt.trim() || !model || invalidPlanes || (action === 'inpaint' && !hasMask)}
           onclick={generate}
         >
           {results.length ? 'Generate again' : 'Generate preview'}
-        </button>
+        </Button>
       {/if}
       {#if results.length}
         <div class="strip" bind:this={previewStrip}>
           {#each results as image, index}
-            <button
+            <Button
               aria-label={splitting ? 'Preview ' + names[index] : 'Variant ' + (index + 1)}
               aria-pressed={selected === index}
               onclick={() => (selected = index)}
             >
               <img src={'data:' + image.mime + ';base64,' + image.data} alt="" />
-            </button>
+            </Button>
           {/each}
         </div>
         {#if notes}<p dir="auto">{notes}</p>{/if}
         {#if stale}<p role="alert">Design changed. Generate a new preview.</p>{/if}
         {#if results.length > 1 && mode === 'cutouts'}
           <fieldset disabled={disabled || stale}>
-            <label>Group name<input dir="auto" bind:value={groupName} /></label>
+            <label>Group name<Input dir="auto" bind:value={groupName} /></label>
             {#each names as _, i}
-              <label>Layer {i + 1}<input dir="auto" bind:value={names[i]} /></label>
+              <label>Layer {i + 1}<Input dir="auto" bind:value={names[i]} /></label>
             {/each}
             <label class="toggle">
-              <input type="checkbox" bind:checked={keepBackground} />Keep first as background
+              <Checkbox bind:checked={keepBackground} />Keep first as background
             </label>
-            <label class="toggle"><input type="checkbox" bind:checked={hideSource} />Hide original layer</label>
-            <button class="primary" onclick={() => apply('cutouts')}>Apply as Cutout Layers</button>
+            <label class="toggle"><Checkbox bind:checked={hideSource} />Hide original layer</label>
+            <Button variant="primary" onclick={() => apply('cutouts')}>Apply as Cutout Layers</Button>
           </fieldset>
         {/if}
         <div class="row">
-          {#if mode !== 'cutouts'}<button disabled={disabled || stale} onclick={() => apply()}>
+          {#if mode !== 'cutouts'}<Button disabled={disabled || stale} onclick={() => apply()}>
               {mode === 'replace' ? 'Replace Layer' : 'Add Layer'}
-            </button>{/if}
-          <button class="ghost" disabled={applying} onclick={clear}>Discard</button>
+            </Button>{/if}
+          <Button variant="ghost" disabled={applying} onclick={clear}>Discard</Button>
         </div>
       {/if}
     {/if}
@@ -351,28 +352,28 @@
   }
   label,
   p {
-    font-size: 12px;
+    font-size: var(--fs-12);
     gap: 4px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  select,
-  textarea,
-  input:not([type='checkbox']) {
+  details :global(select),
+  details :global(textarea),
+  details :global(input:not([type='checkbox'])) {
     width: 100%;
     min-width: 0;
     padding: 6px;
-    font-size: 13px;
+    font-size: var(--fs-13);
     box-sizing: border-box;
   }
-  textarea {
+  details :global(textarea) {
     resize: vertical;
     min-height: 58px;
   }
-  select {
+  details :global(select) {
     text-overflow: ellipsis;
   }
-  .locked-model {
+  details :global(.locked-model) {
     appearance: none;
     opacity: 1;
     color: var(--ink);
@@ -393,8 +394,8 @@
   .row > label:first-child {
     flex: 1.45;
   }
-  button {
-    font-size: 12px;
+  details :global(button) {
+    font-size: var(--fs-12);
     white-space: normal;
     min-width: 0;
   }
@@ -403,14 +404,14 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
   }
-  .actions button {
+  .actions :global(button) {
     background: var(--pill);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     line-height: 1.25;
     padding: 3px 5px;
   }
-  button[aria-pressed='true'],
-  .actions button:hover {
+  details :global(button[aria-pressed='true']),
+  .actions :global(button:hover) {
     background: var(--selection);
     color: var(--accent);
   }
@@ -420,14 +421,14 @@
   }
   .progress {
     justify-content: space-between;
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
   p[role='alert'] {
     color: var(--danger);
     margin-block: 6px;
   }
-  .primary,
-  .generate {
+  details :global(.primary),
+  details :global(.generate) {
     width: 100%;
     margin-top: 10px;
   }
@@ -436,15 +437,15 @@
     scroll-margin-block-start: 12px;
   }
   .strip img {
-    background: repeating-conic-gradient(light-dark(#d6dbe1, #555d69) 0% 25%, light-dark(#f5f6f8, #707986) 0% 50%) 0 / 14px 14px;
-    border-radius: 4px;
+    background: repeating-conic-gradient(var(--field-line) 0% 25%, var(--surface) 0% 50%) 0 / 14px 14px;
+    border-radius: var(--r-paper);
   }
-  .strip button {
+  .strip :global(button) {
     flex: 1;
     padding: 3px;
     display: block;
   }
-  .strip button[aria-pressed='true'] {
+  .strip :global(button[aria-pressed='true']) {
     border-color: var(--accent);
   }
   img {
@@ -453,7 +454,7 @@
     block-size: 112px;
     object-fit: contain;
   }
-  .strip button:only-child img {
+  .strip :global(button:only-child img) {
     block-size: 160px;
   }
 </style>

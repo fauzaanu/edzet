@@ -11,14 +11,17 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.core.graphics.ColorUtils
 
-internal fun StudioUi.fileColor(type: ProjectFileType) = when (type) {
-    ProjectFileType.DOC -> p.accent
-    ProjectFileType.PPT -> if (p.dark) 0xfff8b58e else 0xffa14820
-    ProjectFileType.SHEET -> if (p.dark) 0xff6ee7b7 else 0xff0f766e
-    ProjectFileType.CANVAS -> if (p.dark) 0xffbbadff else 0xff6654bf
-    ProjectFileType.WEB -> if (p.dark) 0xff6ad9ec else 0xff08768e
-}.toInt()
+internal fun StudioUi.fileColor(type: ProjectFileType) = p.fileColor(type)
+
+internal fun Palette.fileColor(type: ProjectFileType) = when (type) {
+    ProjectFileType.DOC -> accent
+    ProjectFileType.PPT -> warning
+    ProjectFileType.SHEET -> success
+    ProjectFileType.CANVAS -> ColorUtils.blendARGB(accent, danger, .4f)
+    ProjectFileType.WEB -> aiTeal
+}
 
 internal val Document.fileSymbol get() = if (kind == "design") R.drawable.ic_pen_tool else fileType.symbol
 internal val Document.fileLabel get() = if (kind == "design") "Design" else fileType.label
@@ -76,7 +79,7 @@ internal class StudioNavBar(
     private var imeVisible = false
     private val badge = with(ui) {
         text("", TypeScale.LabelLarge, p.onAccent, 1).apply {
-            textSize = 10f
+            textSize = EdzetUi.FS_10
             typeface = Typeface.DEFAULT_BOLD
             fontFeatureSettings = "tnum"
             includeFontPadding = false
@@ -91,7 +94,7 @@ internal class StudioNavBar(
     private inner class Destination(val tab: Tab) {
         val glyph = ui.icon(tab.symbol, ui.p.muted, 20)
         val label = ui.text(tab.label, lines = 1).apply {
-            textSize = 11.5f
+            textSize = EdzetUi.FS_11_5
             includeFontPadding = false
             textAlignment = TEXT_ALIGNMENT_CENTER
         }
@@ -132,7 +135,7 @@ internal class StudioNavBar(
     init {
         layoutDirection = LAYOUT_DIRECTION_LTR
         isBaselineAligned = false
-        setBackgroundColor(if (ui.p.dark) 0xff1c1f25.toInt() else ui.p.paper)
+        setBackgroundColor(ui.p.paper)
         destinations.forEach { (tab, destination) ->
             destination.cell.setOnClickListener { onNavigate(tab) }
             addView(destination.cell)
@@ -199,14 +202,14 @@ internal class ReconnectBannerView(
                     setPadding(dp(12), 0, dp(12), 0)
                     minHeight = 0
                     maxLines = 1
-                    textSize = 12.5f
+                    textSize = EdzetUi.FS_12_5
                 }
             scan = action("Scan QR", true, onScan)
             addView(row().apply {
                 inset(14)
                 addView(icon(R.drawable.ic_refresh, p.accent, 15))
                 fill(text("Reconnecting…", TypeScale.LabelLarge, lines = 1).apply {
-                    textSize = 13f
+                    textSize = EdzetUi.FS_13
                     setPadding(dp(8), 0, dp(4), 0)
                 })
                 addView(action("Retry", false, onRetry), WRAP, FULL)
@@ -357,7 +360,9 @@ private fun StudioUi.createGrid(create: (String) -> Unit) = row().apply {
                 includeFontPadding = false
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 textAlignment = View.TEXT_ALIGNMENT_CENTER
-                setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                setAutoSizeTextTypeUniformWithConfiguration(
+                    EdzetUi.FS_10.toInt(), EdzetUi.FS_12.toInt(), 1, android.util.TypedValue.COMPLEX_UNIT_SP,
+                )
             }, WRAP, WRAP)
             contentDescription = "New ${type.label.lowercase()}"
             setOnClickListener { create(type.kind) }

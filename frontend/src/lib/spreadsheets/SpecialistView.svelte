@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox } from '../ui'
   import { Activity, AlertTriangle, GitBranch, Layers } from '@lucide/svelte'
   import { statusLabel, type AnalysisPage, type AnalysisResult } from './analysis'
   import {
@@ -183,7 +184,7 @@
     </div>
     <div class="head-actions">
       <label class="precision-toggle">
-        <input type="checkbox" bind:checked={full} />
+        <Checkbox bind:checked={full} />
         Full precision
       </label>
     </div>
@@ -377,7 +378,7 @@
       <div class="card-head">
         <h3>Variance explained</h3>
         {#if rows.length > 0}
-          <button type="button" class="ghost sm" onclick={() => drillTo(0)}>Inspect source rows</button>
+          <Button variant="ghost" size="sm" onclick={() => drillTo(0)}>Inspect source rows</Button>
         {/if}
       </div>
       <div class="scroll compact" data-selectable>
@@ -583,7 +584,7 @@
                 {/each}
                 <td dir="ltr" class="num">
                   {#if c.size > 0 && rows[i]}
-                    <button type="button" class="ghost sm drill-btn" aria-label={`Inspect ${c.size} rows in cluster ${c.cluster}`} onclick={() => drillTo(i)}>{c.size}</button>
+                    <Button variant="ghost" size="sm" class="drill-btn" aria-label={`Inspect ${c.size} rows in cluster ${c.cluster}`} onclick={() => drillTo(i)}>{c.size}</Button>
                   {:else}
                     0
                   {/if}
@@ -715,7 +716,7 @@
       <div class="card-head">
         <h3>Confusion matrix (threshold {cm.threshold})</h3>
         {#if rows[0]}
-          <button type="button" class="ghost sm" onclick={() => drillTo(0)}>Inspect all rows</button>
+          <Button variant="ghost" size="sm" onclick={() => drillTo(0)}>Inspect all rows</Button>
         {/if}
       </div>
       <div class="cm-grid" data-selectable>
@@ -768,7 +769,7 @@
                 <td dir="ltr" class="num">{formatStat(fm.logLoss, full)}</td>
                 <td dir="ltr" class="num">
                   {#if rows[foldRowIdx] && fm.testCount > 0}
-                    <button type="button" class="ghost sm drill-btn" aria-label={`Inspect ${fm.testCount} held-out rows in fold ${fm.fold}`} onclick={() => drillTo(foldRowIdx)}>{fm.testCount}</button>
+                    <Button variant="ghost" size="sm" class="drill-btn" aria-label={`Inspect ${fm.testCount} held-out rows in fold ${fm.fold}`} onclick={() => drillTo(foldRowIdx)}>{fm.testCount}</Button>
                   {:else}
                     {fm.testCount}
                   {/if}
@@ -923,7 +924,7 @@
                 <td dir="ltr" class="num">{st.median != null ? formatInterval(st.medianLower, st.medianUpper, full) : '—'}</td>
                 <td dir="ltr" class="num">
                   {#if rows[i] && st.observations > 0}
-                    <button type="button" class="ghost sm drill-btn" aria-label={`Inspect ${st.observations} rows for stratum ${st.stratum}`} onclick={() => drillTo(i)}>{st.observations}</button>
+                    <Button variant="ghost" size="sm" class="drill-btn" aria-label={`Inspect ${st.observations} rows for stratum ${st.stratum}`} onclick={() => drillTo(i)}>{st.observations}</Button>
                   {:else}
                     {st.observations}
                   {/if}
@@ -943,13 +944,11 @@
           {#if (surv.strata?.length ?? 0) > 1}
             <div class="stratum-tabs" role="tablist" aria-label="Risk table stratum">
               {#each surv.strata ?? [] as st, idx (st.stratum)}
-                <button
-                  type="button"
-                  role="tab"
-                  class="ghost sm tab-btn"
+                <Button
+                  role="tab" variant="ghost" size="sm" class="tab-btn"
                   aria-selected={activeStratumIdx === idx}
                   onclick={() => { selectedStratum = idx }}
-                ><bdi>{st.stratum}</bdi></button>
+                ><bdi>{st.stratum}</bdi></Button>
               {/each}
             </div>
           {/if}
@@ -1075,7 +1074,7 @@
       <div class="card-head">
         <h3>Covariate estimates</h3>
         {#if rows[0]}
-          <button type="button" class="ghost sm" onclick={() => drillTo(0)}>Inspect source rows</button>
+          <Button variant="ghost" size="sm" onclick={() => drillTo(0)}>Inspect source rows</Button>
         {/if}
       </div>
       <div class="scroll compact" data-selectable>
@@ -1198,7 +1197,7 @@
       <div class="card-head">
         <h3>Fixed effects ({ciPct}% CI)</h3>
         {#if rows[0]}
-          <button type="button" class="ghost sm" onclick={() => drillTo(0)}>Inspect source rows</button>
+          <Button variant="ghost" size="sm" onclick={() => drillTo(0)}>Inspect source rows</Button>
         {/if}
       </div>
       <div class="scroll compact" data-selectable>
@@ -1315,14 +1314,24 @@
 </section>
 
 <style>
-  .specialist-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-inline-size: 0; font-size: var(--fs-12); }
+  .specialist-view {
+    /* ui-ignore color -- Secondary bars and cumulative series contrast with the primary series */
+    --plot-comparison: light-dark(#b45309, #f59e0b);
+    /* ui-ignore color -- Biplot loading vectors contrast with observation points */
+    --plot-loading: light-dark(#c2410c, #fb923c);
+    /* ui-ignore color -- Text contrast for biplot loading labels */
+    --plot-loading-text: light-dark(#9a3412, #fdba74);
+    /* ui-ignore color -- Alternate curve and area share one series hue */
+    --plot-alt: light-dark(#0f766e, #2dd4bf);
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-inline-size: 0; font-size: var(--fs-12);
+  }
   .summary-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px 12px; }
   .summary-copy { display: grid; gap: 4px; min-inline-size: 0; flex: 1 1 220px; }
   .summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink); font-size: var(--fs-13); }
   .summary-meta, .disclosure { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.45; }
   .head-actions { display: flex; align-items: center; gap: 8px; }
   .precision-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); cursor: pointer; white-space: nowrap; }
-  .precision-toggle input { inline-size: auto; min-block-size: 0; }
+  .precision-toggle :global(input) { inline-size: auto; min-block-size: 0; }
 
   .pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: var(--r-chip); background: var(--surface); color: var(--muted); font-size: var(--fs-11); font-weight: 500; white-space: nowrap; }
   .pill.accent { background: var(--selection); color: var(--accent); font-weight: 600; }
@@ -1359,43 +1368,67 @@
   .grid-line { stroke: var(--line); stroke-width: 1; }
   .axis-base { stroke: var(--field-line); stroke-width: 1; }
   .axis-zero { stroke: var(--field-line); stroke-width: 1; stroke-dasharray: 3 3; }
-  .axis-tick { fill: var(--muted); font-size: 10px; font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
-  .axis-caption { fill: var(--muted); font-size: 10.5px; font-weight: 500; font-family: var(--ui-font); }
-  .row-label { fill: var(--ink); font-size: 11px; font-family: var(--ui-font); }
+  .axis-tick { fill: var(--muted); font-size: var(--fs-10); font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
+  .axis-caption { fill: var(--muted); font-size: var(--fs-badge); font-weight: 500; font-family: var(--ui-font); }
+  .row-label { fill: var(--ink); font-size: var(--fs-11); font-family: var(--ui-font); }
   .ref-line { stroke: var(--field-line); stroke-width: 1.1; stroke-dasharray: 4 3; }
-  .ref-label { fill: var(--muted); font-size: 9.5px; font-weight: 500; font-family: var(--ui-font); }
+  .ref-label { fill: var(--muted); font-size: calc(var(--fs-10) - .5px); font-weight: 500; font-family: var(--ui-font); }
   .null-line { stroke: var(--warning); stroke-width: 1.4; stroke-dasharray: 4 3; }
-  .null-label { fill: var(--warning); font-size: 10px; font-weight: 600; font-family: var(--ui-font); }
+  .null-label { fill: var(--warning); font-size: var(--fs-10); font-weight: 600; font-family: var(--ui-font); }
 
   .scree-bar { fill: color-mix(in srgb, var(--accent-solid) 68%, transparent); }
-  .cum-line { fill: none; stroke: light-dark(#b45309, #f59e0b); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-  .cum-dot { fill: light-dark(#b45309, #f59e0b); stroke: var(--paper); stroke-width: 1.2; }
+  .cum-line { fill: none; stroke: var(--plot-comparison); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .cum-dot { fill: var(--plot-comparison); stroke: var(--paper); stroke-width: 1.2; }
   .dot-warn { fill: var(--warning); stroke: var(--paper); stroke-width: 1.2; }
 
   .biplot-pt { fill: color-mix(in srgb, var(--accent-solid) 65%, transparent); stroke: var(--paper); stroke-width: 0.7; }
-  .loading-arrow { stroke: light-dark(#c2410c, #fb923c); stroke-width: 1.7; stroke-linecap: round; }
-  .arrow-head { fill: light-dark(#c2410c, #fb923c); }
-  .loading-label { fill: light-dark(#9a3412, #fdba74); font-size: 10px; font-weight: 600; font-family: var(--ui-font); }
+  .loading-arrow { stroke: var(--plot-loading); stroke-width: 1.7; stroke-linecap: round; }
+  .arrow-head { fill: var(--plot-loading); }
+  .loading-label { fill: var(--plot-loading-text); font-size: var(--fs-10); font-weight: 600; font-family: var(--ui-font); }
 
   .size-bar { fill: var(--accent-solid); }
-  .wcss-bar { fill: color-mix(in srgb, light-dark(#b45309, #f59e0b) 78%, transparent); }
+  .wcss-bar { fill: color-mix(in srgb, var(--plot-comparison) 78%, transparent); }
   .dendro-trunk { stroke: var(--muted); stroke-width: 1.4; fill: none; }
   .dendro-branch { stroke-width: 1.7; fill: none; }
 
   .curve-line { fill: none; stroke: var(--accent-solid); stroke-width: 2.1; stroke-linejoin: round; stroke-linecap: round; }
-  .curve-line.alt { stroke: light-dark(#0f766e, #2dd4bf); }
+  .curve-line.alt { stroke: var(--plot-alt); }
   .curve-area { fill: color-mix(in srgb, var(--accent-solid) 14%, transparent); }
-  .curve-area.alt { fill: color-mix(in srgb, light-dark(#0f766e, #2dd4bf) 15%, transparent); }
+  .curve-area.alt { fill: color-mix(in srgb, var(--plot-alt) 15%, transparent); }
 
   /* Colorblind-safe Okabe-Ito-inspired strata palette */
-  .strata-0 { --sc: light-dark(#0072b2, #56b4e9); }
-  .strata-1 { --sc: light-dark(#d55e00, #fb923c); }
-  .strata-2 { --sc: light-dark(#009e73, #34d399); }
-  .strata-3 { --sc: light-dark(#cc79a7, #f472b6); }
-  .strata-4 { --sc: light-dark(#8b5cf6, #c4b5fd); }
-  .strata-5 { --sc: light-dark(#b45309, #facc15); }
-  .strata-6 { --sc: light-dark(#0284c7, #38bdf8); }
-  .strata-7 { --sc: light-dark(#dc2626, #f87171); }
+  .strata-0 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#0072b2, #56b4e9);
+  }
+  .strata-1 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#d55e00, #fb923c);
+  }
+  .strata-2 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#009e73, #34d399);
+  }
+  .strata-3 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#cc79a7, #f472b6);
+  }
+  .strata-4 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#8b5cf6, #c4b5fd);
+  }
+  .strata-5 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#b45309, #facc15);
+  }
+  .strata-6 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#0284c7, #38bdf8);
+  }
+  .strata-7 {
+    /* ui-ignore color -- Distinct stratum hue shared by curves, bands and dendrogram branches */
+    --sc: light-dark(#dc2626, #f87171);
+  }
 
   .dendro-branch.strata-0, .dendro-branch.strata-1, .dendro-branch.strata-2, .dendro-branch.strata-3,
   .dendro-branch.strata-4, .dendro-branch.strata-5, .dendro-branch.strata-6, .dendro-branch.strata-7 { stroke: var(--sc); }
@@ -1425,21 +1458,21 @@
 
   /* Stratum tabs */
   .stratum-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-  .tab-btn { min-block-size: 24px; padding: 2px 8px; font-size: var(--fs-11); border-radius: var(--r-chip); color: var(--muted); }
-  .tab-btn[aria-selected='true'] { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .specialist-view :global(.tab-btn) { min-block-size: 24px; padding: 2px 8px; font-size: var(--fs-11); border-radius: var(--r-chip); color: var(--muted); }
+  .specialist-view :global(.tab-btn[aria-selected='true']) { background: var(--selection); color: var(--accent); font-weight: 600; }
 
   /* Tables & WebKit-safe scroll wrapper */
   .scroll { overflow: auto; max-block-size: 38vh; border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--paper); }
   .scroll.compact { max-block-size: 28vh; }
   table { inline-size: 100%; border-spacing: 0; font-variant-numeric: tabular-nums; font-size: var(--fs-12); }
   th, td { padding: 6px 8px; text-align: start; border-block-end: 1px solid var(--line); vertical-align: middle; }
-  thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); color: var(--muted); font-weight: 600; white-space: nowrap; }
+  thead th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--chrome); color: var(--muted); font-weight: 600; white-space: nowrap; }
   th.num, td.num { text-align: end; white-space: nowrap; }
   tbody tr:hover { background: var(--hover); }
   tr.warn-row { background: var(--warning-tint); }
   tr.summary-row th, tr.summary-row td { font-weight: 600; border-block-start: 1px solid var(--bezel); }
   .accent-num { color: var(--accent); font-weight: 600; }
   .warn-text { color: var(--warning); font-weight: 600; }
-  .drill-btn { min-block-size: 22px; padding: 1px 6px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-  button:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .specialist-view :global(.drill-btn) { min-block-size: 22px; padding: 1px 6px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .specialist-view :global(button:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
 </style>

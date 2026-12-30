@@ -356,7 +356,7 @@ test('Domain 4 #8: DashboardDialog surfaces story step errors and reloads active
   const storyPlayerSrc = readSource('StoryPlayer.svelte')
   assert.match(storyPlayerSrc, /currentStepError/)
   assert.match(storyPlayerSrc, /class="step-error" role="alert"/)
-  assert.match(storyPlayerSrc, />Retry<\/button>/)
+  assert.match(storyPlayerSrc, /<Button\b[^>]*onclick=\{\(\) => onretry\(safeIndex, currentStep\)\}>Retry<\/Button>/)
 })
 
 // ---- Domain 4 #9: Locked Filter Controls ----
@@ -366,7 +366,7 @@ test('Domain 4 #9: Filter toolbar button and grid funnel buttons are disabled wh
   assert.match(toolbarSrc, /aria-label="Filter"[\s\S]*?\{disabled\}[\s\S]*?ctl\.toggleFilter\(\)/)
 
   const gridSrc = readSource('Grid.svelte')
-  assert.match(gridSrc, /class="filter-button ghost"[\s\S]*?disabled=\{ctl\.locked\}/)
+  assert.match(gridSrc, /<IconButton class=\{\['filter-button',[^\n]*\]\}\s+disabled=\{ctl\.locked\}/)
 })
 
 // ---- Domain 4 #10: Script Formula Error Diagnostics & Cell Tooltips ----

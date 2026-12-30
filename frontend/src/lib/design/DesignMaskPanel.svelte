@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, Input, Select, Slider, Textarea } from '../ui'
   import { untrack } from 'svelte'
   import { Target, type BrushStroke } from '../../../bindings/edzet/internal/design/masking/models'
   import type { MaskRequest } from '../../../bindings/edzet/internal/app/models'
@@ -122,32 +123,32 @@
 <fieldset disabled={d.locked || layer.locked || d.busy}>
   <label>
     Mode
-    <select
+    <Select
       aria-label="Mask mode"
       value={mode}
       onchange={(e) => choose(e.currentTarget.value as Mask['kind'])}
     >
       {#each Object.entries(modes) as [key, label]}<option value={key}>{label}</option>{/each}
-    </select>
+    </Select>
   </label>
   {#if mode === 'clip-shape' || mode === 'gradient'}
     {@const shape = mode === 'clip-shape'}
     <label>
       {shape ? 'Shape' : 'Direction'}
-      <select
+      <Select
         value={shape ? mask?.shape || 'rounded' : mask?.direction || 'down'}
         onchange={(e) => patch({ [shape ? 'shape' : 'direction']: e.currentTarget.value })}
       >
         {#each shape ? shapes : directions as value}<option {value}>{value}</option>{/each}
-      </select>
+      </Select>
     </label>
   {:else if mode === 'text-clip'}
     <label class="full">
-      Mask text<textarea
+      Mask text<Textarea
         dir="auto"
-        rows="2"
+        rows={2}
         value={mask?.text || ''}
-        onchange={(e) => patch({ text: e.currentTarget.value })}></textarea>
+        onchange={(e) => patch({ text: e.currentTarget.value })}></Textarea>
     </label>
     <div class="full">
       <FontPicker
@@ -162,7 +163,7 @@
       />
     </div>
     <label>
-      Size<input
+      Size<Input
         type="number"
         min="1"
         max="8192"
@@ -171,7 +172,7 @@
       />
     </label>
     <label>
-      Weight<input
+      Weight<Input
         type="number"
         min="1"
         max="1000"
@@ -181,20 +182,20 @@
       />
     </label>
     <label>
-      Align<select value={mask?.align || 'center'} onchange={(e) => patch({ align: e.currentTarget.value })}>
+      Align<Select value={mask?.align || 'center'} onchange={(e) => patch({ align: e.currentTarget.value })}>
         {#each ['start', 'center', 'end', 'left', 'right'] as v}<option>{v}</option>{/each}
-      </select>
+      </Select>
     </label>
     <label>
-      Direction<select
+      Direction<Select
         value={mask?.direction || 'auto'}
         onchange={(e) => patch({ direction: e.currentTarget.value })}
       >
         {#each ['auto', 'rtl', 'ltr'] as v}<option>{v}</option>{/each}
-      </select>
+      </Select>
     </label>
     <label>
-      Line height<input
+      Line height<Input
         type="number"
         min="0.1"
         max="20"
@@ -204,7 +205,7 @@
       />
     </label>
     <label>
-      Tracking<input
+      Tracking<Input
         type="number"
         min="-8192"
         max="8192"
@@ -224,46 +225,46 @@
     </div>
   {:else if mode === 'subject'}
     <div class="actions full">
-      <button onclick={() => isolate({ target: Target.TargetSubject })}>Isolate Subject</button>
-      <button onclick={() => isolate({ target: Target.TargetPerson })}>Isolate Person</button>
-      <button onclick={() => (dialog = { kind: 'pick', version: d.version })}>Pick Object</button>
-      <button
+      <Button onclick={() => isolate({ target: Target.TargetSubject })}>Isolate Subject</Button>
+      <Button onclick={() => isolate({ target: Target.TargetPerson })}>Isolate Person</Button>
+      <Button onclick={() => (dialog = { kind: 'pick', version: d.version })}>Pick Object</Button>
+      <Button
         disabled={mask?.kind !== 'subject'}
         onclick={() => (dialog = { kind: 'brush', version: d.version })}
       >
         Brush Refine
-      </button>
+      </Button>
     </div>
     <label class="full slider">
-      Tolerance<input type="range" min="0" max="1" step=".01" bind:value={tolerance} /><output>
+      Tolerance<Slider min="0" max="1" step=".01" bind:value={tolerance} /><output>
         {Math.round(tolerance * 100)}%
       </output>
     </label>
-    <button
+    <Button
       class="full"
       onclick={() => isolate({ target: Target.TargetSubject, mode: 'tolerance', tolerance })}
     >
       Isolate by Color
-    </button>
+    </Button>
     {#if mask?.kind === 'subject'}
       <strong class="full">Edge Refine</strong>
       <label class="full slider">
-        Expand/Choke<input type="range" min="-20" max="20" bind:value={expand} /><output>{expand}</output>
+        Expand/Choke<Slider min="-20" max="20" bind:value={expand} /><output>{expand}</output>
       </label>
       <label class="full slider">
-        Feather<input type="range" min="0" max="50" bind:value={feather} /><output>{feather}</output>
+        Feather<Slider min="0" max="50" bind:value={feather} /><output>{feather}</output>
       </label>
       <label class="full slider">
-        Contrast<input type="range" min=".5" max="4" step=".1" bind:value={contrast} /><output>
+        Contrast<Slider min=".5" max="4" step=".1" bind:value={contrast} /><output>
           {contrast.toFixed(1)}
         </output>
       </label>
-      <button class="full" disabled={!expand && !feather && contrast === 1} onclick={refine}>Apply</button>
+      <Button class="full" disabled={!expand && !feather && contrast === 1} onclick={refine}>Apply</Button>
     {/if}
   {/if}
   {#if mask && mask.kind !== 'none' && !pending}
     <label>
-      {mode === 'subject' ? 'Mask feather' : 'Feather'}<input
+      {mode === 'subject' ? 'Mask feather' : 'Feather'}<Input
         aria-label="Mask feather"
         type="number"
         min="0"
@@ -273,15 +274,14 @@
       />
     </label>
     <label class="toggle">
-      <input
-        type="checkbox"
+      <Checkbox
         checked={mask.invert}
         onchange={(e) => patch({ invert: e.currentTarget.checked })}
       />Invert
     </label>
   {/if}
   {#if mode !== 'none'}
-    <button class="full ghost" onclick={() => setMask(null)}>Clear Mask</button>
+    <Button variant="ghost" class="full" onclick={() => setMask(null)}>Clear Mask</Button>
   {/if}
   {#if message}<span class="full" role="status">{message}</span>{/if}
 </fieldset>
@@ -313,7 +313,8 @@
     padding: 0;
     margin: 0;
   }
-  .full {
+  .full,
+  fieldset > :global(button.full) {
     grid-column: 1/-1;
     min-inline-size: 0;
   }
@@ -322,18 +323,18 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: var(--fs-12);
     color: var(--muted);
     min-inline-size: 0;
   }
-  input:not([type='checkbox']),
-  select,
-  textarea {
+  label :global(input:not([type='checkbox'])),
+  label :global(select),
+  label :global(textarea) {
     min-inline-size: 0;
     inline-size: 100%;
     box-sizing: border-box;
     padding: 5px 8px;
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   .slider,
   .toggle {
@@ -341,7 +342,7 @@
     align-items: center;
     gap: 8px;
   }
-  .slider input {
+  .slider :global(input) {
     flex: 1;
     padding: 0;
   }
@@ -356,12 +357,13 @@
     padding-top: 12px;
     margin-top: 3px;
   }
-  button {
-    font-size: 12px;
+  .actions :global(button),
+  fieldset > :global(button) {
+    font-size: var(--fs-12);
     white-space: normal;
     padding: 5px 7px;
   }
-  textarea {
+  label :global(textarea) {
     resize: vertical;
   }
 </style>

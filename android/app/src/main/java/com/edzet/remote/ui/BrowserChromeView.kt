@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 
 internal enum class BrowserLiveStatus { Live, Updating, Paused }
 
@@ -36,7 +37,7 @@ internal enum class BrowserChromeAction {
 }
 
 private fun StudioUi.glass(radius: Int) =
-    surface(if (p.dark) 0xeb1c1f25.toInt() else 0xebffffff.toInt(), radius, p.line)
+    surface(ColorUtils.setAlphaComponent(p.paper, 235), radius, p.line)
 
 // InsetDrawable supplies its own padding. Keep the icon at 20dp when toggling fills.
 private fun ImageView.setButtonFill(fill: Drawable?) {
@@ -125,7 +126,7 @@ internal class BrowserStatusPill(context: Context, expand: () -> Unit) : LinearL
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             addView(symbol)
             addView(label.apply {
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 setPadding(dp(7), 0, dp(7), 0)
             })
             addView(icon(R.drawable.ic_down, p.muted, 16))
@@ -235,13 +236,9 @@ internal class BrowserInputBar(
     onClose: () -> Unit,
 ) : LinearLayout(context) {
     private val ui = StudioUi(context)
-    val field = ui.field("Type into page…").apply {
-        setSingleLine(true)
-        background = null
+    val field = ui.studioInput("Type into page…", EdzetUi.FS_15, singleLine = true, hintColor = ui.p.muted).apply {
         minHeight = ui.dp(44)
         setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6))
-        textSize = 15f
-        setHintTextColor(ui.p.muted)
         imeOptions = imeOptions or EditorInfo.IME_ACTION_SEND
         setOnEditorActionListener { _, action, event ->
             when {
@@ -277,7 +274,7 @@ internal class BrowserInputBar(
                     addView(text(symbol, TypeScale.LabelLarge).apply {
                         gravity = Gravity.CENTER
                         textAlignment = TEXT_ALIGNMENT_GRAVITY
-                        textSize = if (key == "Escape") 13f else 18f
+                        textSize = if (key == "Escape") EdzetUi.FS_13 else EdzetUi.FS_18
                         includeFontPadding = false
                         contentDescription = key
                         tooltipText = key
@@ -332,7 +329,7 @@ internal class BrowserOverlayCard(
                 accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, FULL, WRAP)
             space(6)
-            guidance.textSize = 13f
+            guidance.textSize = EdzetUi.FS_13
             addView(guidance, FULL, WRAP)
             for (line in listOf(heading, guidance)) {
                 line.gravity = Gravity.CENTER
@@ -343,7 +340,7 @@ internal class BrowserOverlayCard(
                 text(name, TypeScale.LabelLarge, if (primary) p.onAccent else p.ink).apply {
                     gravity = Gravity.CENTER
                     textAlignment = TEXT_ALIGNMENT_GRAVITY
-                    textSize = 13f
+                    textSize = EdzetUi.FS_13
                     minHeight = dp(48)
                     maxLines = 1
                     includeFontPadding = false

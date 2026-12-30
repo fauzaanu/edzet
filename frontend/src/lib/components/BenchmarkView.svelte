@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Select } from '../ui'
   import { Gauge, Plus, RotateCcw, Square, Trash2, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { focusUnlessInChat } from '../ai/chatFocus'
@@ -182,17 +183,17 @@
     </div>
     <div class="actions">
       {#if runs.length}
-        <select aria-label="Saved runs" value={view === 'results' ? summary?.id ?? '' : ''}
+        <Select aria-label="Saved runs" value={view === 'results' ? summary?.id ?? '' : ''}
           onchange={event => { if (event.currentTarget.value) void open(event.currentTarget.value) }}>
           {#if view === 'setup'}<option value="">New run</option>{/if}
           {#each runs as run (run.id)}
             <option value={run.id}>{run.name} · {statusLabel[run.status] ?? run.status} · {date(run.createdAt)}</option>
           {/each}
-        </select>
+        </Select>
       {/if}
-      <button class="primary" type="button" title="Set up a new benchmark run" disabled={view === 'setup' || !catalog}
-        onclick={() => { view = 'setup'; error = '' }}><Plus size={15} strokeWidth={1.75} />New Run</button>
-      <button class="ghost icon" type="button" aria-label="Close" title="Close Benchmark" onclick={leave}><X size={16} /></button>
+      <Button variant="primary" title="Set up a new benchmark run" disabled={view === 'setup' || !catalog}
+        onclick={() => { view = 'setup'; error = '' }}><Plus size={15} strokeWidth={1.75} />New Run</Button>
+      <IconButton label="Close" title="Close Benchmark" onclick={leave}><X size={16} /></IconButton>
     </div>
   </header>
 
@@ -203,9 +204,9 @@
       <p class="muted">Loading</p>
     {:else}
       <div class="retry-row">
-        <button class="secondary sm" type="button" onclick={() => void loadCatalog()}>
+        <Button size="sm" onclick={() => void loadCatalog()}>
           <RotateCcw size={14} strokeWidth={1.75} />Retry
-        </button>
+        </Button>
       </div>
     {/if}
   {:else if view === 'setup'}
@@ -216,14 +217,14 @@
       <span class="muted">{statusLabel[summary.status] ?? summary.status} · {summary.size} · {date(summary.createdAt)}</span>
       {#if summary.error}<span class="error small" title={summary.error}>{summary.error}</span>{/if}
       <div class="run-actions">
-        {#if canResume}<button class="ghost sm" type="button" disabled={busy} title="Run unanswered and failed items again" onclick={resume}><RotateCcw size={14} strokeWidth={1.75} />Resume</button>{/if}
+        {#if canResume}<Button variant="ghost" size="sm" disabled={busy} title="Run unanswered and failed items again" onclick={resume}><RotateCcw size={14} strokeWidth={1.75} />Resume</Button>{/if}
         {#if !running}
           {#if confirmDelete}
             <span class="muted small">Delete this run?</span>
-            <button class="danger solid sm" type="button" disabled={busy} onclick={remove}>Delete</button>
-            <button class="ghost sm" type="button" onclick={() => { confirmDelete = false }}>Keep</button>
+            <Button variant="danger solid" size="sm" disabled={busy} onclick={remove}>Delete</Button>
+            <Button variant="ghost" size="sm" onclick={() => { confirmDelete = false }}>Keep</Button>
           {:else}
-            <button class="ghost sm danger" type="button" title="Delete this run" onclick={() => { confirmDelete = true }}><Trash2 size={14} strokeWidth={1.75} />Delete</button>
+            <Button variant="danger" size="sm" class="ghost" title="Delete this run" onclick={() => { confirmDelete = true }}><Trash2 size={14} strokeWidth={1.75} />Delete</Button>
           {/if}
         {/if}
       </div>
@@ -235,7 +236,7 @@
           <strong>{done} / {total}</strong>
           {#if failed}<span class="error small">{failed} failed</span>{/if}
           <span class="muted small">{elapsed}</span>
-          <button class="ghost sm" type="button" disabled={busy} title="Stop this run; it can be resumed" onclick={stopRun}><Square size={13} strokeWidth={2} />Stop</button>
+          <Button variant="ghost" size="sm" disabled={busy} title="Stop this run; it can be resumed" onclick={stopRun}><Square size={13} strokeWidth={2} />Stop</Button>
         </div>
         <progress max={total || 1} value={done} aria-label="Run progress"></progress>
         {#if Object.keys(active).length}
@@ -251,18 +252,18 @@
     {#if suiteList.length > 1}
       <div class="suites" role="tablist" aria-label="Benchmark">
         {#each suiteList as option (option)}
-          <button role="tab" type="button" aria-selected={suite === option} title={'Show ' + SUITE_NAMES[option] + ' results only'}
-            onclick={() => { pickedSuite = option }}>{SUITE_NAMES[option]}</button>
+          <Button variant="plain" role="tab" aria-selected={suite === option} title={'Show ' + SUITE_NAMES[option] + ' results only'}
+            onclick={() => { pickedSuite = option }}>{SUITE_NAMES[option]}</Button>
         {/each}
       </div>
     {/if}
 
     <div class="tabs" role="tablist" aria-label="Results">
-      <button role="tab" type="button" class="ghost sm" aria-selected={tab === 'leaderboard'} onclick={() => { tab = 'leaderboard' }}>Leaderboard</button>
+      <Button variant="ghost" size="sm" role="tab" aria-selected={tab === 'leaderboard'} onclick={() => { tab = 'leaderboard' }}>Leaderboard</Button>
       {#if suite === 'writing'}
-        <button role="tab" type="button" class="ghost sm" aria-selected={tab === 'arena'} onclick={() => { tab = 'arena' }}>Blind Arena{#if arena.length}<span class="muted small">{arena.filter(p => p.revealed).length}/{arena.length}</span>{/if}</button>
+        <Button variant="ghost" size="sm" role="tab" aria-selected={tab === 'arena'} onclick={() => { tab = 'arena' }}>Blind Arena{#if arena.length}<span class="muted small">{arena.filter(p => p.revealed).length}/{arena.length}</span>{/if}</Button>
       {/if}
-      <button role="tab" type="button" class="ghost sm" aria-selected={tab === 'inspect'} onclick={() => { tab = 'inspect' }}>Inspect</button>
+      <Button variant="ghost" size="sm" role="tab" aria-selected={tab === 'inspect'} onclick={() => { tab = 'inspect' }}>Inspect</Button>
     </div>
 
     <div role="tabpanel">
@@ -284,9 +285,9 @@
   h1 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-22); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
   h1:focus-visible { outline: none; }
   .heading p { color: var(--quiet); font-size: var(--fs-12); font-family: var(--mono-font); }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .actions select { block-size: var(--h-control); max-inline-size: min(340px, 60vw); font-size: var(--fs-13); }
-  .actions > button { block-size: var(--h-control); }
+  .actions { min-inline-size: 0; max-inline-size: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .actions :global(select) { block-size: var(--h-control); max-inline-size: min(340px, 60vw, 100%); font-size: var(--fs-13); }
+  .actions > :global(button) { block-size: var(--h-control); }
   .muted { color: var(--muted); font-size: var(--fs-13); }
   .small { font-size: var(--fs-12); }
   .alert { padding: 8px 12px; border-radius: var(--r-control); background: var(--danger-tint); font-size: var(--fs-13); }
@@ -296,17 +297,17 @@
   .run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }
   .progress { display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
   .progress-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
-  .progress-line button { margin-inline-start: auto; }
-  progress { inline-size: 100%; block-size: 6px; appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--pill); }
+  .progress-line :global(button) { margin-inline-start: auto; }
+  progress { inline-size: 100%; block-size: 6px; appearance: none; border: 0; border-radius: var(--r-full); overflow: hidden; background: var(--pill); }
   progress::-webkit-progress-bar { background: var(--pill); }
   progress::-webkit-progress-value { background: var(--accent-solid); transition: inline-size .3s var(--ease); }
   .active { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .active li { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--r-chip); background: var(--surface); font-size: var(--fs-12); }
   .active .muted { font-size: var(--fs-11); }
-  .suites { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 999px; background: var(--pill); }
-  .suites button { min-block-size: 0; padding: 4px 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
-  .suites button[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
-  .tabs { display: flex; gap: 2px; border-block-end: 1px solid var(--line); padding-block-end: 6px; }
-  .tabs button { gap: 6px; }
-  .tabs button[aria-selected="true"] { background: var(--selection); color: var(--accent); }
+  .suites { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: var(--r-full); background: var(--pill); }
+  .suites :global(button) { min-block-size: 0; padding: 4px 12px; border: 0; border-radius: var(--r-full); background: none; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
+  .suites :global(button[aria-selected="true"]) { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-block-end: 1px solid var(--line); padding-block-end: 6px; }
+  .tabs :global(button) { gap: 6px; }
+  .tabs :global(button[aria-selected="true"]) { background: var(--selection); color: var(--accent); }
 </style>

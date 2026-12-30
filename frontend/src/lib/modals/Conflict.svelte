@@ -1,11 +1,11 @@
 <script lang="ts">
+  import { Button, useModal } from '../ui'
   import { t } from '../i18n.svelte'
   import { onMount } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { studio } from '../stores/workspace.svelte'
   import type { Draft } from '../api/writing'
   import SnapshotPreview from '../components/SnapshotPreview.svelte'
-  import { useModal } from '../components/Modal.svelte'
   import { editor } from '../stores/editor.svelte'
 
   let { ondone }: { ondone: () => void } = $props()
@@ -56,11 +56,11 @@
 {#snippet actions()}
   {#if confirm}
     <span class="footer-start confirm" role="alert">{t('discardPrompt')}</span>
-    <button type="button" onclick={() => { confirm = false }}>{t('cancel')}</button>
-    <button class="danger" type="button" onclick={() => resolve(false)}>{t('discardDraft')}</button>
+    <Button onclick={() => { confirm = false }}>{t('cancel')}</Button>
+    <Button variant="danger" onclick={() => resolve(false)}>{t('discardDraft')}</Button>
   {:else}
-    <button type="button" onclick={() => { confirm = true }}>{missing ? t('closeDraft') : t('reload')}</button>
-    {#if remote}<button class="primary" type="button" onclick={() => resolve(true)}>{t('keepChanges')}</button>{/if}
+    <Button onclick={() => { confirm = true }}>{missing ? t('closeDraft') : t('reload')}</Button>
+    {#if remote}<Button variant="primary" onclick={() => resolve(true)}>{t('keepChanges')}</Button>{/if}
   {/if}
 {/snippet}
 
@@ -83,14 +83,14 @@
       {/if}
     </div>
   {:else if !loading}
-    <button type="button" onclick={() => void review()}>{t('retry')}</button>
+    <Button onclick={() => void review()}>{t('retry')}</Button>
   {/if}
   {#if error}<p role="alert" class="error">{error}</p>{/if}
 </div>
 
 <style>
   .conflict { display: grid; gap: 16px; padding-block-start: 4px; }
-  .lead { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .lead { color: var(--muted); font-size: var(--fs-12-5); line-height: 1.5; }
   .sides { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .sides.single { grid-template-columns: minmax(0, 1fr); }
   section { display: grid; gap: 8px; min-inline-size: 0; }

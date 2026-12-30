@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   // The blank workspace canvas of a mode with nothing in it yet: one line and
   // one primary action, inside the same shell as an open item. Nothing is
   // created until the writer asks.
@@ -50,9 +51,9 @@
 </script>
 
 {#snippet createButton()}
-  <button type="button" class="primary lg" disabled={busy || studio.switching} onclick={() => void create()}>
+  <Button variant="primary" size="lg" disabled={busy || studio.switching} onclick={() => void create()}>
     <Plus size={16} strokeWidth={1.9} aria-hidden="true" />{newItemLabels[mode]}
-  </button>
+  </Button>
 {/snippet}
 
 <section class="empty-canvas" aria-label={studio.project ? notes[mode] : 'No folder open'} data-import-zone={mode === 'documents' ? '' : undefined}>
@@ -62,18 +63,18 @@
     {#if mode === 'documents' && ontemplates}
       <div class="empty-actions">
         {@render createButton()}
-        <button type="button" class="secondary lg" disabled={busy || studio.switching} onclick={ontemplates}>
+        <Button size="lg" disabled={busy || studio.switching} onclick={ontemplates}>
           <LayoutTemplate size={15} strokeWidth={1.75} aria-hidden="true" />From template
-        </button>
+        </Button>
       </div>
     {:else}
       {@render createButton()}
     {/if}
   {:else}
     <p class="empty-note">No folder open.</p>
-    <button type="button" class="primary lg" disabled={studio.switching} onclick={() => void studio.openFolder()}>
+    <Button variant="primary" size="lg" disabled={studio.switching} onclick={() => void studio.openFolder()}>
       <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />Open folder
-    </button>
+    </Button>
   {/if}
   {#if error}<p class="error" role="alert" dir="auto">{error}</p>{/if}
 </section>
@@ -107,9 +108,9 @@
     justify-content: center;
     gap: 8px;
   }
-  .empty-canvas .primary, .empty-canvas .secondary { gap: 6px; font-size: var(--fs-13); font-weight: 600; }
-  .empty-canvas .secondary { background: var(--chrome); box-shadow: var(--raise-1); }
-  .empty-canvas .secondary:hover:not(:disabled) { background: var(--hover); }
-  .empty-canvas .secondary:active:not(:disabled) { background: var(--pressed); }
+  .empty-canvas :global(.primary), .empty-canvas :global(.secondary) { gap: 6px; font-size: var(--fs-13); font-weight: 600; }
+  .empty-canvas :global(.secondary) { background: var(--chrome); box-shadow: var(--raise-1); }
+  .empty-canvas :global(.secondary:hover:not(:disabled)) { background: var(--hover); }
+  .empty-canvas :global(.secondary:active:not(:disabled)) { background: var(--pressed); }
   .error { max-inline-size: 28rem; font-size: var(--fs-13); overflow-wrap: anywhere; }
 </style>

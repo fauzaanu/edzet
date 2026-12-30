@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { AudioLines, Film, Image as ImageIcon } from '@lucide/svelte'
   import { onDestroy } from 'svelte'
   import Modal from '../components/Modal.svelte'
@@ -152,7 +153,7 @@
     </div>
 
     {#snippet footer()}
-      <button type="button" class="secondary" onclick={handleClose}>Close</button>
+      <Button onclick={handleClose}>Close</Button>
     {/snippet}
   </Modal>
 {/if}
@@ -194,7 +195,7 @@
     max-inline-size: 100%;
     max-block-size: calc(58vh - 32px);
     border-radius: var(--r-control);
-    background: #000;
+    background: var(--shade);
   }
 
   .audio-stage {

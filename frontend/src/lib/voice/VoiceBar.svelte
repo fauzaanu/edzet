@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { AudioLines, Check, Copy, Settings, Square, TriangleAlert, X } from '@lucide/svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { rmsToMeterLevels } from './audioCapture'
@@ -36,7 +37,7 @@
           </div>
           <strong class="time">{formatElapsed(voice.elapsedMs)}</strong>
         {:else}
-          <button type="button" class="ghost sm" title="Cancel dictation (Esc)" onclick={() => voice.cancel()}>Cancel</button>
+          <Button variant="ghost" size="sm" title="Cancel dictation (Esc)" onclick={() => voice.cancel()}>Cancel</Button>
         {/if}
       </div>
       {#if !listening}
@@ -53,43 +54,43 @@
       {/if}
       {#if listening}
         <div class="row actions">
-          <button type="button" class="ghost sm" title="Cancel dictation (Esc)" onclick={() => voice.cancel()}>Cancel</button>
-          <button type="button" class="primary sm" onpointerdown={event => event.preventDefault()} onclick={() => void voice.stop()}>
+          <Button variant="ghost" size="sm" title="Cancel dictation (Esc)" onclick={() => voice.cancel()}>Cancel</Button>
+          <Button variant="primary" size="sm" onpointerdown={event => event.preventDefault()} onclick={() => void voice.stop()}>
             <Square size={10} fill="currentColor" aria-hidden="true" />Stop &amp; transcribe
-          </button>
+          </Button>
         </div>
       {/if}
     {:else if voice.recovery}
       <div class="row">
         <AudioLines size={16} aria-hidden="true" />
         <strong role="status">Transcript ready</strong>
-        <button type="button" class="ghost sm icon dismiss" title="Dismiss transcript" aria-label="Dismiss transcript"
-          onclick={() => voice.dismissRecovery()}><X size={15} /></button>
+        <IconButton size="sm" class="dismiss" title="Dismiss transcript" label="Dismiss transcript"
+          onclick={() => voice.dismissRecovery()}><X size={15} /></IconButton>
       </div>
       <p class="reason" dir="auto">{voice.recovery.reason}</p>
       <p class="vb-recovery-text" dir="auto" data-selectable>{voice.recovery.text}</p>
       <div class="row actions">
-        <button type="button" class="ghost sm" onclick={() => void voice.copyRecovery()}>
+        <Button variant="ghost" size="sm" onclick={() => void voice.copyRecovery()}>
           {#if voice.copiedRecovery}<Check size={14} />Copied{:else}<Copy size={14} />Copy{/if}
-        </button>
-        <button type="button" class="primary sm" title="Insert into this chat"
-          onpointerdown={event => event.preventDefault()} onclick={oninsert}>Insert</button>
+        </Button>
+        <Button variant="primary" size="sm" title="Insert into this chat"
+          onpointerdown={event => event.preventDefault()} onclick={oninsert}>Insert</Button>
       </div>
     {:else}
       <div class="row">
         <TriangleAlert size={16} class="warning" aria-hidden="true" />
         <strong>Dictation failed</strong>
-        <button type="button" class="ghost sm icon dismiss" title="Dismiss" aria-label="Dismiss voice error"
-          onclick={() => voice.dismissError()}><X size={15} /></button>
+        <IconButton size="sm" class="dismiss" title="Dismiss" label="Dismiss voice error"
+          onclick={() => voice.dismissError()}><X size={15} /></IconButton>
       </div>
       <p class="reason" role="alert" dir="auto" data-selectable>{voice.error}</p>
       {#if provider?.settingsTab}
         <div class="row actions">
-          <button type="button" class="sm" title={'Configure ' + provider.name}
+          <Button size="sm" title={'Configure ' + provider.name}
             onclick={() => {
               voice.dismissError()
               plugins.openPluginSettings(provider.pluginId, provider.settingsTab)
-            }}><Settings size={14} />Configure</button>
+            }}><Settings size={14} />Configure</Button>
         </div>
       {/if}
     {/if}
@@ -120,7 +121,7 @@
     flex: none;
     inline-size: 32px;
     block-size: 32px;
-    border-radius: 9px;
+    border-radius: var(--r-title);
     color: var(--accent);
     background: var(--elevated);
     box-shadow: var(--raise-1);
@@ -133,7 +134,7 @@
   /* Give model and provider their own line before the timer or actions crowd them out. */
   @container (max-inline-size: 340px) {
     .session { flex-wrap: wrap; row-gap: 5px; }
-    .session .emblem { inline-size: 26px; block-size: 26px; border-radius: 7px; }
+    .session .emblem { inline-size: 26px; block-size: 26px; border-radius: var(--r-small); }
     .heading { display: contents; }
     .phase { flex: 1; flex-wrap: wrap; row-gap: 0; }
     .detail { order: 1; flex: 0 0 100%; min-inline-size: 0; }
@@ -142,14 +143,14 @@
   .wave span {
     inline-size: 2.5px;
     block-size: 23px;
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     background: currentColor;
     transform: scaleY(var(--level));
     transition: transform 90ms linear var(--delay);
   }
   .progress-label { margin-block: 10px 5px; justify-content: space-between; overflow-wrap: anywhere; }
   .progress-label strong { color: var(--accent); }
-  .track { block-size: 4px; overflow: hidden; border-radius: 4px; background: var(--line); }
+  .track { block-size: 4px; overflow: hidden; border-radius: var(--r-paper); background: var(--line); }
   .track span {
     display: block;
     block-size: 100%;
@@ -174,10 +175,10 @@
   .vb-interim:dir(rtl), .vb-recovery-text:dir(rtl) { font-family: var(--writing-font); }
   .vb-recovery-text { background: var(--elevated); padding: 6px 8px; border-radius: var(--r-chip); }
   .actions { justify-content: flex-end; margin-block-start: 9px; gap: 4px; }
-  .row button.sm { flex: none; font-size: var(--fs-12); padding-inline: 8px; }
-  .row button.ghost { color: var(--muted); }
-  .row button.dismiss { margin: -4px -5px -4px auto; padding: 0; }
-  .actions button.sm:not(.ghost, .primary) { background: var(--elevated); border-color: var(--line); }
+  .row :global(button.sm) { flex: none; font-size: var(--fs-12); padding-inline: 8px; }
+  .row :global(button.ghost) { color: var(--muted); }
+  .row :global(button.dismiss) { margin-block: -4px; margin-inline: auto -5px; padding: 0; }
+  .actions :global(button.sm:not(.ghost, .primary)) { background: var(--elevated); border-color: var(--line); }
   .row :global(.warning) { color: var(--danger); }
   @media (prefers-reduced-motion: reduce) {
     .wave span, .track span { transition: none; }

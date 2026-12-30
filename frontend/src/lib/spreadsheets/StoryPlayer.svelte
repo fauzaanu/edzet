@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import {
     AlertTriangle,
     ChevronLeft,
@@ -187,36 +188,29 @@
   <!-- Playback & Export Toolbar -->
   <header class="story-bar">
     <div class="transport" role="group" aria-label="Story playback controls">
-      <button
-        type="button"
-        class="ghost sm"
+      <Button variant="ghost" size="sm"
         disabled={safeIndex <= 0}
         title="Previous step (Left arrow)"
         onclick={stepPrev}
       >
         <ChevronLeft size={14} strokeWidth={2} aria-hidden="true" />
         Previous
-      </button>
+      </Button>
 
       <span class="step-counter" dir="ltr">
         Step {steps.length > 0 ? safeIndex + 1 : 0} of {steps.length}
       </span>
 
-      <button
-        type="button"
-        class="ghost sm"
+      <Button variant="ghost" size="sm"
         disabled={safeIndex >= steps.length - 1}
         title="Next step (Right arrow)"
         onclick={stepNext}
       >
         Next
         <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
-      </button>
+      </Button>
 
-      <button
-        type="button"
-        class="sm"
-        class:primary={playing}
+      <Button variant={playing ? 'primary' : 'secondary'} size="sm"
         disabled={!autoPlayAllowed || steps.length <= 1}
         title={autoPlayAllowed ? (playing ? 'Pause playback' : 'Auto-advance steps') : 'Auto-play disabled for reduced motion'}
         onclick={togglePlay}
@@ -228,42 +222,36 @@
           <Play size={13} strokeWidth={2} aria-hidden="true" />
           Play
         {/if}
-      </button>
+      </Button>
 
-      <button
-        type="button"
-        class="ghost sm"
+      <Button variant="ghost" size="sm"
         disabled={steps.length <= 1 && safeIndex === 0}
         title="Return to first step"
         onclick={replay}
       >
         <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
         Replay
-      </button>
+      </Button>
     </div>
 
     {#if onexport}
       <div class="export-actions">
-        <button
-          type="button"
-          class="ghost sm"
+        <Button variant="ghost" size="sm"
           disabled={exporting || steps.length === 0}
           title="Export offline static SVG sequence with stripped hidden columns"
           onclick={() => onexport('svg')}
         >
           <FileImage size={13} strokeWidth={1.75} aria-hidden="true" />
           Export SVG
-        </button>
-        <button
-          type="button"
-          class="sm primary"
+        </Button>
+        <Button variant="primary" size="sm"
           disabled={exporting || steps.length === 0}
           title="Export self-contained offline HTML story bundle with zero scripts"
           onclick={() => onexport('html')}
         >
           <FileCode2 size={13} strokeWidth={1.75} aria-hidden="true" />
           Export HTML
-        </button>
+        </Button>
       </div>
     {/if}
   </header>
@@ -289,9 +277,7 @@
       <ol class="step-list">
         {#each steps as step, i (step.id)}
           <li class="step-item">
-            <button
-              type="button"
-              class="step-btn"
+            <Button variant="plain" class="step-btn"
               aria-current={i === safeIndex ? 'step' : undefined}
               onclick={() => { playing = false; goTo(i) }}
             >
@@ -312,7 +298,7 @@
                   </span>
                 </span>
               </span>
-            </button>
+            </Button>
           </li>
         {/each}
       </ol>
@@ -334,7 +320,7 @@
           {#if currentStep.camera || selectionChips.length > 0 || (currentStep.highlightIds?.length ?? 0) > 0}
             <div class="meta-grid">
               {#if currentStep.camera}
-                <div class="meta-card">
+                <div class="meta-group">
                   <span class="meta-title">
                     <Compass size={13} strokeWidth={1.75} aria-hidden="true" />
                     Map camera
@@ -344,7 +330,7 @@
               {/if}
 
               {#if selectionChips.length > 0}
-                <div class="meta-card">
+                <div class="meta-group">
                   <span class="meta-title">
                     <Filter size={13} strokeWidth={1.75} aria-hidden="true" />
                     Step filters
@@ -360,7 +346,7 @@
               {/if}
 
               {#if currentStep.highlightIds?.length}
-                <div class="meta-card">
+                <div class="meta-group">
                   <span class="meta-title">
                     <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
                     Highlighted entities
@@ -393,7 +379,7 @@
                 <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span dir="auto">{currentStepError}</span>
                 {#if onretry && currentStep}
-                  <button type="button" class="ghost sm" onclick={() => onretry(safeIndex, currentStep)}>Retry</button>
+                  <Button variant="ghost" size="sm" onclick={() => onretry(safeIndex, currentStep)}>Retry</Button>
                 {/if}
               </div>
             {:else if currentEval?.panels?.length}
@@ -457,7 +443,7 @@
 
           <!-- Offline Export DataAudit Disclosure -->
           {#if exportAudit}
-            <section class="audit-card" aria-label="Offline export data audit">
+            <section class="audit-section" aria-label="Offline export data audit">
               <header class="audit-head">
                 <ShieldCheck size={15} strokeWidth={1.75} aria-hidden="true" />
                 <h4>Offline Export Data Audit</h4>
@@ -586,7 +572,7 @@
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
-  .step-error button {
+  .step-error :global(button) {
     flex: none;
     margin-inline-start: auto;
   }
@@ -628,8 +614,8 @@
   .step-item {
     flex: none;
   }
-  /* Per WebKit CSS rules in docs/UI.md: display: block on card <button> with inner flex <span> wrapper and no overflow: hidden */
-  .step-btn {
+  /* Per WebKit CSS rules in docs/UI.md: display: block on card button with inner flex <span> wrapper and no overflow: hidden */
+  .step-item :global(.step-btn) {
     display: block;
     inline-size: 100%;
     padding: 8px 10px;
@@ -639,10 +625,10 @@
     text-align: start;
     white-space: normal;
   }
-  .step-btn:hover:not(:disabled) {
+  .step-item :global(.step-btn:hover:not(:disabled)) {
     background: var(--hover);
   }
-  .step-btn[aria-current='step'] {
+  .step-item :global(.step-btn[aria-current='step']) {
     background: var(--selection);
     border-color: var(--accent);
     color: var(--accent);
@@ -666,7 +652,7 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
-  .step-btn[aria-current='step'] .step-num {
+  .step-item :global(.step-btn[aria-current='step'] .step-num) {
     background: var(--accent-solid);
     color: var(--on-accent);
   }
@@ -747,14 +733,11 @@
     align-content: start;
     grid-auto-rows: max-content;
   }
-  .meta-card {
+  .meta-group {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 10px;
-    border-radius: var(--r-control);
-    background: var(--chrome);
-    border: 1px solid var(--line);
+    padding-block: 10px;
     min-inline-size: 0;
   }
   .meta-title {
@@ -868,14 +851,12 @@
     color: var(--muted);
   }
 
-  .audit-card {
+  .audit-section {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px;
-    border-radius: var(--r-control);
-    background: var(--success-tint);
-    border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--line);
   }
   .audit-head {
     display: flex;
@@ -934,7 +915,7 @@
     color: var(--muted);
   }
 
-  button:focus-visible {
+  .story-player :global(button:focus-visible) {
     text-decoration: underline;
   }
 </style>

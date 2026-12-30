@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, Input } from '../ui'
   import { BookOpen, Check, Copy, Download, LoaderCircle, Plus, Search, Sparkles, Trash2, Upload, X } from '@lucide/svelte'
   import { Clipboard } from '../core/runtime'
   import { onMount, tick } from 'svelte'
@@ -358,36 +359,30 @@
 
 <div class="dict-panel" dir="ltr" lang="en">
   <div class="dict-tabs" role="tablist" aria-label="Dhivehi language tools">
-    <button
-      type="button"
+    <Button variant="plain" class={{ active: store.activeTab === 'review' }}
       role="tab"
       aria-selected={store.activeTab === 'review'}
-      class:active={store.activeTab === 'review'}
       onclick={() => switchTab('review')}
     >
       <span>Review</span>
       {#if reviewBadgeCount > 0}
         <span class="tab-count">{reviewBadgeCount}</span>
       {/if}
-    </button>
-    <button
-      type="button"
+    </Button>
+    <Button variant="plain" class={{ active: store.activeTab === 'lookup' }}
       role="tab"
       aria-selected={store.activeTab === 'lookup'}
-      class:active={store.activeTab === 'lookup'}
       onclick={() => switchTab('lookup')}
     >
       Lookup
-    </button>
-    <button
-      type="button"
+    </Button>
+    <Button variant="plain" class={{ active: store.activeTab === 'manage' }}
       role="tab"
       aria-selected={store.activeTab === 'manage'}
-      class:active={store.activeTab === 'manage'}
       onclick={() => switchTab('manage')}
     >
       Manage
-    </button>
+    </Button>
   </div>
 
   {#if store.error}
@@ -405,10 +400,7 @@
             <Sparkles size={12} strokeWidth={1.9} />
             <span class="model-name">{activeTarget.configured ? activeTarget.label : 'No AI configured'}</span>
           </span>
-          <button
-            type="button"
-            class="review-cta"
-            class:primary={!store.reviewRunning}
+          <Button variant={store.reviewRunning ? 'secondary' : 'primary'} class="review-cta"
             disabled={!store.reviewRunning && (!hasThaanaDoc || !activeTarget.configured)}
             title={!activeTarget.configured
               ? 'Configure an AI provider to run language review'
@@ -425,21 +417,18 @@
             {:else}
               <span>Review</span>
             {/if}
-          </button>
+          </Button>
         </div>
 
         <div class="focus-chips" role="group" aria-label="Review focus">
           {#each focusOptions as opt (opt.id)}
-            <button
-              type="button"
-              class="focus-chip"
-              class:active={store.reviewFocus === opt.id}
+            <Button variant="plain" class={['focus-chip', { active: store.reviewFocus === opt.id }]}
               aria-pressed={store.reviewFocus === opt.id}
               disabled={store.reviewRunning}
               onclick={() => { store.reviewFocus = opt.id }}
             >
               {opt.label}
-            </button>
+            </Button>
           {/each}
         </div>
 
@@ -464,9 +453,9 @@
                   <span class="badge">{cat}: {count}</span>
                 {/each}
               </div>
-              <button type="button" class="ghost xs clear-btn" onclick={() => store.clearReview()}>
+              <Button variant="ghost" size="xs" class="clear-btn" onclick={() => store.clearReview()}>
                 <X size={12} strokeWidth={2} />Clear
-              </button>
+              </Button>
             </div>
             {#if store.reviewResult.summary}
               <p class="review-summary-text" dir="auto">{store.reviewResult.summary}</p>
@@ -477,7 +466,7 @@
             {#each reviewSuggestions as item (item.id)}
               {@const rtlDiff = containsThaana(item.original) || containsThaana(item.replacement)}
               <article class="finding-card">
-                <button type="button" class="finding-jump" onclick={() => jumpToSuggestion(item)}>
+                <Button variant="plain" class="finding-jump" onclick={() => jumpToSuggestion(item)}>
                   <span class="finding-top">
                     <span class="badge" data-tone={categoryTone(item.category, item.severity)}>
                       {formatCategory(item.category)}
@@ -494,14 +483,14 @@
                   {#if item.reason}
                     <span class="finding-reason" dir="auto">{item.reason}</span>
                   {/if}
-                </button>
+                </Button>
                 <div class="finding-actions">
-                  <button type="button" class="pill-btn primary" onclick={() => applySuggestion(item)}>
+                  <Button variant="primary" class="pill-btn" onclick={() => applySuggestion(item)}>
                     Apply
-                  </button>
-                  <button type="button" class="pill-btn" onclick={() => store.dismissSuggestion(item.id)}>
+                  </Button>
+                  <Button variant="plain" class="pill-btn" onclick={() => store.dismissSuggestion(item.id)}>
                     Dismiss
-                  </button>
+                  </Button>
                 </div>
               </article>
             {/each}
@@ -525,7 +514,7 @@
           {#if store.issues.length > 0}
             {#each store.issues as issue, idx (issue.start + ':' + issue.end + ':' + issue.kind + ':' + idx)}
               <article class="issue-card">
-                <button type="button" class="issue-jump" onclick={() => jumpToIssue(issue)}>
+                <Button variant="plain" class="issue-jump" onclick={() => jumpToIssue(issue)}>
                   <span class="issue-top">
                     <strong class="issue-word" dir="auto">{issue.word || 'Selection'}</strong>
                     <span class="badge" class:danger={issue.severity === 'error'} class:warn={issue.severity === 'warning'}>
@@ -533,25 +522,25 @@
                     </span>
                   </span>
                   <span class="issue-msg" dir="auto">{issue.message}</span>
-                </button>
+                </Button>
                 <div class="issue-actions">
                   {#each (issue.fixes ?? []).slice(0, 3) as fix}
-                    <button type="button" class="pill-btn primary" onclick={() => applyIssueFix(issue, fix.text)}>
+                    <Button variant="primary" class="pill-btn" onclick={() => applyIssueFix(issue, fix.text)}>
                       {fix.label}
-                    </button>
+                    </Button>
                   {/each}
                   {#if issue.word && store.containsThaana(issue.word)}
-                    <button type="button" class="pill-btn" onclick={() => void store.addCustomWord('personal', projectId, issue.word ?? '')}>
+                    <Button variant="plain" class="pill-btn" onclick={() => void store.addCustomWord('personal', projectId, issue.word ?? '')}>
                       + Personal
-                    </button>
+                    </Button>
                     {#if projectId}
-                      <button type="button" class="pill-btn" onclick={() => void store.addCustomWord('vault', projectId, issue.word ?? '')}>
+                      <Button variant="plain" class="pill-btn" onclick={() => void store.addCustomWord('vault', projectId, issue.word ?? '')}>
                         + Vault
-                      </button>
+                      </Button>
                     {/if}
-                    <button type="button" class="pill-btn" onclick={() => store.ignoreWord(issue.word ?? '')}>
+                    <Button variant="plain" class="pill-btn" onclick={() => store.ignoreWord(issue.word ?? '')}>
                       Ignore
-                    </button>
+                    </Button>
                   {/if}
                 </div>
               </article>
@@ -565,7 +554,7 @@
       <div class="lookup-bar">
         <div class="search-box">
           <Search size={14} strokeWidth={1.8} />
-          <input
+          <Input
             type="search"
             bind:value={store.searchQuery}
             dir="auto"
@@ -574,10 +563,7 @@
             oninput={() => { if (!store.searchQuery.trim()) store.clearLookupAI() }}
           />
         </div>
-        <button
-          type="button"
-          class="ask-ai-btn"
-          class:primary={!store.lookupAIRunning}
+        <Button variant={store.lookupAIRunning ? 'secondary' : 'primary'} class="ask-ai-btn"
           disabled={!store.lookupAIRunning && (!store.searchQuery.trim() || !activeTarget.configured)}
           title={!activeTarget.configured
             ? 'Configure an AI provider to ask AI'
@@ -593,7 +579,7 @@
             <Sparkles size={13} strokeWidth={1.9} />
             <span>Ask AI</span>
           {/if}
-        </button>
+        </Button>
       </div>
 
       {#if store.lookupAIError}
@@ -650,24 +636,24 @@
             {/if}
             <footer class="entry-actions">
               {#if projectId}
-                <button type="button" class="pill-btn primary" onclick={() => void saveAIResult(aiRes, 'vault')}>
+                <Button variant="primary" class="pill-btn" onclick={() => void saveAIResult(aiRes, 'vault')}>
                   {#if savedAIKey === `vault:${aiRes.phrase || aiRes.word}`}
                     <Check size={12} strokeWidth={2} />Saved
                   {:else}
                     + Vault
                   {/if}
-                </button>
+                </Button>
               {/if}
-              <button type="button" class="pill-btn" onclick={() => void saveAIResult(aiRes, 'personal')}>
+              <Button variant="plain" class="pill-btn" onclick={() => void saveAIResult(aiRes, 'personal')}>
                 {#if savedAIKey === `personal:${aiRes.phrase || aiRes.word}`}
                   <Check size={12} strokeWidth={2} />Saved
                 {:else}
                   + Personal
                 {/if}
-              </button>
-              <button type="button" class="ghost xs" onclick={() => void copyAIResult(aiRes)}>
+              </Button>
+              <Button variant="ghost" size="xs" onclick={() => void copyAIResult(aiRes)}>
                 <Copy size={12} strokeWidth={1.8} />{copiedKey === 'ai:' + (aiRes.phrase || aiRes.word) ? 'Copied' : 'Copy'}
-              </button>
+              </Button>
             </footer>
           </article>
         {/if}
@@ -683,9 +669,9 @@
                 <span class="progress-label">{radheefProgress.percent}%</span>
               </div>
             {:else}
-              <button type="button" class="primary sm" disabled={store.busy} onclick={() => void store.downloadRadheef()}>
+              <Button variant="primary" size="sm" disabled={store.busy} onclick={() => void store.downloadRadheef()}>
                 <Download size={14} strokeWidth={1.8} />Install Radheef
-              </button>
+              </Button>
             {/if}
           </div>
         {:else if searching && !results.length}
@@ -693,14 +679,12 @@
         {:else if store.searchQuery.trim() && !results.length && !store.lookupAIResult && !store.lookupAIRunning}
           <div class="empty-card">
             <p class="empty-copy">No offline entries found for “{store.searchQuery.trim()}”.</p>
-            <button
-              type="button"
-              class="primary sm"
+            <Button variant="primary" size="sm"
               disabled={!activeTarget.configured}
               onclick={handleAskOrStopLookupAI}
             >
               <Sparkles size={13} strokeWidth={1.9} />Ask AI
-            </button>
+            </Button>
           </div>
         {:else if !store.searchQuery.trim() && !store.lookupAIResult}
           <p class="muted-note">Type a Dhivehi or English word for offline Radheef definitions, or click Ask AI.</p>
@@ -721,13 +705,13 @@
                 <p class="entry-en" dir="ltr">{entry.defEn}</p>
               {/if}
               <footer class="entry-actions">
-                <button type="button" class="ghost xs" onclick={() => void copyEntry(entry, idx)}>
+                <Button variant="ghost" size="xs" onclick={() => void copyEntry(entry, idx)}>
                   <Copy size={12} strokeWidth={1.8} />{copiedKey === `${entry.word}:${idx}` ? 'Copied' : 'Copy'}
-                </button>
+                </Button>
                 {#if editableTextDoc && editorBridge.current?.getSelection()}
-                  <button type="button" class="ghost xs" onclick={() => void insertWord(entry.word)}>
+                  <Button variant="ghost" size="xs" onclick={() => void insertWord(entry.word)}>
                     Insert
-                  </button>
+                  </Button>
                 {/if}
               </footer>
             </article>
@@ -740,29 +724,29 @@
       <section class="manage-section">
         <h3>Checks &amp; Hover</h3>
         <label class="toggle-row">
-          <input type="checkbox" checked={store.prefs.lintOrthography} onchange={e => store.setPref('lintOrthography', e.currentTarget.checked)} />
+          <Checkbox checked={store.prefs.lintOrthography} onchange={e => store.setPref('lintOrthography', e.currentTarget.checked)} />
           <span>Thaana orthography linter</span>
         </label>
         <label class="toggle-row">
-          <input type="checkbox" checked={store.prefs.highlightUnknownWords} onchange={e => store.setPref('highlightUnknownWords', e.currentTarget.checked)} />
+          <Checkbox checked={store.prefs.highlightUnknownWords} onchange={e => store.setPref('highlightUnknownWords', e.currentTarget.checked)} />
           <span class="toggle-text">
             <span>Strict unknown-word underlines</span>
             <small>Opt-in · flags words absent from offline Radheef</small>
           </span>
         </label>
         <label class="toggle-row">
-          <input type="checkbox" checked={store.prefs.checkPunctuation} onchange={e => store.setPref('checkPunctuation', e.currentTarget.checked)} />
+          <Checkbox checked={store.prefs.checkPunctuation} onchange={e => store.setPref('checkPunctuation', e.currentTarget.checked)} />
           <span>Punctuation &amp; bidi hints</span>
         </label>
         <label class="toggle-row">
-          <input type="checkbox" checked={store.prefs.hoverLookup} onchange={e => store.setPref('hoverLookup', e.currentTarget.checked)} />
+          <Checkbox checked={store.prefs.hoverLookup} onchange={e => store.setPref('hoverLookup', e.currentTarget.checked)} />
           <span class="toggle-text">
             <span>Hover dictionary</span>
             <small>Hold {hoverHotkey} while hovering a word</small>
           </span>
         </label>
         <label class="toggle-row">
-          <input type="checkbox" checked={store.prefs.checkAIOutput} onchange={e => store.setPref('checkAIOutput', e.currentTarget.checked)} />
+          <Checkbox checked={store.prefs.checkAIOutput} onchange={e => store.setPref('checkAIOutput', e.currentTarget.checked)} />
           <span>AI preview warnings</span>
         </label>
       </section>
@@ -782,14 +766,14 @@
             </div>
           {:else}
             <div class="dataset-actions">
-              <button type="button" class="sm" class:primary={!store.status?.radheef?.installed} disabled={store.busy}
+              <Button variant={!store.status?.radheef?.installed ? 'primary' : 'secondary'} size="sm" disabled={store.busy}
                 onclick={() => void store.downloadRadheef()}>
                 {store.status?.radheef?.installed ? 'Re-install' : 'Install'}
-              </button>
+              </Button>
               {#if store.status?.radheef?.installed}
-                <button type="button" class="ghost sm" disabled={store.busy} onclick={() => void store.deleteDataset('radheef')}>
+                <Button variant="ghost" size="sm" disabled={store.busy} onclick={() => void store.deleteDataset('radheef')}>
                   Remove
-                </button>
+                </Button>
               {/if}
             </div>
           {/if}
@@ -808,44 +792,44 @@
             </div>
           {:else}
             <div class="dataset-actions">
-              <button type="button" class="sm" disabled={store.busy} onclick={() => void store.downloadWiktionary()}>
+              <Button size="sm" disabled={store.busy} onclick={() => void store.downloadWiktionary()}>
                 {store.status?.wiktionary?.installed ? 'Re-install' : 'Install'}
-              </button>
+              </Button>
               {#if store.status?.wiktionary?.installed}
-                <button type="button" class="ghost sm" disabled={store.busy} onclick={() => void store.deleteDataset('wiktionary')}>
+                <Button variant="ghost" size="sm" disabled={store.busy} onclick={() => void store.deleteDataset('wiktionary')}>
                   Remove
-                </button>
+                </Button>
               {/if}
             </div>
           {/if}
         </div>
 
-        <button type="button" class="sm import-btn" disabled={store.busy} onclick={() => void store.pickAndImportPack()}>
+        <Button size="sm" class="import-btn" disabled={store.busy} onclick={() => void store.pickAndImportPack()}>
           <Upload size={13} strokeWidth={1.8} />Import Pack
-        </button>
+        </Button>
       </section>
 
       <section class="manage-section">
         <div class="section-head">
           <h3>Custom Words</h3>
           <div class="scope-switch" role="group" aria-label="Custom dictionary scope">
-            <button type="button" class:active={customScope === 'personal'} onclick={() => { customScope = 'personal' }}>
+            <Button variant="plain" class={{ active: customScope === 'personal' }} onclick={() => { customScope = 'personal' }}>
               Personal
-            </button>
+            </Button>
             {#if projectId}
-              <button type="button" class:active={customScope === 'vault'} onclick={() => { customScope = 'vault' }}>
+              <Button variant="plain" class={{ active: customScope === 'vault' }} onclick={() => { customScope = 'vault' }}>
                 Vault
-              </button>
+              </Button>
             {/if}
           </div>
         </div>
 
         <form class="add-word-form" onsubmit={addCustom}>
-          <input type="text" bind:value={newWord} dir="auto" placeholder="Word (e.g. އެޑްޒެޓް)" aria-label="Custom word" />
-          <input type="text" bind:value={newNote} dir="auto" placeholder="Definition or note (optional)" aria-label="Definition or note" />
-          <button type="submit" class="sm primary" disabled={!newWord.trim() || addingWord}>
+          <Input type="text" bind:value={newWord} dir="auto" placeholder="Word (e.g. އެޑްޒެޓް)" aria-label="Custom word" />
+          <Input type="text" bind:value={newNote} dir="auto" placeholder="Definition or note (optional)" aria-label="Definition or note" />
+          <Button variant="primary" size="sm" type="submit" disabled={!newWord.trim() || addingWord}>
             <Plus size={13} strokeWidth={2} />Add
-          </button>
+          </Button>
         </form>
 
         {#if !activeCustomWords.length}
@@ -860,15 +844,13 @@
                     <span dir="auto">{item.definition || item.note}</span>
                   {/if}
                 </div>
-                <button
-                  type="button"
-                  class="ghost xs icon-only"
+                <Button variant="ghost" size="xs" class="icon-only"
                   aria-label={'Remove ' + item.word}
                   title="Remove"
                   onclick={() => void removeCustom(customScope === 'vault' && projectId ? 'vault' : 'personal', item.word)}
                 >
                   <Trash2 size={13} strokeWidth={1.8} />
-                </button>
+                </Button>
               </li>
             {/each}
           </ul>
@@ -899,7 +881,7 @@
     background: var(--pill);
     flex: none;
   }
-  .dict-tabs button {
+  .dict-tabs :global(button) {
     flex: 1;
     min-block-size: 28px;
     padding: 4px 8px;
@@ -916,15 +898,15 @@
     cursor: pointer;
     outline: none;
   }
-  .dict-tabs button.active {
+  .dict-tabs :global(button.active) {
     background: var(--paper);
     color: var(--ink);
-    box-shadow: var(--raise-subtle, 0 1px 2px rgba(0, 0, 0, 0.08));
+    box-shadow: var(--raise-1);
   }
   .tab-count {
-    font-size: 11px;
+    font-size: var(--fs-11);
     padding: 0 5px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--surface);
     color: var(--ink);
   }
@@ -982,10 +964,10 @@
     gap: 5px;
     min-inline-size: 0;
     padding: 3px 8px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--ink);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
   .model-pill.muted {
@@ -996,7 +978,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .review-cta {
+  .dict-panel :global(.review-cta) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1013,12 +995,12 @@
     cursor: pointer;
     outline: none;
   }
-  .review-cta.primary {
+  .dict-panel :global(.review-cta.primary) {
     background: var(--primary, var(--accent-solid));
     border-color: var(--primary, var(--accent-solid));
-    color: var(--on-accent, #fff);
+    color: var(--on-accent);
   }
-  .review-cta:disabled {
+  .dict-panel :global(.review-cta:disabled) {
     opacity: 0.45;
     cursor: default;
   }
@@ -1027,19 +1009,19 @@
     flex-wrap: wrap;
     gap: 4px;
   }
-  .focus-chip {
+  .dict-panel :global(.focus-chip) {
     min-block-size: 24px;
     padding: 2px 9px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--paper);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     cursor: pointer;
     outline: none;
   }
-  .focus-chip.active {
+  .dict-panel :global(.focus-chip.active) {
     background: var(--accent-tint);
     border-color: var(--accent);
     color: var(--accent);
@@ -1047,7 +1029,7 @@
   .review-hint {
     margin: 0;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     line-height: 1.4;
   }
 
@@ -1073,7 +1055,7 @@
     gap: 4px;
     min-inline-size: 0;
   }
-  .clear-btn {
+  .dict-panel :global(.clear-btn) {
     flex: none;
   }
   .review-summary-text {
@@ -1094,7 +1076,7 @@
     border-radius: var(--r-card);
     background: var(--surface);
   }
-  .finding-jump {
+  .dict-panel :global(.finding-jump) {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -1137,7 +1119,7 @@
     text-decoration: none;
     background: var(--accent-tint);
     padding: 0 4px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
   }
   .diff-arrow {
     color: var(--quiet);
@@ -1171,14 +1153,14 @@
   }
   .hygiene-head h3 {
     margin: 0;
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.03em;
   }
   .quiet-label {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--quiet);
   }
 
@@ -1204,7 +1186,7 @@
   .search-box:focus-within {
     border-color: var(--muted);
   }
-  .search-box input {
+  .search-box :global(input) {
     flex: 1;
     min-inline-size: 0;
     border: 0;
@@ -1213,7 +1195,7 @@
     font-size: var(--fs-13);
     outline: none;
   }
-  .ask-ai-btn {
+  .dict-panel :global(.ask-ai-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1230,12 +1212,12 @@
     cursor: pointer;
     outline: none;
   }
-  .ask-ai-btn.primary {
+  .dict-panel :global(.ask-ai-btn.primary) {
     background: var(--primary, var(--accent-solid));
     border-color: var(--primary, var(--accent-solid));
-    color: var(--on-accent, #fff);
+    color: var(--on-accent);
   }
-  .ask-ai-btn:disabled {
+  .dict-panel :global(.ask-ai-btn:disabled) {
     opacity: 0.45;
     cursor: default;
   }
@@ -1315,7 +1297,7 @@
     font-size: var(--fs-12);
   }
   .entry-word {
-    font-size: 15px;
+    font-size: var(--fs-15);
     font-weight: 600;
     user-select: text;
   }
@@ -1327,10 +1309,10 @@
   }
   .badge {
     padding: 1px 6px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
   .badge.accent,
@@ -1412,7 +1394,7 @@
     align-items: center;
   }
 
-  .issue-jump {
+  .dict-panel :global(.issue-jump) {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -1447,25 +1429,25 @@
     flex-wrap: wrap;
     gap: 5px;
   }
-  .pill-btn {
+  .dict-panel :global(.pill-btn) {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-block-size: 24px;
     padding: 2px 8px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--ink);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     cursor: pointer;
     outline: none;
   }
-  .pill-btn.primary {
+  .dict-panel :global(.pill-btn.primary) {
     background: var(--primary, var(--accent-solid));
     border-color: var(--primary, var(--accent-solid));
-    color: var(--on-accent, #fff);
+    color: var(--on-accent);
   }
 
   .manage-section {
@@ -1494,7 +1476,7 @@
     font-size: var(--fs-13);
     cursor: pointer;
   }
-  .toggle-row input {
+  .toggle-row :global(input) {
     margin-block-start: 3px;
   }
   .toggle-text {
@@ -1504,7 +1486,7 @@
   }
   .toggle-text small {
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     line-height: 1.35;
   }
 
@@ -1517,18 +1499,18 @@
   .dataset-meta {
     margin: 0;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
   }
   .dataset-actions {
     display: flex;
     gap: 6px;
   }
-  .dataset-actions button:not(.primary):not(.ghost),
-  .import-btn {
+  .dataset-actions :global(button:not(.primary):not(.ghost)),
+  .dict-panel :global(.import-btn) {
     background: var(--pill);
     border: 1px solid var(--line);
   }
-  .import-btn {
+  .dict-panel :global(.import-btn) {
     align-self: flex-start;
   }
 
@@ -1541,7 +1523,7 @@
   .progress-bar {
     flex: 1;
     block-size: 6px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--pill);
     overflow: hidden;
   }
@@ -1551,7 +1533,7 @@
     transition: width 120ms ease;
   }
   .progress-label {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -1569,18 +1551,18 @@
     border-radius: var(--r-control);
     background: var(--pill);
   }
-  .scope-switch button {
+  .scope-switch :global(button) {
     min-block-size: 22px;
     padding: 2px 7px;
     border: 0;
     border-radius: calc(var(--r-control) - 2px);
     background: transparent;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     cursor: pointer;
     outline: none;
   }
-  .scope-switch button.active {
+  .scope-switch :global(button.active) {
     background: var(--paper);
     color: var(--ink);
   }
@@ -1590,7 +1572,7 @@
     flex-direction: column;
     gap: 6px;
   }
-  .add-word-form input {
+  .add-word-form :global(input) {
     min-block-size: 30px;
     padding: 4px 8px;
     border: 1px solid var(--line);
@@ -1600,10 +1582,10 @@
     font-size: var(--fs-12);
     outline: none;
   }
-  .add-word-form input:focus {
+  .add-word-form :global(input:focus) {
     border-color: var(--muted);
   }
-  .add-word-form button {
+  .add-word-form :global(button) {
     align-self: flex-start;
   }
 
@@ -1637,7 +1619,7 @@
     overflow-wrap: anywhere;
   }
   .custom-info span {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--muted);
     overflow-wrap: anywhere;
   }

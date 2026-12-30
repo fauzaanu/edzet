@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, IconButton, Input, SegmentedControl, Select, useModal } from '../ui'
   import { onMount, untrack } from 'svelte'
   import {
     Braces,
@@ -36,7 +37,6 @@
   import { ExportFormat } from '../api/workspace'
   import { listSpreadsheets } from '../spreadsheets/api'
   import type { SpreadsheetSummary } from '../../../bindings/edzet/internal/app/models'
-  import { useModal } from '../components/Modal.svelte'
   import { extractDraftMergeFields, notifyMergeConfigChanged, previewFilenamePattern } from '../editor/mergeFields'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -811,12 +811,12 @@
           </span>
           {#if resultPath}
             <div class="success-actions">
-              <button type="button" class="secondary sm" disabled={openingOutput} onclick={() => void launchOutputAction(openExportedFile)}>
+              <Button size="sm" disabled={openingOutput} onclick={() => void launchOutputAction(openExportedFile)}>
                 <ExternalLink size={13} strokeWidth={1.75} />Open
-              </button>
-              <button type="button" class="secondary sm" disabled={openingOutput} title={revealLabel} onclick={() => void launchOutputAction(revealExportedFile)}>
+              </Button>
+              <Button size="sm" disabled={openingOutput} title={revealLabel} onclick={() => void launchOutputAction(revealExportedFile)}>
                 <FolderOpen size={13} strokeWidth={1.75} />Reveal
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -834,10 +834,10 @@
       </span>
     {/if}
   </div>
-  <button type="button" class="ghost" disabled={exporting} onclick={() => { if (!exporting) onclose?.() }}>
+  <Button variant="ghost" disabled={exporting} onclick={() => { if (!exporting) onclose?.() }}>
     {exportResult ? t('close') : t('cancel')}
-  </button>
-  <button type="button" class="primary" disabled={!canExport} onclick={() => void runExport()}>
+  </Button>
+  <Button variant="primary" disabled={!canExport} onclick={() => void runExport()}>
     {#if exporting}
       <LoaderCircle size={14} strokeWidth={2} class="spin" />Exporting…
     {:else if recordCount > 0}
@@ -845,7 +845,7 @@
     {:else}
       Export
     {/if}
-  </button>
+  </Button>
 {/snippet}
 
 <div class="mail-merge" lang="en" dir="ltr">
@@ -862,31 +862,14 @@
             {/if}
           </div>
 
-          <div class="segmented" role="group" aria-label="Data source type">
-            <button
-              type="button"
-              class="seg-btn"
-              aria-pressed={sourceKind === 'spreadsheet'}
-              disabled={exporting}
-              onclick={() => switchSourceKind('spreadsheet')}
-            >
-              <FileSpreadsheet size={14} strokeWidth={1.75} />Vault Spreadsheet
-            </button>
-            <button
-              type="button"
-              class="seg-btn"
-              aria-pressed={sourceKind === 'external'}
-              disabled={exporting}
-              onclick={() => switchSourceKind('external')}
-            >
-              <Upload size={14} strokeWidth={1.75} />Excel / CSV File
-            </button>
-          </div>
+          <SegmentedControl label="Data source type" value={sourceKind} disabled={exporting}
+            options={[{ id: 'spreadsheet', label: 'Vault Spreadsheet' }, { id: 'external', label: 'Excel / CSV File' }]}
+            onchange={switchSourceKind} />
 
           {#if sourceKind === 'spreadsheet'}
             <div class="field-group">
               <label for="mm-spreadsheet">Spreadsheet</label>
-              <select
+              <Select
                 id="mm-spreadsheet"
                 dir="auto"
                 value={selectedSpreadsheetId}
@@ -897,7 +880,7 @@
                 {#each spreadsheets as sheetItem (sheetItem.id)}
                   <option value={sheetItem.id}>{sheetItem.title || 'Untitled spreadsheet'}</option>
                 {/each}
-              </select>
+              </Select>
               {#if spreadsheetsError}
                 <p class="footer-error" role="alert" dir="auto">Could not load spreadsheets: {spreadsheetsError}</p>
               {:else if !loading && !spreadsheets.length}
@@ -906,9 +889,9 @@
             </div>
           {:else}
             <div class="file-picker-row">
-              <button type="button" class="secondary sm" disabled={exporting} onclick={() => void pickExternalFile()}>
+              <Button size="sm" disabled={exporting} onclick={() => void pickExternalFile()}>
                 <Upload size={14} strokeWidth={1.75} />{pickedFile?.filename ? 'Change File…' : 'Choose File…'}
-              </button>
+              </Button>
               {#if pickedFile?.filename}
                 <span class="file-pill" dir="auto" title={pickedFile.filename}>{pickedFile.filename}</span>
               {:else}
@@ -922,7 +905,7 @@
               {#if sheets.length > 0}
                 <div class="field-group">
                   <label for="mm-sheet">Sheet tab</label>
-                  <select
+                  <Select
                     id="mm-sheet"
                     dir="auto"
                     value={selectedSheet}
@@ -932,21 +915,20 @@
                     {#each sheets as sheetName (sheetName)}
                       <option value={sheetName}>{sheetName}</option>
                     {/each}
-                  </select>
+                  </Select>
                 </div>
               {/if}
               <div class="field-group header-row-field">
                 <label for="mm-header-row">Header row</label>
-                <input
+                <Input
                   id="mm-header-row"
                   type="number"
-                  min="1"
-                  max="1000"
+                  min={1}
+                  max={1000}
                   value={headerRowInput}
                   disabled={exporting}
                   oninput={event => changeHeaderRow(event.currentTarget.value)}
-                  onblur={commitHeaderRow}
-                />
+                  onblur={commitHeaderRow} />
               </div>
             </div>
           {/if}
@@ -1001,10 +983,10 @@
                       <span class="sample-value muted">Row 1: (empty)</span>
                     {/if}
                   </div>
-                  <select
+                  <Select
                     class="column-select"
                     dir="auto"
-                    aria-label={'Column for ' + row.field}
+                    label={'Column for ' + row.field}
                     value={row.column}
                     disabled={!hasSource || exporting || headers.length === 0}
                     onchange={event => changeFieldMapping(row.field, event.currentTarget.value)}
@@ -1013,7 +995,7 @@
                     {#each headers as header (header)}
                       <option value={header}>{header}</option>
                     {/each}
-                  </select>
+                  </Select>
                 </div>
               {/each}
             </div>
@@ -1029,7 +1011,7 @@
           <div class="inline-grid">
             <div class="field-group">
               <label for="mm-format">Format</label>
-              <select
+              <Select
                 id="mm-format"
                 value={format}
                 disabled={exporting}
@@ -1038,12 +1020,12 @@
                 {#each formatOptions as opt (opt.id)}
                   <option value={opt.id}>{opt.label}</option>
                 {/each}
-              </select>
+              </Select>
             </div>
 
             <div class="field-group">
               <label for="mm-delivery">Delivery mode</label>
-              <select
+              <Select
                 id="mm-delivery"
                 value={outputMode}
                 disabled={exporting}
@@ -1052,22 +1034,21 @@
                 {#each deliveryModes as mode (mode.id)}
                   <option value={mode.id}>{mode.label}</option>
                 {/each}
-              </select>
+              </Select>
             </div>
           </div>
 
           {#if showFilenamePattern}
             <div class="field-group">
               <label for="mm-filename-pattern">Filename pattern</label>
-              <input
+              <Input
                 id="mm-filename-pattern"
                 type="text"
                 dir="auto"
                 placeholder={`{{ref_no}}_{{name}}`}
                 value={filenamePattern}
                 disabled={exporting}
-                oninput={event => changeFilenamePattern(event.currentTarget.value)}
-              />
+                oninput={event => changeFilenamePattern(event.currentTarget.value)} />
               <p class="filename-preview">
                 <span>Preview:</span>
                 <code dir="auto" title={liveFilenamePreview}>{liveFilenamePreview}</code>
@@ -1076,9 +1057,7 @@
           {/if}
 
           <div class="advanced-block">
-            <button
-              type="button"
-              class="ghost advanced-toggle"
+            <Button variant="ghost" class="advanced-toggle"
               aria-expanded={advancedOpen}
               aria-controls="mm-advanced-panel"
               onclick={() => { advancedOpen = !advancedOpen }}
@@ -1089,13 +1068,13 @@
                 <ChevronRight size={14} strokeWidth={2} />
               {/if}
               <span>Advanced options</span>
-            </button>
+            </Button>
 
             {#if advancedOpen}
               <div class="advanced-panel" id="mm-advanced-panel">
                 <div class="field-group">
                   <label for="mm-missing">Missing values</label>
-                  <select
+                  <Select
                     id="mm-missing"
                     value={onMissing}
                     disabled={exporting}
@@ -1104,40 +1083,38 @@
                     {#each missingPolicies as policy (policy.id)}
                       <option value={policy.id}>{policy.label}</option>
                     {/each}
-                  </select>
+                  </Select>
                 </div>
 
                 <div class="inline-grid">
                   <div class="field-group">
                     <label for="mm-row-start">Row start</label>
-                    <input
+                    <Input
                       id="mm-row-start"
                       type="number"
-                      min="1"
+                      min={1}
                       placeholder="All"
                       value={rowStart}
                       disabled={exporting}
-                      oninput={event => { rowStart = event.currentTarget.value; changeFilterOrRange() }}
-                    />
+                      oninput={event => { rowStart = event.currentTarget.value; changeFilterOrRange() }} />
                   </div>
                   <div class="field-group">
                     <label for="mm-row-end">Row end</label>
-                    <input
+                    <Input
                       id="mm-row-end"
                       type="number"
-                      min="1"
+                      min={1}
                       placeholder="All"
                       value={rowEnd}
                       disabled={exporting}
-                      oninput={event => { rowEnd = event.currentTarget.value; changeFilterOrRange() }}
-                    />
+                      oninput={event => { rowEnd = event.currentTarget.value; changeFilterOrRange() }} />
                   </div>
                 </div>
 
                 <div class="inline-grid">
                   <div class="field-group">
                     <label for="mm-filter-col">Filter column</label>
-                    <select
+                    <Select
                       id="mm-filter-col"
                       dir="auto"
                       value={filterColumn}
@@ -1152,24 +1129,23 @@
                       {#each headers as header (header)}
                         <option value={header}>{header}</option>
                       {/each}
-                    </select>
+                    </Select>
                   </div>
                   <div class="field-group">
                     <label for="mm-filter-val">Equals</label>
-                    <input
+                    <Input
                       id="mm-filter-val"
                       type="text"
                       dir="auto"
                       placeholder="Value"
                       value={filterValue}
                       disabled={!filterColumn || exporting}
-                      oninput={event => { filterValue = event.currentTarget.value; changeFilterOrRange() }}
-                    />
+                      oninput={event => { filterValue = event.currentTarget.value; changeFilterOrRange() }} />
                   </div>
                 </div>
 
                 <label class="checkbox-row">
-                  <input type="checkbox" bind:checked={rememberConfig} disabled={exporting} />
+                  <Checkbox bind:checked={rememberConfig} disabled={exporting} />
                   <span>Remember sheet &amp; mapping on this document</span>
                 </label>
               </div>
@@ -1183,16 +1159,13 @@
     <div class="preview-pane">
       <div class="preview-bar">
         <div class="stepper" role="group" aria-label="Record navigation">
-          <button
-            type="button"
-            class="ghost sm icon"
-            aria-label="Previous record"
-            title="Previous record"
+          <IconButton size="sm"
+            label="Previous record"
             disabled={recordCount <= 1 || recordIndex <= 0 || previewing}
             onclick={() => stepRecord(-1)}
           >
             <ChevronLeft size={15} strokeWidth={1.9} />
-          </button>
+          </IconButton>
           <span class="record-counter">
             {#if recordCount > 0}
               Record {recordIndex + 1} of {recordCount}
@@ -1200,16 +1173,13 @@
               No records
             {/if}
           </span>
-          <button
-            type="button"
-            class="ghost sm icon"
-            aria-label="Next record"
-            title="Next record"
+          <IconButton size="sm"
+            label="Next record"
             disabled={recordCount <= 1 || recordIndex >= recordCount - 1 || previewing}
             onclick={() => stepRecord(1)}
           >
             <ChevronRight size={15} strokeWidth={1.9} />
-          </button>
+          </IconButton>
         </div>
 
         {#if hasSource && recordCount > 0}
@@ -1349,37 +1319,7 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .segmented {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 3px;
-    padding: 3px;
-    border-radius: var(--r-control);
-    background: var(--surface);
-  }
-
-  .seg-btn {
-    min-block-size: 28px;
-    padding: 3px 8px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    font-weight: 500;
-  }
-
-  .seg-btn:hover:not(:disabled) {
-    color: var(--ink);
-    background: var(--hover);
-  }
-
-  .seg-btn[aria-pressed='true'] {
-    background: var(--elevated);
-    color: var(--ink);
-    box-shadow: var(--raise-1);
-    font-weight: 600;
-  }
+  .mail-merge :global(.ui-choices) { inline-size: 100%; }
 
   .field-group {
     display: flex;
@@ -1394,8 +1334,8 @@
     color: var(--muted);
   }
 
-  .field-group select,
-  .field-group input {
+  .field-group :global(select),
+  .field-group :global(input) {
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: var(--h-control);
@@ -1407,8 +1347,8 @@
     font-size: var(--fs-13);
   }
 
-  .field-group select:focus-visible,
-  .field-group input:focus-visible {
+  .field-group :global(select):focus-visible,
+  .field-group :global(input):focus-visible {
     outline: none;
     background: var(--accent-tint);
   }
@@ -1419,7 +1359,7 @@
     gap: 10px;
   }
 
-  .header-row-field input {
+  .header-row-field :global(input) {
     font-variant-numeric: tabular-nums;
   }
 
@@ -1489,7 +1429,7 @@
 
   .callout-copy code {
     padding: 1px 4px;
-    border-radius: 4px;
+    border-radius: var(--r-option);
     background: var(--surface);
     font-family: var(--mono-font);
     font-size: var(--fs-11);
@@ -1542,11 +1482,11 @@
   .format-tag {
     flex: none;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-option);
     background: var(--surface);
     color: var(--muted);
     font-family: var(--mono-font);
-    font-size: 10.5px;
+    font-size: var(--fs-badge);
   }
 
   .status-badge {
@@ -1587,18 +1527,18 @@
     color: var(--quiet);
   }
 
-  .column-select {
+  .mail-merge :global(.column-select) {
     inline-size: 100%;
     min-block-size: var(--h-compact);
     padding: 3px 8px;
     border: 1px solid var(--bezel);
-    border-radius: 7px;
+    border-radius: var(--r-small);
     background: var(--chrome);
     color: var(--ink);
     font-size: var(--fs-12);
   }
 
-  .column-select:focus-visible {
+  .mail-merge :global(.column-select):focus-visible {
     outline: none;
     background: var(--accent-tint);
   }
@@ -1619,7 +1559,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--surface);
     color: var(--ink);
     font-family: var(--mono-font);
@@ -1633,7 +1573,7 @@
     padding-block-start: 2px;
   }
 
-  .advanced-toggle {
+  .advanced-block :global(.advanced-toggle) {
     align-self: flex-start;
     justify-content: flex-start;
     min-block-size: var(--h-compact);
@@ -1644,7 +1584,7 @@
     color: var(--muted);
   }
 
-  .advanced-toggle:hover:not(:disabled) {
+  .advanced-block :global(.advanced-toggle):hover:not(:disabled) {
     color: var(--ink);
   }
 
@@ -1667,7 +1607,7 @@
     cursor: default;
   }
 
-  .checkbox-row input {
+  .checkbox-row :global(input) {
     flex: none;
     accent-color: var(--accent-solid);
   }
@@ -1766,7 +1706,7 @@
     min-block-size: 240px;
     border: 0;
     border-radius: var(--r-paper);
-    background: #fff;
+    background: var(--control-white);
     box-shadow: var(--paper-shadow);
     transition: opacity 120ms var(--ease);
   }

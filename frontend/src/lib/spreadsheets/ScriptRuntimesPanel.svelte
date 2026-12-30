@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { Download, LoaderCircle, RefreshCw, ShieldCheck, Trash2, X } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import type { LibraryStatus, RuntimeStatus, ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
@@ -231,9 +232,7 @@
         </div>
         <div class="library-action">
           {#if lib.installed}
-            <button
-              type="button"
-              class="ghost sm"
+            <Button variant="ghost" size="sm"
               disabled={busy}
               onclick={() => removeLibrary(rt.id, lib.id)}
             >
@@ -243,11 +242,9 @@
               {:else}
                 <span>Remove</span>
               {/if}
-            </button>
+            </Button>
           {:else}
-            <button
-              type="button"
-              class="sm"
+            <Button size="sm"
               disabled={!rt.installed || !rt.ready || busy}
               title={!rt.installed || !rt.ready
                 ? `Install the managed ${displayName(rt)} runtime first`
@@ -260,7 +257,7 @@
               {:else}
                 <span>Install</span>
               {/if}
-            </button>
+            </Button>
           {/if}
         </div>
       </li>
@@ -274,10 +271,10 @@
       <ShieldCheck size={15} strokeWidth={1.75} />
     </span>
     <p>Edzet manages isolated runtimes in app storage. Install curated data libraries in one click, or explicitly approve additional PyPI and CRAN packages.</p>
-    <button type="button" class="ghost icon sm" title="Refresh runtime status" aria-label="Refresh runtime status"
+    <IconButton size="sm" title="Refresh runtime status" label="Refresh runtime status"
       disabled={busy} onclick={() => void refresh()}>
       <RefreshCw size={14} strokeWidth={1.75} class={loading ? 'spin' : ''} />
-    </button>
+    </IconButton>
   </div>
 
   {#if error}
@@ -285,11 +282,11 @@
       <p>{error}</p>
       <div class="error-actions">
         {#if lastAction}
-          <button type="button" class="sm" disabled={busy} onclick={() => void lastAction?.()}>Retry</button>
+          <Button size="sm" disabled={busy} onclick={() => void lastAction?.()}>Retry</Button>
         {/if}
-        <button type="button" class="ghost icon sm" aria-label="Dismiss error" title="Dismiss" onclick={() => { error = '' }}>
+        <IconButton size="sm" label="Dismiss error" title="Dismiss" onclick={() => { error = '' }}>
           <X size={13} strokeWidth={1.75} />
-        </button>
+        </IconButton>
       </div>
     </div>
   {/if}
@@ -331,9 +328,7 @@
             {#if !rt.builtin}
               <div class="card-action">
                 {#if rt.installed}
-                  <button
-                    type="button"
-                    class="danger sm"
+                  <Button variant="danger" size="sm"
                     disabled={busy}
                     onclick={() => removeRuntime(rt.id)}
                   >
@@ -344,11 +339,9 @@
                       <Trash2 size={13} strokeWidth={1.75} />
                       <span>Remove</span>
                     {/if}
-                  </button>
+                  </Button>
                 {:else}
-                  <button
-                    type="button"
-                    class="primary sm"
+                  <Button variant="primary" size="sm"
                     disabled={busy}
                     onclick={() => installRuntime(rt.id)}
                   >
@@ -359,7 +352,7 @@
                       <Download size={13} strokeWidth={1.75} />
                       <span>Install</span>
                     {/if}
-                  </button>
+                  </Button>
                 {/if}
               </div>
             {/if}
@@ -414,8 +407,8 @@
                     <p class="custom-error" role="alert" data-selectable>{review.failure}</p>
                   {/if}
                   <div class="approval-actions">
-                    <button type="button" class="ghost sm" disabled={busy} onclick={dismiss}>Cancel</button>
-                    <button type="button" class="primary sm" disabled={busy} onclick={approveLibrary}>
+                    <Button variant="ghost" size="sm" disabled={busy} onclick={dismiss}>Cancel</Button>
+                    <Button variant="primary" size="sm" disabled={busy} onclick={approveLibrary}>
                       {#if installing}
                         <LoaderCircle size={13} strokeWidth={1.75} class="spin" />
                         <span role="status">Installing…</span>
@@ -424,19 +417,19 @@
                       {:else}
                         Approve &amp; Install
                       {/if}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               {:else}
                 <form class="custom-form" onsubmit={event => reviewLibrary(event, rt.id)}>
                   <label>
                     Add custom library
-                    <input type="text" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    <Input type="text" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off"
                       placeholder={python ? 'e.g. matplotlib or requests==2.32.3' : 'e.g. ggplot2 or forecast'}
                       bind:value={drafts[rt.id]} disabled={busy} aria-invalid={!!invalid[rt.id]}
                       onpaste={event => checkPaste(event, rt.id)} oninput={() => { invalid[rt.id] = '' }} />
                   </label>
-                  <button class="sm" type="submit" disabled={busy}>Review &amp; Approve</button>
+                  <Button size="sm" type="submit" disabled={busy}>Review &amp; Approve</Button>
                 </form>
                 {#if invalid[rt.id]}<p class="custom-error" role="alert">{invalid[rt.id]}</p>{/if}
               {/if}
@@ -735,12 +728,12 @@
     font-size: var(--fs-12);
     color: var(--ink);
   }
-  .custom-form input {
+  .custom-form :global(input) {
     padding-block: 3px;
     min-block-size: var(--h-compact);
     font-size: var(--fs-13);
   }
-  .custom-form input::placeholder { color: var(--muted); }
+  .custom-form :global(input::placeholder) { color: var(--muted); }
   .library-list + :is(.custom-form, .approval) { margin-block-start: 12px; }
   .approval {
     padding: 12px;

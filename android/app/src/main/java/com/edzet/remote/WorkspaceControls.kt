@@ -62,7 +62,7 @@ internal fun StudioUi.workspaceModes(doc: Document, mode: String, switch: (Strin
         for ((id, label) in options) {
             val selected = id == mode
             menu.addView(text(label, TypeScale.BodyMedium, if (selected) p.accent else p.ink).apply {
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 gravity = Gravity.CENTER_VERTICAL
                 minHeight = dp(48)
                 setPadding(dp(10), 0, dp(10), 0)

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input, SegmentedControl, Select, Switch, Textarea } from '../ui'
   import {
     BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
     type LucideIconNode,
@@ -94,12 +95,12 @@
   const permissionsOf = (plugin: PluginInfo) => [...(plugin.permissions ?? [])]
     .sort((a, b) => Number(b in sensitive) - Number(a in sensitive) || a.localeCompare(b))
 
-  /** A calm, deterministic tile hue per plugin id, chosen from a curated palette. */
-  const hues = [214, 262, 326, 22, 168, 142, 192, 288, 4, 44]
-  function hueOf(id: string) {
+  /** Keep each plugin’s tile color stable across theme changes. */
+  const tileColors = ['var(--accent)', 'var(--muted)', 'var(--warning)', 'var(--success)', 'var(--ai-teal)']
+  function tileColor(id: string) {
     let hash = 2166136261
     for (let index = 0; index < id.length; index++) hash = Math.imul(hash ^ id.charCodeAt(index), 16777619)
-    return hues[(hash >>> 0) % hues.length]
+    return tileColors[(hash >>> 0) % tileColors.length]
   }
 
   const needle = $derived(query.trim().toLowerCase())
@@ -110,9 +111,9 @@
     .filter(plugin => matches(plugin.name, plugin.id, plugin.description, plugin.author)))
   const tools = $derived(plugins.aiTools.filter(tool => matches(tool.name, tool.description, tool.pluginId, pluginName(tool.pluginId))))
   const tabs = $derived([
-    { id: 'installed', label: t('pluginTabInstalled'), count: installed.length, hint: t('pluginNoneHint') },
-    { id: 'starters', label: copy.tabStarters, count: starters.length, hint: t('pluginStartersHint') },
-    { id: 'tools', label: copy.tabTools, count: plugins.aiTools.length, hint: t('pluginToolsHint') },
+    { id: 'installed', label: t('pluginTabInstalled') + ' ' + installed.length, title: t('pluginNoneHint') },
+    { id: 'starters', label: copy.tabStarters + ' ' + starters.length, title: t('pluginStartersHint') },
+    { id: 'tools', label: copy.tabTools + ' ' + plugins.aiTools.length, title: t('pluginToolsHint') },
   ] as const)
   const inviting = $derived(tab === 'installed' && !needle && installed.length <= 2)
   const reloadable = $derived(plugins.list.some(plugin => plugin.enabled) || !!studio.folder)
@@ -384,8 +385,15 @@
     ...(inspecting?.settingsSchema?.length || storedSettings || plugins.settingsTabs.some(tab => tab.pluginId === inspecting?.id) || (inspecting?.id === BROWSER_PLUGIN && browserFeature.enabled)
       ? [{ id: 'settings', label: 'Settings' }] : []),
     { id: 'files', label: 'Files' },
-    { id: 'logs', label: 'Logs' },
+    { id: 'logs', label: inspecting && plugins.logs[inspecting.id]?.length ? 'Logs ' + plugins.logs[inspecting.id].length : 'Logs' },
   ] as { id: InspectTab; label: string }[])
+
+  function selectInspectorTab(next: InspectTab) {
+    inspectTab = next
+    if (next === 'files' && !filePath && detail?.files?.length) {
+      void openFile((detail.files.find(file => file.path === 'edzet-plugin.json') ?? detail.files[0]).path)
+    }
+  }
 
   async function openInspector(plugin: PluginInfo, tab: InspectTab = 'overview') {
     inspectingId = plugin.id
@@ -642,15 +650,6 @@
     onclose()
     if (restore) queueMicrotask(() => document.getElementById('plugins-toggle')?.focus())
   }
-
-  function tabKey(event: KeyboardEvent, index: number) {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    if (!step) return
-    event.preventDefault()
-    const next = tabs[(index + step + tabs.length) % tabs.length]
-    tab = next.id
-    document.getElementById(titleId + '-tab-' + next.id)?.focus()
-  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -662,14 +661,14 @@
         <p>Manage plugins and tools.</p>
       </div>
       <div class="actions">
-        <button class="primary" type="button" title={t('pluginBuildTitle')} aria-label={t('pluginBuild')} onclick={onbuild}>
+        <Button variant="primary" title={t('pluginBuildTitle')} aria-label={t('pluginBuild')} onclick={onbuild}>
           <Sparkles size={15} strokeWidth={1.75} /><span class="build-label">{t('pluginBuild')}</span>
-        </button>
+        </Button>
         <div class="anchor">
-          <button class="secondary" type="button" bind:this={installTrigger} title={copy.installHeading} aria-label={copy.installGitHub}
+          <Button bind:ref={installTrigger} title={copy.installHeading} aria-label={copy.installGitHub}
             aria-haspopup="dialog" aria-expanded={installOpen} aria-controls={titleId + '-install'} onclick={openInstall}>
             <span class="glyph" aria-hidden="true"><Icon iconNode={githubMark} size={15} strokeWidth={1.75} /></span><span class="action-label">{copy.installGitHub}</span>
-          </button>
+          </Button>
           {#if installOpen}
             <div id={titleId + '-install'} class="install" role="dialog" tabindex="-1" aria-labelledby={titleId + '-install-title'}
               bind:this={installForm} onkeydown={popoverKey}>
@@ -677,58 +676,50 @@
                 <h2 id={titleId + '-install-title'}>{copy.installHeading}</h2>
                 <label class="field">
                   <span>{t('pluginRepo')}</span>
-                  <input bind:this={repoInput} bind:value={repo} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off"
-                    maxlength="200" placeholder={t('pluginRepoPlaceholder')} disabled={!!busy} />
+                  <Input bind:ref={repoInput} bind:value={repo} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    maxlength={200} placeholder={t('pluginRepoPlaceholder')} disabled={!!busy} />
                 </label>
                 <label class="field">
                   <span>{t('pluginRef')}<em>{copy.optional}</em></span>
-                  <input bind:value={ref} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="200"
+                  <Input bind:value={ref} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength={200}
                     placeholder={copy.refPlaceholder} disabled={!!busy} />
                 </label>
                 {#if error && failed === 'install'}<p class="alert" role="alert" dir="auto">{error}</p>{/if}
                 <div class="install-foot">
-                  <button class="ghost" type="button" onclick={() => closeInstall()}>{copy.cancel}</button>
-                  <button class="primary" type="submit" title={t('pluginInstallTitle')} disabled={!!busy || !repo.trim()}>
+                  <Button variant="ghost" onclick={() => closeInstall()}>{copy.cancel}</Button>
+                  <Button variant="primary" type="submit" title={t('pluginInstallTitle')} disabled={!!busy || !repo.trim()}>
                     {t(busy === 'install' ? 'pluginInstalling' : 'pluginInstall')}
-                  </button>
+                  </Button>
                 </div>
               </form>
             </div>
           {/if}
         </div>
-        <button class="secondary" type="button" title={t('pluginAddLocalTitle')} aria-label={copy.addFolder} disabled={!!busy} onclick={addLocal}>
+        <Button title={t('pluginAddLocalTitle')} aria-label={copy.addFolder} disabled={!!busy} onclick={addLocal}>
           <FolderPlus size={15} strokeWidth={1.75} /><span class="action-label">{copy.addFolder}</span>
-        </button>
+        </Button>
         {#if themePacks.length}
           <label class="theme-pick" title="Theme pack that styles Edzet">
             <span>Theme</span>
-            <select aria-label="Theme" value={plugins.activeThemeId ?? ''} disabled={!enabledThemes.length}
+            <Select aria-label="Theme" value={plugins.activeThemeId ?? ''} disabled={!enabledThemes.length}
               onchange={event => plugins.setActiveTheme(event.currentTarget.value || null)}>
               <option value="">None</option>
               {#each enabledThemes as theme (theme.id)}<option value={theme.id}>{theme.theme?.label || theme.name}</option>{/each}
-            </select>
+            </Select>
           </label>
         {/if}
-        <button class="ghost icon reload" class:spinning={busy === 'reload'} type="button" title={copy.reloadAll} aria-label={copy.reloadAll}
+        <IconButton class={['reload', { spinning: busy === 'reload' }]} label={copy.reloadAll}
           disabled={!!busy || !reloadable} onclick={fullReload}>
           <RefreshCw size={16} strokeWidth={1.75} />
-        </button>
+        </IconButton>
       </div>
     </header>
 
     <div class="bar">
-      <div class="segments" role="tablist" aria-label={t('pluginTabs')}>
-        {#each tabs as item, index (item.id)}
-          <button id={titleId + '-tab-' + item.id} type="button" role="tab" aria-selected={tab === item.id}
-            aria-controls={titleId + '-panel'} tabindex={tab === item.id ? 0 : -1} title={item.hint}
-            onclick={() => { tab = item.id }} onkeydown={event => tabKey(event, index)}>
-            {item.label}<span class="count">{item.count}</span>
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl label={t('pluginTabs')} options={tabs} value={tab} onchange={next => { tab = next }} />
       <label class="search">
         <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-        <input type="search" bind:value={query} dir="auto" spellcheck="false" autocomplete="off"
+        <Input type="search" bind:value={query} dir="auto" spellcheck="false" autocomplete="off"
           aria-label={t('pluginSearch')} placeholder={t('pluginSearch')} />
       </label>
     </div>
@@ -739,11 +730,11 @@
       <p class="alert" role="alert" dir="auto">{error && !(installOpen && failed === 'install') ? error : plugins.listError}</p>
     {/if}
 
-    <div id={titleId + '-panel'} class="panel" role="tabpanel" aria-labelledby={titleId + '-tab-' + tab}>
+    <div id={titleId + '-panel'} class="panel" role="region" aria-label={tabs.find(item => item.id === tab)?.label}>
       {#if tab === 'tools'}
         <div class="runner">
           <div class="runner-row">
-            <select aria-label="Tool or command to run" value={runnerTarget} onchange={event => chooseRunner(event.currentTarget.value)}>
+            <Select aria-label="Tool or command to run" value={runnerTarget} onchange={event => chooseRunner(event.currentTarget.value)}>
               <option value="">Choose a tool or command</option>
               {#if plugins.aiTools.length}
                 <optgroup label="AI tools">
@@ -755,14 +746,14 @@
                   {#each plugins.commands as command (command.key)}<option value={'cmd:' + command.key}>{command.name} · {pluginName(command.pluginId)}</option>{/each}
                 </optgroup>
               {/if}
-            </select>
-            <button class="primary" type="button" disabled={!runnerTool && !runnerCommand || runnerBusy} onclick={() => void runTarget()}
+            </Select>
+            <Button variant="primary" disabled={!runnerTool && !runnerCommand || runnerBusy} onclick={() => void runTarget()}
               title={runnerCommand ? 'Run this command now' : 'Run this tool with the input below'}>
               <Play size={14} strokeWidth={1.75} />{runnerCommand ? 'Run Command' : 'Run Tool'}
-            </button>
+            </Button>
           </div>
           {#if runnerTool}
-            <textarea class="code" bind:value={runnerInput} dir="ltr" spellcheck="false" rows="6" aria-label="Input as JSON"></textarea>
+            <Textarea class="code" bind:value={runnerInput} dir="ltr" spellcheck="false" rows={6} aria-label="Input as JSON" />
           {/if}
           {#if runnerResult}
             <div class="result" role="status">
@@ -816,7 +807,7 @@
               {@const github = plugin.source === SourceKind.SourceGitHub}
               {@const Glyph = glyphOf(plugin)}
               <li class="row" aria-busy={busy === plugin.id}>
-                <span class="tile" style:--hue={hueOf(plugin.id)} aria-hidden="true">
+                <span class="tile" style:--tile-color={tileColor(plugin.id)} aria-hidden="true">
                   {#if github && !plugin.icon}<Icon iconNode={githubMark} size={18} strokeWidth={1.75} />{:else}<Glyph size={18} strokeWidth={1.75} />{/if}
                 </span>
                 <div class="body">
@@ -860,31 +851,30 @@
                 </div>
                 <div class="side">
                   {#if plugin.pendingReview && !plugin.enabled}
-                    <button class="secondary sm" type="button" disabled={!!busy} title="Read its permissions and files, then enable it"
+                    <Button size="sm" disabled={!!busy} title="Read its permissions and files, then enable it"
                       onclick={() => void openInspector(plugin, 'files')}>
                       <ShieldCheck size={13} strokeWidth={1.75} />Review & Enable
-                    </button>
+                    </Button>
                   {/if}
                   <div class="row-actions">
-                    <button class="ghost sm" type="button" title="Inspect status, settings, files and logs" onclick={() => void openInspector(plugin)}>
+                    <Button variant="ghost" size="sm" title="Inspect status, settings, files and logs" onclick={() => void openInspector(plugin)}>
                       <Eye size={13} strokeWidth={1.75} />Inspect
-                    </button>
+                    </Button>
                   {#if !bundled(plugin)}
-                      <button class="ghost sm" type="button" disabled={!!busy} title={t(github ? 'pluginUpdateTitle' : 'pluginReloadTitle')}
+                      <Button variant="ghost" size="sm" disabled={!!busy} title={t(github ? 'pluginUpdateTitle' : 'pluginReloadTitle')}
                         onclick={() => update(plugin)}>
                         <RefreshCw size={13} strokeWidth={1.75} />{t(github ? 'pluginUpdate' : 'reload')}
-                      </button>
-                      <button class="ghost sm danger" class:confirm={confirming === plugin.id} type="button" disabled={!!busy}
+                      </Button>
+                      <Button variant="ghost" size="sm" class={['danger', { confirm: confirming === plugin.id }]} disabled={!!busy}
                         title={t(plugin.source === SourceKind.SourceLocal ? 'pluginRemoveLocalTitle' : 'pluginRemoveManagedTitle')}
                         onclick={() => remove(plugin)}>
                         <Trash2 size={13} strokeWidth={1.75} />{t(confirming === plugin.id ? 'pluginRemoveConfirm' : 'pluginRemove')}
-                      </button>
+                      </Button>
                   {/if}
                   </div>
-                  <button class="switch" type="button" role="switch" aria-checked={plugin.enabled} disabled={!!busy}
-                    aria-label={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable') + ' ' + plugin.name}
-                    title={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable')}
-                    onclick={() => toggle(plugin)}></button>
+                  <Switch bind:checked={() => plugin.enabled, () => void toggle(plugin)} disabled={!!busy}
+                    label={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable') + ' ' + plugin.name}
+                    title={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable')} />
                 </div>
               </li>
             {/each}
@@ -907,9 +897,9 @@
               <strong>{installed.length ? copy.inviteTitle : t('pluginNone')}</strong>
               <p>{installed.length ? copy.inviteHint : t('pluginNoneHint')}</p>
             </div>
-            <button class="secondary" type="button" title={t('pluginBuildTitle')} onclick={onbuild}>
+            <Button title={t('pluginBuildTitle')} onclick={onbuild}>
               <Sparkles size={15} strokeWidth={1.75} />{t('pluginBuild')}
-            </button>
+            </Button>
           </div>
         {/if}
       {/if}
@@ -921,14 +911,7 @@
   {@const plugin = inspecting}
   <Modal title={plugin.name} size="wide" onclose={closeInspector}>
     <div class="inspector">
-      <div class="segments" role="tablist" aria-label="Inspector sections">
-        {#each inspectTabs as item (item.id)}
-          <button type="button" role="tab" aria-selected={inspectTab === item.id}
-            onclick={() => { inspectTab = item.id; if (item.id === 'files' && !filePath && detail?.files?.length) void openFile((detail.files.find(file => file.path === 'edzet-plugin.json') ?? detail.files[0]).path) }}>
-            {item.label}{#if item.id === 'logs' && plugins.logs[plugin.id]?.length}<span class="count">{plugins.logs[plugin.id].length}</span>{/if}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl label="Inspector sections" options={inspectTabs} value={inspectTab} onchange={selectInspectorTab} />
       {#if inspectError}<p class="alert" role="alert" dir="auto">{inspectError}</p>{/if}
       {#if error && failed === plugin.id}<p class="alert" role="alert" dir="auto">{error}</p>{/if}
 
@@ -960,19 +943,19 @@
         {#if studio.folder && plugin.enabled !== undefined}
           <label class="inline-field" title="Turn this plugin on or off for the open vault only">
             <span>In this vault</span>
-            <select value={vaultChoice(plugin)} disabled={!!busy} onchange={event => setVaultChoice(plugin, event.currentTarget.value, event.currentTarget)}>
+            <Select value={vaultChoice(plugin)} disabled={!!busy} onchange={event => setVaultChoice(plugin, event.currentTarget.value, event.currentTarget)}>
               <option value="inherit">Follow global</option>
               <option value="on">On</option>
               <option value="off">Off</option>
-            </select>
+            </Select>
           </label>
         {/if}
         {#if plugin.source === SourceKind.SourceGitHub}
           <form class="inline-field" onsubmit={event => { event.preventDefault(); pin(plugin, pinDraft) }}>
             <span>Pinned ref</span>
-            <input bind:value={pinDraft} dir="ltr" spellcheck="false" autocomplete="off" placeholder="Not pinned" maxlength="200" aria-label="Ref, tag or commit to pin" />
-            <button class="secondary sm" type="submit" disabled={!!busy} title="Keep updates on this ref, tag or commit">Pin ref</button>
-            {#if plugin.pinnedRef}<button class="ghost sm" type="button" disabled={!!busy} onclick={() => { pinDraft = ''; pin(plugin, '') }}>Unpin</button>{/if}
+            <Input bind:value={pinDraft} dir="ltr" spellcheck="false" autocomplete="off" placeholder="Not pinned" maxlength={200} aria-label="Ref, tag or commit to pin" />
+            <Button size="sm" type="submit" disabled={!!busy} title="Keep updates on this ref, tag or commit">Pin ref</Button>
+            {#if plugin.pinnedRef}<Button variant="ghost" size="sm" disabled={!!busy} onclick={() => { pinDraft = ''; pin(plugin, '') }}>Unpin</Button>{/if}
           </form>
         {/if}
         <h3 class="sub">Registered now</h3>
@@ -992,18 +975,18 @@
             {@const saved = secretSaved(item.value)}
             {@const shown = !!secretVisible[field.key]}
             <div class="secret">
-              <input id={item.id} data-private type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
+              <Input id={item.id} data-private type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
                 spellcheck="false" value={secretText[field.key] ?? ''}
                 placeholder={saved ? 'Saved. Type to replace it' : field.placeholder || 'Not set'}
                 oninput={event => { secretText[field.key] = event.currentTarget.value }}
                 onchange={() => void saveSecret(item)} />
-              <button class="ghost sm" type="button" aria-pressed={shown} title={shown ? 'Hide the value' : 'Show the value'}
+              <Button variant="ghost" size="sm" aria-pressed={shown} title={shown ? 'Hide the value' : 'Show the value'}
                 aria-label={(shown ? 'Hide ' : 'Show ') + (field.label || field.key)}
                 disabled={!saved && !secretText[field.key]} onclick={() => void toggleSecret(field, saved)}>
                 {#if shown}<EyeOff size={14} strokeWidth={1.75} />{:else}<Eye size={14} strokeWidth={1.75} />{/if}
-              </button>
+              </Button>
               {#if saved}
-                <button class="ghost sm" type="button" title="Delete this secret from secure storage" onclick={() => void clearSecret(item)}>Clear</button>
+                <Button variant="ghost" size="sm" title="Delete this secret from secure storage" onclick={() => void clearSecret(item)}>Clear</Button>
               {/if}
             </div>
             <p class="quiet">{saved ? 'Saved in your system’s secure storage, not in the settings file.'
@@ -1020,14 +1003,14 @@
         <div class="files">
           <ul class="file-list" aria-label="Plugin files">
             {#each detail?.files ?? [] as file (file.path)}
-              <li><button type="button" class="ghost sm" aria-current={file.path === filePath} dir="ltr" title={file.size + ' bytes'}
-                onclick={() => void openFile(file.path)}>{file.path}</button></li>
+              <li><Button variant="ghost" size="sm" aria-current={file.path === filePath} dir="ltr" title={file.size + ' bytes'}
+                onclick={() => void openFile(file.path)}>{file.path}</Button></li>
             {:else}<li class="quiet">{detail ? 'No files' : 'Loading'}</li>{/each}
           </ul>
           <div class="file-body">
             {#if fileLoading}<p class="quiet">Loading</p>
             {:else if filePath && editable}
-              <textarea class="code editor" bind:value={fileText} dir="ltr" spellcheck="false" aria-label={'Edit ' + filePath}></textarea>
+              <Textarea class="code editor" bind:value={fileText} dir="ltr" spellcheck="false" aria-label={'Edit ' + filePath} />
             {:else if filePath}
               <pre class="code viewer" dir="ltr">{fileText}</pre>
             {:else}<p class="quiet">Choose a file to read it.</p>{/if}
@@ -1049,15 +1032,15 @@
     </div>
     {#snippet footer()}
       {#if inspectTab === 'files' && editable && filePath}
-        <button class="primary" type="button" disabled={!!busy || fileText === fileOriginal} title="Save this file and reload the plugin"
-          onclick={() => void saveFile()}>Save & Reload</button>
+        <Button variant="primary" disabled={!!busy || fileText === fileOriginal} title="Save this file and reload the plugin"
+          onclick={() => void saveFile()}>Save & Reload</Button>
       {/if}
       {#if plugin.pendingReview && !plugin.enabled}
-        <button class="primary" type="button" disabled={!!busy} title="I have reviewed this plugin; enable it" onclick={() => void confirmEnable()}>
+        <Button variant="primary" disabled={!!busy} title="I have reviewed this plugin; enable it" onclick={() => void confirmEnable()}>
           <ShieldCheck size={14} strokeWidth={1.75} />Enable
-        </button>
+        </Button>
       {/if}
-      <button class="ghost" type="button" onclick={closeInspector}>Close</button>
+      <Button variant="ghost" onclick={closeInspector}>Close</Button>
     {/snippet}
   </Modal>
 {/if}
@@ -1093,8 +1076,8 @@
       {#if error && failed === preview.plugin.id}<p class="alert" role="alert" dir="auto">{error}</p>{/if}
     </div>
     {#snippet footer()}
-      <button class="ghost" type="button" onclick={() => { preview = null }}>Cancel</button>
-      <button class="primary" type="button" disabled={!!busy || !data.hasUpdates} onclick={() => void applyUpdate()}>Apply Update</button>
+      <Button variant="ghost" onclick={() => { preview = null }}>Cancel</Button>
+      <Button variant="primary" disabled={!!busy || !data.hasUpdates} onclick={() => void applyUpdate()}>Apply Update</Button>
     {/snippet}
   </Modal>
 {/if}
@@ -1129,22 +1112,22 @@
   h1:focus-visible { outline: none; }
   .heading p { color: var(--muted); font-size: var(--fs-12); line-height: 1.4; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-inline-size: 0; }
-  .actions > button, .anchor > button { block-size: var(--h-control); min-block-size: var(--h-control); }
-  .actions > button:not(.icon), .anchor > button { padding-inline: 9px; font-size: var(--fs-13); }
-  .actions .secondary, .theme-pick select { background-color: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
-  .theme-pick select:disabled { color: var(--muted); }
-  .actions .secondary[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
+  .actions > :global(button), .anchor > :global(button) { block-size: var(--h-control); min-block-size: var(--h-control); }
+  .actions > :global(button:not(.icon)), .anchor > :global(button) { padding-inline: 9px; font-size: var(--fs-13); }
+  .actions :global(.secondary), .theme-pick :global(select) { background-color: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .theme-pick :global(select:disabled) { color: var(--muted); }
+  .actions :global(.secondary[aria-expanded="true"]) { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
   .glyph { display: inline-flex; }
-  .reload { color: var(--muted); }
-  .reload:hover:not(:disabled) { color: var(--ink); }
-  .reload.spinning :global(svg) { animation: spin 900ms linear infinite; }
+  .actions :global(.reload) { color: var(--muted); }
+  .actions :global(.reload:hover:not(:disabled)) { color: var(--ink); }
+  .actions :global(.reload.spinning svg) { animation: spin 900ms linear infinite; }
   @keyframes spin { to { rotate: 360deg; } }
 
   /* GitHub install: compact elevated popover instead of a permanent input wall. */
   .anchor { position: relative; }
   .install {
     position: absolute;
-    z-index: 5;
+    z-index: var(--z-rail);
     inset-block-start: calc(100% + 6px);
     inset-inline-end: 0;
     display: grid;
@@ -1162,8 +1145,8 @@
   .field { display: grid; gap: 5px; }
   .field span { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .field em { color: var(--quiet); font-style: normal; font-weight: 400; }
-  .field input { block-size: var(--h-control); border-color: var(--line); }
-  .field input:focus-visible { border-color: var(--field-line); background: var(--paper); }
+  .field :global(input) { block-size: var(--h-control); border-color: var(--line); }
+  .field :global(input:focus-visible) { border-color: var(--field-line); background: var(--paper); }
   .install-foot { display: flex; justify-content: flex-end; gap: 6px; padding-block-start: 2px; }
 
   /* Tab row: one segmented control with live counts, search right-aligned. */
@@ -1175,35 +1158,15 @@
     gap: 6px 12px;
     margin-block-start: 12px;
   }
-  .segments {
-    display: inline-flex;
+  .bar :global(.ui-choices) {
+    --ui-choice-bg: var(--pill);
+    --ui-choice-height: var(--h-compact);
+    flex-wrap: nowrap;
     gap: 2px;
-    block-size: var(--h-control);
-    padding: 2px;
-    border-radius: var(--r-control);
-    background: var(--pill);
-    box-shadow: inset 0 0 0 1px var(--line);
+    font-variant-numeric: tabular-nums;
+    box-shadow: var(--ui-switch-shadow);
   }
-  .segments button {
-    gap: 7px;
-    min-block-size: 0;
-    block-size: 28px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-13);
-    font-weight: 500;
-  }
-  .segments button:hover:not([aria-selected="true"]) { background: transparent; color: var(--ink); }
-  .segments button[aria-selected="true"] {
-    background: light-dark(var(--elevated), color-mix(in srgb, #fff 8%, var(--elevated)));
-    color: var(--ink);
-    box-shadow: var(--raise-1);
-  }
-  .count { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-  .segments button[aria-selected="true"] .count { color: var(--accent); }
+  .bar :global(.ui-choices > button) { padding-inline: 12px; white-space: nowrap; }
 
   .search {
     display: flex;
@@ -1222,7 +1185,7 @@
   }
   .search:hover, .search:focus-within { border-color: var(--field-line); color: var(--muted); }
   .search:focus-within { box-shadow: var(--sheen), var(--raise-1); }
-  .search input[type="search"] {
+  .search :global(input[type="search"]) {
     font-size: var(--fs-13);
     flex: 1;
     min-block-size: 0;
@@ -1232,7 +1195,7 @@
     background: transparent;
     color: var(--ink);
   }
-  .search input:is(:focus-visible, :hover) { border: 0; box-shadow: none; }
+  .search :global(input:is(:focus-visible, :hover)) { border: 0; box-shadow: none; }
 
   /* Trust note pinned under the tab row at the same place on every tab. */
   .trust {
@@ -1295,16 +1258,16 @@
     inline-size: 34px;
     block-size: 34px;
     border-radius: var(--r-control);
-    box-shadow: inset 0 0 0 1px var(--hover);
-    background: light-dark(hsl(var(--hue) 75% 50% / 12%), hsl(var(--hue) 70% 60% / 15%));
-    color: light-dark(hsl(var(--hue) 60% 38%), hsl(var(--hue) 80% 74%));
+    box-shadow: var(--ui-pill-shadow);
+    background: color-mix(in srgb, var(--tile-color) 13%, transparent);
+    color: var(--tile-color);
   }
   .name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-inline-size: 0; }
   h2 {
     min-inline-size: 0;
     overflow: hidden;
     color: var(--ink);
-    font-size: 14px;
+    font-size: var(--fs-14);
     font-weight: 600;
     line-height: 1.35;
     text-overflow: ellipsis;
@@ -1325,16 +1288,16 @@
   .source { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); overflow-wrap: anywhere; }
   .sep { color: var(--field-line); }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .chip { cursor: default; padding-inline: 6px; border-radius: 5px; }
+  .chip { cursor: default; padding-inline: 6px; border-radius: var(--r-option); }
   .problem { margin-block-start: 4px; color: var(--danger); font-size: var(--fs-12); overflow-wrap: anywhere; }
 
   .side, .row-actions { display: flex; align-items: center; flex-wrap: wrap; }
   .side { gap: 8px; }
   .row-actions { gap: 2px; }
-  .row-actions button { gap: 5px; padding-inline: 8px; color: var(--muted); font-size: var(--fs-12); }
-  .row-actions button:hover:not(:disabled) { color: var(--ink); }
-  .row-actions button.danger:hover:not(:disabled), .row-actions button.confirm { color: var(--danger); }
-  .row-actions button.confirm { background: var(--danger-tint); }
+  .row-actions :global(button) { gap: 5px; padding-inline: 8px; color: var(--muted); font-size: var(--fs-12); }
+  .row-actions :global(button:hover:not(:disabled)) { color: var(--ink); }
+  .row-actions :global(button.danger:hover:not(:disabled)), .row-actions :global(button.confirm) { color: var(--danger); }
+  .row-actions :global(button.confirm) { background: var(--danger-tint); }
 
   /* Invitation row: keeps a sparse Installed tab from looking empty. */
   .invite {
@@ -1352,14 +1315,14 @@
     place-items: center;
     inline-size: 36px;
     block-size: 36px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--accent-tint);
     color: var(--accent);
   }
   .invite-body { display: grid; gap: 2px; min-inline-size: 0; }
-  .invite strong { font-size: 14px; font-weight: 600; }
+  .invite strong { font-size: var(--fs-14); font-weight: 600; }
   .invite p { color: var(--muted); font-size: var(--fs-13); }
-  .invite button { background: var(--surface); color: var(--ink); }
+  .invite :global(button) { background: var(--surface); color: var(--ink); }
 
   /* Tools: a real table with hairlines between rows and no outer card. */
   .table-scroll { overflow-x: auto; max-inline-size: 100%; min-inline-size: 0; }
@@ -1402,7 +1365,7 @@
     background: var(--surface);
     color: var(--ink);
     font-family: var(--mono-font);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
   }
   .param.optional { color: var(--muted); }
   .none { color: var(--quiet); font-size: var(--fs-12); }
@@ -1421,55 +1384,55 @@
     inline-size: 36px;
     block-size: 36px;
     margin-block-end: 4px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--surface);
     color: var(--muted);
   }
-  .empty strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+  .empty strong { color: var(--ink); font-size: var(--fs-14); font-weight: 600; }
   .empty p { max-inline-size: 30rem; color: var(--muted); font-size: var(--fs-13); }
 
   .theme-pick { margin-inline-start: 4px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); }
-  .theme-pick select { block-size: var(--h-control); max-inline-size: 10rem; font-size: var(--fs-13); }
+  .theme-pick :global(select) { block-size: var(--h-control); max-inline-size: 10rem; font-size: var(--fs-13); }
   .state { display: inline-flex; align-items: center; gap: 3px; color: var(--quiet); }
   .state.review { color: var(--ink); }
-  .perm { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono-font); font-size: 11px; color: var(--muted); }
+  .perm { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono-font); font-size: var(--fs-11); color: var(--muted); }
   .perm.sensitive { color: var(--ink); font-weight: 600; }
-  .side .secondary { gap: 5px; background: var(--surface); color: var(--ink); }
+  .side :global(.secondary) { gap: 5px; background: var(--surface); color: var(--ink); }
 
   .runner { display: grid; gap: 8px; padding: 12px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
   .runner-row { display: flex; flex-wrap: wrap; gap: 8px; }
-  .runner-row select { flex: 1 1 240px; min-inline-size: 0; block-size: var(--h-control); }
-  .code { margin: 0; font-family: var(--mono-font); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .runner-row :global(select) { flex: 1 1 240px; min-inline-size: 0; block-size: var(--h-control); }
+  .code, .runner :global(textarea.code), .file-body :global(textarea.code) { margin: 0; font-family: var(--mono-font); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   pre.code { max-block-size: 320px; overflow: auto; padding: 8px 10px; border-radius: var(--r-control); background: var(--surface); }
   .result { display: grid; gap: 6px; }
   .result-head { display: flex; gap: 10px; font-size: var(--fs-13); font-weight: 600; }
   .result-head span { color: var(--quiet); font-weight: 400; }
 
   .inspector { display: grid; gap: 14px; padding-block-start: 4px; }
-  .inspector .segments { justify-self: start; }
+  .inspector :global(.ui-choices) { justify-self: start; --ui-choice-bg: var(--pill); }
   .facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: var(--fs-13); }
   .facts dt { color: var(--quiet); }
   .facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
   .perm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .perm-list li { display: grid; grid-template-columns: 122px minmax(0, 1fr); gap: 8px; color: var(--muted); }
   .perm-list li.sensitive code { font-weight: 600; }
-  .perm-list code { color: var(--ink); font-family: var(--mono-font); font-size: 12px; }
+  .perm-list code { color: var(--ink); font-family: var(--mono-font); font-size: var(--fs-12); }
   .warnings { padding: 8px 11px; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-13); }
   .warnings ul { margin: 4px 0 0; padding-inline-start: 18px; color: var(--muted); }
   .secret { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
-  .secret input { flex: 1; min-inline-size: 0; font-family: var(--mono-font); }
+  .secret :global(input) { flex: 1; min-inline-size: 0; font-family: var(--mono-font); }
   .inline-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--muted); }
-  .inline-field :is(select, input) { block-size: var(--h-control); }
+  .inline-field :global(:is(select, input)) { block-size: var(--h-control); }
   .sub { font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
   .quiet { color: var(--quiet); font-size: var(--fs-13); }
   .files { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; min-block-size: 280px; }
   .file-list { margin: 0; padding: 0; list-style: none; overflow: auto; max-block-size: 380px; }
-  .file-list button { inline-size: 100%; justify-content: flex-start; font-family: var(--mono-font); font-size: 12px; color: var(--muted); }
-  .file-list button[aria-current="true"] { background: var(--hover); color: var(--ink); }
+  .file-list :global(button) { inline-size: 100%; justify-content: flex-start; font-family: var(--mono-font); font-size: var(--fs-12); color: var(--muted); }
+  .file-list :global(button[aria-current="true"]) { background: var(--hover); color: var(--ink); }
   .file-body { min-inline-size: 0; }
   .viewer { max-block-size: 380px; }
-  .editor { inline-size: 100%; min-block-size: 360px; resize: vertical; }
-  .log { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; max-block-size: 400px; overflow: auto; }
+  .file-body :global(.editor) { inline-size: 100%; min-block-size: 360px; resize: vertical; }
+  .log { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-12); max-block-size: 400px; overflow: auto; }
   .log li { flex: none; display: grid; grid-template-columns: auto 44px minmax(60px, auto) minmax(0, 1fr); gap: 8px; padding: 3px 4px; border-block-end: 1px solid var(--line); }
   .log time { color: var(--quiet); font-variant-numeric: tabular-nums; }
   .log .level { font-weight: 600; color: var(--muted); }
@@ -1477,7 +1440,7 @@
   .log .src { color: var(--quiet); overflow-wrap: anywhere; }
   .log .msg { overflow-wrap: anywhere; color: var(--ink); }
   .update { display: grid; gap: 10px; font-size: var(--fs-13); }
-  .refs code, .commits code, .changed code { font-family: var(--mono-font); font-size: 12px; }
+  .refs code, .commits code, .changed code { font-family: var(--mono-font); font-size: var(--fs-12); }
   .commits, .changed { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-block-size: 200px; overflow: auto; }
   .commits li, .changed li, .file-list li { flex: none; }
   .commits li { display: flex; gap: 8px; }
@@ -1489,10 +1452,10 @@
 
   /* Base these breakpoints on the studio between the two sidebars. */
   @container plugins (max-width: 780px) {
-    .actions > button:not(.icon), .anchor > button { gap: 5px; padding-inline: 7px; font-size: var(--fs-12); }
-    .theme-pick select { max-inline-size: 90px; }
-    .row:has(.danger, .side .secondary) .side { grid-column: 1 / -1; grid-row: auto; justify-content: space-between; }
-    .row:has(.danger, .side .secondary) .name { grid-column-end: -1; }
+    .actions > :global(button:not(.icon)), .anchor > :global(button) { gap: 5px; padding-inline: 7px; font-size: var(--fs-12); }
+    .theme-pick :global(select) { max-inline-size: 90px; }
+    .row:has(:global(.danger), .side :global(.secondary)) .side { grid-column: 1 / -1; grid-row: auto; justify-content: space-between; }
+    .row:has(:global(.danger), .side :global(.secondary)) .name { grid-column-end: -1; }
   }
   @container plugins (max-width: 675px) {
     .head { position: relative; }
@@ -1501,32 +1464,32 @@
     .heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
     .actions { inline-size: 100%; }
     .theme-pick { margin-inline-start: auto; }
-    .bar .segments button { padding-inline: 8px; }
+    .bar :global(.ui-choices > button) { padding-inline: 8px; }
     .search { flex-basis: 135px; }
   }
   @container plugins (max-width: 520px) {
     .action-label { display: none; }
-    .actions .secondary { inline-size: var(--h-control); }
+    .actions :global(.secondary) { inline-size: var(--h-control); }
   }
   @container plugins (max-width: 390px) {
     .build-label { display: none; }
     .actions { gap: 4px; }
-    .actions > .primary:not(.icon), .actions .secondary, .actions .reload { inline-size: var(--h-compact); padding: 0; }
+    .actions > :global(.primary:not(.icon)), .actions :global(.secondary), .actions :global(.reload) { inline-size: var(--h-compact); padding: 0; }
   }
   @container plugins (max-width: 405px) {
     .search { flex-basis: 100%; max-inline-size: none; }
-    .bar .segments { inline-size: 100%; overflow-x: auto; }
-    .bar .segments button { flex: 1; padding-inline: 6px; }
+    .bar :global(.ui-choices) { inline-size: 100%; overflow-x: auto; }
+    .bar :global(.ui-choices > button) { flex: 1; padding-inline: 6px; }
   }
   @container plugins (max-width: 460px) {
     .row, .invite { grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; padding: 10px; }
     .row .side { grid-column: 1 / -1; grid-row: auto; justify-content: space-between; }
     .body > :not(.name) { grid-column: 1 / -1; }
     .tile { grid-row: 1; margin: 0; }
-    .invite button { grid-column: 1 / -1; }
+    .invite :global(button) { grid-column: 1 / -1; }
   }
   @media (prefers-reduced-motion: reduce) {
     .row, .search, .install { transition: none; animation: none; }
-    .reload.spinning :global(svg) { animation: none; }
+    .actions :global(.reload.spinning svg) { animation: none; }
   }
 </style>

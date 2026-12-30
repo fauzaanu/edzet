@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox } from '../ui'
   import { AlertTriangle, FlaskConical } from '@lucide/svelte'
   import { analysisLimit, metricLabel, statusLabel, type AnalysisPage, type AnalysisResult } from './analysis'
   import {
@@ -114,7 +115,7 @@
       </p>
     </div>
     <label class="precision-toggle">
-      <input type="checkbox" bind:checked={full} />
+      <Checkbox bind:checked={full} />
       Full precision
     </label>
   </header>
@@ -277,8 +278,8 @@
   <div class="page">
     <span role="status">Results {rows.length ? page.offset + 1 : 0}–{page.offset + rows.length} of {result.total}</span>
     {#if result.total > analysisLimit}
-      <button type="button" class="ghost sm" disabled={!page.offset} onclick={() => onpage({ offset: Math.max(0, page.offset - analysisLimit) })}>Previous</button>
-      <button type="button" class="ghost sm" disabled={page.offset + rows.length >= result.total} onclick={() => onpage({ offset: page.offset + rows.length })}>Next</button>
+      <Button variant="ghost" size="sm" disabled={!page.offset} onclick={() => onpage({ offset: Math.max(0, page.offset - analysisLimit) })}>Previous</Button>
+      <Button variant="ghost" size="sm" disabled={page.offset + rows.length >= result.total} onclick={() => onpage({ offset: page.offset + rows.length })}>Next</Button>
     {/if}
   </div>
 
@@ -362,12 +363,10 @@
             </td>
             <td dir="ltr" class="num">
               {#if row.count > 0}
-                <button
-                  type="button"
-                  class="ghost sm drill-btn"
+                <Button variant="ghost" size="sm" class="drill-btn"
                   aria-label={`Inspect ${row.count} contributing rows for ${inferenceRowLabel(row)}`}
                   onclick={e => { e.stopPropagation(); drillTo(i) }}
-                >{row.count}</button>
+                >{row.count}</Button>
               {:else}
                 0
               {/if}
@@ -503,7 +502,7 @@
   .summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink); font-size: var(--fs-13); }
   .summary-meta { margin: 0; color: var(--muted); font-size: var(--fs-12); }
   .precision-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); cursor: pointer; white-space: nowrap; }
-  .precision-toggle input { inline-size: auto; min-block-size: 0; }
+  .precision-toggle :global(input) { inline-size: auto; min-block-size: 0; }
   .pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: var(--r-chip); background: var(--surface); color: var(--muted); font-size: var(--fs-11); font-weight: 500; white-space: nowrap; }
   .pill.warn { background: var(--warning-tint); color: var(--warning); }
 
@@ -522,10 +521,10 @@
   .grid-line { stroke: var(--line); stroke-width: 1; }
   .axis-base { stroke: var(--bezel); stroke-width: 1; }
   .null-line { stroke: var(--warning); stroke-width: 1.4; stroke-dasharray: 4 3; }
-  .null-label { fill: var(--warning); font-size: 10px; font-weight: 600; font-family: var(--ui-font); }
-  .axis-tick { fill: var(--muted); font-size: 10px; font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
-  .axis-caption { fill: var(--muted); font-size: 11px; font-weight: 500; font-family: var(--ui-font); }
-  .row-label { fill: var(--ink); font-size: 11px; font-family: var(--ui-font); }
+  .null-label { fill: var(--warning); font-size: var(--fs-10); font-weight: 600; font-family: var(--ui-font); }
+  .axis-tick { fill: var(--muted); font-size: var(--fs-10); font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
+  .axis-caption { fill: var(--muted); font-size: var(--fs-11); font-weight: 500; font-family: var(--ui-font); }
+  .row-label { fill: var(--ink); font-size: var(--fs-11); font-family: var(--ui-font); }
   .row-highlight { fill: var(--selection); }
   .forest-row { cursor: pointer; }
   .forest-row:focus-visible { outline: none; }
@@ -542,7 +541,7 @@
   .scroll.compact { max-block-size: 26vh; }
   table { inline-size: 100%; border-spacing: 0; font-variant-numeric: tabular-nums; font-size: var(--fs-12); }
   th, td { padding: 6px 8px; text-align: start; border-block-end: 1px solid var(--line); vertical-align: top; }
-  thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); color: var(--muted); font-weight: 600; white-space: nowrap; }
+  thead th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--chrome); color: var(--muted); font-weight: 600; white-space: nowrap; }
   th.num, td.num { text-align: end; white-space: nowrap; }
   tbody tr:hover { background: var(--hover); }
   tbody tr.active { background: var(--selection); }
@@ -554,8 +553,8 @@
   .family-cell { white-space: nowrap; color: var(--muted); }
   .mono { font-family: var(--mono-font); font-size: var(--fs-11); }
   .warning { color: var(--warning); font-weight: 500; }
-  .drill-btn { min-block-size: 22px; padding: 1px 6px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-  .drill-btn:focus-visible, button:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .inference-view :global(.drill-btn) { min-block-size: 22px; padding: 1px 6px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .inference-view :global(.drill-btn:focus-visible), .inference-view :global(button:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
 
   .metrics-grid { display: grid; gap: 10px; }
   .metric-item { display: grid; gap: 6px; min-inline-size: 0; }

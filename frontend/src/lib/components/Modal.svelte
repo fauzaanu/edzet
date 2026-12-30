@@ -27,6 +27,7 @@
 </script>
 
 <script lang="ts">
+  import IconButton from '../ui/IconButton.svelte'
   import { deletePosition, repeatsInvocation, type DeleteAnchor } from './deleteAnchor'
   import { t } from '../i18n.svelte'
   import { X } from '@lucide/svelte'
@@ -167,8 +168,8 @@
     <h2 id={heading} dir="auto">{title}</h2>
     <div class="heading-actions">
       {@render headerActions?.()}
-      <button type="button" class="icon ghost close" disabled={!canClose} onclick={() => { if (canClose) onclose() }} aria-label={t('close')}
-        title={t('close')}><X size={16} strokeWidth={1.75} /></button>
+      <IconButton class="close" disabled={!canClose} onclick={() => { if (canClose) onclose() }} label={t('close')}
+        title={t('close')}><X size={16} strokeWidth={1.75} /></IconButton>
     </div>
   </header>
   <div class="dialog-content">
@@ -242,8 +243,8 @@
   }
   .dialog-heading h2:dir(rtl) { letter-spacing: 0; }
   .heading-actions { display: flex; flex: none; align-items: center; gap: 6px; }
-  button.close { inline-size: var(--h-compact); min-block-size: var(--h-compact); border-radius: var(--r-chip); color: var(--muted); }
-  .close:hover:not(:disabled) { color: var(--ink); }
+  .heading-actions :global(button.close) { inline-size: var(--h-compact); min-block-size: var(--h-compact); border-radius: var(--r-chip); color: var(--muted); }
+  .heading-actions :global(.close:hover:not(:disabled)) { color: var(--ink); }
 
   .dialog-content {
     flex: 1 1 auto;

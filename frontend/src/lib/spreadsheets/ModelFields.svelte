@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Checkbox, IconButton, Input, Select } from '../ui'
   import type { Snippet } from 'svelte'
   import { X } from '@lucide/svelte'
   import { families, type AnalysisSpec } from './analysis'
@@ -27,34 +28,35 @@
 </script>
 
 <label>Family
-  <select aria-label="Family" bind:value={model.family}>
+  <Select aria-label="Family" bind:value={model.family}>
     {#each Object.entries(families) as [key, name]}<option value={key}>{name}</option>{/each}
-  </select>
+  </Select>
 </label>
 <label>Outcome
-  <select aria-label="Outcome" value={values?.[0] ?? ''} onchange={e => values = [e.currentTarget.value, ...predictors]}>
+  <Select aria-label="Outcome" value={values?.[0] ?? ''} onchange={e => values = [e.currentTarget.value, ...predictors]}>
     <option value="" disabled>Choose a field…</option>{@render options(values?.[0])}
-  </select>
+  </Select>
 </label>
+<!-- Reset add-only choices before Select records the change. -->
 <label>Predictors
-  <select aria-label="Predictors" disabled={!values?.[0] || predictors.length >= 15}
-    onchange={e => { if (e.currentTarget.value) values = [...(values ?? []), e.currentTarget.value]; e.currentTarget.value = '' }}>
+  <Select aria-label="Predictors" disabled={!values?.[0] || predictors.length >= 15}
+    onchangecapture={e => { if (e.currentTarget.value) values = [...(values ?? []), e.currentTarget.value]; e.currentTarget.value = '' }}>
     <option value="">Add predictor…</option>{@render options()}
-  </select>
+  </Select>
 </label>
 {#each predictors as field (field)}
   {@const factor = Object.hasOwn(model.factors ?? {}, field)}
   <div class="predictor">
     <div class="line">
       <span dir="auto">{label(field)}</span>
-      <label class="choice"><input type="checkbox" checked={factor} aria-label={'Categorical ' + field}
+      <label class="choice"><Checkbox checked={factor} aria-label={'Categorical ' + field}
         onchange={e => setFactor(field, e.currentTarget.checked ? '' : undefined)} />Categorical</label>
-      <button class="ghost icon" type="button" aria-label={'Remove predictor ' + field} title={'Remove predictor ' + field}
-        onclick={() => remove(field)}><X size={13} /></button>
+      <IconButton label={'Remove predictor ' + field} title={'Remove predictor ' + field}
+        onclick={() => remove(field)}><X size={13} /></IconButton>
     </div>
     {#if factor}
       <label>Reference label for {field}
-        <input dir="auto" required placeholder="Exact unformatted value" value={model.factors?.[field] ?? ''}
+        <Input dir="auto" required placeholder="Exact unformatted value" value={model.factors?.[field] ?? ''}
           oninput={e => setFactor(field, e.currentTarget.value)} />
       </label>
     {/if}
@@ -62,24 +64,24 @@
 {/each}
 {#if predictors.length >= 2}
   <label>Interactions
-    <select aria-label="Interactions" disabled={!pairs.length || (model.interactions?.length ?? 0) + predictors.length >= 63}
-      onchange={e => { if (e.currentTarget.value) model.interactions = [...(model.interactions ?? []), pairs[Number(e.currentTarget.value)]]; e.currentTarget.value = '' }}>
+    <Select aria-label="Interactions" disabled={!pairs.length || (model.interactions?.length ?? 0) + predictors.length >= 63}
+      onchangecapture={e => { if (e.currentTarget.value) model.interactions = [...(model.interactions ?? []), pairs[Number(e.currentTarget.value)]]; e.currentTarget.value = '' }}>
       <option value="">{pairs.length ? 'Add interaction…' : 'All pairs added'}</option>
       {#each pairs as pair, i}<option value={i}>{label(pair.left)} × {label(pair.right)}</option>{/each}
-    </select>
+    </Select>
   </label>
   {#each model.interactions ?? [] as pair, i}
     <div class="line">
       <span>{pair.left} × {pair.right}</span>
-      <button class="ghost icon" type="button" aria-label={'Remove interaction ' + pair.left + ' × ' + pair.right} title="Remove interaction"
-        onclick={() => model.interactions = model.interactions?.filter((_, j) => i !== j)}><X size={13} /></button>
+      <IconButton label={'Remove interaction ' + pair.left + ' × ' + pair.right} title="Remove interaction"
+        onclick={() => model.interactions = model.interactions?.filter((_, j) => i !== j)}><X size={13} /></IconButton>
     </div>
   {/each}
 {/if}
 <label>Numeric offset
-  <select aria-label="Numeric offset" bind:value={model.offset}>
+  <Select aria-label="Numeric offset" bind:value={model.offset}>
     <option value="">None</option>{@render options(model.offset)}
-  </select>
+  </Select>
 </label>
 <p>Only complete rows are used. Observations must be independent. An offset adds a numeric field with coefficient 1.</p>
 {#if model.family === 'linear'}
@@ -97,9 +99,9 @@
   label, .predictor { display: grid; gap: 5px; min-inline-size: 0; }
   label, p { color: var(--muted); font-size: var(--fs-12); }
   p { margin: 0; line-height: 1.45; }
-  input:not([type="checkbox"]), select { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
+  label :global(input:not([type="checkbox"])), label :global(select) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
   .line, .choice { display: flex; gap: 6px; align-items: center; font-size: var(--fs-12); }
   .line { padding-inline: 7px 2px; border-radius: var(--r-control); background: var(--surface); }
   span { flex: 1; overflow-wrap: anywhere; }
-  button:focus-visible { background: var(--hover); }
+  .line :global(button:focus-visible) { background: var(--hover); }
 </style>

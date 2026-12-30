@@ -19,6 +19,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import { errorMessage } from '../api/errors'
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ActiveModal } from '../plugins/runtime.svelte'
@@ -119,10 +120,9 @@
     <Modal title={confirm.title} deleteFrom={confirm.anchor} onclose={() => confirm?.resolve(false)}>
       {#if confirm.message}<p class="message" dir="auto">{confirm.message}</p>{/if}
       {#snippet footer()}
-        <button class="ghost" type="button" onclick={() => confirm?.resolve(false)}>Cancel</button>
-        <!-- svelte-ignore a11y_autofocus -->
-        <button class="primary" class:confirm-danger={confirm?.danger} type="button" autofocus={!confirm?.danger}
-          onclick={() => confirm?.resolve(true)}>{confirm?.confirmLabel || 'Confirm'}</button>
+        <Button variant="ghost" onclick={() => confirm?.resolve(false)}>Cancel</Button>
+        <Button variant={confirm?.danger ? 'danger solid' : 'primary'} autofocus={!confirm?.danger}
+          onclick={() => confirm?.resolve(true)}>{confirm?.confirmLabel || 'Confirm'}</Button>
       {/snippet}
     </Modal>
   {/key}
@@ -132,7 +132,7 @@
   {#key pick}
     <Modal title={pick.title || 'Choose'} onclose={() => pick?.resolve(null)}>
       <div class="pick">
-        <input bind:this={pickInput} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
+        <Input bind:ref={pickInput} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
           placeholder={pick.placeholder || 'Search'} aria-label={pick.placeholder || 'Search'} role="combobox"
           aria-expanded="true" aria-controls={listId} aria-activedescendant={matches[active] ? listId + '-' + active : undefined}
           onkeydown={pickKey} />
@@ -161,9 +161,8 @@
   .plugin-modal { min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--fs-13); }
   .message { color: var(--muted); font-size: var(--fs-13); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .alert { padding: 8px 11px; border-radius: var(--r-control); background: var(--danger-tint); color: var(--danger); font-size: var(--fs-13); }
-  .confirm-danger { background: var(--danger); color: #fff; }
   .pick { display: grid; gap: 8px; }
-  .pick input { block-size: var(--h-control); }
+  .pick :global(input) { block-size: var(--h-control); }
   ul { margin: 0; padding: 0; list-style: none; max-block-size: 340px; overflow: auto; }
   li {
     display: flex;

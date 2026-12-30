@@ -28,7 +28,7 @@
 
 <style>
   .slide-view { position: relative; overflow: hidden; flex: none; }
-  .slide-scale { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  .slide-scale { position: absolute; inset-block-start: 0; inset-inline-start: 0; transform-origin: 0 0; }
   /* Slides are always laid out left to right; text inside sets its own direction. */
   .slide-scale { direction: ltr; }
 </style>

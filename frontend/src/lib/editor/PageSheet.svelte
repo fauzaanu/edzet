@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { appearance } from '../appearance/index.svelte'
   import type { Snippet } from 'svelte'
   import type { Layout } from '../docmodel/layout'
@@ -60,10 +61,10 @@
 </script>
 
 {#snippet band(kind: 'header' | 'footer', slots: BandSlots | null)}
-  <button type="button" class="band {kind}" class:rule={slots?.rule} class:empty={!filled(slots)}
-    style:min-block-size={side(kind === 'header' ? page?.margins.top : page?.margins.bottom)}
-    style:padding-block-start={kind === 'header' ? side(page?.margins.header) : undefined}
-    style:padding-block-end={kind === 'footer' ? side(page?.margins.footer) : undefined}
+  <Button variant="plain" class={['band', kind, { rule: slots?.rule, empty: !filled(slots) }]}
+    style="min-block-size: {side(kind === 'header' ? page?.margins.top : page?.margins.bottom)};
+      padding-block-start: {kind === 'header' ? side(page?.margins.header) : 0};
+      padding-block-end: {kind === 'footer' ? side(page?.margins.footer) : 0}"
     aria-label={kind === 'header' ? 'Edit header' : 'Edit footer'}
     title={kind === 'header' ? 'Edit header' : 'Edit footer'}
     onclick={() => onOpenSetup?.('header')}>
@@ -76,7 +77,7 @@
     {:else}
       <span class="hint" dir="ltr" lang="en">{kind === 'header' ? 'Header' : 'Footer'}</span>
     {/if}
-  </button>
+  </Button>
 {/snippet}
 
 {#if page}
@@ -126,7 +127,8 @@
     margin-inline: auto;
     border-radius: var(--r-paper);
     /* Paged documents use print ink and the layout's explicit fills. */
-    background: #fff;
+    background: var(--control-white);
+    /* ui-ignore color -- Match the document ink used by the print renderer. */
     color: #111;
     box-shadow: var(--paper-shadow);
   }
@@ -147,8 +149,9 @@
   }
   .watermark span { max-inline-size: 100%; font-weight: 700; line-height: 1; white-space: nowrap; }
 
-  .band {
+  .page-sheet > :global(.band) {
     color-scheme: light;
+    justify-content: center;
     position: relative;
     display: flex;
     inline-size: 100%;
@@ -163,14 +166,14 @@
     opacity: .8;
     transition: opacity 120ms var(--ease);
   }
-  .band.header { align-items: flex-start; }
-  .band.footer { align-items: flex-end; }
-  .band:hover:enabled, .band:focus-visible {
+  .page-sheet > :global(.band.header) { align-items: flex-start; }
+  .page-sheet > :global(.band.footer) { align-items: flex-end; }
+  .page-sheet > :global(.band:hover:enabled), .page-sheet > :global(.band:focus-visible) {
     background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); opacity: 1;
   }
-  .band.footer:hover:enabled, .band.footer:focus-visible { background: linear-gradient(to top, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); }
-  .band:focus-visible { outline: none; }
-  .band::before {
+  .page-sheet > :global(.band.footer:hover:enabled), .page-sheet > :global(.band.footer:focus-visible) { background: linear-gradient(to top, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); }
+  .page-sheet > :global(.band:focus-visible) { outline: none; }
+  .page-sheet > :global(.band::before) {
     content: '';
     position: absolute;
     inset-inline: 0;
@@ -178,20 +181,20 @@
     border-inline: 1px solid transparent;
     transition: border-color 120ms var(--ease);
   }
-  .band.header::before { inset-block-end: 0; }
-  .band.footer::before { inset-block-start: 0; }
-  .band:is(:hover:enabled, :focus-visible)::before { border-color: var(--field-line); }
-  .band::after {
+  .page-sheet > :global(.band.header::before) { inset-block-end: 0; }
+  .page-sheet > :global(.band.footer::before) { inset-block-start: 0; }
+  .page-sheet > :global(.band:is(:hover:enabled, :focus-visible)::before) { border-color: var(--field-line); }
+  .page-sheet > :global(.band::after) {
     content: '';
     position: absolute;
     inset-inline: 0;
     border-block-start: 1px dashed transparent;
     transition: border-color 120ms var(--ease);
   }
-  .band.header::after { inset-block-end: 0; }
-  .band.footer::after { inset-block-start: 0; }
-  .band:hover:enabled::after, .band:focus-visible::after { border-block-start-color: var(--accent); }
-  .band.rule::after { border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
+  .page-sheet > :global(.band.header::after) { inset-block-end: 0; }
+  .page-sheet > :global(.band.footer::after) { inset-block-start: 0; }
+  .page-sheet > :global(.band:hover:enabled::after), .page-sheet > :global(.band:focus-visible::after) { border-block-start-color: var(--accent); }
+  .page-sheet > :global(.band.rule::after) { border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 
   .slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 12px; inline-size: 100%; }
   .slot { min-inline-size: 0; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -204,14 +207,14 @@
     color: var(--accent); font: 500 var(--fs-11)/18px var(--ui-font); opacity: 0;
     transition: opacity 120ms var(--ease);
   }
-  .band.empty:hover:enabled .hint, .band.empty:focus-visible .hint { opacity: 1; }
+  .page-sheet > :global(.band.empty:hover:enabled .hint), .page-sheet > :global(.band.empty:focus-visible .hint) { opacity: 1; }
 
   @media (prefers-reduced-motion: reduce) {
-    .band, .band::before, .band::after, .hint { transition: none; }
+    .page-sheet > :global(.band), .page-sheet > :global(.band::before), .page-sheet > :global(.band::after), .hint { transition: none; }
   }
   @media print {
     .page-fit { overflow: visible; padding: 0; }
     .page-sheet { inline-size: auto !important; min-block-size: 0 !important; padding: 0 !important; box-shadow: none; background: none !important; }
-    .band, .frame, .watermark { display: none; }
+    .page-sheet > :global(.band), .frame, .watermark { display: none; }
   }
 </style>

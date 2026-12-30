@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { Globe, Maximize2, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import {
@@ -155,24 +156,22 @@
         <span>Browser</span>
       </div>
       <div class="pane-actions">
-        <button
-          type="button"
-          class="ghost sm icon"
-          aria-label="Open in full tab"
+        <IconButton
+          size="sm"
+          label="Open in full tab"
           title="Open in full tab"
           onclick={popToTab}
         >
           <Maximize2 size={13} strokeWidth={1.75} />
-        </button>
-        <button
-          type="button"
-          class="ghost sm icon"
-          aria-label="Close browser side pane"
+        </IconButton>
+        <IconButton
+          size="sm"
+          label="Close browser side pane"
           title="Close side pane"
           onclick={closePane}
         >
           <X size={14} strokeWidth={1.75} />
-        </button>
+        </IconButton>
       </div>
     </header>
 
@@ -180,7 +179,7 @@
       <div class="file-status">
         <p role="status">{store.error || 'Opening browser file…'}</p>
         {#if store.error}
-          <button type="button" class="ghost sm" onclick={() => void store.ensureFile()}>Try again</button>
+          <Button variant="ghost" size="sm" onclick={() => void store.ensureFile()}>Try again</Button>
         {/if}
       </div>
     {:else}
@@ -231,7 +230,7 @@
     inset-block: 0;
     inset-inline-start: 0;
     inline-size: 6px;
-    z-index: 3;
+    z-index: var(--z-workspace);
     cursor: col-resize;
     background: transparent;
     touch-action: none;
@@ -268,7 +267,7 @@
     gap: 8px;
     min-inline-size: 0;
     min-block-size: 36px;
-    padding: 3px 6px 3px 10px;
+    padding-block: 3px; padding-inline: 10px 6px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }

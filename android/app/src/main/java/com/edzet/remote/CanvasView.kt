@@ -31,6 +31,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
+import androidx.core.graphics.ColorUtils
 import com.caverock.androidsvg.SVG
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -43,8 +44,8 @@ import kotlin.math.sin
 
 internal class CanvasView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
-    private val dark = Palette.of(context).dark
-    private val theme = canvasThemeColors(dark)
+    private val p = Palette.of(context)
+    private val theme = CanvasThemeColors(p, context.getColor(R.color.overlay))
 
     private var board: CanvasBoard = CanvasBoard()
     private var frames: List<CanvasObject> = emptyList()
@@ -122,7 +123,7 @@ internal class CanvasView(context: Context) : View(context) {
     private val thumbExecutor = Executors.newSingleThreadExecutor()
 
     init {
-        setBackgroundColor(theme.background)
+        setBackgroundColor(p.canvas)
         if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
     }
 
@@ -536,7 +537,7 @@ internal class CanvasView(context: Context) : View(context) {
         applyOpacity(fillPaint, obj.style.opacity)
         canvas.drawRoundRect(rectF, radius, radius, fillPaint)
 
-        strokePaint.color = parseCanvasColor(obj.style.strokeColor) ?: theme.frameBorder
+        strokePaint.color = parseCanvasColor(obj.style.strokeColor) ?: p.fieldLine
         strokePaint.strokeWidth = max(1.25f, obj.style.strokeWidth)
         strokePaint.pathEffect = dashEffect(obj.style.dash, strokePaint.strokeWidth)
         applyOpacity(strokePaint, obj.style.opacity)
@@ -545,8 +546,8 @@ internal class CanvasView(context: Context) : View(context) {
 
         val label = obj.title.ifBlank { "Frame" }
         if (cam.zoom >= 0.15f) {
-            boldTextPaint.textSize = 13f
-            boldTextPaint.color = theme.ink
+            boldTextPaint.textSize = EdzetUi.FS_13
+            boldTextPaint.color = p.ink
             val maxPillW = max(90f, w)
             val measured = boldTextPaint.measureText(label)
             val pillW = min(maxPillW, measured + 22f)
@@ -554,7 +555,7 @@ internal class CanvasView(context: Context) : View(context) {
             rectF2.set(obj.x, obj.y - pillH - 6f, obj.x + pillW, obj.y - 6f)
             fillPaint.color = theme.frameHeaderFill
             canvas.drawRoundRect(rectF2, 7f, 7f, fillPaint)
-            strokePaint.color = theme.frameBorder
+            strokePaint.color = p.fieldLine
             strokePaint.strokeWidth = 1f
             canvas.drawRoundRect(rectF2, 7f, 7f, strokePaint)
             val shown = TextUtils.ellipsize(label, boldTextPaint, pillW - 18f, TextUtils.TruncateAt.END).toString()
@@ -566,7 +567,7 @@ internal class CanvasView(context: Context) : View(context) {
     private fun drawConnector(canvas: Canvas, obj: CanvasObject) {
         val resolved = connectorCache[obj.id] ?: return
         val sw = if (obj.style.strokeWidth > 0f) obj.style.strokeWidth else 2f
-        val color = parseCanvasColor(obj.style.strokeColor) ?: theme.connectorDefault
+        val color = parseCanvasColor(obj.style.strokeColor) ?: p.quiet
         strokePaint.color = color
         strokePaint.strokeWidth = sw
         strokePaint.pathEffect = dashEffect(obj.style.dash, sw)
@@ -600,16 +601,16 @@ internal class CanvasView(context: Context) : View(context) {
         }
 
         if (obj.label.isNotBlank() && cam.zoom >= 0.22f) {
-            uiTextPaint.textSize = 12f
+            uiTextPaint.textSize = EdzetUi.FS_12
             uiTextPaint.typeface = sansTypeface
-            uiTextPaint.color = theme.ink
+            uiTextPaint.color = p.ink
             val tw = uiTextPaint.measureText(obj.label)
             val ph = 22f
             val pw = tw + 16f
             rectF2.set(resolved.labelX - pw / 2f, resolved.labelY - ph / 2f, resolved.labelX + pw / 2f, resolved.labelY + ph / 2f)
-            fillPaint.color = theme.cardFill
+            fillPaint.color = p.paper
             canvas.drawRoundRect(rectF2, 11f, 11f, fillPaint)
-            strokePaint.color = theme.cardBorder
+            strokePaint.color = p.bezel
             strokePaint.strokeWidth = 1f
             canvas.drawRoundRect(rectF2, 11f, 11f, strokePaint)
             val ty = rectF2.centerY() - (uiTextPaint.ascent() + uiTextPaint.descent()) * 0.5f
@@ -656,7 +657,7 @@ internal class CanvasView(context: Context) : View(context) {
     private fun drawShape(canvas: Canvas, obj: CanvasObject) {
         val w = obj.width.coerceAtLeast(16f)
         val h = obj.height.coerceAtLeast(16f)
-        val swatch = resolveCanvasShapeSwatch(obj.style, dark)
+        val swatch = resolveCanvasShapeSwatch(obj.style, p.dark)
         val sw = if (obj.style.strokeWidth > 0f) obj.style.strokeWidth else 1.75f
         val radius = if (obj.style.cornerRadius >= 0f) obj.style.cornerRadius else 12f
 
@@ -714,7 +715,7 @@ internal class CanvasView(context: Context) : View(context) {
         if (caption.isNotBlank() && cam.zoom >= 0.22f) {
             val pad = 12f
             val availW = (w - pad * 2f).toInt().coerceAtLeast(16)
-            val fontSize = if (obj.style.fontSize > 0f) obj.style.fontSize else 14f
+            val fontSize = if (obj.style.fontSize > 0f) obj.style.fontSize else EdzetUi.FS_14
             val layout = cachedLayout(
                 key = "sh:${obj.id}:$availW:$fontSize:${swatch.text}:$caption",
                 text = caption,
@@ -742,7 +743,7 @@ internal class CanvasView(context: Context) : View(context) {
         val h = obj.height.coerceAtLeast(40f)
         val swatch = resolveCanvasNoteSwatch(
             noteColor = obj.style.noteColor,
-            dark = dark,
+            dark = p.dark,
             customFill = obj.style.fillColor,
             customStroke = obj.style.strokeColor,
             customText = obj.style.textColor,
@@ -776,7 +777,7 @@ internal class CanvasView(context: Context) : View(context) {
             drawLodLines(canvas, obj.x + pad, obj.y + pad, w - pad * 2f, h - pad * 2f, swatch.text)
         } else if (obj.text.isNotBlank()) {
             val availW = (w - pad * 2f).toInt().coerceAtLeast(24)
-            val fontSize = if (obj.style.fontSize > 0f) obj.style.fontSize else 14.5f
+            val fontSize = if (obj.style.fontSize > 0f) obj.style.fontSize else EdzetUi.FS_15
             val align = resolveTextAlign(obj.style.textAlign)
             val layout = cachedLayout(
                 key = "nt:${obj.id}:$availW:$fontSize:${swatch.text}:${obj.style.fontFamily}:${obj.style.textAlign}:${obj.text.hashCode()}",
@@ -803,7 +804,7 @@ internal class CanvasView(context: Context) : View(context) {
     private fun drawTextObj(canvas: Canvas, obj: CanvasObject) {
         val w = obj.width.coerceAtLeast(40f)
         val h = obj.height.coerceAtLeast(24f)
-        val textColor = parseCanvasColor(obj.style.textColor) ?: theme.ink
+        val textColor = parseCanvasColor(obj.style.textColor) ?: p.ink
 
         val rotated = abs(obj.rotation) > 0.01f
         if (rotated) {
@@ -816,7 +817,7 @@ internal class CanvasView(context: Context) : View(context) {
         } else if (obj.text.isNotBlank()) {
             val pad = 6f
             val availW = (w - pad * 2f).toInt().coerceAtLeast(24)
-            val fontSize = if (obj.style.fontSize > 0f) obj.style.fontSize else 16f
+            val fontSize = if (obj.style.fontSize > 0f) obj.style.fontSize else EdzetUi.FS_16
             val layout = cachedLayout(
                 key = "tx:${obj.id}:$availW:$fontSize:$textColor:${obj.style.fontFamily}:${obj.style.textAlign}:${obj.text.hashCode()}",
                 text = obj.text,
@@ -844,7 +845,7 @@ internal class CanvasView(context: Context) : View(context) {
         val h = obj.height.coerceAtLeast(72f)
         val radius = if (obj.style.cornerRadius >= 0f) obj.style.cornerRadius else 12f
         val info = obj.card
-        val accent = resolveCanvasCardAccent(obj.cardKind, info?.fileKind.orEmpty(), dark)
+        val accent = resolveCanvasCardAccent(obj.cardKind, info?.fileKind.orEmpty(), p)
 
         // Elevated shadow
         rectF2.set(obj.x + 1f, obj.y + 4f, obj.x + w + 1f, obj.y + h + 4f)
@@ -853,7 +854,7 @@ internal class CanvasView(context: Context) : View(context) {
 
         // Card surface
         rectF.set(obj.x, obj.y, obj.x + w, obj.y + h)
-        fillPaint.color = theme.cardFill
+        fillPaint.color = p.paper
         canvas.drawRoundRect(rectF, radius, radius, fillPaint)
 
         // Full-bleed image-fill parity for media image cards (matches desktop object-fit: cover)
@@ -882,7 +883,7 @@ internal class CanvasView(context: Context) : View(context) {
 
             val pad = 12f
             if (cam.zoom < 0.22f) {
-                drawLodLines(canvas, obj.x + pad, obj.y + 16f, w - pad * 2f, h - 24f, theme.muted)
+                drawLodLines(canvas, obj.x + pad, obj.y + 16f, w - pad * 2f, h - 24f, p.muted)
             } else {
                 var cursorY = obj.y + 13f
 
@@ -892,12 +893,12 @@ internal class CanvasView(context: Context) : View(context) {
                 } else {
                     cardKindLabel(obj.cardKind, info?.fileKind.orEmpty(), info?.host.orEmpty())
                 }
-                boldTextPaint.textSize = 10.5f
+                boldTextPaint.textSize = EdzetUi.FS_BADGE
                 val chipTw = boldTextPaint.measureText(kindLabel)
                 val chipH = 18f
                 val chipW = min(w - pad * 2f, chipTw + 14f)
                 rectF3.set(obj.x + pad, cursorY, obj.x + pad + chipW, cursorY + chipH)
-                fillPaint.color = withAlpha(accent, if (dark) 44 else 28)
+                fillPaint.color = ColorUtils.setAlphaComponent(accent, if (p.dark) 44 else 28)
                 canvas.drawRoundRect(rectF3, 5f, 5f, fillPaint)
                 boldTextPaint.color = accent
                 val chipTy = rectF3.centerY() - (boldTextPaint.ascent() + boldTextPaint.descent()) * 0.5f
@@ -921,9 +922,9 @@ internal class CanvasView(context: Context) : View(context) {
                     val pillStart = rectF3.right + 6f
                     val availPill = obj.x + w - pad - pillStart
                     if (availPill > 44f) {
-                        uiTextPaint.textSize = 10.5f
+                        uiTextPaint.textSize = EdzetUi.FS_BADGE
                         uiTextPaint.typeface = sansTypeface
-                        uiTextPaint.color = theme.muted
+                        uiTextPaint.color = p.muted
                         val pillText = TextUtils.ellipsize(targetPill, uiTextPaint, availPill - 12f, TextUtils.TruncateAt.END).toString()
                         val pillW = min(availPill, uiTextPaint.measureText(pillText) + 12f)
                         rectF3.set(pillStart, cursorY, pillStart + pillW, cursorY + chipH)
@@ -935,15 +936,15 @@ internal class CanvasView(context: Context) : View(context) {
                 }
                 cursorY += chipH + 8f
 
-                // Rendered live spreadsheet chart inside crisp white plot container
+                // Rendered live spreadsheet chart inside the plot container
                 val chartSvg = info?.chartSvg.orEmpty()
                 val chartBmp = if (chartSvg.isNotEmpty()) resolveChartBitmap(obj.id, chartSvg) else null
                 val chartPlotH = (obj.y + h - pad) - cursorY
                 if (chartBmp != null && chartPlotH >= 24f) {
                     rectF3.set(obj.x + pad, cursorY, obj.x + w - pad, obj.y + h - pad)
-                    fillPaint.color = 0xffffffff.toInt()
+                    fillPaint.color = p.paper
                     canvas.drawRoundRect(rectF3, 6f, 6f, fillPaint)
-                    strokePaint.color = theme.cardBorder
+                    strokePaint.color = p.bezel
                     strokePaint.strokeWidth = 1f
                     canvas.drawRoundRect(rectF3, 6f, 6f, strokePaint)
                     val inset = min(4f, min(rectF3.width(), rectF3.height()) * 0.08f)
@@ -957,8 +958,8 @@ internal class CanvasView(context: Context) : View(context) {
                         key = "ct:${obj.id}:$availW:${titleStr.hashCode()}",
                         text = titleStr,
                         widthPx = availW,
-                        fontSize = 14f,
-                        color = theme.ink,
+                        fontSize = EdzetUi.FS_14,
+                        color = p.ink,
                         fontFamily = "sans",
                         align = Layout.Alignment.ALIGN_NORMAL,
                         rtl = obj.isRtl(),
@@ -994,8 +995,8 @@ internal class CanvasView(context: Context) : View(context) {
                             key = "ce:${obj.id}:$availW:${excerpt.hashCode()}",
                             text = excerpt,
                             widthPx = availW,
-                            fontSize = 12f,
-                            color = theme.muted,
+                            fontSize = EdzetUi.FS_12,
+                            color = p.muted,
                             fontFamily = "sans",
                             align = Layout.Alignment.ALIGN_NORMAL,
                             rtl = detectCanvasRtl(excerpt),
@@ -1013,7 +1014,7 @@ internal class CanvasView(context: Context) : View(context) {
         canvas.restore()
 
         // Crisp card border
-        strokePaint.color = theme.cardBorder
+        strokePaint.color = p.bezel
         strokePaint.strokeWidth = 1.15f
         canvas.drawRoundRect(rectF, radius, radius, strokePaint)
     }
@@ -1138,7 +1139,7 @@ internal class CanvasView(context: Context) : View(context) {
 
     private fun drawStroke(canvas: Canvas, obj: CanvasObject) {
         val path = strokePathCache[obj.id] ?: return
-        strokePaint.color = parseCanvasColor(obj.style.strokeColor) ?: theme.ink
+        strokePaint.color = parseCanvasColor(obj.style.strokeColor) ?: p.ink
         strokePaint.strokeWidth = max(1.5f, if (obj.style.strokeWidth > 0f) obj.style.strokeWidth else 2.5f)
         strokePaint.pathEffect = null
         applyOpacity(strokePaint, obj.style.opacity)
@@ -1150,9 +1151,9 @@ internal class CanvasView(context: Context) : View(context) {
         val pad = 4f / cam.zoom.coerceIn(0.35f, 2f)
         rectF.set(b.x - pad, b.y - pad, b.x + b.width + pad, b.y + b.height + pad)
         val radius = 12f
-        fillPaint.color = theme.selectionFill
+        fillPaint.color = p.accentTint
         canvas.drawRoundRect(rectF, radius, radius, fillPaint)
-        strokePaint.color = theme.accentSolid
+        strokePaint.color = p.accentSolid
         strokePaint.strokeWidth = max(1.5f, 2.2f / cam.zoom.coerceIn(0.35f, 2.5f))
         strokePaint.pathEffect = null
         canvas.drawRoundRect(rectF, radius, radius, strokePaint)
@@ -1160,7 +1161,7 @@ internal class CanvasView(context: Context) : View(context) {
 
     private fun drawLodLines(canvas: Canvas, x: Float, y: Float, w: Float, h: Float, tint: Int) {
         if (w <= 8f || h <= 8f) return
-        fillPaint.color = withAlpha(tint, 70)
+        fillPaint.color = ColorUtils.setAlphaComponent(tint, 70)
         val barH = 5f
         val gap = 9f
         var cy = y
@@ -1261,9 +1262,6 @@ internal class CanvasView(context: Context) : View(context) {
             paint.alpha = (paint.alpha * opacity.coerceIn(0f, 1f)).toInt()
         }
     }
-
-    private fun withAlpha(color: Int, alpha: Int): Int =
-        (alpha.coerceIn(0, 255) shl 24) or (color and 0x00ffffff)
 
     private fun cardKindLabel(cardKind: String, fileKind: String, host: String): String =
         when (cardKind.ifBlank { fileKind }.lowercase()) {

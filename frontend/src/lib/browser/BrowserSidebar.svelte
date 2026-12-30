@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { onDestroy, tick } from 'svelte'
   import {
     Check, ChevronDown, ChevronRight, FilePlus2, Globe, LocateFixed,
@@ -196,14 +197,14 @@
   {#if mode === 'search'}
   <div class="filter">
     <Search size={13} />
-    <input bind:this={search} bind:value={query} onkeydown={handleSearch} dir="auto"
+    <Input bind:ref={search} bind:value={query} onkeydown={handleSearch} dir="auto"
       placeholder="Search pages" aria-label="Search pages" />
     {#if !filter && activeId && !rows.some(row => row.node.id === activeId)}
-      <button class="ghost icon sm reveal" title="Reveal active tab" aria-label="Reveal active tab" onclick={revealCurrentPage}>
+      <IconButton size="sm" class="reveal" title="Reveal active tab" label="Reveal active tab" onclick={revealCurrentPage}>
         <LocateFixed size={15} />
-      </button>
+      </IconButton>
     {:else if query}
-      <button class="ghost icon sm" aria-label="Clear search" onclick={clearSearch}><X size={13} /></button>
+      <IconButton size="sm" label="Clear search" onclick={clearSearch}><X size={13} /></IconButton>
     {/if}
   </div>
 
@@ -233,7 +234,7 @@
                   event.dataTransfer.effectAllowed = 'copy'
                 }}
                 oncontextmenu={event => openNodeMenu(event, row.node)}>
-                <button class="ghost trail-select" aria-current={id === activeId ? 'page' : undefined}
+                <Button variant="ghost" class="trail-select" aria-current={id === activeId ? 'page' : undefined}
                   title={[row.node.title || row.title, row.node.url, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}
                   onkeydown={event => void move(event, group.start + index)} onclick={() => select(id)}>
                   <span class="trail-title" dir="auto">{row.title}</span>
@@ -251,27 +252,27 @@
                       </span>
                     {/if}
                   </span>
-                </button>
+                </Button>
                 {#if row.childCount}
-                  <button class="ghost disclosure" aria-expanded={!collapsed}
+                  <Button variant="ghost" class="disclosure" aria-expanded={!collapsed}
                     aria-label={(collapsed ? 'Expand ' : 'Collapse ') + row.title + ', ' + row.childCount + ' direct ' + (row.childCount === 1 ? 'child' : 'children')}
                     title={collapsed ? 'Expand branch' : 'Collapse branch'}
                     onclick={() => store.toggleTrailNodeCollapsed(id)}>
                     {row.childCount}
                     {#if collapsed}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
-                  </button>
+                  </Button>
                 {/if}
                 <div class="actions" class:saved={savedNodeId === id}>
                   {#if store.activeFile}
-                    <button class="ghost icon sm" title={savedNodeId === id ? 'Saved as standalone browser file' : 'Save page as standalone browser file'}
-                      aria-label={'Save ' + row.title + ' as standalone browser file'} onclick={() => void savePage(id)}>
+                    <IconButton size="sm" title={savedNodeId === id ? 'Saved as standalone browser file' : 'Save page as standalone browser file'}
+                      label={'Save ' + row.title + ' as standalone browser file'} onclick={() => void savePage(id)}>
                       {#if savedNodeId === id}<Check size={14} />{:else}<FilePlus2 size={14} />{/if}
-                    </button>
+                    </IconButton>
                   {/if}
-                  <button class="ghost icon sm" title="Close page" aria-label={'Close ' + row.title}
+                  <IconButton size="sm" title="Close page" label={'Close ' + row.title}
                     onclick={() => void store.closeTrailNode(id)}>
                     <X size={14} />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
             {/each}
@@ -283,37 +284,37 @@
 
   {:else}
   <div class="tools" role="group" aria-label="Browser tools">
-    <button class="ghost sm" disabled={!store.activeTab} aria-pressed={store.pinModeActive}
+    <Button variant="ghost" size="sm" disabled={!store.activeTab} aria-pressed={store.pinModeActive}
       title={store.pinModeActive ? 'Cancel pin mode (Esc)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
       onclick={() => store.pinModeActive ? void store.cancelPinMode() : void store.startPinMode()}>
       <MessageSquarePlus size={14} />{store.pinModeActive ? 'Cancel pin' : 'Pin note'}
-    </button>
-    <button class="ghost sm" aria-pressed={store.commentsPanelOpen}
+    </Button>
+    <Button variant="ghost" size="sm" aria-pressed={store.commentsPanelOpen}
       title={store.activeNodeAnnotations.length + ' on this page, ' + store.unanchoredCount + ' unanchored'}
       onclick={() => store.toggleCommentsPanel()}>
       <MessageSquare size={14} />Notes
       {#if store.allAnnotations.length}<span>{store.allAnnotations.length}</span>{/if}
-    </button>
-    <button class="ghost sm" disabled={!store.activeTab} aria-pressed={store.findOpen}
+    </Button>
+    <Button variant="ghost" size="sm" disabled={!store.activeTab} aria-pressed={store.findOpen}
       title="Find in page (Cmd/Ctrl+F)" onclick={() => store.findOpen ? void store.closeFind() : store.openFind()}>
       <Search size={14} />Find
-    </button>
-    <button class="ghost sm" aria-expanded={store.activeToolbarBar === 'view'} title="Zoom, appearance, and viewport"
+    </Button>
+    <Button variant="ghost" size="sm" aria-expanded={store.activeToolbarBar === 'view'} title="Zoom, appearance, and viewport"
       onclick={() => store.toggleToolbarBar('view')}>
       <SlidersHorizontal size={14} />View <span class="zoom">{zoomPercent}%</span>
-    </button>
-    <button class="ghost sm" aria-expanded={store.activeToolbarBar === 'adblock'}
+    </Button>
+    <Button variant="ghost" size="sm" aria-expanded={store.activeToolbarBar === 'adblock'}
       title={adBlockActive ? store.effectiveBlockedCount + ' blocked on this page' : 'Ad blocker paused or off'}
       onclick={() => store.toggleToolbarBar('adblock')}>
       {#if adBlockActive}<Shield size={14} />{:else}<ShieldOff size={14} />{/if}Ad blocker
-    </button>
+    </Button>
     {#if !compact}
-      <button class="ghost sm" title="Dock to side pane" onclick={() => {
+      <Button variant="ghost" size="sm" title="Dock to side pane" onclick={() => {
         if (onswitchsurface) onswitchsurface()
         else store.openSidePane()
       }}>
         <PanelRight size={14} />Dock
-      </button>
+      </Button>
     {/if}
   </div>
   {/if}
@@ -333,7 +334,7 @@
     display: flex;
     align-items: center;
   }
-  .tools button {
+  .tools :global(button) {
     font-size: var(--fs-12);
     gap: 5px;
     padding-inline: 6px;
@@ -348,11 +349,11 @@
     gap: 6px;
     block-size: 30px;
     background: var(--surface);
-    border-radius: 16px;
+    border-radius: var(--r-full);
     color: var(--muted);
   }
   .filter:focus-within { background: var(--paper); }
-  .filter input {
+  .filter :global(input) {
     min-inline-size: 0;
     font-size: var(--fs-12);
     background: transparent;
@@ -361,7 +362,7 @@
     outline: none;
     box-shadow: none;
   }
-  .filter button.reveal { color: var(--accent); }
+  .filter :global(button.reveal) { color: var(--accent); }
   .pages {
     flex: 1 1 auto;
     min-block-size: 65px;
@@ -380,9 +381,9 @@
   }
   .stack {
     flex: none;
-    border-radius: 14px;
+    border-radius: var(--r-modal);
     background: color-mix(in srgb, var(--surface) 62%, var(--chrome));
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
   }
   .stack.grouped { padding: 4px; }
   .page {
@@ -393,7 +394,7 @@
     border-radius: inherit;
   }
   .grouped .page {
-    border-radius: 10px;
+    border-radius: var(--r-control);
     margin-block-end: 3px;
   }
   .grouped .page:last-child { margin-block-end: 0; }
@@ -403,22 +404,22 @@
   }
   .stack .page.active {
     background: light-dark(var(--elevated), color-mix(in srgb, var(--ink) 12%, var(--chrome)));
-    box-shadow: 0 2px 5px rgb(0 0 0 / 9%);
+    box-shadow: var(--raise-1);
   }
-  button.disclosure {
+  .page :global(button.disclosure) {
     flex: none;
-    margin: 4px 6px 0 0;
-    padding: 0 5px 0 8px;
+    margin-block: 4px 0; margin-inline: 0 6px;
+    padding-block: 0; padding-inline: 8px 5px;
     min-block-size: 22px;
-    border-radius: 20px;
+    border-radius: var(--r-full);
     gap: 3px;
     background: color-mix(in srgb, var(--ink) 7%, transparent);
     color: var(--ink);
     font-size: var(--fs-11);
     font-variant-numeric: tabular-nums;
   }
-  .disclosure.ghost:hover:not(:disabled) { background: var(--pressed); }
-  .trail-select.ghost, .trail-select.ghost:hover:not(:disabled) {
+  .page :global(.disclosure.ghost:hover:not(:disabled)) { background: var(--pressed); }
+  .page :global(.trail-select.ghost), .page :global(.trail-select.ghost:hover:not(:disabled)) {
     display: block;
     background: transparent;
     color: inherit;
@@ -453,7 +454,7 @@
   .trail-title:dir(rtl) + .metadata { justify-content: flex-end; }
   .metadata img,
   .metadata :global(svg) { flex: none; }
-  .metadata img { border-radius: 3px; }
+  .metadata img { border-radius: var(--r-link); }
   .trail-site {
     min-inline-size: 0;
     white-space: nowrap;
@@ -473,51 +474,51 @@
     opacity: 1;
     pointer-events: auto;
   }
-  .page:is(:hover, :focus-within, :has(.saved)):not(:has(.disclosure)) .metadata {
+  .page:is(:hover, :focus-within, :has(.saved)):not(:has(:global(.disclosure))) .metadata {
     padding-inline-end: 42px;
   }
   @media (hover: none) {
     .actions { opacity: 1; pointer-events: auto; }
-    .page:not(:has(.disclosure)) .metadata { padding-inline-end: 42px; }
+    .page:not(:has(:global(.disclosure))) .metadata { padding-inline-end: 42px; }
   }
-  .actions button.icon {
+  .actions :global(button.icon) {
     padding: 0;
     inline-size: 22px;
     min-block-size: 22px;
     block-size: 22px;
-    border-radius: 7px;
+    border-radius: var(--r-small);
   }
-  .actions.saved button:first-child { color: var(--success); }
+  .actions.saved :global(button:first-child) { color: var(--success); }
   .tools {
     flex: none;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px;
     background: var(--surface);
-    border-radius: 14px;
+    border-radius: var(--r-modal);
     margin: 5px 8px 8px;
     padding: 4px;
   }
-  .tools button {
+  .tools :global(button) {
     min-inline-size: 0;
     justify-content: flex-start;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     font-weight: 450;
     color: var(--ink);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .tools button :global(svg) {
+  .tools :global(button) :global(svg) {
     flex: none;
   }
   .tools span {
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .tools button:is([aria-pressed=true], [aria-expanded=true]) {
+  .tools :global(button:is([aria-pressed=true], [aria-expanded=true])) {
     background: var(--elevated);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+    box-shadow: var(--raise-1);
   }
   @container (max-width: 236px) {
     .tools .zoom { display: none; }
@@ -525,7 +526,7 @@
       line-clamp: 3;
       -webkit-line-clamp: 3;
     }
-    .tools button { padding-inline: 3px; gap: 4px; }
+    .tools :global(button) { padding-inline: 3px; gap: 4px; }
   }
   @container (min-width: 320px) {
     .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }

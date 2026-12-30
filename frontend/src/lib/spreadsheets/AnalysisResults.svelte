@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, Select } from '../ui'
   import { analysisLimit, groupLabel, metricLabel, numericFields, statusLabel, type AnalysisPage, type AnalysisResult } from './analysis'
   import { formatForecastTime, type ForecastPanelState } from './analysisForecast'
   import { visualDrillPage, visualGroupKey, visualGroupLabel, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
@@ -95,8 +96,8 @@
   <div class="page">
     <span role="status">{drill ? 'Source rows' : 'Results'} {count ? offset + 1 : 0}–{offset + count} of {total}</span>
     {#if total > step}
-      <button type="button" class="ghost sm" disabled={!offset} onclick={() => go(Math.max(0, offset - step))}>Previous</button>
-      <button type="button" class="ghost sm" disabled={offset + count >= total} onclick={() => go(offset + count)}>Next</button>
+      <Button variant="ghost" size="sm" class="analysis-action" disabled={!offset} onclick={() => go(Math.max(0, offset - step))}>Previous</Button>
+      <Button variant="ghost" size="sm" class="analysis-action" disabled={offset + count >= total} onclick={() => go(offset + count)}>Next</Button>
     {/if}
   </div>
 {/snippet}
@@ -105,7 +106,7 @@
   {#each result.warnings ?? [] as warning}<p class="warning" role="status" data-selectable>{warning}</p>{/each}
 {/if}
 {#if selected}
-  <button class="ghost sm" type="button" onclick={() => onpage({ offset: page.offset })}>Back to results</button>
+  <Button variant="ghost" size="sm" class="analysis-action" onclick={() => onpage({ offset: page.offset })}>Back to results</Button>
   <p data-selectable>
     {#if isForecast && selected.forecast}
       Forecast · <span dir="ltr">H{selected.forecast.horizon}</span> (<span dir="ltr">{formatForecastTime(selected.forecast.time, spec.forecast?.grain)}</span>) · Full-fit contributing rows
@@ -119,7 +120,7 @@
   {#if diagnostics}
     <p>{model && spec.model?.family !== 'linear' ? 'Standardized residuals use Pearson residuals and influence uses the final linearization.' : 'Standardized residuals are internally studentized.'} Cook’s distance measures influence. A dash means the diagnostic is unavailable.</p>
     {#if model}<p>Scale–location is the square root of the absolute standardized residual. Normal quantiles follow residual rank. Intervals are pointwise.</p>{/if}
-    <label><input type="checkbox" bind:checked={full} /> Full precision</label>
+    <label><Checkbox bind:checked={full} /> Full precision</label>
   {/if}
   {@render pager(page.sourceOffset ?? 0, source.length, result.sourceCount ?? 0, true)}
   <div class="scroll">
@@ -136,7 +137,7 @@
         {#each source as row, i}
           {@const diagnostic = result.diagnostics?.[i]}
           <tr>
-            <th scope="row"><button type="button" class="ghost sm" onclick={() => onjump(row)}>{ctl.hiddenRows.has(row - 1) ? 'Clear filter · ' : ''}{row}</button></th>
+            <th scope="row"><Button variant="ghost" size="sm" class="analysis-action" onclick={() => onjump(row)}>{ctl.hiddenRows.has(row - 1) ? 'Clear filter · ' : ''}{row}</Button></th>
             {#each sourceFields as field}<td title={field + row}><bdi>{display(row, field)}</bdi></td>{/each}
             {#if diagnostics && diagnostic}
               {#each diagnosticFields as [field]}
@@ -172,12 +173,12 @@
     {#if forecast?.loading}
       <div class="visual-status" role="status">
         <span>Loading forecast horizons{forecast.total > 0 ? ` · ${forecast.loaded} of ${forecast.total}` : ''}…</span>
-        {#if onforecaststop}<button type="button" class="ghost sm" onclick={onforecaststop}>Stop</button>{/if}
+        {#if onforecaststop}<Button variant="ghost" size="sm" class="analysis-action" onclick={onforecaststop}>Stop</Button>{/if}
       </div>
     {:else if forecast?.error}
       <div class="visual-status" role="alert">
         <span class="warning">{forecast.error}</span>
-        {#if onforecastretry}<button type="button" class="ghost sm" onclick={onforecastretry}>Retry</button>{/if}
+        {#if onforecastretry}<Button variant="ghost" size="sm" class="analysis-action" onclick={onforecastretry}>Retry</Button>{/if}
       </div>
     {:else if forecastRows?.length}
       {#if forecastView.component}
@@ -206,26 +207,26 @@
     {#if groups.length && availableGroups.length > 1}
       <div class="visual-bar">
         <label><span>Chart group</span>
-          <select aria-label="Chart group" value={activeGroupKey} onchange={e => {
+          <Select aria-label="Chart group" value={activeGroupKey} onchange={e => {
             const chosen = availableGroups.find(item => item.key === e.currentTarget.value)
             if (chosen) onvisualgroup?.(chosen)
           }}>
             {#each availableGroups as item}
               <option value={item.key}>{item.label}</option>
             {/each}
-          </select>
+          </Select>
         </label>
       </div>
     {/if}
     {#if visual?.loading}
       <div class="visual-status" role="status">
         <span>Loading charts{visual.total > 0 ? ` · ${visual.loaded} of ${visual.total} rows` : ''}…</span>
-        {#if onvisualstop}<button type="button" class="ghost sm" onclick={onvisualstop}>Stop</button>{/if}
+        {#if onvisualstop}<Button variant="ghost" size="sm" class="analysis-action" onclick={onvisualstop}>Stop</Button>{/if}
       </div>
     {:else if visual?.error}
       <div class="visual-status" role="alert">
         <span class="warning">{visual.error}</span>
-        {#if onvisualretry}<button type="button" class="ghost sm" onclick={onvisualretry}>Retry</button>{/if}
+        {#if onvisualretry}<Button variant="ghost" size="sm" class="analysis-action" onclick={onvisualretry}>Retry</Button>{/if}
       </div>
     {:else if visualData}
       <AnalysisMatrix result={{ ...result, visual: visualData }} onselect={index => onpage(visualDrillPage(index, analysisLimit))} />
@@ -259,11 +260,11 @@
                   {@const rowGroup = row.group ?? []}
                   {@const rowGroupKey = visualGroupKey(rowGroup)}
                   {@const active = activeGroupKey === rowGroupKey}
-                  <button type="button" class="ghost sm group-pick" aria-pressed={active}
+                  <Button variant="ghost" size="sm" class="group-pick analysis-action" aria-pressed={active}
                     title={active ? 'Showing charts for this group' : 'Show charts for this group'}
                     onclick={() => onvisualgroup({ key: rowGroupKey, label: visualGroupLabel(rowGroup, groups), group: [...rowGroup], index: page.offset + i })}>
                     <bdi>{groupLabel(row.group, groups)}</bdi>
-                  </button>
+                  </Button>
                 {:else}
                   <bdi>{groupLabel(row.group, groups)}</bdi>
                 {/if}
@@ -276,8 +277,8 @@
             {#if percentages}<td>{row.raw ?? '—'}</td><td>{row.denominator ?? '—'}</td>{/if}
             {#if correlation}<td>{row.frequency ?? 0}</td>{/if}
             <td>{#if row.count}
-              <button type="button" class="ghost sm" aria-label={'Result ' + (page.offset + i + 1) + ' · Inspect ' + row.count + ' included rows'}
-                onclick={() => onpage({ offset: page.offset, resultIndex: page.offset + i })}>{row.count}</button>
+              <Button variant="ghost" size="sm" class="analysis-action" aria-label={'Result ' + (page.offset + i + 1) + ' · Inspect ' + row.count + ' included rows'}
+                onclick={() => onpage({ offset: page.offset, resultIndex: page.offset + i })}>{row.count}</Button>
             {:else}0{/if}</td>
             <td>{row.missing}</td><td class:warning={row.status !== 'ok' || row.constantX || row.constantY}>
               {#if row.constantX || row.constantY}
@@ -297,17 +298,17 @@
   label { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); margin-block-end: 8px; }
   p, .page, summary { margin: 0 0 8px; font-size: var(--fs-12); line-height: 1.5; }
   p { color: var(--muted); }
-  summary, button { cursor: pointer; color: var(--accent); }
-  button:focus-visible, summary:focus-visible { text-decoration: underline; background: var(--hover); }
+  summary, :global(button.analysis-action) { cursor: pointer; color: var(--accent); }
+  :global(button.analysis-action:focus-visible), summary:focus-visible { text-decoration: underline; background: var(--hover); }
   .visual-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-end: 8px; font-size: var(--fs-12); color: var(--muted); }
   .visual-bar label { margin: 0; gap: 6px; }
-  .visual-bar select { min-block-size: var(--h-compact); padding: 2px 26px 2px 8px; font-size: var(--fs-12); border-color: var(--bezel); max-inline-size: min(260px, 100%); }
+  .visual-bar :global(select) { min-block-size: var(--h-compact); padding-block: 2px; padding-inline: 8px 26px; font-size: var(--fs-12); border-color: var(--bezel); max-inline-size: min(260px, 100%); }
   .visual-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; margin-block-end: 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-12); color: var(--muted); }
   .visual-status span { margin-inline-end: auto; overflow-wrap: anywhere; }
-  .group-pick { justify-content: start; text-align: start; min-block-size: 24px; padding: 2px 6px; font-size: inherit; font-weight: 400; color: var(--ink); white-space: normal; }
-  .group-pick bdi { min-inline-size: 11ch; }
-  .group-pick[aria-pressed='true'] { background: var(--selection); color: var(--accent); font-weight: 600; }
-  .group-pick:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .scroll :global(.group-pick) { justify-content: start; text-align: start; min-block-size: 24px; padding: 2px 6px; font-size: inherit; font-weight: 400; color: var(--ink); white-space: normal; }
+  .scroll :global(.group-pick bdi) { min-inline-size: 11ch; }
+  .scroll :global(.group-pick[aria-pressed='true']) { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .scroll :global(.group-pick:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .page { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
   .page span { margin-inline-end: auto; }
   .scroll { overflow: auto; max-block-size: 48vh; border: 1px solid var(--line); border-radius: var(--r-control); }
@@ -316,7 +317,7 @@
   th, td { text-align: end; padding: 5px 7px; }
   th:first-child, td:first-child { text-align: start; }
   bdi { display: inline-block; min-inline-size: min(4ch, 100%); max-inline-size: 22ch; overflow-wrap: anywhere; }
-  thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); font-weight: 600; }
+  thead th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--chrome); font-weight: 600; }
   tbody tr + tr > * { border-block-start: 1px solid var(--line); }
   tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   th.pair, .regression td { white-space: nowrap; }
@@ -325,6 +326,6 @@
   .grouped td bdi { min-inline-size: 11ch; }
   .regression thead bdi { min-inline-size: 6ch; }
   .regression th:first-child { position: sticky; inset-inline-start: 0; background: var(--paper); }
-  .regression thead th:first-child { z-index: 2; background: var(--chrome); }
+  .regression thead th:first-child { z-index: var(--z-dock); background: var(--chrome); }
   .warning { color: var(--warning); }
 </style>

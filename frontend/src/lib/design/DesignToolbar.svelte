@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, FileInput, Input } from '../ui'
   import {
     Layers,
     Sparkles,
@@ -32,7 +33,7 @@
     oninspect,
   }: { d: DesignEditor; a: Artboard; onhistory: () => void; oninspect: () => void } = $props()
   let media = $state.raw<MediaItem[]>([]),
-    file: HTMLInputElement,
+    file = $state<HTMLInputElement>(),
     w = $state(0),
     h = $state(0)
   const shapes = [
@@ -50,21 +51,21 @@
 </script>
 
 <div class="tools" role="toolbar" aria-label="Design tools">
-  <button
-    class="ghost"
+  <Button
+    variant="ghost"
     title="Layers"
     aria-label="Layers"
     aria-pressed={d.layers}
     onclick={() => (d.layers = !d.layers)}
   >
     <Layers size={16} />
-  </button>
-  <button class="ghost" title="Select" aria-label="Select" onclick={() => d.select('')}>
+  </Button>
+  <Button variant="ghost" title="Select" aria-label="Select" onclick={() => d.select('')}>
     <MousePointer2 size={16} />
-  </button>
-  <button class="ghost" title="Text" aria-label="Text" disabled={d.locked} onclick={() => void d.add('text')}>
+  </Button>
+  <Button variant="ghost" title="Text" aria-label="Text" disabled={d.locked} onclick={() => void d.add('text')}>
     <Type size={16} />
-  </button>
+  </Button>
   <Popover label="Image" width="22rem" onopen={() => void list()} disabled={d.locked} triggerClass="ghost design-icon">
     {#snippet trigger()}<Picture size={16} />{/snippet}
     {#snippet children(close)}
@@ -72,7 +73,7 @@
         items={media}
         onupload={() => {
           close()
-          file.click()
+          file?.click()
         }}
         onselect={(m) => {
           close()
@@ -81,32 +82,31 @@
       />
     {/snippet}
   </Popover>
-  <input
+  <FileInput
     hidden
-    type="file"
     accept="image/*"
-    bind:this={file}
-    onchange={() => {
+    bind:ref={file}
+    onchange={({ currentTarget: file }) => {
       if (file.files?.[0]) void d.upload(file.files[0])
       file.value = ''
     }}
   />
-  {#each shapes as [kind, desc, Icon]}<button
-      class="ghost"
+  {#each shapes as [kind, desc, Icon]}<Button
+      variant="ghost"
       title={desc}
       aria-label={desc}
       disabled={d.locked}
       onclick={() => void d.add(kind)}
     >
       <Icon size={16} />
-    </button>{/each}
+    </Button>{/each}
   <Popover label="Icon" disabled={d.locked} triggerClass="ghost design-icon">
     {#snippet trigger()}<Shapes size={16} />{/snippet}
     {#snippet children(close)}
       <div class="icon-choices">
         {#each Object.entries(icons) as [name, path]}
-          <button
-            class="ghost"
+          <Button
+            variant="ghost"
             title={name}
             aria-label={name}
             onclick={() => {
@@ -126,7 +126,7 @@
             >
               <path d={path} />
             </svg>
-          </button>
+          </Button>
         {/each}
       </div>
     {/snippet}
@@ -144,8 +144,8 @@
     {#snippet trigger()}<Scaling size={16} /><span>{a.width} × {a.height}</span>{/snippet}
     {#snippet children(close)}
       {#each Object.entries(sizes) as [id, size]}
-        <button
-          class="ghost popover-row"
+        <Button
+          variant="ghost" class="popover-row"
           aria-pressed={a.presetId === id}
           onclick={() => {
             close()
@@ -153,16 +153,16 @@
           }}
         >
           {names[id as keyof typeof names]}<small>{size.width} × {size.height}</small>
-        </button>
+        </Button>
       {/each}
       <div class="custom">
-        <input type="number" aria-label="Width" min="1" max="8192" bind:value={w} />×<input
+        <Input type="number" aria-label="Width" min="1" max="8192" bind:value={w} />×<Input
           type="number"
           aria-label="Height"
           min="1"
           max="8192"
           bind:value={h}
-        /><button
+        /><Button
           disabled={!w || !h}
           onclick={() => {
             close()
@@ -170,12 +170,12 @@
           }}
         >
           Resize
-        </button>
+        </Button>
       </div>
     {/snippet}
   </Popover>
-  <button
-    class="ghost"
+  <Button
+    variant="ghost"
     title="Safe zones"
     aria-label="Safe zones"
     aria-pressed={d.safe}
@@ -185,31 +185,31 @@
     }}
   >
     <Scan size={16} />
-  </button>
-  <button
-    class="ghost"
+  </Button>
+  <Button
+    variant="ghost"
     title="Undo"
     aria-label="Undo"
     disabled={!d.history.length || d.busy || d.locked}
     onclick={() => void d.undo()}
   >
     <Undo2 size={15} />
-  </button>
-  <button
-    class="ghost"
+  </Button>
+  <Button
+    variant="ghost"
     title="Redo"
     aria-label="Redo"
     disabled={!d.future.length || d.busy || d.locked}
     onclick={() => void d.undo(true)}
   >
     <Redo2 size={15} />
-  </button>
-  <button class="ghost" title="History" aria-label="History" onclick={onhistory}><History size={15} /></button>
-  <button class="ghost" title="Inspector" aria-label="Inspector" onclick={oninspect}>
+  </Button>
+  <Button variant="ghost" title="History" aria-label="History" onclick={onhistory}><History size={15} /></Button>
+  <Button variant="ghost" title="Inspector" aria-label="Inspector" onclick={oninspect}>
     <SlidersHorizontal size={16} />
-  </button>
+  </Button>
   {#if d.selected.length === 1 && d.current?.kind === 'image'}
-    <button
+    <Button
       class="split"
       title="Split this image into editable layers with Google: Nano Banana 3"
       aria-label="Split Layers"
@@ -220,11 +220,11 @@
       }}
     >
       <Sparkles size={14} /><span>Split Layers</span>
-    </button>
+    </Button>
   {/if}
-  <button class="export" title="Export" aria-label="Export" disabled={d.busy} onclick={() => (d.exporting = true)}>
+  <Button class="export" title="Export" aria-label="Export" disabled={d.busy} onclick={() => (d.exporting = true)}>
     <Download size={14} /><span>Export</span>
-  </button>
+  </Button>
 </div>
 
 <style>
@@ -245,22 +245,22 @@
   .tools::-webkit-scrollbar {
     display: none;
   }
-  .tools > button,
+  .tools > :global(button),
   .tools :global(.design-icon) {
     flex: none;
     min-block-size: 29px;
     padding: 5px 7px;
     gap: 5px;
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
-  button[aria-pressed='true'] {
+  .tools :global(button[aria-pressed='true']) {
     background: var(--selection);
     color: var(--accent);
   }
-  .export {
+  .tools :global(.export) {
     margin-inline-start: auto;
   }
-  .split {
+  .tools :global(.split) {
     background: var(--selection);
     color: var(--accent);
     font-weight: 600;
@@ -272,7 +272,7 @@
     grid-auto-rows: max-content;
     gap: 3px;
   }
-  .icon-choices button {
+  .icon-choices :global(button) {
     padding: 6px;
   }
   .custom {
@@ -281,7 +281,7 @@
     gap: 5px;
     margin: 8px 3px;
   }
-  .custom input {
+  .custom :global(input) {
     width: 0;
     flex: 1;
     min-inline-size: 0;
@@ -291,7 +291,7 @@
     color: var(--muted);
   }
   @container (max-width:620px) {
-    .tools > .ghost,
+    .tools > :global(.ghost),
     .tools :global(.design-icon) {
       padding-inline: 4px;
     }
@@ -304,12 +304,12 @@
       padding-inline: 6px;
       gap: 1px;
     }
-    .tools > button,
+    .tools > :global(button),
     .tools :global(.design-icon) {
       padding-inline: 4px;
     }
-    .split span,
-    .export span {
+    .tools :global(.split span),
+    .tools :global(.export span) {
       display: none;
     }
   }

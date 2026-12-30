@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { Clock3, SendHorizontal } from '@lucide/svelte'
   import { openSchedules } from '../studioView'
   import { chatThreads } from '../stores/chatThreads.svelte'
@@ -38,15 +39,15 @@
         <time datetime={schedule.dueAt} title={timeTitle}>{formattedTime}</time>
       </div>
       <div class="actions">
-        <button type="button" class="ghost sm send-now" disabled={busy} title="Send now" aria-label="Send now" onclick={() => act(true)}>
+        <Button variant="ghost" size="sm" class="send-now" disabled={busy} title="Send now" aria-label="Send now" onclick={() => act(true)}>
           <SendHorizontal size={12} aria-hidden="true" />Send now
-        </button>
-        <button type="button" class="ghost sm" title="Manage schedules" aria-label="Manage schedules" onclick={() => openSchedules(schedule?.id).catch(cause => error = errorMessage(cause))}>
+        </Button>
+        <Button variant="ghost" size="sm" title="Manage schedules" aria-label="Manage schedules" onclick={() => openSchedules(schedule?.id).catch(cause => error = errorMessage(cause))}>
           Manage
-        </button>
-        <button type="button" class="ghost sm" disabled={busy} title="Cancel scheduled follow-up" aria-label="Cancel scheduled follow-up" onclick={() => act(false)}>
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} title="Cancel scheduled follow-up" aria-label="Cancel scheduled follow-up" onclick={() => act(false)}>
           Cancel
-        </button>
+        </Button>
       </div>
     </div>
     {#if summary}
@@ -90,16 +91,16 @@
     gap: 1px;
     min-inline-size: 0;
   }
-  .actions button.sm {
+  .actions :global(button.sm) {
     min-block-size: 22px;
     padding: 1px 5px;
     gap: 3px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     font-size: var(--fs-11);
     color: var(--muted);
   }
-  .actions button.sm:hover:not(:disabled) { color: var(--ink); }
-  .actions button.sm.send-now:not(:disabled) { color: var(--accent); }
+  .actions :global(button.sm:hover:not(:disabled)) { color: var(--ink); }
+  .actions :global(button.sm.send-now:not(:disabled)) { color: var(--accent); }
   .preview {
     margin: 0;
     min-inline-size: 0;

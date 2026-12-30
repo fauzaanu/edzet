@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Select } from '../ui'
   import { untrack, type Snippet } from 'svelte'
   import { ChevronDown, ChevronUp, TextCursorInput } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
@@ -93,9 +94,9 @@
 {#snippet statusItem(item: StatusItemEntry)}
   {@const Icon = item.icon ? resolvePluginIcon(item.icon) : null}
   {#if item.onClick}
-    <button type="button" class="status-item" aria-label={item.text} title={item.tooltip || item.text} onclick={() => plugins.runStatusItem(item)}>
+    <Button variant="plain" class="status-item" aria-label={item.text} title={item.tooltip || item.text} onclick={() => plugins.runStatusItem(item)}>
       {#if Icon}<Icon size={12} strokeWidth={1.75} aria-hidden="true" />{/if}<span dir="auto">{item.text}</span>
-    </button>
+    </Button>
   {:else}
     <span class="status-item" class:plugin-stats={item.replacesCoreSlot === 'document-stats'} title={item.tooltip || item.text}>
       {#if Icon}<Icon size={12} strokeWidth={1.75} aria-hidden="true" />{/if}<span dir="auto">{item.text}</span>
@@ -112,19 +113,19 @@
 {/if}
 <footer class="studio-status" class:docs>
   {#if docs && ontoggletools}
-    <select class="document-view" aria-label="Document view" title="Document view" value={aiLocked ? 'reading' : editor.view}
+    <Select class="document-view" aria-label="Document view" title="Document view" value={aiLocked ? 'reading' : editor.view}
       onchange={event => { editor.view = event.currentTarget.value as typeof editor.view }}
       disabled={aiLocked || studio.switching || editor.inlinePaused}>
       <option value="reading">Reading</option>
       <option value="editing">Editing</option>
       <option value="source">Source</option>
-    </select>
-    <button type="button" class="tools-toggle ghost" aria-label="Document tools" aria-expanded={toolsOpen}
+    </Select>
+    <Button variant="ghost" class="tools-toggle" aria-label="Document tools" aria-expanded={toolsOpen}
       aria-controls={toolsOpen ? 'document-tools' : undefined} title={toolsOpen ? 'Hide document tools' : 'Show document tools'}
       onpointerdown={event => event.preventDefault()} onclick={ontoggletools}>
       <TextCursorInput size={14} strokeWidth={1.75} /><span class="full-label">Document tools</span><span class="short-label">Tools</span>
       {#if toolsOpen}<ChevronDown size={12} />{:else}<ChevronUp size={12} />{/if}
-    </button>
+    </Button>
   {/if}
   {#if docs}{@render exportMenu?.()}{/if}
   {#if docs && !pluginCounts}
@@ -149,11 +150,11 @@
     <div class="direction-pill" role="group" aria-label={t('documentDirection')} title={t('documentDirection')}>
       {#each options as option (option.id)}
         {@const description = optionTitle(option.id)}
-        <button type="button" class="direction-option" aria-pressed={currentDirection === option.id}
+        <Button variant="plain" class="direction-option" aria-pressed={currentDirection === option.id}
           aria-label={description} title={description} disabled={locked || editor.pagesView}
           onclick={() => setDirection(option.id)}>
           {t(option.labelKey)}
-        </button>
+        </Button>
       {/each}
     </div>
     {/if}
@@ -162,7 +163,8 @@
 {/if}
 
 <style>
-  .document-view {
+  .direction-pill :global(.direction-option) { text-align: center; }
+  .studio-status :global(.document-view) {
     flex: none; min-inline-size: 96px; min-block-size: 24px; padding-block: 2px; padding-inline: 8px 26px;
     font: inherit; font-weight: 500; color: var(--ink); background-color: var(--pill);
     border: 1px solid var(--line); border-radius: var(--r-control);
@@ -186,14 +188,14 @@
     border-radius: var(--r-chip);
     color: var(--ink);
     background: var(--pill);
-    box-shadow: inset 0 0 0 1px var(--field-line);
+    border-color: var(--field-line);
     font-size: var(--fs-12);
     font-weight: 600;
   }
   .studio-status :global(button.export-trigger:is(:hover:enabled, [aria-expanded="true"])) {
     background: var(--pressed);
   }
-  .tools-toggle {
+  .studio-status :global(.tools-toggle) {
     flex: none;
     gap: 5px;
     color: var(--muted);
@@ -203,8 +205,8 @@
     font-size: var(--fs-12);
     border-radius: var(--r-chip);
   }
-  .tools-toggle .short-label { display: none; }
-  .tools-toggle[aria-expanded="true"] { color: var(--accent); background: var(--selection); }
+  :global(.tools-toggle) .short-label { display: none; }
+  .studio-status :global(.tools-toggle[aria-expanded="true"]) { color: var(--accent); background: var(--selection); }
   #document-tools {
     display: flex;
     flex: none;
@@ -251,36 +253,36 @@
     #document-tools :global(.document-formats > button:last-child) { margin-inline-start: 0; }
   }
   @container status (max-width: 840px) {
-    .tools-toggle ~ .counts .reading-time { display: none; }
+    .studio-status :global(.tools-toggle ~ .counts .reading-time) { display: none; }
   }
   @container status (max-width: 730px) {
-    .tools-toggle ~ .counts .characters { display: none; }
+    .studio-status :global(.tools-toggle ~ .counts .characters) { display: none; }
   }
   @container status (max-width: 620px) {
-    .tools-toggle .full-label { display: none; }
-    .tools-toggle .short-label { display: inline; }
-    .tools-toggle :global(svg:first-child) { display: none; }
+    :global(.tools-toggle) .full-label { display: none; }
+    :global(.tools-toggle) .short-label { display: inline; }
+    .studio-status :global(.tools-toggle) :global(svg:first-child) { display: none; }
   }
   @container status (max-width: 500px) {
-    .tools-toggle ~ .counts,
+    .studio-status :global(.tools-toggle ~ .counts),
     .studio-status.docs .plugin-stats,
     .studio-status.docs .status-slot:has(> .plugin-stats:only-child),
-    .studio-status.docs button.status-item:has(:global(svg)) span { display: none; }
+    .studio-status.docs :global(button.status-item:has(svg) span) { display: none; }
   }
   @container status (max-width: 380px) {
-    .tools-toggle .short-label { display: none; }
-    .tools-toggle :global(svg:first-child) { display: block; }
+    :global(.tools-toggle) .short-label { display: none; }
+    .studio-status :global(.tools-toggle) :global(svg:first-child) { display: block; }
   }
   @container status (max-width: 350px) {
     .studio-status :global(button.export-trigger svg) { display: none; }
     .studio-status :global(button.export-trigger) { padding-inline: 5px; }
-    .direction-pill .direction-option { min-inline-size: 28px; padding-inline: 3px; }
-    .tools-toggle { gap: 1px; padding-inline: 2px; }
-    .tools-toggle :global(svg:last-child) { display: none; }
+    .direction-pill :global(.direction-option) { min-inline-size: 28px; padding-inline: 3px; }
+    .studio-status :global(.tools-toggle) { gap: 1px; padding-inline: 2px; }
+    .studio-status :global(.tools-toggle) :global(svg:last-child) { display: none; }
     .studio-status.docs .status-meta { gap: 2px; }
-    .studio-status.docs button.status-item { padding-inline: 2px; }
+    .studio-status.docs :global(button.status-item) { padding-inline: 2px; }
   }
   @media print {
-    #document-tools, .tools-toggle, .studio-status :global(.export-trigger) { display: none; }
+    #document-tools, .studio-status :global(.tools-toggle), .studio-status :global(.export-trigger) { display: none; }
   }
 </style>

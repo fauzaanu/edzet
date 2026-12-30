@@ -48,8 +48,8 @@
   .axes { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
   .axes span + span { text-align: end; }
   svg { inline-size: 100%; block-size: auto; }
-  text { fill: var(--muted); font-size: 11px; font-family: var(--ui-font); }
+  text { fill: var(--muted); font-size: var(--fs-11); font-family: var(--ui-font); }
   ul { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; max-block-size: 7rem; overflow: auto; }
-  li span { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 2px; margin-inline-end: 4px; }
+  li span { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: var(--r-mark); margin-inline-end: 4px; }
   @media print { ul { max-block-size: none; overflow: visible; } }
 </style>

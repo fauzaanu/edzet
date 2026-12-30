@@ -17,6 +17,12 @@
 </script>
 
 <script lang="ts">
+  import Button from '../ui/Button.svelte'
+  import Checkbox from '../ui/Checkbox.svelte'
+  import ColorInput from '../ui/ColorInput.svelte'
+  import Input from '../ui/Input.svelte'
+  import Select from '../ui/Select.svelte'
+  import Textarea from '../ui/Textarea.svelte'
   // A plugin's settings, the same in Plugins and in Settings: the fields its
   // manifest declares, in their sections and groups and shown only while
   // their `when` holds, and the settings pages the plugin draws itself with
@@ -166,34 +172,34 @@
   {@const field = item.field}
   {@const value = item.value}
   {#if field.type === 'boolean'}
-    <input id={item.id} type="checkbox" checked={value === true} onchange={event => void item.save(event.currentTarget.checked)} />
+    <Checkbox id={item.id} checked={value === true} onchange={event => void item.save(event.currentTarget.checked)} />
   {:else if field.type === 'number'}
-    <input id={item.id} type="number" value={typeof value === 'number' ? value : ''} min={field.min ?? undefined} max={field.max ?? undefined}
+    <Input id={item.id} type="number" value={typeof value === 'number' ? value : ''} min={field.min ?? undefined} max={field.max ?? undefined}
       onchange={event => { const n = event.currentTarget.valueAsNumber; void item.save(Number.isFinite(n) ? n : null) }} />
   {:else if field.type === 'select'}
-    <select id={item.id} value={typeof value === 'string' ? value : ''} onchange={event => void item.save(event.currentTarget.value)}>
+    <Select id={item.id} value={typeof value === 'string' ? value : ''} onchange={event => void item.save(event.currentTarget.value)}>
       {#each field.options ?? [] as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-    </select>
+    </Select>
   {:else if field.type === 'color'}
-    <input id={item.id} type="color" value={typeof value === 'string' ? value : '#000000'} onchange={event => void item.save(event.currentTarget.value)} />
+    <ColorInput id={item.id} value={typeof value === 'string' ? value : '#000000'} onchange={event => void item.save(event.currentTarget.value)} />
   {:else if field.type === 'secret'}
     <!-- Write-only here: a saved secret can be replaced or cleared, and is shown only in Plugins. -->
     {@const saved = secretSaved(value)}
     <div class="secret">
-      <input id={item.id} type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false"
+      <Input id={item.id} type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false"
         value={secretDraft[field.key] ?? ''} placeholder={saved ? 'Saved. Type to replace it' : field.placeholder || 'Not set'}
         oninput={event => { secretDraft[field.key] = event.currentTarget.value }} onchange={() => void saveSecret(item)} />
       {#if saved}
-        <button class="ghost sm" type="button" title="Delete this secret from secure storage" onclick={() => void item.save(null)}>Clear</button>
+        <Button variant="ghost" size="sm" title="Delete this secret from secure storage" onclick={() => void item.save(null)}>Clear</Button>
       {/if}
     </div>
     <p class="quiet">{saved ? 'Saved in your system’s secure storage, not in the settings file.'
       : 'Kept in your system’s secure storage, not in the settings file.'}</p>
   {:else if field.type === 'multiline'}
-    <textarea id={item.id} dir="auto" rows="4" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
-      onchange={event => void item.save(event.currentTarget.value)}></textarea>
+    <Textarea id={item.id} dir="auto" rows={4} value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
+      onchange={event => void item.save(event.currentTarget.value)} />
   {:else}
-    <input id={item.id} type="text" dir="auto" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
+    <Input id={item.id} type="text" dir="auto" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
       onchange={event => void item.save(event.currentTarget.value)} />
   {/if}
 {/snippet}
@@ -212,9 +218,9 @@
   {#if pages.length > 1}
     <div class="pages" role="tablist" aria-label={plugin.name + ' settings pages'}>
       {#each pages as item (item.id)}
-        <button type="button" class="ghost sm" role="tab" aria-selected={shown === item.id} onclick={() => { page = item.id }}>
+        <Button variant="ghost" size="sm" role="tab" aria-selected={shown === item.id} onclick={() => { page = item.id }}>
           <span dir="auto">{item.title}</span>
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -231,10 +237,10 @@
     {#if studio.folder && (schema.length || unlisted)}
       <label class="inline-field">
         <span>Save to</span>
-        <select bind:value={scope}>
+        <Select bind:value={scope}>
           <option value="global">All vaults</option>
           <option value="vault">This vault</option>
-        </select>
+        </Select>
       </label>
     {/if}
     {#each sections as section (section.title)}
@@ -259,10 +265,10 @@
     {/if}
     {#if schema.length || unlisted}
       <div>
-        <button class="ghost sm danger" class:confirm={resetArmed} type="button" title="Clear the plugin's saved settings for this scope"
+        <Button variant="ghost" size="sm" class={['danger', { confirm: resetArmed }]} title="Clear the plugin's saved settings for this scope"
           onclick={() => void reset()}>
           <Trash2 size={13} strokeWidth={1.75} />{resetArmed ? 'Confirm reset' : 'Reset Data'}
-        </button>
+        </Button>
       </div>
     {/if}
   {/if}
@@ -271,7 +277,7 @@
 <style>
   .plugin-settings { display: grid; gap: 12px; min-inline-size: 0; }
   .pages { display: flex; flex-wrap: wrap; gap: 4px; }
-  .pages button[aria-selected='true'] { background: var(--hover); color: var(--ink); }
+  .pages :global(button[aria-selected='true']) { background: var(--hover); color: var(--ink); }
   .settings-page { min-inline-size: 0; }
   .settings-section { display: grid; gap: 12px; }
   .section-title { margin: 4px 0 0; padding-block-end: 4px; border-block-end: 1px solid var(--line);
@@ -283,13 +289,12 @@
   .setting label { color: var(--muted); font-weight: 500; }
   .setting :global(input[type='checkbox']) { justify-self: start; }
   .secret { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
-  .secret input { flex: 1; min-inline-size: 0; font-family: var(--mono-font); }
+  .secret :global(input) { flex: 1; min-inline-size: 0; font-family: var(--mono-font); }
   .inline-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--muted); }
-  .inline-field select { block-size: var(--h-control); }
+  .inline-field :global(select) { block-size: var(--h-control); }
   .quiet { margin: 0; color: var(--quiet); font-size: var(--fs-13); }
   .alert { margin: 0; color: var(--danger); font-size: var(--fs-13); }
   .code { margin: 0; max-block-size: 320px; overflow: auto; padding: 8px 10px; border-radius: var(--r-control); background: var(--surface);
-    font-family: var(--mono-font); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .danger { color: var(--danger); }
-  .confirm { background: var(--danger-tint); }
+    font-family: var(--mono-font); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .plugin-settings :global(.confirm) { background: var(--danger-tint); }
 </style>

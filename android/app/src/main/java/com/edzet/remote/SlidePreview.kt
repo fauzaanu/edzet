@@ -46,9 +46,8 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
     } else null
 
     private val canvasView = SlideImage(context, deck.first())
-    private val solid = context.getColor(R.color.solid)
-    private val selectedRowBg = ui.surface(ColorUtils.setAlphaComponent(solid, 26), 6)
-    private val selectedRingBg = ui.surface(solid, 5)
+    private val selectedRowBg = ui.surface(ui.p.accentTint, EdzetUi.RADIUS_CHIP)
+    private val selectedRingBg = ui.surface(ui.p.accentSolid, 5)
     private val unselectedRingBg = InsetDrawable(ui.surface(ui.p.line, 4), ui.dp(1))
     private val boldTypeface = Typeface.create(Typeface.DEFAULT, 600, false)
     private val normalTypeface = Typeface.create(Typeface.DEFAULT, 400, false)
@@ -68,7 +67,7 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
     })
     private val stage = object : FrameLayout(context) {
         private val dropShadow = Paint().apply {
-            color = if (ui.p.dark) 0x44000000 else 0x1a101828
+            color = if (ui.p.dark) ColorUtils.setAlphaComponent(context.getColor(R.color.overlay), 68) else ui.p.line
         }
         private val borderPaint = Paint().apply {
             color = ui.p.line
@@ -177,7 +176,7 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
         addView(pane, ui.dp(124), FULL)
         addView(dividerView, ui.dp(1), FULL)
 
-        stage.setBackgroundColor(if (ui.p.dark) 0xff141518.toInt() else 0xffebedf2.toInt())
+        stage.setBackgroundColor(ui.p.frame)
         stage.setWillNotDraw(false)
         val initialInset = ui.dp(if (context.resources.configuration.screenWidthDp <= 560) 10 else 18)
         stage.setPadding(initialInset, initialInset, initialInset, initialInset)

@@ -55,6 +55,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Checkbox, Input, Select } from '../ui'
   import { MAX_GRAPH_ITERATIONS, MAX_GRAPH_SEED, MAX_GRAPH_STAGES } from './chartGraph'
   import { columnName, parseRange } from './refs'
 
@@ -212,7 +213,7 @@
       {#each stages as col, i (i)}
         <div class="stage-row">
           <label>Stage {i + 1}
-            <select aria-label={'Stage ' + (i + 1) + ' column'} value={col} onchange={e => setStage(i, e.currentTarget.value)}>
+            <Select aria-label={'Stage ' + (i + 1) + ' column'} value={col} onchange={e => setStage(i, e.currentTarget.value)}>
               <option value="">Choose column…</option>
               {#if col && !colLetters.includes(col)}
                 <option value={col} disabled>Outside range · {col}</option>
@@ -222,23 +223,23 @@
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
           <div class="stage-actions">
-            <button type="button" class="ghost sm" aria-label={'Move stage ' + (i + 1) + ' up'} disabled={i === 0} onclick={() => moveStage(i, -1)}>Up</button>
-            <button type="button" class="ghost sm" aria-label={'Move stage ' + (i + 1) + ' down'} disabled={i === stages.length - 1} onclick={() => moveStage(i, 1)}>Down</button>
+            <Button variant="ghost" size="sm" aria-label={'Move stage ' + (i + 1) + ' up'} disabled={i === 0} onclick={() => moveStage(i, -1)}>Up</Button>
+            <Button variant="ghost" size="sm" aria-label={'Move stage ' + (i + 1) + ' down'} disabled={i === stages.length - 1} onclick={() => moveStage(i, 1)}>Down</Button>
             {#if stages.length > 2}
-              <button type="button" class="ghost sm" aria-label={'Remove stage ' + (i + 1)} onclick={() => removeStage(i)}>Remove</button>
+              <Button variant="ghost" size="sm" aria-label={'Remove stage ' + (i + 1)} onclick={() => removeStage(i)}>Remove</Button>
             {/if}
           </div>
         </div>
       {/each}
       {#if stages.length < MAX_GRAPH_STAGES && stages.length < Math.max(2, columns.length - 1)}
-        <button type="button" class="ghost sm add-stage" onclick={addStage}>Add stage</button>
+        <Button variant="ghost" size="sm" class="add-stage" onclick={addStage}>Add stage</Button>
       {/if}
     </div>
     <label class="role">Weight
-      <select aria-label="Weight column" value={draft.weight ?? ''} onchange={e => setRole('weight', e.currentTarget.value)}>
+      <Select aria-label="Weight column" value={draft.weight ?? ''} onchange={e => setRole('weight', e.currentTarget.value)}>
         <option value="">Choose column…</option>
         {#if draft.weight && !colLetters.includes(draft.weight)}
           <option value={draft.weight} disabled>Outside range · {draft.weight}</option>
@@ -248,7 +249,7 @@
             {field.column} · {field.name}
           </option>
         {/each}
-      </select>
+      </Select>
     </label>
   {:else}
     <p class="hint">
@@ -259,7 +260,7 @@
       {/if}
     </p>
     <label class="role">Source
-      <select aria-label="Source column" value={draft.source ?? ''} onchange={e => setRole('source', e.currentTarget.value)}>
+      <Select aria-label="Source column" value={draft.source ?? ''} onchange={e => setRole('source', e.currentTarget.value)}>
         <option value="">Choose column…</option>
         {#if draft.source && !colLetters.includes(draft.source)}
           <option value={draft.source} disabled>Outside range · {draft.source}</option>
@@ -269,10 +270,10 @@
             {field.column} · {field.name}
           </option>
         {/each}
-      </select>
+      </Select>
     </label>
     <label class="role">Target
-      <select aria-label="Target column" value={draft.target ?? ''} onchange={e => setRole('target', e.currentTarget.value)}>
+      <Select aria-label="Target column" value={draft.target ?? ''} onchange={e => setRole('target', e.currentTarget.value)}>
         <option value="">Choose column…</option>
         {#if draft.target && !colLetters.includes(draft.target)}
           <option value={draft.target} disabled>Outside range · {draft.target}</option>
@@ -282,10 +283,10 @@
             {field.column} · {field.name}
           </option>
         {/each}
-      </select>
+      </Select>
     </label>
     <label class="role">Weight
-      <select aria-label="Weight column" value={draft.weight ?? ''} onchange={e => setRole('weight', e.currentTarget.value)}>
+      <Select aria-label="Weight column" value={draft.weight ?? ''} onchange={e => setRole('weight', e.currentTarget.value)}>
         <option value="">{type === 'network' ? 'None (equal weight 1)' : 'Choose column…'}</option>
         {#if draft.weight && !colLetters.includes(draft.weight)}
           <option value={draft.weight} disabled>Outside range · {draft.weight}</option>
@@ -295,37 +296,37 @@
             {field.column} · {field.name}
           </option>
         {/each}
-      </select>
+      </Select>
     </label>
 
     {#if type === 'network'}
       <label class="role">Layout
-        <select aria-label="Network layout" value={layoutMode} onchange={e => setLayout(e.currentTarget.value)}>
+        <Select aria-label="Network layout" value={layoutMode} onchange={e => setLayout(e.currentTarget.value)}>
           <option value="force">Force-directed</option>
           <option value="radial">Radial</option>
           <option value="packed">Packed</option>
-        </select>
+        </Select>
       </label>
       <div class="pair">
         <label class="stack">Seed
-          <input type="number" dir="ltr" aria-label="Layout seed" min="0" max={MAX_GRAPH_SEED} step="1" placeholder="0"
+          <Input type="number" dir="ltr" aria-label="Layout seed" min="0" max={MAX_GRAPH_SEED} step="1" placeholder="0"
             value={draft.seed ?? ''} onchange={e => setSeed(e.currentTarget.value)} />
         </label>
         {#if layoutMode === 'force'}
           <label class="stack">Iterations
-            <input type="number" dir="ltr" aria-label="Force iterations" min="0" max={MAX_GRAPH_ITERATIONS} step="1" placeholder="64 (auto)"
+            <Input type="number" dir="ltr" aria-label="Force iterations" min="0" max={MAX_GRAPH_ITERATIONS} step="1" placeholder="64 (auto)"
               value={draft.iterations ?? ''} onchange={e => setIterations(e.currentTarget.value)} />
           </label>
         {/if}
       </div>
       <label class="check">
-        <input type="checkbox" checked={!!draft.directed}
+        <Checkbox checked={!!draft.directed}
           onchange={e => draft = { ...draft, directed: e.currentTarget.checked || undefined }} />
         Directed edges
       </label>
     {:else if type === 'chord'}
       <label class="check">
-        <input type="checkbox" checked={!!draft.directed}
+        <Checkbox checked={!!draft.directed}
           onchange={e => draft = { ...draft, directed: e.currentTarget.checked || undefined }} />
         Directed ribbons
       </label>
@@ -337,7 +338,7 @@
         <p class="hint">Optional table for isolated nodes and custom labels. Every edge endpoint must appear in this table.</p>
         {#if sheets.length > 1 || missingNodeSheet}
           <label class="stack">Node sheet
-            <select aria-label="Node sheet" value={draft.nodeSheet ?? ''} disabled={!draft.nodeRange}
+            <Select aria-label="Node sheet" value={draft.nodeSheet ?? ''} disabled={!draft.nodeRange}
               onchange={e => setNodeField('nodeSheet', e.currentTarget.value)}>
               <option value="">Same sheet · {sourceSheetName}</option>
               {#if missingNodeSheet}
@@ -348,17 +349,17 @@
                   <option value={tab} dir="auto">{tab}</option>
                 {/if}
               {/each}
-            </select>
+            </Select>
           </label>
         {/if}
         <label class="stack">Node range
-          <input dir="ltr" aria-label="Node range" placeholder="e.g. E1:F10"
+          <Input dir="ltr" aria-label="Node range" placeholder="e.g. E1:F10"
             value={draft.nodeRange ?? ''} onchange={e => setNodeRange(e.currentTarget.value)} />
         </label>
         {#if nodeRangeCols.length > 0}
           <div class="pair">
             <label class="stack">Node ID
-              <select aria-label="Node ID column" value={draft.nodeId ?? ''} onchange={e => setNodeField('nodeId', e.currentTarget.value)}>
+              <Select aria-label="Node ID column" value={draft.nodeId ?? ''} onchange={e => setNodeField('nodeId', e.currentTarget.value)}>
                 <option value="">First · {nodeRangeCols[0]}</option>
                 {#if draft.nodeId && !nodeRangeCols.includes(draft.nodeId)}
                   <option value={draft.nodeId} disabled>Outside · {draft.nodeId}</option>
@@ -366,10 +367,10 @@
                 {#each nodeRangeCols as col (col)}
                   <option value={col}>Column {col}</option>
                 {/each}
-              </select>
+              </Select>
             </label>
             <label class="stack">Node label
-              <select aria-label="Node label column" value={draft.nodeLabel ?? ''} onchange={e => setNodeField('nodeLabel', e.currentTarget.value)}>
+              <Select aria-label="Node label column" value={draft.nodeLabel ?? ''} onchange={e => setNodeField('nodeLabel', e.currentTarget.value)}>
                 <option value="">None (use ID)</option>
                 {#if draft.nodeLabel && !nodeRangeCols.includes(draft.nodeLabel)}
                   <option value={draft.nodeLabel} disabled>Outside · {draft.nodeLabel}</option>
@@ -377,12 +378,12 @@
                 {#each nodeRangeCols as col (col)}
                   <option value={col} disabled={col === effectiveNodeIdCol}>Column {col}</option>
                 {/each}
-              </select>
+              </Select>
             </label>
           </div>
         {/if}
         {#if draft.nodeRange}
-          <button type="button" class="ghost sm clear-nodes" onclick={clearNodeTable}>Clear node table</button>
+          <Button variant="ghost" size="sm" class="clear-nodes" onclick={clearNodeTable}>Clear node table</Button>
         {/if}
       </div>
     </details>
@@ -395,19 +396,19 @@
   .role { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 6px; align-items: center; color: var(--muted); font-weight: 500; }
   .stack { display: grid; gap: 4px; min-inline-size: 0; color: var(--muted); font-weight: 500; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  select, input:not([type='checkbox']) {
+  .graph-fields :global(select), .graph-fields :global(input:not([type='checkbox'])) {
     inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control);
     border-color: var(--bezel); font-variant-numeric: tabular-nums;
   }
   .check { display: flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; }
-  .check input { inline-size: auto; min-block-size: 0; }
+  .check :global(input) { inline-size: auto; min-block-size: 0; }
   .stages { display: grid; gap: 6px; }
   .stage-row { display: grid; gap: 4px; padding: 6px 8px; border-radius: var(--r-control); background: var(--surface); }
   .stage-row label { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr); gap: 6px; align-items: center; color: var(--muted); font-weight: 500; }
   .stage-actions { display: flex; justify-content: flex-end; gap: 4px; }
-  .add-stage, .clear-nodes { justify-self: start; }
+  .graph-fields :global(.add-stage), .graph-fields :global(.clear-nodes) { justify-self: start; }
   .node-table { min-inline-size: 0; padding-block-start: 6px; border-block-start: 1px solid var(--line); }
   .node-table summary { cursor: pointer; font-weight: 600; color: var(--ink); }
-  .node-table summary:focus-visible, button:focus-visible { text-decoration: underline; }
+  .node-table summary:focus-visible, .graph-fields :global(button:focus-visible) { text-decoration: underline; }
   .node-body { display: grid; gap: 8px; margin-block-start: 8px; }
 </style>

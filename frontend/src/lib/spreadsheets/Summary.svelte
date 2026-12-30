@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Checkbox, Select } from '../ui'
   import { untrack } from 'svelte'
   import type { SheetController } from './controller.svelte'
   import { numberText } from './formula'
@@ -26,12 +27,12 @@
 <div class="summary">
   <div class="fields">
     <label>Group by
-      <select bind:value={by}>{#each columns as col (col)}<option dir="auto" value={col}>{header ? heading(col) : 'Column ' + columnName(col)}</option>{/each}</select>
+      <Select bind:value={by}>{#each columns as col (col)}<option dir="auto" value={col}>{header ? heading(col) : 'Column ' + columnName(col)}</option>{/each}</Select>
     </label>
     <label>Total of
-      <select bind:value={of}>{#each columns as col (col)}<option dir="auto" value={col}>{header ? heading(col) : 'Column ' + columnName(col)}</option>{/each}</select>
+      <Select bind:value={of}>{#each columns as col (col)}<option dir="auto" value={col}>{header ? heading(col) : 'Column ' + columnName(col)}</option>{/each}</Select>
     </label>
-    <label class="check"><input type="checkbox" bind:checked={header} /> First row is a header</label>
+    <label class="check"><Checkbox bind:checked={header} /> First row is a header</label>
   </div>
   <div class="table-wrap">
     <table>
@@ -49,7 +50,7 @@
   .summary { display: grid; gap: 14px; min-inline-size: 0; }
   .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
-  label select { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
+  label :global(select) { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
   label.check { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; }
   .table-wrap { max-block-size: 50vh; overflow: auto; border: 1px solid var(--bezel); border-radius: var(--r-control); background: var(--paper); }
   table { inline-size: 100%; border-spacing: 0; font-size: var(--fs-13); font-variant-numeric: tabular-nums; user-select: text; }

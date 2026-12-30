@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Select } from '../ui'
   import { onMount, tick, untrack } from 'svelte'
   import { isFocusInChat } from '../ai/chatFocus'
   import {
@@ -146,21 +147,21 @@
 <section class="settings-view" lang="en" dir="ltr" aria-labelledby={uid} bind:this={view} bind:clientWidth={width}>
   <header>
     <h1 id={uid} tabindex="-1" bind:this={heading}>Settings</h1>
-    <button class="ghost icon" type="button" title="Close Settings" aria-label="Close Settings" onclick={close}><X size={17} /></button>
+    <IconButton label="Close Settings" onclick={close}><X size={17} /></IconButton>
   </header>
   <div class="body" class:compact>
     <nav aria-label="Settings">
       {#if useSelect}
-        <select aria-label="Settings section" bind:value={section}>
+        <Select aria-label="Settings section" bind:value={section}>
           {#each sections as item (item.id)}<option value={item.id}>{item.label}</option>{/each}
-        </select>
+        </Select>
       {:else}
         <div class="nav-list" role="tablist" aria-orientation={compact ? 'horizontal' : 'vertical'}
           aria-label="Settings sections" tabindex="-1" onkeydown={navKey}>
           {#each sections as item (item.id)}
-            <button type="button" role="tab" class="nav-row" title={item.label} aria-label={item.label} id={uid + '-tab-' + item.id}
+            <Button class="nav-row" role="tab" title={item.label} aria-label={item.label} id={uid + '-tab-' + item.id}
               aria-selected={section === item.id} aria-controls={uid + '-panel'} tabindex={section === item.id ? 0 : -1}
-              bind:this={tabs[item.id]} onclick={() => { section = item.id }}>
+              bind:ref={tabs[item.id]} onclick={() => { section = item.id }}>
               <item.icon size={16} strokeWidth={1.75} aria-hidden="true" />
               <span class="nav-label">{item.label}</span>
               {#if item.id === 'schedules' && activeCount}
@@ -169,7 +170,7 @@
               {#if item.id === 'media' && unused}
                 <span class="pill warning" title={unused + (unused === 1 ? ' unused file' : ' unused files')}>{unused}</span>
               {/if}
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -185,10 +186,10 @@
           <AppearanceSection bind:this={appearancePanel} onscrolltop={scrollTop} />
         {:else if section === 'editor'}
           <SettingsHeading title="Editor">
-            <button type="button" class="ghost icon" title={t('refreshFonts')} aria-label={t('refreshFonts')}
+            <IconButton label={t('refreshFonts')}
               disabled={settings.fontsLoading} onclick={() => void settings.loadSystemFonts(true)}>
               <RefreshCw size={15} strokeWidth={1.75} />
-            </button>
+            </IconButton>
           </SettingsHeading>
           <p class="helper">Choose the fonts, size and line height for the writing canvas.</p>
           {#if settings.fontsError}<p class="error" role="alert">{settings.fontsError}</p>{/if}
@@ -214,9 +215,9 @@
           <SettingsHeading title="Plugins" />
           {#if pluginsWithSettings.length > 1}
             <label class="plugin-choice">Plugin
-              <select value={settingsPlugin.id} onchange={event => { pluginChoice = event.currentTarget.value }}>
+              <Select value={settingsPlugin.id} onchange={event => { pluginChoice = event.currentTarget.value }}>
                 {#each pluginsWithSettings as plugin (plugin.id)}<option value={plugin.id} dir="auto">{plugin.name}</option>{/each}
-              </select>
+              </Select>
             </label>
           {:else}
             <h3 dir="auto">{settingsPlugin.name}</h3>
@@ -256,7 +257,7 @@
     align-items: center;
     gap: 8px;
     block-size: var(--h-workspace-header);
-    padding: 0 10px 0 18px;
+    padding-inline: 18px 10px;
     border-block-end: 1px solid var(--line);
   }
   h1 { font-size: var(--fs-17); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; outline: none; }
@@ -273,7 +274,7 @@
     border-inline-end: 1px solid var(--line);
   }
   .nav-list { display: flex; flex: none; flex-direction: column; gap: 3px; padding-block-end: 12px; }
-  .nav-row {
+  .nav-list :global(.nav-row) {
     justify-content: flex-start;
     flex: none;
     gap: 9px;
@@ -287,11 +288,11 @@
     font-weight: 500;
   }
   .nav-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
-  .nav-row :global(svg) { color: var(--muted); }
-  .nav-row:hover:not(:disabled) { background: var(--hover); }
-  .nav-row[aria-selected="true"], .nav-row[aria-selected="true"]:hover { background: var(--selection); color: var(--accent); }
-  .nav-row[aria-selected="true"] :global(svg) { color: var(--accent); }
-  .nav-row:focus-visible .nav-label { text-decoration: underline; text-underline-offset: 3px; }
+  .nav-list :global(.nav-row) :global(svg) { color: var(--muted); }
+  .nav-list :global(.nav-row:hover:not(:disabled)) { background: var(--hover); }
+  .nav-list :global(.nav-row[aria-selected="true"]), .nav-list :global(.nav-row[aria-selected="true"]:hover) { background: var(--selection); color: var(--accent); }
+  .nav-list :global(.nav-row[aria-selected="true"]) :global(svg) { color: var(--accent); }
+  :global(.nav-row:focus-visible) .nav-label { text-decoration: underline; text-underline-offset: 3px; }
   .app-version {
     margin-block-start: auto;
     padding: 12px 10px;
@@ -313,7 +314,7 @@
   }
   .inner { min-inline-size: 0; padding-block: 18px 40px; max-inline-size: 880px; margin-inline: auto; container: preferences / inline-size; }
   .inner.skills { max-inline-size: 1200px; }
-  h3 { margin-block: 20px 8px; font-size: 14px; font-weight: 600; }
+  h3 { margin-block: 20px 8px; font-size: var(--fs-14); font-weight: 600; }
   .helper { margin-block: 0 14px; color: var(--muted); font-size: var(--fs-13); line-height: 1.5; }
   .type-sample {
     display: grid;
@@ -342,13 +343,13 @@
     margin-block-end: 14px;
     font-size: var(--fs-13);
   }
-  .plugin-choice select { max-inline-size: 100%; min-inline-size: 0; background-color: var(--paper); }
+  .plugin-choice :global(select) { max-inline-size: 100%; min-inline-size: 0; background-color: var(--paper); }
   .compact { flex-direction: column; }
   .compact nav { inline-size: auto; min-inline-size: 0; padding: 6px; overflow: hidden; border-inline-end: 0; border-block-end: 1px solid var(--line); }
   .compact .nav-list { flex-direction: row; gap: 2px; min-inline-size: 0; padding: 0; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
-  .compact .nav-row { flex: 1 0 auto; justify-content: center; padding-inline: 8px; }
-  .compact .nav-row:not([aria-selected="true"]) { padding-inline: 6px; min-inline-size: 30px; }
-  .compact .nav-row:not([aria-selected="true"]) :is(.nav-label, .pill) { display: none; }
+  .compact :global(.nav-row) { flex: 1 0 auto; justify-content: center; padding-inline: 8px; }
+  .compact :global(.nav-row:not([aria-selected="true"])) { padding-inline: 6px; min-inline-size: 30px; }
+  .compact :global(.nav-row:not([aria-selected="true"]) :is(.nav-label, .pill)) { display: none; }
   .compact .nav-label { flex: none; }
   .compact .app-version { display: none; }
   .compact .settings-pane { padding-inline: 16px; }

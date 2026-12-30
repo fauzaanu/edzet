@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import Modal from '../components/Modal.svelte'
   import { onMount } from 'svelte'
   import { errorMessage } from '../api/errors'
@@ -72,13 +73,10 @@
       <div class="objects">
         <img src={imageSource} alt="Layer to mask" draggable="false" />
         {#each stacked as instance (instance.id)}
-          <button
-            type="button"
-            class="box"
-            style:left={instance.x * 100 + '%'}
-            style:top={instance.y * 100 + '%'}
-            style:width={instance.w * 100 + '%'}
-            style:height={instance.h * 100 + '%'}
+          <!-- ui-ignore logical -- object bounds use the physical image origin -->
+          <Button
+            variant="plain" class="box"
+            style={`left: ${instance.x * 100}%; top: ${instance.y * 100}%; width: ${instance.w * 100}%; height: ${instance.h * 100}%`}
             aria-pressed={selected.includes(instance.id)}
             aria-label="Object {instance.id}"
             title="Object {instance.id}"
@@ -86,15 +84,14 @@
             onclick={() => toggle(instance.id)}
           >
             <span aria-hidden="true">{instance.id}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
     {#if instances.length}
       <div class="pills" role="group" aria-label="Objects">
         {#each instances as instance (instance.id)}
-          <button
-            type="button"
+          <Button
             class="quiet pill"
             aria-pressed={selected.includes(instance.id)}
             aria-label="Object {instance.id}"
@@ -103,17 +100,17 @@
             onclick={() => toggle(instance.id)}
           >
             {instance.id}
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
   {#snippet footer()}
-    <button type="button" class="ghost" disabled={busy} onclick={onclose}>Cancel</button>
-    <button onclick={apply} class="primary" disabled={!selected.length || busy || loading}>
+    <Button variant="ghost" disabled={busy} onclick={onclose}>Cancel</Button>
+    <Button onclick={apply} variant="primary" disabled={!selected.length || busy || loading}>
       {busy ? 'Applying…' : 'Apply'}
-    </button>
+    </Button>
   {/snippet}
 </Modal>
 
@@ -122,7 +119,7 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   p {
     margin: 0;
@@ -132,7 +129,7 @@
     text-align: center;
     padding: 4px;
     background: var(--surface);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
   }
   .objects {
     max-width: 100%;
@@ -147,12 +144,12 @@
     display: block;
     user-select: none;
   }
-  .box {
+  .body :global(.box) {
     position: absolute;
     box-sizing: border-box;
     padding: 0;
     min-block-size: 0;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     border: 2px solid var(--accent);
     background: transparent;
     color: var(--ink);
@@ -161,20 +158,20 @@
     align-items: flex-start;
     justify-content: flex-start;
   }
-  .box span {
+  .body :global(.box span) {
     background: var(--accent-solid);
     color: var(--on-accent);
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-weight: 650;
     line-height: 1;
     padding: 3px 6px;
-    border-radius: 3px 0 4px 0;
+    border-radius: var(--r-link) 0 var(--r-paper) 0;
   }
-  .box[aria-pressed='true'] {
+  .body :global(.box[aria-pressed='true']) {
     background: color-mix(in srgb, var(--accent) 30%, transparent);
     border-width: 3px;
   }
-  .box:focus-visible {
+  .body :global(.box:focus-visible) {
     background: color-mix(in srgb, var(--accent) 20%, transparent);
   }
   .pills {
@@ -182,10 +179,10 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .pill {
+  .body :global(.pill) {
     min-inline-size: 32px;
   }
-  .pill[aria-pressed='true'] {
+  .body :global(.pill[aria-pressed='true']) {
     color: var(--accent);
     background: var(--pill);
     font-weight: 650;

@@ -167,7 +167,7 @@ private fun StudioUi.buildWorkbookChrome(
     }
     lateinit var tabs: WorkbookSheetTabsView
     tabs = WorkbookSheetTabsView(ctx, sheetNames, activeIndex, ::select, onSheetList = {
-        androidx.appcompat.app.AlertDialog.Builder(ctx)
+        studioDialog(ctx)
             .setTitle("All sheets")
             .setSingleChoiceItems(sheetNames.toTypedArray(), selected) { dialog, index ->
                 dialog.dismiss()

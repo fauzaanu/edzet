@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { reasons, type ChartData } from './chart'
   import type { Stage } from './chartStages'
 
@@ -34,7 +35,7 @@
       <div class="source">
         <bdi>{row.name}</bdi>
         {#if ondrill}
-          <button type="button" aria-label={'Go to ' + row.ref} onclick={() => ondrill?.(row.ref)}>{row.ref}</button>
+          <Button variant="plain" aria-label={'Go to ' + row.ref} onclick={() => ondrill?.(row.ref)}>{row.ref}</Button>
         {:else}
           <small>{row.ref}</small>
         {/if}
@@ -73,9 +74,9 @@
   .source, .amount { display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.35; }
   .amount { text-align: end; }
   bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  small, button { font: inherit; font-size: var(--fs-11); color: var(--muted); }
-  button { padding: 0; min-block-size: 0; justify-self: start; color: var(--accent); }
-  button:hover, button:focus-visible { text-decoration: underline; }
+  small, .stages :global(button) { font: inherit; font-size: var(--fs-11); color: var(--muted); }
+  .stages :global(button) { padding: 0; min-block-size: 0; justify-self: start; color: var(--accent); }
+  .stages :global(button:hover), .stages :global(button:focus-visible) { text-decoration: underline; }
   svg { width: 100%; height: 40px; overflow: visible; }
   path { vector-effect: non-scaling-stroke; }
   path:not([stroke]) { stroke: currentColor; }

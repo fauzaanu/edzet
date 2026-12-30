@@ -24,6 +24,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { ChevronDown, ChevronUp, Eye, EyeOff, RefreshCw, RotateCw } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import { type HarnessUsage, type QuotaWindow } from '../api/ai'
@@ -182,10 +183,10 @@
 {/snippet}
 
 {#snippet refreshButton()}
-  <button class="ghost icon sm" type="button" aria-label={refreshLabel} title={refreshLabel}
+  <IconButton size="sm" label={refreshLabel}
     disabled={loading} onclick={() => { void refreshCredits(); void refresh(true) }}>
     <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" class={loading ? 'spinning' : undefined} />
-  </button>
+  </IconButton>
 {/snippet}
 
 {#snippet details()}
@@ -203,8 +204,8 @@
             <span class="provider-name" dir="auto" title={entry.label}>{name(entry)}</span>
             {#if plan}<span class="pill" dir="auto" title={plan} class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
           </div>
-          <button type="button" class="ghost icon sm hide" aria-label={hide} title={hide}
-            data-provider={entry.harness} onclick={event => changeVisibility(event, entry.harness, true)}><EyeOff size={14} aria-hidden="true" /></button>
+          <IconButton size="sm" class="hide" label={hide}
+            data-provider={entry.harness} onclick={event => changeVisibility(event, entry.harness, true)}><EyeOff size={14} aria-hidden="true" /></IconButton>
         </div>
         {#if balance}
           <div class="balance"><span>{t('usageBalanceLabel')}</span><span class="credit" dir="ltr">{balance}</span></div>
@@ -227,11 +228,11 @@
       <section class="hidden-providers" aria-label={t('usageHidden')}>
         <h4>{t('usageHidden')}</h4>
         {#each concealed as entry (entry.harness)}
-          <button class="ghost restore" type="button" aria-label={t('usageShow') + ' ' + name(entry)}
+          <Button variant="ghost" class="restore" aria-label={t('usageShow') + ' ' + name(entry)}
             data-provider={entry.harness} onclick={event => changeVisibility(event, entry.harness, false)}>
             {@render brand(entry, 13)}<span class="line-name" dir="auto">{name(entry)}</span>
             <Eye size={13} aria-hidden="true" />{t('usageShow')}
-          </button>
+          </Button>
         {/each}
       </section>
     {/if}
@@ -252,11 +253,11 @@
   <section class="sidebar-usage" aria-label={t('usageTitle')}>
     <div class="usage-panel">
       <header class="details-header">
-        <button class="ghost usage-trigger" type="button" bind:this={trigger}
+        <Button variant="ghost" class="usage-trigger" bind:ref={trigger}
           aria-label={t('usageTitle')} aria-expanded={expanded} onclick={() => expanded = !expanded}>
           {t('usageTitle')}
           {#if expanded}<ChevronDown size={14} aria-hidden="true" />{:else}<ChevronUp size={14} aria-hidden="true" />{/if}
-        </button>
+        </Button>
         {#if expanded}{@render refreshButton()}{/if}
       </header>
       {#if expanded}
@@ -265,9 +266,9 @@
         <div class="usage-scroll summary">
           {@render status()}
           {#each visible as entry (entry.harness)}
-            <button type="button" class="ghost summary-row" title={quotaSummary(entry, now)} onclick={() => expand(entry.harness)}>
+            <Button variant="ghost" class="summary-row" title={quotaSummary(entry, now)} onclick={() => expand(entry.harness)}>
               {@render line(entry)}
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -301,7 +302,7 @@
   .usage-scroll { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
   .summary { max-block-size: min(26vh, max(56px, calc(100vh - 290px))); }
   .summary .status { padding: 4px 7px 7px; }
-  .sidebar-usage .usage-trigger {
+  .sidebar-usage :global(.usage-trigger) {
     flex: 1;
     justify-content: space-between;
     min-block-size: 28px;
@@ -310,7 +311,7 @@
     font-size: var(--fs-12);
     font-weight: 600;
   }
-  .summary-row {
+  .summary :global(.summary-row) {
     display: block;
     inline-size: 100%;
     min-block-size: 0;
@@ -369,7 +370,7 @@
     display: block;
     overflow: hidden;
     block-size: 4px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--bezel);
   }
   .bar-fill {
@@ -421,24 +422,24 @@
     min-block-size: 42px;
     border-block-end: 1px solid var(--line);
   }
-  .details-title { color: var(--ink); font-size: 14px; font-weight: 600; }
-  .details-header button { color: var(--quiet); }
-  .details-header button:hover:not(:disabled) { color: var(--ink); }
+  .details-title { color: var(--ink); font-size: var(--fs-14); font-weight: 600; }
+  .details-header :global(button) { color: var(--quiet); }
+  .details-header :global(button:hover:not(:disabled)) { color: var(--ink); }
   .details-header :global(.spinning) { animation: spin 900ms linear infinite; }
   .provider { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding-block: 12px; }
   .provider + .provider { border-block-start: 1px solid var(--line); }
   .provider-head { display: flex; align-items: start; gap: 4px; }
   .provider-info { display: flex; flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); flex-wrap: wrap; align-items: center; gap: 3px 6px; }
   .provider-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
-  .provider-head .hide { flex: none; margin-inline-start: auto; margin-inline-end: -4px; color: var(--muted); }
-  .provider-head .hide:hover { color: var(--ink); }
+  .provider-head :global(.hide) { flex: none; margin-inline-start: auto; margin-inline-end: -4px; color: var(--muted); }
+  .provider-head :global(.hide:hover) { color: var(--ink); }
   .provider-head .pill {
     display: block;
     max-inline-size: 55%;
     overflow: hidden;
     text-overflow: ellipsis;
     line-height: 20px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
   }
   .window { display: grid; gap: 4px; }
   .window-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; font-size: var(--fs-12); }
@@ -452,8 +453,8 @@
   .unavailable { display: grid; gap: 2px; margin: 0; font-size: var(--fs-12); }
   .hidden-providers { margin-block-start: 4px; }
   .hidden-providers h4 { margin: 0; padding: 5px 4px; color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
-  .restore { inline-size: 100%; padding: 4px; color: var(--accent); font-size: var(--fs-12); }
-  .restore .line-name { flex: 1; }
+  .hidden-providers :global(.restore) { inline-size: 100%; padding: 4px; color: var(--accent); font-size: var(--fs-12); }
+  :global(.restore) .line-name { flex: 1; }
   .status { margin: 0; padding: 2px 0; color: var(--quiet); font-size: var(--fs-12); }
 
   @keyframes spin { to { transform: rotate(360deg); } }

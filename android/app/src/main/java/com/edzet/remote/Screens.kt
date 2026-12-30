@@ -17,7 +17,7 @@ internal class Screens(context: Context) : StudioUi(context) {
 
     private fun LinearLayout.copy(value: String, color: Int = p.muted) =
         label(value, color = color).apply {
-            textSize = 13f
+            textSize = EdzetUi.FS_13
             setLineSpacing(0f, 1.25f)
         }
 
@@ -45,7 +45,7 @@ internal class Screens(context: Context) : StudioUi(context) {
             addView(View(ctx), dp(12), 1)
             fill(column().apply {
                 label(title, TypeScale.TitleLarge).apply {
-                    textSize = 15f
+                    textSize = EdzetUi.FS_15
                     letterSpacing = -.01f
                     isAccessibilityHeading = true
                 }
@@ -72,9 +72,8 @@ internal class Screens(context: Context) : StudioUi(context) {
             isEnabled = enabled
             if (danger && kind == ButtonKind.Quiet) setTextColor(p.danger)
             if (danger && kind == ButtonKind.Primary) {
-                setTextColor(android.graphics.Color.WHITE)
-                val solid = if (p.dark) 0xffd9473d.toInt() else p.danger
-                background = android.graphics.drawable.InsetDrawable(surface(solid, 8), 0, dp(6), 0, dp(6))
+                setTextColor(p.onAccent)
+                background = android.graphics.drawable.InsetDrawable(surface(p.danger, EdzetUi.UI_RADIUS), 0, dp(6), 0, dp(6))
                 setPadding(dp(12), dp(6), dp(12), dp(6))
             }
             if (symbol != 0) {
@@ -108,7 +107,7 @@ internal class Screens(context: Context) : StudioUi(context) {
         addView(toolbar("Scan QR code", cancel), FULL, WRAP)
         copy("Center the code shown in Edzet on your computer. Only scan your own code.")
             .setPadding(dp(16), dp(8), dp(16), dp(12))
-        camera.background = surface(android.graphics.Color.BLACK, 8)
+        camera.background = surface(p.frame, EdzetUi.UI_RADIUS)
         camera.clipToOutline = true
         addView(camera, LinearLayout.LayoutParams(FULL, 0, 1f).apply {
             setMargins(dp(12), 0, dp(12), dp(12))
@@ -137,7 +136,7 @@ internal class Screens(context: Context) : StudioUi(context) {
             copy(title)
         }
         val detail = text(value, if (project) TypeScale.TitleLarge else TypeScale.BodyMedium).apply {
-            textSize = 13f
+            textSize = EdzetUi.FS_13
             userText()
         }
         addView((if (stacked) column() else row()).apply {
@@ -186,7 +185,7 @@ internal class Screens(context: Context) : StudioUi(context) {
                     addView(View(ctx), dp(12), 1)
                     fill(column().apply {
                         label("Edzet desktop", TypeScale.TitleLarge).apply {
-                            textSize = 15f
+                            textSize = EdzetUi.FS_15
                             letterSpacing = -.01f
                             isAccessibilityHeading = true
                         }
@@ -336,7 +335,7 @@ internal class Detail(context: Context, private val doc: Document, private val p
 
     private fun message(value: String): android.widget.TextView {
         val label = text(value, TypeScale.BodyMedium, p.muted).apply {
-            textSize = 13f
+            textSize = EdzetUi.FS_13
             gravity = Gravity.CENTER
             textAlignment = View.TEXT_ALIGNMENT_CENTER
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE

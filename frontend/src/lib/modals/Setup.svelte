@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Select } from '../ui'
   import { Check, ChevronLeft, Copy, RefreshCw } from '@lucide/svelte'
   import { Clipboard } from '../core/runtime'
   import { onMount, tick } from 'svelte'
@@ -132,19 +133,19 @@
     <span class="field-label">{label}</span>
     <div class="command-row">
       <code dir="ltr">{command}</code>
-      <button type="button" class="ghost icon sm copy" aria-label={'Copy ' + label} title={'Copy ' + label}
+      <IconButton size="sm" class="copy" label={'Copy ' + label}
         onclick={() => void copyCommand(command)}>
         {#if copied === command}<Check size={14} />{:else}<Copy size={14} />{/if}
-      </button>
+      </IconButton>
     </div>
   </div>
 {/snippet}
 
 <div class="setup">
   {#if !overview}
-    <button type="button" class="ghost sm back" onclick={() => void showProvider()}>
+    <Button variant="ghost" size="sm" class="back" onclick={() => void showProvider()}>
       <ChevronLeft size={15} strokeWidth={1.75} />All providers
-    </button>
+    </Button>
   {/if}
 
   {#if cli}
@@ -155,8 +156,8 @@
         <code dir="ltr">{cli.token}</code>
       </span>
       <span role="status">{@render statusPill(cli.id)}</span>
-      <button type="button" class="ghost icon sm" disabled={checking} aria-label={t('refresh')} title={t('refresh')}
-        onclick={() => void check(true)}><RefreshCw size={14} strokeWidth={1.75} /></button>
+      <IconButton size="sm" disabled={checking} label={t('refresh')}
+        onclick={() => void check(true)}><RefreshCw size={14} strokeWidth={1.75} /></IconButton>
     </div>
     <div class="command-card">
       {@render commandRow(t('installCLI'), installCommands[cli.id])}
@@ -172,16 +173,16 @@
     <section class="group" aria-labelledby="setup-clis">
       <div class="section-head">
         <h3 id="setup-clis" class="section-title" tabindex="-1" bind:this={heading}>{t('localCLIs')}</h3>
-        <button type="button" class="ghost sm" disabled={checking} onclick={() => void check(true)}>
+        <Button variant="ghost" size="sm" disabled={checking} onclick={() => void check(true)}>
           <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}
-        </button>
+        </Button>
       </div>
       <ul class="providers">
         {#each localProviders as provider (provider.id)}
           {@const entry = usageFor(provider.id)}
           {@const installed = assistant.available(provider.id)}
           <li class="provider-row">
-            <button type="button" class="provider-open" title={'Set up ' + provider.label}
+            <Button variant="plain" class="provider-open" title={'Set up ' + provider.label}
               onclick={() => void showProvider(provider.id)}>
               <span class="provider-icon"><ProviderIcon provider={provider.id} size={24} /></span>
               <span class="provider-text">
@@ -190,10 +191,10 @@
               </span>
               {#if installed && entry?.plan}<span class="pill">{entry.plan}</span>{/if}
               <span class="provider-usage">{#if installed && entry}{@render meter(entry)}{/if}</span>
-            </button>
+            </Button>
             <span class="provider-status">
               {#if assistant.harnesses && !installed}
-                <button type="button" class="sm" onclick={() => void showProvider(provider.id)}>{t('installCLI')}</button>
+                <Button size="sm" onclick={() => void showProvider(provider.id)}>{t('installCLI')}</Button>
               {:else}
                 {@render statusPill(provider.id)}
               {/if}
@@ -208,22 +209,22 @@
       <div class="rows">
         <label class="setting-row">
           <span class="setting-label">{t('defaultProvider')}</span>
-          <select dir="auto" bind:value={() => assistant.preference.provider, value => assistant.setProvider(value)}>
+          <Select dir="auto" bind:value={() => assistant.preference.provider, value => assistant.setProvider(value)}>
             <option value="">{t('autoProvider')}{autoProvider ? ' · ' + autoProvider.label : ''}</option>
             {#each providers as provider (provider.id)}
               <option value={provider.id}>{provider.label}</option>
             {/each}
-          </select>
+          </Select>
         </label>
         <label class="setting-row">
           <span class="setting-label">{t('defaultModelSetting')}</span>
-          <select dir="ltr" value={model} title={model || undefined} disabled={!modelProvider || !assistant.available(modelProvider)}
+          <Select dir="ltr" value={model} title={model || undefined} disabled={!modelProvider || !assistant.available(modelProvider)}
             onchange={event => { if (modelProvider) assistant.setModel(modelProvider, event.currentTarget.value) }}>
             <option value="">{t('defaultModel')}</option>
             {#each models as entry (entry.id)}
               <option value={entry.id} title={entry.id}>{entry.label || entry.id}</option>
             {/each}
-          </select>
+          </Select>
         </label>
       </div>
     </section>
@@ -243,8 +244,8 @@
               </span>
               <span class="provider-status">
                 {#if provider.pluginId}
-                  <button type="button" class="sm" title={'Open ' + provider.label + ' settings'}
-                    onclick={() => plugins.openPluginSettings(provider.pluginId!, provider.settingsTab)}>Set up</button>
+                  <Button size="sm" title={'Open ' + provider.label + ' settings'}
+                    onclick={() => plugins.openPluginSettings(provider.pluginId!, provider.settingsTab)}>Set up</Button>
                 {/if}
               </span>
             </li>
@@ -252,7 +253,7 @@
         </ul>
       {:else}
         <p class="helper">Add a provider plugin to run other AI services.</p>
-        <button type="button" class="sm open-plugins" title="Open Plugins Studio" onclick={() => onopenplugins?.()}>Open Plugins</button>
+        <Button size="sm" class="open-plugins" title="Open Plugins Studio" onclick={() => onopenplugins?.()}>Open Plugins</Button>
       {/if}
     </section>
   {/if}
@@ -269,10 +270,10 @@
   .group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: var(--h-compact); }
   .section-title { color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
-  .helper { margin-block: 6px 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .helper { margin-block: 6px 0; color: var(--muted); font-size: var(--fs-12-5); line-height: 1.5; }
   .field-label { color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
 
-  .open-plugins { justify-self: start; margin-block-start: 8px; }
+  .setup :global(.open-plugins) { justify-self: start; margin-block-start: 8px; }
   .providers, .rows {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -288,7 +289,7 @@
   .plugin-status { color: var(--muted); font-size: var(--fs-12); }
   .provider-row { display: flex; flex: none; align-items: center; gap: 8px; min-block-size: 56px; }
   .provider-row + .provider-row { border-block-start: 1px solid var(--line); }
-  .provider-open {
+  .provider-row :global(.provider-open) {
     display: flex;
     align-items: center;
     white-space: normal;
@@ -305,7 +306,7 @@
     font-weight: 400;
     text-align: start;
   }
-  button.provider-open:hover:not(:disabled) { background: var(--hover); }
+  .provider-row :global(button.provider-open):hover:not(:disabled) { background: var(--hover); }
   .provider-icon {
     display: grid;
     flex: none;
@@ -316,13 +317,13 @@
     background: var(--surface);
   }
   .provider-text { display: grid; overflow-wrap: anywhere; gap: 1px; min-inline-size: 0; }
-  .provider-name, .detail-head h3 { color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.3; }
+  .provider-name, .detail-head h3 { color: var(--ink); font-size: var(--fs-14); font-weight: 600; line-height: 1.3; }
   .provider-text code { color: var(--quiet); font-size: var(--fs-12); line-height: 1.3; }
   .provider-usage { margin-inline-start: auto; min-inline-size: 116px; justify-content: flex-end; display: flex; align-items: center; }
   .provider-status { flex: none; display: flex; justify-content: flex-end; min-inline-size: 72px; }
 
   .meter { display: inline-flex; align-items: center; gap: 8px; }
-  .meter-track { position: relative; display: block; inline-size: 56px; block-size: 4px; overflow: hidden; border-radius: 999px; background: var(--surface); }
+  .meter-track { position: relative; display: block; inline-size: 56px; block-size: 4px; overflow: hidden; border-radius: var(--r-full); background: var(--surface); }
   .meter-fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: var(--accent-solid); }
   .meter.warn .meter-fill { background: var(--warning); }
   .meter.critical .meter-fill { background: var(--danger); }
@@ -338,21 +339,21 @@
   }
   .setting-row + .setting-row { border-block-start: 1px solid var(--line); }
   .setting-label { color: var(--ink); font-size: var(--fs-control); font-weight: 400; }
-  .setting-row select { inline-size: 100%; border-color: var(--line); color: var(--ink); font-size: var(--fs-13); }
-  .setting-row select:focus-visible { border-color: var(--field-line); }
+  .setting-row :global(select) { inline-size: 100%; border-color: var(--line); color: var(--ink); font-size: var(--fs-13); }
+  .setting-row :global(select):focus-visible { border-color: var(--field-line); }
 
-  .back { justify-self: start; margin: -2px 0 6px -8px; padding-inline: 4px 10px; color: var(--muted); }
-  .back:hover:not(:disabled) { color: var(--ink); }
+  .setup :global(.back) { justify-self: start; margin-block: -2px 6px; margin-inline: -8px 0; padding-inline: 4px 10px; color: var(--muted); }
+  .setup :global(.back):hover:not(:disabled) { color: var(--ink); }
   .detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-block-size: 48px; margin-block-end: 8px; }
   .detail-head .provider-text { flex: 1; }
-  .command-card { display: grid; gap: 14px; padding: 14px; border-radius: var(--r-card); background: var(--chrome); box-shadow: inset 0 0 0 1px var(--line); }
+  .command-card { display: grid; gap: 14px; padding: 14px; border-radius: var(--r-card); background: var(--chrome); box-shadow: var(--raise-edge); }
   .command-group { display: grid; gap: 6px; }
-  .command-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 12px; border-radius: var(--r-control); background: var(--surface); }
+  .command-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 4px; padding-inline: 12px 4px; border-radius: var(--r-control); background: var(--surface); }
   .command-row code { overflow-wrap: anywhere; font-size: var(--fs-12); }
-  .copy { flex: none; color: var(--muted); }
+  .command-row :global(.copy) { flex: none; color: var(--muted); }
   @media (max-width: 560px) {
     .setting-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    .provider-open { flex-wrap: wrap; gap: 5px 8px; }
+    .provider-row :global(.provider-open) { flex-wrap: wrap; gap: 5px 8px; }
     .provider-usage:not(:empty) { margin-inline-start: 40px; justify-content: flex-start; }
     .provider-usage:empty { display: none; }
     .provider-text { flex: 1 1 85px; }

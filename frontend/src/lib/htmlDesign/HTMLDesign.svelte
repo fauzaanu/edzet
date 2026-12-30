@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input, Textarea } from '../ui'
   import { CodeXml, RotateCcw, Sparkles } from '@lucide/svelte'
   import { onDestroy } from 'svelte'
   import { ai, type InlineRequest } from '../api/ai'
@@ -230,35 +231,35 @@
     {#if assistant.defaultProvider}
       <form onsubmit={event => { event.preventDefault(); designWithAI() }}>
         <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
-        <input bind:this={promptInput} bind:value={prompt} dir="auto" maxlength="4000" aria-label={t('describeDesign')}
+        <Input bind:ref={promptInput} bind:value={prompt} dir="auto" maxlength={4000} aria-label={t('describeDesign')}
           placeholder={t('describeDesign')} disabled={thinking || saving} />
         {#if runId && thinking}
-          <button type="button" class="ghost sm" onclick={() => void assistant.stop(runId)} disabled={run?.stopRequested}>{t('cancel')}</button>
+          <Button variant="ghost" size="sm" onclick={() => void assistant.stop(runId)} disabled={run?.stopRequested}>{t('cancel')}</Button>
         {/if}
-        <button class="sm" class:primary={!!prompt.trim()} class:secondary={!prompt.trim()} type="submit" disabled={thinking || saving}
-          title={prompt.trim() ? t('designWithAI') : t('describeDesign')}>{t('designWithAI')}</button>
+        <Button variant={prompt.trim() ? 'primary' : 'secondary'} size="sm" type="submit" disabled={thinking || saving}
+          title={prompt.trim() ? t('designWithAI') : t('describeDesign')}>{t('designWithAI')}</Button>
       </form>
     {:else}
-      <button type="button" class="ghost sm setup" onclick={onsetup}><Sparkles size={15} strokeWidth={1.75} />{t('aiSetup')}</button>
+      <Button variant="ghost" size="sm" class="setup" onclick={onsetup}><Sparkles size={15} strokeWidth={1.75} />{t('aiSetup')}</Button>
     {/if}
     {#if draftCss !== null || runId}
       <div class="review-actions">
         {#if draftCss !== null}
-          <button type="button" class="primary sm" disabled={!canKeep || saving || thinking} onclick={() => void save()}>{t('keep')}</button>
+          <Button variant="primary" size="sm" disabled={!canKeep || saving || thinking} onclick={() => void save()}>{t('keep')}</Button>
         {/if}
         {#if runId && assistant.defaultProvider}
-          <button type="button" class="ghost sm" disabled={!prompt.trim() || thinking || saving} onclick={() => void generate('retry')}>{t('retry')}</button>
+          <Button variant="ghost" size="sm" disabled={!prompt.trim() || thinking || saving} onclick={() => void generate('retry')}>{t('retry')}</Button>
         {/if}
-        <button type="button" class="ghost sm" disabled={saving || thinking} onclick={discard}>{t('discard')}</button>
+        <Button variant="ghost" size="sm" disabled={saving || thinking} onclick={discard}>{t('discard')}</Button>
       </div>
     {/if}
     <span class="bar-divider" aria-hidden="true"></span>
-    <button type="button" class="ghost sm icon" title={t('resetDesign')} aria-label={t('resetDesign')} disabled={!savedCss || thinking || saving}
-      onclick={() => void save(true)}><RotateCcw size={15} strokeWidth={1.75} /></button>
-    <button type="button" class="ghost sm icon" aria-pressed={drawer} aria-expanded={drawer}
+    <IconButton size="sm" label={t('resetDesign')} disabled={!savedCss || thinking || saving}
+      onclick={() => void save(true)}><RotateCcw size={15} strokeWidth={1.75} /></IconButton>
+    <IconButton size="sm" aria-pressed={drawer} aria-expanded={drawer}
       aria-controls={panelOpen ? 'design-css' : undefined}
-      title={t('editDesignCSS')} aria-label={t('editDesignCSS')}
-      onclick={() => { drawer = !drawer }}><CodeXml size={15} strokeWidth={1.75} /></button>
+      label={t('editDesignCSS')}
+      onclick={() => { drawer = !drawer }}><CodeXml size={15} strokeWidth={1.75} /></IconButton>
   </div>
 
   {#if panelOpen}
@@ -268,9 +269,9 @@
           <Thinking text={run?.thinking ?? ''} live />
         </div>
       {/if}
-      <textarea id="design-css" dir="ltr" hidden={!drawer} spellcheck={false} disabled={saving || thinking}
+      <Textarea id="design-css" dir="ltr" hidden={!drawer} spellcheck={false} disabled={saving || thinking}
         aria-label={t('editDesignCSS')} value={draftCss ?? savedCss}
-        oninput={event => editCSS(event.currentTarget.value)}></textarea>
+        oninput={event => editCSS(event.currentTarget.value)}></Textarea>
       {#if operationError || previewError || stale}
         <p class="error" role="alert" dir="auto">{operationError || previewError || t('designChanged')}</p>
       {/if}
@@ -296,21 +297,22 @@
   .command-bar {
     position: sticky;
     inset-block-start: 0;
-    z-index: 1;
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 4px;
     inline-size: min(816px, calc(100% - 48px));
     min-block-size: 40px;
-    padding: 4px 4px 4px 12px;
+    padding-block: 4px;
+    padding-inline: 12px 4px;
     border-radius: var(--r-card);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
   }
-  form { flex: 1 1 11rem; display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  form { flex: 1 1 19rem; display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
   form > :global(svg) { flex: none; color: var(--accent); }
-  form input {
+  form :global(input) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: 30px;
@@ -319,13 +321,13 @@
     background: transparent;
     font-size: var(--fs-control);
   }
-  form input:focus-visible { box-shadow: none; border-color: transparent; }
-  .setup { margin-inline-start: -8px; color: var(--accent); }
+  form :global(input:focus-visible) { box-shadow: none; border-color: transparent; }
+  .command-bar :global(.setup) { margin-inline-start: -8px; color: var(--accent); }
   .review-actions { display: flex; align-items: center; gap: 4px; }
   .bar-divider { inline-size: 1px; block-size: 18px; margin-inline: 4px; background: var(--line); }
-  .command-bar .icon { color: var(--muted); }
-  .command-bar .icon:hover:not(:disabled) { color: var(--ink); }
-  .command-bar .icon[aria-pressed="true"] { color: var(--accent); }
+  .command-bar :global(.icon) { color: var(--muted); }
+  .command-bar :global(.icon:hover:not(:disabled)) { color: var(--ink); }
+  .command-bar :global(.icon[aria-pressed="true"]) { color: var(--accent); }
 
   .design-panel {
     display: grid;
@@ -337,10 +339,10 @@
     background: var(--elevated);
     box-shadow: var(--raise-popover);
   }
-  textarea {
+  .design-panel :global(textarea) {
     inline-size: 100%;
     min-block-size: 9rem;
-    font: 12.5px/1.55 var(--mono-font);
+    font: var(--fs-12-5)/1.55 var(--mono-font);
   }
   .error { padding-inline: 4px; font-size: var(--fs-13); }
 
@@ -352,7 +354,7 @@
     margin: 24px auto 48px;
     border: 0;
     border-radius: var(--r-paper);
-    background: #fff;
+    background: var(--control-white);
     box-shadow: var(--paper-shadow);
   }
   @container desk (max-width: 640px) {

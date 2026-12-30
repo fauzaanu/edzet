@@ -24,7 +24,7 @@ private fun StudioUi.readerLabel(value: String, padding: Int = 10) =
     text(value, TypeScale.LabelLarge, lines = 1).apply {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         includeFontPadding = false
         fontFeatureSettings = "tnum"
         setPadding(dp(padding), 0, dp(padding), 0)
@@ -242,7 +242,7 @@ internal class WorkbookHeaderBarView(context: Context) : LinearLayout(context) {
                     maxWidth = dp(120)
                 }, WRAP, dp(28))
                 addView(readerLabel("fx", 0).apply {
-                    textSize = 16f
+                    textSize = EdzetUi.FS_16
                     typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
                     setTextColor(p.muted)
                 }, dp(42), FULL)
@@ -252,7 +252,7 @@ internal class WorkbookHeaderBarView(context: Context) : LinearLayout(context) {
                     addView(formula.apply {
                         literalText()
                         typeface = Typeface.MONOSPACE
-                        textSize = 13f
+                        textSize = EdzetUi.FS_13
                         gravity = Gravity.CENTER_VERTICAL or Gravity.START
                         setPadding(dp(12), 0, dp(12), 0)
                         setSingleLine()
@@ -454,10 +454,10 @@ internal class SlideDeckChromeView(
                     contentDescription = "Slide ${position + 1}"
                     setOnClickListener { select(position) }
                     addView(readerLabel((position + 1).toString(), 4).apply {
-                        textSize = 10f
+                        textSize = EdzetUi.FS_10
                         minWidth = dp(17)
-                        setTextColor(Color.WHITE)
-                        background = surface(0xc9191b1f.toInt(), 4)
+                        setTextColor(p.paper)
+                        background = surface(ColorUtils.setAlphaComponent(p.ink, 201), EdzetUi.RADIUS_PAPER)
                     }, FrameLayout.LayoutParams(WRAP, dp(16), Gravity.BOTTOM or Gravity.START).apply {
                         marginStart = dp(4)
                         bottomMargin = dp(4)
@@ -511,12 +511,12 @@ internal class CanvasPillToolbarView(
                         control(this, description, tap)
                         addView(this, WRAP, FULL)
                     }
-                action("−", "Zoom out", onZoomOut).textSize = 20f
+                action("−", "Zoom out", onZoomOut).textSize = EdzetUi.FS_20
                 addView(readout.apply {
                     minWidth = dp(48)
                     control(this, "Reset zoom to 100%", onResetZoom)
                 }, WRAP, FULL)
-                action("+", "Zoom in", onZoomIn).textSize = 20f
+                action("+", "Zoom in", onZoomIn).textSize = EdzetUi.FS_20
                 addView(rule(), dp(1), dp(18))
                 action("Fit", "Fit canvas to view", onFit)
                 control(outline, "Canvas outline", onOutline)

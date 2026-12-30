@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, ColorInput, IconButton, SegmentedControl, Select } from '../ui'
   import {
     ArrowDownWideNarrow, ArrowLeftRight, ArrowUpNarrowWide, Baseline, Bold, ChartColumn, Columns3, FileDown, Funnel, Grid3x3,
     Italic, Keyboard, LayoutDashboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, Terminal, TextAlignCenter, TextAlignEnd,
@@ -76,64 +77,62 @@
 <!-- Home, Insert, Data and View tabs over one row of controls that never wraps; Undo and Redo stay in reach on every tab. -->
 <ToolbarTabs label="Spreadsheet tools" storageKey="sheets" tabs={TABS} class="sheet-toolbar">
   {#snippet lead()}
-    <button type="button" class="icon ghost" title="Undo (⌘Z)" aria-label="Undo" disabled={disabled || !ctl.canUndo} onclick={() => ctl.undo()}><Undo2 size={15} strokeWidth={1.75} /></button>
-    <button type="button" class="icon ghost" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={disabled || !ctl.canRedo} onclick={() => ctl.redo()}><Redo2 size={15} strokeWidth={1.75} /></button>
+    <IconButton title="Undo (⌘Z)" label="Undo" disabled={disabled || !ctl.canUndo} onclick={() => ctl.undo()}><Undo2 size={15} strokeWidth={1.75} /></IconButton>
+    <IconButton title="Redo (⇧⌘Z)" label="Redo" disabled={disabled || !ctl.canRedo} onclick={() => ctl.redo()}><Redo2 size={15} strokeWidth={1.75} /></IconButton>
     <span class="tt-sep" aria-hidden="true"></span>
   {/snippet}
   {#snippet trail()}
     {#if onruntimes}
-      <button type="button" class="ghost labelled" title="Sheets script runtimes (=GO, =PYTHON, =R)" aria-label="Script runtimes" onclick={onruntimes}>
+      <Button variant="ghost" class="labelled" title="Sheets script runtimes (=GO, =PYTHON, =R)" aria-label="Script runtimes" onclick={onruntimes}>
         <Terminal size={15} strokeWidth={1.75} /><span class="tt-label">Runtimes</span>
-      </button>
+      </Button>
     {/if}
-    <button type="button" class="icon ghost" title="Find and replace (⌘F)" aria-label="Find and replace" onclick={onfind}><Search size={15} strokeWidth={1.75} /></button>
+    <IconButton title="Find and replace (⌘F)" label="Find and replace" onclick={onfind}><Search size={15} strokeWidth={1.75} /></IconButton>
   {/snippet}
   {#snippet children(tab)}
     {#if tab === 'home'}
-      <select class="number-format" aria-label="Number format" title="Number format" {disabled} value={current.format || 'general'} onchange={event => setFormat(event.currentTarget.value)}>
+      <Select class="number-format" aria-label="Number format" title="Number format" {disabled} value={current.format || 'general'} onchange={event => setFormat(event.currentTarget.value)}>
         {#each NUMBER_FORMATS as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
-      </select>
+      </Select>
       {#if current.format === 'currency'}
-        <select aria-label="Currency" title="Currency" {disabled} value={CURRENCIES.includes(current.currency ?? '') ? current.currency : 'MVR'}
+        <Select aria-label="Currency" title="Currency" {disabled} value={CURRENCIES.includes(current.currency ?? '') ? current.currency : 'MVR'}
           onchange={event => { const currency = event.currentTarget.value; ctl.format(style => ({ ...style, currency })) }}>
           {#each CURRENCIES as currency (currency)}<option value={currency}>{currency}</option>{/each}
-        </select>
+        </Select>
       {/if}
-      <button type="button" class="ghost compact" title="Fewer decimal places" aria-label="Fewer decimal places" {disabled} onclick={() => decimals(-1)}><span dir="ltr">.0</span></button>
-      <button type="button" class="ghost compact" title="More decimal places" aria-label="More decimal places" {disabled} onclick={() => decimals(1)}><span dir="ltr">.00</span></button>
+      <Button variant="ghost" class="compact" title="Fewer decimal places" aria-label="Fewer decimal places" {disabled} onclick={() => decimals(-1)}><span dir="ltr">.0</span></Button>
+      <Button variant="ghost" class="compact" title="More decimal places" aria-label="More decimal places" {disabled} onclick={() => decimals(1)}><span dir="ltr">.00</span></Button>
       <span class="tt-sep" aria-hidden="true"></span>
-      <button type="button" class="icon ghost" title="Bold (⌘B)" aria-label="Bold" aria-pressed={!!current.bold} {disabled} onclick={() => ctl.toggle('bold')}><Bold size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="icon ghost" title="Italic (⌘I)" aria-label="Italic" aria-pressed={!!current.italic} {disabled} onclick={() => ctl.toggle('italic')}><Italic size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="icon ghost" title="Underline (⌘U)" aria-label="Underline" aria-pressed={!!current.underline} {disabled} onclick={() => ctl.toggle('underline')}><Underline size={15} strokeWidth={1.75} /></button>
+      <IconButton title="Bold (⌘B)" label="Bold" aria-pressed={!!current.bold} {disabled} onclick={() => ctl.toggle('bold')}><Bold size={15} strokeWidth={1.75} /></IconButton>
+      <IconButton title="Italic (⌘I)" label="Italic" aria-pressed={!!current.italic} {disabled} onclick={() => ctl.toggle('italic')}><Italic size={15} strokeWidth={1.75} /></IconButton>
+      <IconButton title="Underline (⌘U)" label="Underline" aria-pressed={!!current.underline} {disabled} onclick={() => ctl.toggle('underline')}><Underline size={15} strokeWidth={1.75} /></IconButton>
       <label class="color" style:--swatch={swatches?.color || 'var(--ink)'} title="Text colour">
         <Baseline size={15} strokeWidth={1.75} aria-hidden="true" />
-        <input type="color" aria-label="Text colour" {disabled} value={swatches?.color || '#000000'}
+        <ColorInput aria-label="Text colour" {disabled} value={swatches?.color || '#000000'}
           onchange={event => { const color = event.currentTarget.value; ctl.format(style => ({ ...style, color })) }} />
       </label>
       <label class="color" style:--swatch={swatches?.fill || 'var(--paper)'} title="Fill colour">
         <PaintBucket size={15} strokeWidth={1.75} aria-hidden="true" />
-        <input type="color" aria-label="Fill colour" {disabled} value={swatches?.fill || '#ffffff'}
+        <ColorInput aria-label="Fill colour" {disabled} value={swatches?.fill || '#ffffff'}
           onchange={event => { const fill = event.currentTarget.value; ctl.format(style => ({ ...style, fill })) }} />
       </label>
-      <button type="button" class="icon ghost" title="Clear colours" aria-label="Clear colours" {disabled}
-        onclick={() => ctl.format(style => ({ ...style, color: undefined, fill: undefined }))}><Highlighter size={15} strokeWidth={1.75} /></button>
+      <IconButton title="Clear colours" label="Clear colours" {disabled}
+        onclick={() => ctl.format(style => ({ ...style, color: undefined, fill: undefined }))}><Highlighter size={15} strokeWidth={1.75} /></IconButton>
       <span class="tt-sep" aria-hidden="true"></span>
-      <button type="button" class="icon ghost" title="Align to the start" aria-label="Align to the start" aria-pressed={current.align === startAlign} {disabled} onclick={() => align(startAlign)}><TextAlignStart size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="icon ghost" title="Align centre" aria-label="Align centre" aria-pressed={current.align === 'center'} {disabled} onclick={() => align('center')}><TextAlignCenter size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="icon ghost" title="Align to the end" aria-label="Align to the end" aria-pressed={current.align === endAlign} {disabled} onclick={() => align(endAlign)}><TextAlignEnd size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="icon ghost" title="Wrap text" aria-label="Wrap text" aria-pressed={!!current.wrap} {disabled} onclick={() => ctl.toggle('wrap')}><WrapText size={15} strokeWidth={1.75} /></button>
+      <IconButton title="Align to the start" label="Align to the start" aria-pressed={current.align === startAlign} {disabled} onclick={() => align(startAlign)}><TextAlignStart size={15} strokeWidth={1.75} /></IconButton>
+      <IconButton title="Align centre" label="Align centre" aria-pressed={current.align === 'center'} {disabled} onclick={() => align('center')}><TextAlignCenter size={15} strokeWidth={1.75} /></IconButton>
+      <IconButton title="Align to the end" label="Align to the end" aria-pressed={current.align === endAlign} {disabled} onclick={() => align(endAlign)}><TextAlignEnd size={15} strokeWidth={1.75} /></IconButton>
+      <IconButton title="Wrap text" label="Wrap text" aria-pressed={!!current.wrap} {disabled} onclick={() => ctl.toggle('wrap')}><WrapText size={15} strokeWidth={1.75} /></IconButton>
       <Popover label="Borders" title="Borders" triggerClass="icon ghost" {disabled} width="16rem">
         {#snippet trigger()}<Grid3x3 size={15} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
           <div class="menu">
-            <div class="segmented" role="radiogroup" aria-label="Line">
-              {#each ['thin', 'medium', 'dashed'] as const as line (line)}
-                <button type="button" class="ghost" role="radio" aria-checked={borderLine === line} onclick={() => { borderLine = line }}>{line[0].toUpperCase() + line.slice(1)}</button>
-              {/each}
-            </div>
-            <button type="button" class="popover-row" onclick={() => border('all', close)}>All borders</button>
-            <button type="button" class="popover-row" onclick={() => border('outer', close)}>Outer border</button>
-            <button type="button" class="popover-row" onclick={() => border('none', close)}>No borders</button>
+            <SegmentedControl label="Line" value={borderLine}
+              options={[{ id: 'thin', label: 'Thin' }, { id: 'medium', label: 'Medium' }, { id: 'dashed', label: 'Dashed' }] as const}
+              onchange={line => { borderLine = line }} />
+            <Button variant="plain" class="popover-row" onclick={() => border('all', close)}>All borders</Button>
+            <Button variant="plain" class="popover-row" onclick={() => border('outer', close)}>Outer border</Button>
+            <Button variant="plain" class="popover-row" onclick={() => border('none', close)}>No borders</Button>
           </div>
         {/snippet}
       </Popover>
@@ -142,82 +141,82 @@
         {#snippet trigger()}<Rows3 size={15} strokeWidth={1.75} /><span class="tt-label">Rows</span>{/snippet}
         {#snippet children(close)}
           <div class="menu">
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('row', false) }}>Insert rows above</button>
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('row', true) }}>Insert rows below</button>
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.remove('row') }}>Delete rows</button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.insert('row', false) }}>Insert rows above</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.insert('row', true) }}>Insert rows below</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.remove('row') }}>Delete rows</Button>
             <hr class="popover-divider" />
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('col', false) }}>Insert columns before</button>
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('col', true) }}>Insert columns after</button>
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.remove('col') }}>Delete columns</button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.insert('col', false) }}>Insert columns before</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.insert('col', true) }}>Insert columns after</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.remove('col') }}>Delete columns</Button>
           </div>
         {/snippet}
       </Popover>
-      <button type="button" class="ghost labelled" title="Insert chart" aria-label="Insert chart" {disabled} onclick={onchart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></button>
-      <button type="button" class="ghost labelled" title="Summary by group" aria-label="Summary by group" onclick={onsummary}><Sigma size={15} strokeWidth={1.75} /><span class="tt-label">Summary</span></button>
+      <Button variant="ghost" class="labelled" title="Insert chart" aria-label="Insert chart" {disabled} onclick={onchart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></Button>
+      <Button variant="ghost" class="labelled" title="Summary by group" aria-label="Summary by group" onclick={onsummary}><Sigma size={15} strokeWidth={1.75} /><span class="tt-label">Summary</span></Button>
       {#if onsendtocanvas}
-        <button type="button" class="ghost labelled" title="Send current sheet selection to a Canvas board" aria-label="Send to canvas" onclick={onsendtocanvas}><VectorSquare size={15} strokeWidth={1.75} /><span class="tt-label">To canvas</span></button>
+        <Button variant="ghost" class="labelled" title="Send current sheet selection to a Canvas board" aria-label="Send to canvas" onclick={onsendtocanvas}><VectorSquare size={15} strokeWidth={1.75} /><span class="tt-label">To canvas</span></Button>
       {/if}
     {:else if tab === 'data'}
-      <button type="button" class="ghost labelled" title="Analyze data" aria-label="Analyze data" {disabled} onclick={onanalysis}><TableProperties size={15} strokeWidth={1.75} /><span class="tt-label">Analyze</span></button>
-      <button type="button" class="ghost labelled" title="Interactive dashboards and stories" aria-label="Dashboards" onclick={ondashboard}><LayoutDashboard size={15} strokeWidth={1.75} /><span class="tt-label">Dashboards</span></button>
+      <Button variant="ghost" class="labelled" title="Analyze data" aria-label="Analyze data" {disabled} onclick={onanalysis}><TableProperties size={15} strokeWidth={1.75} /><span class="tt-label">Analyze</span></Button>
+      <Button variant="ghost" class="labelled" title="Interactive dashboards and stories" aria-label="Dashboards" onclick={ondashboard}><LayoutDashboard size={15} strokeWidth={1.75} /><span class="tt-label">Dashboards</span></Button>
       <span class="tt-sep" aria-hidden="true"></span>
-      <button type="button" class="ghost labelled" title="Sort ascending" aria-label="Sort ascending" {disabled} onclick={() => ctl.sort(true)}><ArrowUpNarrowWide size={15} strokeWidth={1.75} /><span class="tt-label">Sort A–Z</span></button>
-      <button type="button" class="ghost labelled" title="Sort descending" aria-label="Sort descending" {disabled} onclick={() => ctl.sort(false)}><ArrowDownWideNarrow size={15} strokeWidth={1.75} /><span class="tt-label">Sort Z–A</span></button>
-      <button type="button" class="ghost labelled" title="Filter rows" aria-label="Filter" aria-pressed={!!ctl.filters[ctl.sheetIndex]} {disabled} onclick={() => ctl.toggleFilter()}><Funnel size={15} strokeWidth={1.75} /><span class="tt-label">Filter</span></button>
+      <Button variant="ghost" class="labelled" title="Sort ascending" aria-label="Sort ascending" {disabled} onclick={() => ctl.sort(true)}><ArrowUpNarrowWide size={15} strokeWidth={1.75} /><span class="tt-label">Sort A–Z</span></Button>
+      <Button variant="ghost" class="labelled" title="Sort descending" aria-label="Sort descending" {disabled} onclick={() => ctl.sort(false)}><ArrowDownWideNarrow size={15} strokeWidth={1.75} /><span class="tt-label">Sort Z–A</span></Button>
+      <Button variant="ghost" class="labelled" title="Filter rows" aria-label="Filter" aria-pressed={!!ctl.filters[ctl.sheetIndex]} {disabled} onclick={() => ctl.toggleFilter()}><Funnel size={15} strokeWidth={1.75} /><span class="tt-label">Filter</span></Button>
       <span class="tt-sep" aria-hidden="true"></span>
-      <button type="button" class="ghost labelled" title="Data validation" aria-label="Data validation" {disabled} onclick={() => onrules('validation')}><ListChecks size={15} strokeWidth={1.75} /><span class="tt-label">Validation</span></button>
-      <button type="button" class="ghost labelled" title="Conditional formatting" aria-label="Conditional formatting" {disabled} onclick={() => onrules('conditional')}><Columns3 size={15} strokeWidth={1.75} /><span class="tt-label">Conditional</span></button>
+      <Button variant="ghost" class="labelled" title="Data validation" aria-label="Data validation" {disabled} onclick={() => onrules('validation')}><ListChecks size={15} strokeWidth={1.75} /><span class="tt-label">Validation</span></Button>
+      <Button variant="ghost" class="labelled" title="Conditional formatting" aria-label="Conditional formatting" {disabled} onclick={() => onrules('conditional')}><Columns3 size={15} strokeWidth={1.75} /><span class="tt-label">Conditional</span></Button>
     {:else}
       <Popover label="Freeze" title="Freeze rows or columns" triggerClass="ghost labelled" {disabled} width="15rem">
         {#snippet trigger()}<Snowflake size={15} strokeWidth={1.75} /><span class="tt-label">Freeze</span>{/snippet}
         {#snippet children(close)}
           {@const active = ctl.selection.active}
           <div class="menu">
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(1, ctl.sheet.freeze.cols) }}>Freeze top row</button>
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(ctl.sheet.freeze.rows, 1) }}>Freeze first column</button>
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(active.row, active.col) }}>Freeze before {cellRef(active)}</button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.freeze(1, ctl.sheet.freeze.cols) }}>Freeze top row</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.freeze(ctl.sheet.freeze.rows, 1) }}>Freeze first column</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.freeze(active.row, active.col) }}>Freeze before {cellRef(active)}</Button>
             <hr class="popover-divider" />
-            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(0, 0) }}>Unfreeze</button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); ctl.freeze(0, 0) }}>Unfreeze</Button>
           </div>
         {/snippet}
       </Popover>
-      <button type="button" class="ghost labelled" title="Right to left: column A on the right, for Dhivehi" aria-pressed={ctl.rtl} {disabled} onclick={() => ctl.setRTL(!ctl.rtl)}>
+      <Button variant="ghost" class="labelled" title="Right to left: column A on the right, for Dhivehi" aria-pressed={ctl.rtl} {disabled} onclick={() => ctl.setRTL(!ctl.rtl)}>
         <ArrowLeftRight size={15} strokeWidth={1.75} /><span>RTL</span>
-      </button>
+      </Button>
       <span class="tt-sep" aria-hidden="true"></span>
       <Popover label="Export" title="Excel, CSV, TSV or print" triggerClass="ghost labelled" width="13rem">
         {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="tt-label">Export</span>{/snippet}
         {#snippet children(close)}
           <div class="menu">
-            <button type="button" class="popover-row" onclick={() => { close(); onexport('xlsx') }}>Excel (.xlsx)</button>
-            <button type="button" class="popover-row" onclick={() => { close(); onexport('csv') }}>CSV, this sheet</button>
-            <button type="button" class="popover-row" onclick={() => { close(); onexport('tsv') }}>TSV, this sheet</button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); onexport('xlsx') }}>Excel (.xlsx)</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); onexport('csv') }}>CSV, this sheet</Button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); onexport('tsv') }}>TSV, this sheet</Button>
             <hr class="popover-divider" />
-            <button type="button" class="popover-row" onclick={() => { close(); onprint() }}><Printer size={14} strokeWidth={1.75} /> Print</button>
+            <Button variant="plain" class="popover-row" onclick={() => { close(); onprint() }}><Printer size={14} strokeWidth={1.75} /> Print</Button>
           </div>
         {/snippet}
       </Popover>
-      <button type="button" class="ghost labelled" title="Keyboard shortcuts (⌘/)" aria-label="Keyboard shortcuts" onclick={onshortcuts}><Keyboard size={15} strokeWidth={1.75} /><span class="tt-label">Shortcuts</span></button>
+      <Button variant="ghost" class="labelled" title="Keyboard shortcuts (⌘/)" aria-label="Keyboard shortcuts" onclick={onshortcuts}><Keyboard size={15} strokeWidth={1.75} /><span class="tt-label">Shortcuts</span></Button>
     {/if}
   {/snippet}
 </ToolbarTabs>
 
 <style>
   /* Toolbar chrome, tabs and the shared control grammar live in ToolbarTabs. */
-  :global(.sheet-toolbar) select {
+  :global(.sheet-toolbar select) {
     flex: none;
     block-size: var(--h-compact);
     min-block-size: 0;
     padding-block: 0;
     border-color: var(--bezel);
     background-color: var(--chrome);
-    border-radius: 6px;
+    border-radius: var(--r-small);
     font-size: var(--fs-13);
   }
   /* The number format keeps room for its chevron, so the label never runs under it. */
-  :global(.sheet-toolbar) select { padding-inline: 8px 26px; background-position: right 13px center, right 9px center; }
-  :global(.sheet-toolbar) .number-format { min-inline-size: 7.5rem; }
-  .compact span { font: 500 var(--fs-12) var(--mono-font); font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
+  :global(.sheet-toolbar select) { padding-inline: 8px 26px; background-position: right 13px center, right 9px center; }
+  :global(.sheet-toolbar .number-format) { min-inline-size: 7.5rem; }
+  :global(.sheet-toolbar .compact) span { font: 500 var(--fs-12) var(--mono-font); font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
   .color {
     position: relative;
     flex: none;
@@ -237,16 +236,15 @@
     inset-block-end: 3px;
     inline-size: 17px;
     block-size: 3px;
-    border-radius: 1px;
+    border-radius: var(--r-mark);
     background-color: var(--swatch);
-    box-shadow: 0 0 0 1px var(--bezel);
+    box-shadow: var(--raise-edge);
   }
-  .color:has(:disabled) { opacity: .55; cursor: default; }
-  .color:hover:not(:has(:disabled)) { background: var(--pill); color: var(--ink); }
-  .color input { position: absolute; inset: 0; opacity: 0; cursor: inherit; inline-size: 100%; block-size: 100%; }
+  .color:has(:global(:disabled)) { opacity: .55; cursor: default; }
+  .color:hover:not(:has(:global(:disabled))) { background: var(--pill); color: var(--ink); }
+  .color :global(input) { position: absolute; inset: 0; opacity: 0; cursor: inherit; inline-size: 100%; block-size: 100%; }
   .color:focus-within { background-color: var(--selection); }
   .menu { display: flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; }
-  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--surface); margin-block-end: 4px; }
-  .segmented button { flex: 1; min-block-size: 26px; padding: 0 5px; border-radius: 5px; font-size: var(--fs-12); }
-  .segmented button[aria-checked="true"] { background: var(--paper); box-shadow: var(--raise-1); }
+  .menu :global(.ui-choices) { inline-size: 100%; margin-block-end: 4px; }
+  .menu :global(.ui-choices > button) { flex: 1; padding-inline: 5px; font-size: var(--fs-12); }
 </style>

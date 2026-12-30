@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   // A compact tabbed toolbar, ribbon-inspired but never a ribbon wall: one
   // slim tab strip (with always-present controls at either end) over one
   // single-row strip of the active tab's controls. The strip never wraps; a
@@ -74,9 +75,9 @@
     <!-- svelte-ignore a11y_interactive_supports_focus (The tabs inside carry focus; the list handles their arrow keys.) -->
     <div class="tt-tabs" role="tablist" aria-label={label} bind:this={tablist} onkeydown={keys}>
       {#each tabs as tab (tab.id)}
-        <button type="button" class="tt-tab" role="tab" id={uid + '-tab-' + tab.id} data-tab={tab.id}
+        <Button variant="plain" class="tt-tab" role="tab" id={uid + '-tab-' + tab.id} data-tab={tab.id}
           aria-selected={tab.id === active} aria-controls={uid + '-panel'} tabindex={tab.id === active ? 0 : -1}
-          title={tab.title ?? tab.label} onclick={() => select(tab.id)}>{tab.label}</button>
+          title={tab.title ?? tab.label} onclick={() => select(tab.id)}>{tab.label}</Button>
       {/each}
     </div>
     {#if trail}<div class="tt-trail">{@render trail()}</div>{/if}
@@ -117,31 +118,33 @@
   .tt-trail { margin-inline-start: auto; padding-block: 4px; }
   .tt-tabs { display: flex; flex: none; max-inline-size: 100%; align-items: stretch; align-self: stretch; gap: 2px; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
   .tt-tabs::-webkit-scrollbar { display: none; }
-  .tabbed-toolbar .tt-tab {
+  .tabbed-toolbar :global(.tt-tab) {
     position: relative;
+    text-align: center;
+    white-space: nowrap;
     flex: none;
     min-block-size: 34px;
     padding: 0 10px;
     border: 0;
-    border-radius: 6px 6px 0 0;
+    border-radius: var(--r-chip) var(--r-chip) 0 0;
     background: transparent;
     color: var(--muted);
     font-size: var(--fs-13);
     font-weight: 500;
   }
-  .tabbed-toolbar .tt-tab:hover { background: var(--hover); color: var(--ink); }
-  .tabbed-toolbar .tt-tab[aria-selected='true'] { color: var(--ink); font-weight: 600; background: transparent; }
-  .tabbed-toolbar .tt-tab[aria-selected='true']::after {
+  .tabbed-toolbar :global(.tt-tab:hover) { background: var(--hover); color: var(--ink); }
+  .tabbed-toolbar :global(.tt-tab[aria-selected='true']) { color: var(--ink); font-weight: 600; background: transparent; }
+  .tabbed-toolbar :global(.tt-tab[aria-selected='true'])::after {
     content: '';
     position: absolute;
     inset-inline: 7px;
     inset-block-end: 0;
     block-size: 2px;
-    border-radius: 2px 2px 0 0;
+    border-radius: var(--r-mark) var(--r-mark) 0 0;
     background: var(--accent-solid);
   }
-  .tabbed-toolbar .tt-tab:active { background: var(--pressed); }
-  .tabbed-toolbar .tt-tab:focus-visible { background: var(--hover); outline-offset: -3px; }
+  .tabbed-toolbar :global(.tt-tab:active) { background: var(--pressed); }
+  .tabbed-toolbar :global(.tt-tab:focus-visible) { background: var(--hover); outline-offset: -3px; }
   /* The active tab's controls: one row that never wraps. */
   .tt-panel { min-inline-size: 0; border-block-start: 1px solid var(--line); background: var(--paper); }
   .tt-strip {
@@ -184,7 +187,7 @@
   .tabbed-toolbar :global(.tt-sep) { flex: none; inline-size: 1px; block-size: 18px; margin-inline: 5px; background: var(--bezel); }
   @container tooltabs (max-width: 760px) {
     .tt-bar { padding-inline: 6px; column-gap: 4px; }
-    .tabbed-toolbar .tt-tab { padding-inline: 7px; }
+    .tabbed-toolbar :global(.tt-tab) { padding-inline: 7px; }
     .tabbed-toolbar :global(.tt-sep) { margin-inline: 4px; }
     .tabbed-toolbar :global(:is(.tt-row, .tt-trail) button.labelled:not([popover] *)) { gap: 4px; padding-inline: 5px; }
   }
@@ -198,7 +201,7 @@
   @container tooltabs (max-width: 515px) {
     .tt-row :global(.tt-label) { display: none; }
     .tt-bar { column-gap: 2px; padding-inline: 4px; }
-    .tabbed-toolbar .tt-tab { padding-inline: 5px; font-size: var(--fs-12); }
+    .tabbed-toolbar :global(.tt-tab) { padding-inline: 5px; font-size: var(--fs-12); }
     .tabbed-toolbar :global(.tt-sep) { margin-inline: 2px; }
   }
   @container tooltabs (max-width: 449px) {

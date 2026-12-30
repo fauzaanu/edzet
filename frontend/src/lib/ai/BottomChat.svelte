@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Textarea } from '../ui'
   import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, Layers, MessageSquarePlus, Mic, Paperclip, PenLine, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type Scope } from '../api/ai'
@@ -944,9 +945,9 @@
             <h2 dir="auto">{panelTitle}</h2>
           </div>
           <div class="header-actions">
-            <button type="button" class="ghost sm icon" title="Close sidebar" aria-label="Close sidebar" onclick={onpanelclose}>
+            <IconButton size="sm" title="Close sidebar" label="Close sidebar" onclick={onpanelclose}>
               <X size={16} strokeWidth={1.9} aria-hidden="true" />
-            </button>
+            </IconButton>
           </div>
         {/if}
       </header>
@@ -959,10 +960,10 @@
     <SubagentInspector task={inspected} parentTitle={thread?.title?.trim() || 'New chat'} {delegation} onback={closeInspector} />
   {:else if child}
     <header class="chat-header" data-subagent-thread>
-      <button type="button" class="ghost" onclick={closeInspector} aria-label="Back to main chat"
-        use:focusBack onkeydown={event => { if (event.key === 'Escape') { event.stopPropagation(); void closeInspector() } }}>
+      <Button variant="ghost" onclick={closeInspector} aria-label="Back to main chat"
+        {@attach focusBack} onkeydown={event => { if (event.key === 'Escape') { event.stopPropagation(); void closeInspector() } }}>
         <ArrowLeft size={16} />Back
-      </button>
+      </Button>
       <strong>Sub-agent</strong>
     </header>
     <div class="pending-child">
@@ -976,12 +977,12 @@
       <h2>Chat</h2>
       {#if isUnlinked}
         {#if resolvedScope.scope.projectId && scopeLabel}
-          <button type="button" class="scope unlinked" data-scope-kind="unlinked"
+          <Button variant="plain" class="scope unlinked" data-scope-kind="unlinked"
             title={'Not linked to a folder — can work across multiple folders. Folder-linked chats are recommended. Click to return to ' + scopeLabel + '.'}
             onclick={returnToFolder}>
             <Layers size={12} strokeWidth={1.9} aria-hidden="true" />
             <span>Unlinked</span>
-          </button>
+          </Button>
         {:else}
           <span class="scope unlinked" data-scope-kind="unlinked"
             title="Not linked to a folder — can work across multiple folders. Folder-linked chats are recommended.">
@@ -997,25 +998,25 @@
       {/if}
     </div>
     <div class="header-actions">
-      <button type="button" class="ghost sm icon" title={editingHistory ? 'Close history editor' : 'Edit conversation history'}
-        aria-label={editingHistory ? 'Close history editor' : 'Edit conversation history'} aria-pressed={editingHistory}
+      <IconButton size="sm" title={editingHistory ? 'Close history editor' : 'Edit conversation history'}
+        label={editingHistory ? 'Close history editor' : 'Edit conversation history'} aria-pressed={editingHistory}
         disabled={!!run || !!chatThreads.starting[threadId] || !!conversation?.pending || loadingChat}
         onclick={toggleHistoryEdit}>
         <PenLine size={15} strokeWidth={1.9} aria-hidden="true" />
-      </button>
-      <button type="button" class="ghost sm icon" title="Chat history" aria-label="Chat history" aria-haspopup="dialog"
+      </IconButton>
+      <IconButton size="sm" title="Chat history" label="Chat history" aria-haspopup="dialog"
         onpointerenter={() => void chatHistoryModal.load()} onfocus={() => void chatHistoryModal.load()}
         onclick={() => { historyOpen = true }}>
         <History size={16} strokeWidth={1.9} aria-hidden="true" />
-      </button>
-      <button type="button" class="ghost sm icon" title="New chat" aria-label="New chat"
+      </IconButton>
+      <IconButton size="sm" title="New chat" label="New chat"
         disabled={!!conversation?.pending || !!conversation?.staging || (!isUnlinked && !threadId && !entries.length)}
         onclick={newChat}>
         <MessageSquarePlus size={16} strokeWidth={1.9} aria-hidden="true" />
-      </button>
-      <button type="button" class="ghost sm icon" title="Close chat" aria-label="Close chat" onclick={onclose}>
+      </IconButton>
+      <IconButton size="sm" title="Close chat" label="Close chat" onclick={onclose}>
         <X size={16} strokeWidth={1.9} aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   </header>
 
@@ -1045,8 +1046,8 @@
         {/if}
       {/if}
       {#if threadMessages?.nextCursor}
-        <button type="button" class="ghost sm earlier" title="Show older messages of this chat"
-          disabled={threadMessages.loadingOlder} onclick={() => void loadEarlier()}>Load earlier</button>
+        <Button variant="ghost" size="sm" class="earlier" title="Show older messages of this chat"
+          disabled={threadMessages.loadingOlder} onclick={() => void loadEarlier()}>Load earlier</Button>
       {/if}
       {#each entries as message (message.id)}
         {#if message.role === 'user'}
@@ -1118,8 +1119,8 @@
             {#each conversation.files as file, index (file.path)}
               <div class="file-chip">
                 {@render fileLabel(file)}
-                <button type="button" class="ghost icon" aria-label={'Remove ' + file.name} title="Remove attachment"
-                  disabled={conversation.pending} onclick={() => conversation.files.splice(index, 1)}><X size={12} /></button>
+                <IconButton label={'Remove ' + file.name} title="Remove attachment"
+                  disabled={conversation.pending} onclick={() => conversation.files.splice(index, 1)}><X size={12} /></IconButton>
               </div>
             {/each}
           </div>
@@ -1129,8 +1130,8 @@
             {#each conversation.contexts as chip (chip.id)}
               <div class="file-chip" title={chip.text.slice(0, 400)}>
                 <span class="file-label"><AtSign size={13} /><bdi dir="auto">{chip.label}</bdi></span>
-                <button type="button" class="ghost icon" aria-label={'Remove ' + chip.label} title="Remove context"
-                  disabled={conversation.pending} onclick={() => { conversation.contexts = conversation.contexts?.filter(item => item.id !== chip.id) }}><X size={12} /></button>
+                <IconButton label={'Remove ' + chip.label} title="Remove context"
+                  disabled={conversation.pending} onclick={() => { conversation.contexts = conversation.contexts?.filter(item => item.id !== chip.id) }}><X size={12} /></IconButton>
               </div>
             {/each}
           </div>
@@ -1138,7 +1139,7 @@
         {#if suggestions.length}
           <div class="suggestions" bind:this={suggestionsEl} role="listbox" aria-label={suggestions[0].kind === 'command' ? 'Chat commands' : 'Context'} lang="en" dir="ltr">
             {#each suggestions as item, index (item.entry.key)}
-              <button type="button" class="suggestion" role="option" aria-selected={index === currentSuggestion} tabindex="-1"
+              <Button variant="plain" class="suggestion" role="option" aria-selected={index === currentSuggestion} tabindex={-1}
                 onpointermove={() => { suggestion = index }} onmousedown={event => event.preventDefault()}
                 onclick={() => pickSuggestion(index)}>
                 {#if item.kind === 'command'}
@@ -1149,41 +1150,41 @@
                   <span class="token" dir="auto">{item.entry.label}</span>
                   <span class="hint" dir="auto">{item.entry.description}</span>
                 {/if}
-              </button>
+              </Button>
             {/each}
           </div>
         {/if}
         <div class="grow">
           <div aria-hidden="true">{conversation.text + '\u200b'}</div>
-          <textarea data-chat-prompt bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
+          <Textarea data-chat-prompt bind:ref={prompt} bind:value={conversation.text} rows={1} dir="auto"
             aria-label="Chat message" {placeholder}
-            onkeydown={composerKey} oninput={() => { suggestion = 0 }} readonly={conversation.pending}></textarea>
+            onkeydown={composerKey} oninput={() => { suggestion = 0 }} readonly={conversation.pending} />
         </div>
         {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       </div>
       <div class="composer-actions">
         <div class="composer-tools">
-          <button class="ghost sm icon attach" type="button" aria-label="Attach files" title="Attach files, PDFs or screenshots"
+          <IconButton size="sm" class="attach" label="Attach files" title="Attach files, PDFs or screenshots"
             disabled={busy} onclick={pickFiles}>
             <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
-          </button>
+          </IconButton>
           {#if plugins.contextProviders.length || studio.documents.length || studio.folders.length}
-            <button class="ghost sm icon attach" type="button" bind:this={contextTrigger} aria-label="Add context" title="Add document, folder or plugin context (@)"
+            <IconButton size="sm" class="attach" bind:ref={contextTrigger} label="Add context" title="Add document, folder or plugin context (@)"
               aria-pressed={contextMenu} disabled={contextBusy || conversation.pending}
               onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
-            </button>
+            </IconButton>
           {/if}
           <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175} class:compact-model={modelWidth < 100} class:icon-model={modelWidth < 57}>
             <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!run} {onsetup} />
           </div>
           {#if compactComposer}
-            <button class="ghost sm icon options-trigger" type="button" aria-label="Chat options" aria-haspopup="dialog"
+            <IconButton size="sm" class="options-trigger" label="Chat options" aria-haspopup="dialog"
               title={optionsTitle} disabled={conversation.pending || !!run}
               onpointerenter={() => void chatOptionsModal.load()} onfocus={() => void chatOptionsModal.load()}
               onclick={() => { optionsOpen = true }}>
               <SlidersHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-            </button>
+            </IconButton>
           {:else}
             <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!run}
               onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
@@ -1195,7 +1196,7 @@
             {@const listening = voice.phase === 'listening'}
             {@const micLabel = listening ? 'Stop and transcribe' : voice.active ? 'Cancel dictation' : 'Dictate chat message'}
             <div class="voice-controls" class:active={voice.active}>
-              <button type="button" class="voice-btn" aria-label={micLabel}
+              <Button variant="plain" class="voice-btn" aria-label={micLabel}
                 title={voice.active ? micLabel : 'Dictate with ' + voice.activeProvider?.name + ' (⌘⇧M / Ctrl+Shift+M)'}
                 disabled={!voice.active && (voiceBusy || !!voice.recovery)}
                 onpointerdown={event => event.preventDefault()} onclick={() => runVoiceCommand('toggle')}>
@@ -1206,24 +1207,24 @@
                 {:else}
                   <Mic size={15} strokeWidth={1.9} aria-hidden="true" />
                 {/if}
-              </button>
+              </Button>
               <VoicePicker bind:this={voicePicker} />
             </div>
           {/if}
           {#if run && ready}
-            <button type="submit" class="send ready" title="Queue message (Enter)" aria-label="Queue message"
-              onpointerdown={event => event.preventDefault()} disabled={busy}><ListPlus size={17} /></button>
-            <button type="button" class="send" title="Steer now — interrupt and send (Cmd/Ctrl+Enter)" aria-label="Steer now"
-              onpointerdown={event => event.preventDefault()} disabled={busy || run.stopRequested} onclick={() => void send(true)}><Zap size={15} /></button>
+            <Button type="submit" variant="plain" class="send ready" title="Queue message (Enter)" aria-label="Queue message"
+              onpointerdown={event => event.preventDefault()} disabled={busy}><ListPlus size={17} /></Button>
+            <Button variant="plain" class="send" title="Steer now — interrupt and send (Cmd/Ctrl+Enter)" aria-label="Steer now"
+              onpointerdown={event => event.preventDefault()} disabled={busy || run.stopRequested} onclick={() => void send(true)}><Zap size={15} /></Button>
           {/if}
           {#if run}
-            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested || chatThreads.starting[threadId]}
-              onpointerdown={event => event.preventDefault()} onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
+            <Button variant="plain" class="send stop" aria-label="Stop" title="Stop response" disabled={run.stopRequested || chatThreads.starting[threadId]}
+              onpointerdown={event => event.preventDefault()} onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></Button>
           {:else}
-            <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
+            <Button variant="plain" class={['send', { ready }]} type="submit" aria-label="Send" title="Send (Enter)"
               onpointerdown={event => event.preventDefault()} disabled={busy || !ready}>
               <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
-            </button>
+            </Button>
           {/if}
         </div>
       </div>
@@ -1278,22 +1279,22 @@
   {#if actions.length || checkpoint}
     <div class="message-actions" lang="en" dir="ltr">
       {#if checkpoint}
-        <button type="button" class="ghost sm checkpoint-chip" title="Inspect changes made in this turn"
+        <Button variant="ghost" size="sm" class="checkpoint-chip" title="Inspect changes made in this turn"
           onclick={() => openTurnDiff(message, checkpoint)}>
           <GitCompareArrows size={12} strokeWidth={1.85} aria-hidden="true" />View changes
-        </button>
-        <button type="button" class="ghost sm checkpoint-chip" title="Revert document to before this turn"
+        </Button>
+        <Button variant="ghost" size="sm" class="checkpoint-chip" title="Revert document to before this turn"
           disabled={!!revertingRunId || editor.locked || studio.switching}
           onclick={() => void revertTurn(checkpoint)}>
           <RotateCcw size={12} strokeWidth={1.85} aria-hidden="true" />{revertingRunId === checkpoint.runId ? 'Reverting…' : 'Revert'}
-        </button>
+        </Button>
       {/if}
       {#each actions as action (action.key)}
         {@const Glyph = resolvePluginIcon(action.icon)}
-        <button type="button" class="ghost sm" title={action.label}
+        <Button variant="ghost" size="sm" title={action.label}
           onclick={() => plugins.runMessageAction(action, { role: message.role, text: message.text })}>
           <Glyph size={13} strokeWidth={1.9} aria-hidden="true" />{action.label.split(/\s+/).slice(0, 3).join(' ')}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -1307,26 +1308,27 @@
 {/snippet}
 
 <style>
-  .suggestions { display: flex; flex: none; flex-direction: column; gap: 1px; max-block-size: min(220px, 26vh); overflow: auto; padding: 4px; border-radius: 8px;
-    background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
-  .suggestion { display: flex; flex: none; justify-content: flex-start; align-items: center; gap: 8px; min-inline-size: 0; padding: 5px 8px; border-radius: 6px;
+  .suggestions { display: flex; flex: none; flex-direction: column; gap: 1px; max-block-size: min(220px, 26vh); overflow: auto; padding: 4px; border-radius: var(--r-control);
+    background: var(--surface); box-shadow: var(--raise-edge); }
+  .suggestions :global(.suggestion) { display: flex; flex: none; justify-content: flex-start; align-items: center; gap: 8px; min-inline-size: 0; padding: 5px 8px; border-radius: var(--r-chip);
     background: none; text-align: start; font-size: var(--fs-13); }
-  .suggestion[aria-selected='true'] { background: var(--selection); }
-  .suggestion .token { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; white-space: nowrap; }
-  .suggestion .hint { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .suggestions :global(.suggestion:hover) { background: var(--hover); }
+  .suggestions :global(.suggestion[aria-selected='true']) { background: var(--selection); }
+  .suggestions :global(.suggestion .token) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; white-space: nowrap; }
+  .suggestions :global(.suggestion .hint) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block-start: 4px; }
   .message.user .message-actions { justify-content: flex-end; }
-  .message-actions button { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12); }
-  .checkpoint-chip {
+  .message-actions :global(button) { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12); }
+  .message-actions :global(.checkpoint-chip) {
     min-block-size: 24px;
     padding: 0 8px;
     border-radius: var(--r-chip);
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
     color: var(--muted);
     font-weight: 500;
   }
-  .checkpoint-chip:hover:not(:disabled) {
+  .message-actions :global(.checkpoint-chip:hover:not(:disabled)) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -1359,7 +1361,7 @@
   /* Resize grip: a quiet 36x3 handle on a 12px hit area. */
   .resize {
     position: absolute;
-    z-index: 4;
+    z-index: var(--z-chat);
     inset-block: 0;
     inset-inline-start: -6px;
     inline-size: 12px;
@@ -1372,7 +1374,7 @@
     content: '';
     inline-size: 3px;
     block-size: 36px;
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     background: var(--field-line);
     opacity: 0;
     transition: opacity 120ms var(--ease), background-color 120ms var(--ease);
@@ -1386,7 +1388,7 @@
   .chat-header {
     position: sticky;
     inset-block-start: 0;
-    z-index: 1;
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1396,48 +1398,48 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .heading, .header-actions, .scope, .identity, .file-chip, .file-label {
+  .heading, .header-actions, .heading :global(.scope), .identity, .file-chip, .file-label {
     display: flex;
     align-items: center;
   }
   .heading { gap: 8px; min-inline-size: 0; }
   h2 { flex: none; margin: 0; font-size: var(--fs-control); font-weight: 600; line-height: 1.35; }
   .panel-view h2 { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scope {
+  .heading :global(.scope) {
     gap: 5px;
     min-inline-size: 0;
     max-inline-size: 22rem;
     block-size: 24px;
     padding-inline: 8px 9px;
-    border-radius: 999px;
-    box-shadow: inset 0 0 0 1px var(--line);
+    border-radius: var(--r-full);
+    box-shadow: var(--raise-edge);
     background: var(--surface);
     color: var(--muted);
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .scope :global(svg) { flex: none; color: var(--quiet); }
-  .scope bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  button.scope.unlinked {
+  .heading :global(.scope) :global(svg) { flex: none; color: var(--quiet); }
+  .heading :global(.scope bdi) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .heading :global(button.scope.unlinked) {
     min-block-size: 24px;
     border: 0;
     cursor: pointer;
   }
-  button.scope.unlinked:hover {
+  .heading :global(button.scope.unlinked:hover) {
     background: var(--hover);
     color: var(--ink);
   }
-  button.scope.unlinked:focus-visible {
+  .heading :global(button.scope.unlinked:focus-visible) {
     outline: none;
     background: var(--hover);
     color: var(--ink);
   }
   .header-actions { flex: none; gap: 2px; }
-  .header-actions button { color: var(--muted); }
-  .header-actions button:hover:not(:disabled) { color: var(--ink); }
-  .header-actions button[aria-pressed='true'] { background: var(--selection); color: var(--accent); }
-  .header-actions button:last-child:not(:only-child) { position: relative; margin-inline-start: 9px; }
-  .header-actions button:last-child:not(:only-child)::before {
+  .header-actions :global(button) { color: var(--muted); }
+  .header-actions :global(button:hover:not(:disabled)) { color: var(--ink); }
+  .header-actions :global(button[aria-pressed='true']) { background: var(--selection); color: var(--accent); }
+  .header-actions :global(button:last-child:not(:only-child)) { position: relative; margin-inline-start: 9px; }
+  .header-actions :global(button:last-child:not(:only-child)::before) {
     content: '';
     position: absolute;
     inset-inline-start: -7px;
@@ -1484,13 +1486,13 @@
     min-inline-size: 0;
     max-inline-size: 80%;
     padding: 8px 14px;
-    border-radius: 14px;
-    border-end-end-radius: 4px;
+    border-radius: var(--r-modal);
+    border-end-end-radius: var(--r-paper);
     background: color-mix(in srgb, var(--accent-solid) 10%, var(--surface));
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
     color: var(--ink);
   }
-  .user-text { margin: 0; white-space: pre-wrap; font-size: 14.5px; line-height: 1.55; }
+  .user-text { margin: 0; white-space: pre-wrap; font-size: calc((var(--fs-14) + var(--fs-15)) / 2); line-height: 1.55; }
   .user-text:dir(rtl) { font-family: var(--writing-font); }
   .message.assistant { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .identity { gap: 8px; min-block-size: 20px; min-inline-size: 0; color: var(--muted); font-size: var(--fs-12); }
@@ -1505,24 +1507,24 @@
   .model { min-inline-size: 0; flex: 0 1 auto; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .woke { flex: none; color: var(--quiet); }
   .woke::before { content: '·'; margin-inline-end: 8px; }
-  .earlier { justify-self: center; color: var(--muted); }
+  .thread :global(.earlier) { justify-self: center; color: var(--muted); }
   time { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
   time::before { content: '·'; margin-inline-end: 8px; color: var(--quiet); }
 
   /* Assistant reply typography: 14.5px / 1.6 editorial body. */
   .reply { min-inline-size: 0; }
-  .reply :global(.markdown-content) { font-size: 14.5px; line-height: 1.6; color: var(--ink); }
+  .reply :global(.markdown-content) { font-size: calc((var(--fs-14) + var(--fs-15)) / 2); line-height: 1.6; color: var(--ink); }
   .reply :global(.markdown-content > :first-child) { margin-block-start: 0; }
   .reply :global(.markdown-content > :last-child) { margin-block-end: 0; }
   .reply :global(.markdown-content p) { margin-block: 0 .7em; }
   .reply :global(.markdown-content :is(ul, ol)) { margin-block: 0 .7em; }
   .reply :global(.markdown-content :is(h1, h2, h3, h4, h5, h6)) { margin-block: 1.1em .4em; letter-spacing: 0; }
-  .reply :global(.markdown-content h1) { font-size: 1.3em; }
-  .reply :global(.markdown-content h2) { font-size: 1.18em; }
-  .reply :global(.markdown-content h3) { font-size: 1.06em; }
-  .reply :global(.markdown-content :is(h4, h5, h6)) { font-size: 1em; }
-  .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: .84em; }
-  .reply :global(.markdown-content pre) { background: var(--surface); border-radius: 10px; font-size: 12.5px; }
+  .reply :global(.markdown-content h1) { font-size: calc(var(--fs-normal) * 1.3); }
+  .reply :global(.markdown-content h2) { font-size: calc(var(--fs-normal) * 1.18); }
+  .reply :global(.markdown-content h3) { font-size: calc(var(--fs-normal) * 1.06); }
+  .reply :global(.markdown-content :is(h4, h5, h6)) { font-size: var(--fs-normal); }
+  .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: var(--fs-code); }
+  .reply :global(.markdown-content pre) { background: var(--surface); border-radius: var(--r-control); font-size: var(--fs-12-5); }
 
   .empty {
     display: grid;
@@ -1573,18 +1575,18 @@
   }
   .composer.dragging { border-color: var(--accent-solid); border-style: dashed; background: color-mix(in srgb, var(--selection) 60%, var(--elevated)); }
   .grow { position: relative; flex: none; min-inline-size: 0; }
-  .grow div, .grow textarea {
+  .grow div, .grow :global(textarea) {
     padding: 4px 2px 6px;
     min-block-size: max(3.25rem, 56px);
     max-block-size: min(12rem, 30vh);
     font: inherit;
-    font-size: 14.5px;
+    font-size: calc((var(--fs-14) + var(--fs-15)) / 2);
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .grow div { visibility: hidden; overflow: hidden; }
-  .grow textarea {
+  .grow :global(textarea) {
     position: absolute;
     inset: 0;
     inline-size: 100%;
@@ -1595,9 +1597,9 @@
     border-radius: 0;
     background: transparent;
   }
-  .grow textarea:dir(rtl) { font-family: var(--writing-font); }
-  .grow textarea:hover { border-color: transparent; }
-  .grow textarea:focus-visible { outline: none; }
+  .grow :global(textarea:dir(rtl)) { font-family: var(--writing-font); }
+  .grow :global(textarea:hover) { border-color: transparent; }
+  .grow :global(textarea:focus-visible) { outline: none; }
   .composer-actions {
     display: flex;
     flex: none;
@@ -1629,72 +1631,77 @@
   .model-slot.compact-model :global(.trigger-chevron) { display: none; }
   .model-slot.compact-model :global(.trigger-model) { font-size: var(--fs-12); }
   @container (max-inline-size: 260px) {
-    .composer-tools .attach.sm.icon { inline-size: 24px; }
+    .composer-tools :global(.attach.sm.icon) { inline-size: 24px; }
   }
   @container (max-inline-size: 290px) {
     .composer-tools, .composer-actions { gap: 3px; }
   }
-  .attach { flex: none; margin-inline-start: -4px; color: var(--muted); }
-  .attach:hover:not(:disabled) { color: var(--ink); }
-  .options-trigger { flex: none; color: var(--muted); }
-  .options-trigger:hover:not(:disabled) { color: var(--ink); }
+  .composer-tools :global(.attach) { flex: none; margin-inline-start: -4px; color: var(--muted); }
+  .composer-tools :global(.attach:hover:not(:disabled)) { color: var(--ink); }
+  .composer-tools :global(.options-trigger) { flex: none; color: var(--muted); }
+  .composer-tools :global(.options-trigger:hover:not(:disabled)) { color: var(--ink); }
   .composer-end { display: inline-flex; flex: none; align-items: center; gap: 4px; }
   .voice-controls {
     display: inline-flex;
     align-items: center;
     flex: none;
     block-size: 28px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--surface);
     border: 1px solid var(--line);
     color: var(--ink);
   }
   .voice-controls.active { background: var(--selection); color: var(--accent); }
-  .voice-btn, .voice-controls :global(.voice-picker-trigger) {
+  .voice-controls :global(.voice-btn), .voice-controls :global(.voice-picker-trigger) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-block-size: 0;
     block-size: 26px;
     inline-size: 28px;
-    border-radius: 999px 0 0 999px;
-    padding: 0 0 0 2px;
+    border-radius: var(--r-full) 0 0 var(--r-full);
+    padding-block: 0; padding-inline: 2px 0;
     color: inherit;
     background: transparent;
   }
   .voice-controls :global(.voice-picker-trigger) {
     inline-size: 21px;
-    border-radius: 0 999px 999px 0;
-    padding: 0 3px 0 0;
+    border-radius: 0 var(--r-full) var(--r-full) 0;
+    padding-block: 0; padding-inline: 0 3px;
     color: var(--muted);
   }
-  .voice-btn:is(:hover:enabled, :focus-visible),
-  .voice-controls :global(.voice-picker-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) {
+  .voice-controls :global(.voice-btn:is(:hover:enabled, :focus-visible)), .voice-controls :global(.voice-picker-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) {
     background: var(--hover);
     color: var(--accent);
   }
-  .send {
+  .composer-end :global(.send) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex: none;
     align-self: center;
     inline-size: 32px;
     block-size: 32px;
     min-block-size: 0;
     padding: 0;
-    border-radius: 50%;
+    border-radius: var(--r-circle);
     background: var(--surface);
     color: var(--quiet);
   }
   @container (max-inline-size: 325px) {
-    .composer-actions:has(.stop):has(.ready) .composer-end { gap: 2px; }
-    .composer-actions:has(.stop):has(.ready) .send { inline-size: 26px; block-size: 26px; align-self: center; min-inline-size: 0; padding: 0; }
+    .composer-actions:has(:global(.stop)):has(:global(.ready)) .composer-end { gap: 2px; }
+    .composer-actions:has(:global(.stop)):has(:global(.ready)) :global(.send) { inline-size: 26px; block-size: 26px; align-self: center; min-inline-size: 0; padding: 0; }
   }
-  .send:disabled { background: var(--surface); color: var(--quiet); }
-  .send.ready:not(:disabled) {
+  .composer-end :global(.send:disabled) { background: var(--surface); color: var(--quiet); }
+  .composer-end :global(.send.ready:not(:disabled)) {
     background: var(--accent-solid);
     color: var(--on-accent);
-    box-shadow: 0 1px 2px light-dark(rgb(16 24 40 / 14%), rgb(0 0 0 / 40%)), inset 0 1px 0 rgb(255 255 255 / 14%);
+    box-shadow: var(--raise-1), var(--ui-primary-shadow);
   }
-  .send.ready:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-solid) 90%, #000); }
-  .send.stop { background: var(--ink); color: var(--paper); }
-  .send.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 85%, transparent); }
-  .send.stop:disabled { background: var(--surface); color: var(--quiet); }
+  .composer-end :global(.send.ready:hover:not(:disabled)) { background: color-mix(in srgb, var(--accent-solid) 90%, var(--shade)); }
+  .composer-end :global(.send.stop) { background: var(--ink); color: var(--paper); }
+  .composer-end :global(.send.stop:hover:not(:disabled)) { background: color-mix(in srgb, var(--ink) 85%, transparent); }
+  .composer-end :global(.send.stop:disabled) { background: var(--surface); color: var(--quiet); }
 
   .files { display: flex; flex-wrap: wrap; gap: 4px; min-inline-size: 0; }
   .composer .files { flex: none; max-block-size: 52px; overflow: auto; padding-block: 2px 4px; }
@@ -1703,6 +1710,6 @@
   .file-label { padding: 2px 6px; gap: 5px; color: var(--muted); font-size: var(--fs-12); }
   .bubble .file-label { background: color-mix(in srgb, var(--elevated) 60%, transparent); }
   .file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .file-chip button { flex: none; min-block-size: 20px; inline-size: 20px; padding: 0; }
+  .file-chip :global(button) { flex: none; min-block-size: 20px; inline-size: 20px; padding: 0; }
   .error { flex: none; margin: 0; font-size: var(--fs-13); }
 </style>

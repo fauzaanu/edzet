@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import {
     Maximize2,
     Monitor,
@@ -66,33 +67,30 @@
     <div class="bar-group" role="group" aria-label="Zoom">
       <span class="group-label">Zoom</span>
       <div class="segment-group">
-        <button
-          type="button"
-          class="ghost sm icon seg-icon"
+        <IconButton
+          size="sm" class="seg-icon"
           disabled={!activeTab || (activeTab.zoomFactor ?? 1) <= MIN_BROWSER_ZOOM}
-          aria-label="Zoom out"
+          label="Zoom out"
           title="Zoom out (Cmd/Ctrl+-)"
           onclick={() => void store.zoomOut()}
         >
           <ZoomOut size={13} strokeWidth={1.8} />
-        </button>
-        <button
-          type="button"
-          class="ghost sm zoom-reset"
+        </IconButton>
+        <Button
+          variant="ghost" size="sm" class="zoom-reset"
           disabled={!activeTab}
           title="Reset zoom (Cmd/Ctrl+0)"
           onclick={() => void store.resetZoom()}
-        >{zoomPercent}%</button>
-        <button
-          type="button"
-          class="ghost sm icon seg-icon"
+        >{zoomPercent}%</Button>
+        <IconButton
+          size="sm" class="seg-icon"
           disabled={!activeTab || (activeTab.zoomFactor ?? 1) >= MAX_BROWSER_ZOOM}
-          aria-label="Zoom in"
+          label="Zoom in"
           title="Zoom in (Cmd/Ctrl++)"
           onclick={() => void store.zoomIn()}
         >
           <ZoomIn size={13} strokeWidth={1.8} />
-        </button>
+        </IconButton>
       </div>
     </div>
 
@@ -100,9 +98,8 @@
       <span class="group-label">Appearance</span>
       <div class="segment-group">
         {#each appearanceChoices as choice (choice.id)}
-          <button
-            type="button"
-            class="ghost sm seg-btn"
+          <Button
+            variant="ghost" size="sm" class="seg-btn"
             disabled={!activeTab}
             title={choice.label}
             aria-label={choice.label}
@@ -117,7 +114,7 @@
               <Monitor size={12} strokeWidth={1.8} />
             {/if}
             <span>{choice.label}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -126,9 +123,8 @@
       <span class="group-label">Viewport</span>
       <div class="segment-group">
         {#each viewportChoices as preset (preset.id)}
-          <button
-            type="button"
-            class="ghost sm seg-btn"
+          <Button
+            variant="ghost" size="sm" class="seg-btn"
             disabled={!activeTab}
             title={preset.label}
             aria-label={preset.label}
@@ -145,31 +141,29 @@
               <Maximize2 size={12} strokeWidth={1.8} />
             {/if}
             <span>{preset.label}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
   </div>
 
   <div class="bar-tail">
-    <button
-      type="button"
-      class="ghost sm icon tail-btn"
-      aria-label="Browser settings"
+    <IconButton
+      size="sm" class="tail-btn"
+      label="Browser settings"
       title="Browser settings"
       onclick={handleOpenSettings}
     >
       <Settings size={13} strokeWidth={1.75} />
-    </button>
-    <button
-      type="button"
-      class="ghost sm icon tail-btn"
-      aria-label="Close view options bar"
+    </IconButton>
+    <IconButton
+      size="sm" class="tail-btn"
+      label="Close view options bar"
       title="Close (Escape)"
       onclick={() => store.closeToolbarBar()}
     >
       <X size={13} strokeWidth={1.85} />
-    </button>
+    </IconButton>
   </div>
 </div>
 
@@ -229,36 +223,36 @@
     background: var(--surface);
   }
 
-  .seg-icon {
+  .view-bar :global(.seg-icon) {
     flex: none;
     inline-size: 24px;
     min-block-size: 22px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: var(--r-option);
   }
 
-  .zoom-reset {
+  .view-bar :global(.zoom-reset) {
     flex: none;
     min-block-size: 22px;
     min-inline-size: 42px;
     padding: 0 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     font-size: var(--fs-11);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--ink);
   }
 
-  .seg-btn {
+  .view-bar :global(.seg-btn) {
     flex: none;
     min-block-size: 22px;
     padding: 1px 7px;
     gap: 4px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     font-size: var(--fs-11);
     color: var(--muted);
   }
-  .seg-btn[aria-pressed='true'] {
+  .view-bar :global(.seg-btn[aria-pressed='true']) {
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--raise-1);
@@ -271,24 +265,24 @@
     gap: 2px;
   }
 
-  .tail-btn {
+  .view-bar :global(.tail-btn) {
     flex: none;
     inline-size: 26px;
     min-block-size: 26px;
     color: var(--muted);
   }
-  .tail-btn:hover:not(:disabled) {
+  .view-bar :global(.tail-btn:hover:not(:disabled)) {
     color: var(--ink);
   }
   @container (max-width: 385px) {
-    .seg-btn span {
+    .view-bar :global(.seg-btn span) {
       display: none;
     }
     .bar-group {
       inline-size: 100%;
       justify-content: space-between;
     }
-    .segment-group .seg-btn {
+    .segment-group :global(.seg-btn) {
       padding-inline: 6px;
     }
   }

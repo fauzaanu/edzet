@@ -384,7 +384,7 @@ test('host voice UI respects zero-dot rule, dir="auto", single-row chat footer, 
   assert.match(voiceBar, /voice\.sessionProvider/)
   assert.match(voiceBar, /role="progressbar"/)
   assert.match(voiceBar, /prefers-reduced-motion/)
-  assert.equal(voicePicker.match(/<select\b/g)?.length, 1)
+  assert.equal(voicePicker.match(/<Select\b/g)?.length, 1)
   assert.match(voicePicker, /aria-label="Dictation language"/)
   assert.match(app, /if \(!chatOpen\)[^}]+layout.selectRight\('chat'\)[\s\S]*?await chat\?\.revealVoiceComposer\(\)/)
   for (const command of ['toggle', 'hold', 'stop', 'picker']) assert.ok(app.includes("chatVoice('" + command + "')"))

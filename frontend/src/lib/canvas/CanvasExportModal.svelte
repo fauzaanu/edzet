@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Radio, SegmentedControl } from '../ui'
   import {
     ArrowLeft,
     Check,
@@ -8,8 +9,6 @@
     Layers,
     LayoutGrid,
     Loader,
-    Moon,
-    Sun,
     TriangleExclamationPoint,
   } from '@lucide/svelte'
   import Modal from '../components/Modal.svelte'
@@ -345,14 +344,8 @@
       {:else}
         <!-- Primary Format Selector -->
         <div class="format-grid" role="radiogroup" aria-label="Export format">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={format === 'pdf'}
-            class="format-card"
-            class:active={format === 'pdf'}
-            onclick={() => { format = 'pdf'; error = '' }}
-          >
+          <label class="format-card" class:active={format === 'pdf'}>
+            <Radio name="export-format" checked={format === 'pdf'} onchange={() => { format = 'pdf'; error = '' }} />
             <span class="format-card-inner">
               <span class="format-head">
                 <FileText size={15} strokeWidth={1.85} />
@@ -360,16 +353,10 @@
               </span>
               <span class="format-desc">Shareable document</span>
             </span>
-          </button>
+          </label>
 
-          <button
-            type="button"
-            role="radio"
-            aria-checked={format === 'jpeg'}
-            class="format-card"
-            class:active={format === 'jpeg'}
-            onclick={() => { format = 'jpeg'; error = '' }}
-          >
+          <label class="format-card" class:active={format === 'jpeg'}>
+            <Radio name="export-format" checked={format === 'jpeg'} onchange={() => { format = 'jpeg'; error = '' }} />
             <span class="format-card-inner">
               <span class="format-head">
                 <ImageIcon size={15} strokeWidth={1.85} />
@@ -377,16 +364,10 @@
               </span>
               <span class="format-desc">High-res, compact file</span>
             </span>
-          </button>
+          </label>
 
-          <button
-            type="button"
-            role="radio"
-            aria-checked={format === 'png'}
-            class="format-card"
-            class:active={format === 'png'}
-            onclick={() => { format = 'png'; error = '' }}
-          >
+          <label class="format-card" class:active={format === 'png'}>
+            <Radio name="export-format" checked={format === 'png'} onchange={() => { format = 'png'; error = '' }} />
             <span class="format-card-inner">
               <span class="format-head">
                 <Layers size={15} strokeWidth={1.85} />
@@ -394,7 +375,7 @@
               </span>
               <span class="format-desc">Lossless, transparency</span>
             </span>
-          </button>
+          </label>
         </div>
 
         <!-- Compact Options -->
@@ -402,92 +383,54 @@
           <div class="option-row">
             <span class="option-label">Area</span>
             <div class="option-control">
-              <div class="segmented" role="radiogroup" aria-label="Export area">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={effectiveScope === 'all'}
-                  class="seg-btn"
-                  class:active={effectiveScope === 'all'}
-                  onclick={() => { scope = 'all' }}
-                >
-                  Whole canvas
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={effectiveScope === 'selection'}
-                  class="seg-btn"
-                  class:active={effectiveScope === 'selection'}
-                  disabled={selectionCount === 0}
-                  title={selectionCount === 0 ? 'Select objects on the canvas to export a selection' : `Export ${selectionCount} selected objects`}
-                  onclick={() => { scope = 'selection' }}
-                >
-                  {selectionCount > 0 ? `Selection (${selectionCount})` : 'Selection'}
-                </button>
-              </div>
+              <SegmentedControl
+                label="Export area"
+                value={effectiveScope}
+                options={[
+                  { id: 'all', label: 'Whole canvas' },
+                  {
+                    id: 'selection',
+                    label: selectionCount > 0 ? `Selection (${selectionCount})` : 'Selection',
+                    disabled: selectionCount === 0,
+                    title: selectionCount === 0 ? 'Select objects on the canvas to export a selection' : `Export ${selectionCount} selected objects`,
+                  },
+                ] as const}
+                onchange={(next) => { scope = next }}
+              />
             </div>
           </div>
 
           <div class="option-row">
             <span class="option-label">Appearance</span>
             <div class="option-control option-control-split">
-              <div class="segmented" role="radiogroup" aria-label="Theme appearance">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={themeChoice === 'current'}
-                  class="seg-btn"
-                  class:active={themeChoice === 'current'}
-                  onclick={() => { themeChoice = 'current' }}
-                >
-                  Current
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={themeChoice === 'light'}
-                  class="seg-btn"
-                  class:active={themeChoice === 'light'}
-                  onclick={() => { themeChoice = 'light' }}
-                >
-                  <Sun size={12} strokeWidth={1.85} />
-                  <span>Light</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={themeChoice === 'dark'}
-                  class="seg-btn"
-                  class:active={themeChoice === 'dark'}
-                  onclick={() => { themeChoice = 'dark' }}
-                >
-                  <Moon size={12} strokeWidth={1.85} />
-                  <span>Dark</span>
-                </button>
-              </div>
+              <SegmentedControl
+                label="Theme appearance"
+                value={themeChoice}
+                options={[
+                  { id: 'current', label: 'Current' },
+                  { id: 'light', label: 'Light' },
+                  { id: 'dark', label: 'Dark' },
+                ] as const}
+                onchange={(next) => { themeChoice = next }}
+              />
 
               {#if format === 'png'}
-                <button
-                  type="button"
-                  class="toggle-chip"
-                  class:active={transparentBg}
+                <Button
+                  variant="plain" class={['toggle-chip', { active: transparentBg }]}
                   aria-pressed={transparentBg}
                   onclick={() => { transparentBg = !transparentBg }}
                 >
                   Transparent
-                </button>
+                </Button>
               {:else if sceneHasGrid}
-                <button
-                  type="button"
-                  class="toggle-chip"
-                  class:active={includeGrid}
+                <Button
+                  variant="plain" class={['toggle-chip', { active: includeGrid }]}
                   aria-pressed={includeGrid}
                   onclick={() => { includeGrid = !includeGrid }}
                 >
                   <LayoutGrid size={12} strokeWidth={1.85} />
                   <span>Grid</span>
-                </button>
+                </Button>
               {/if}
             </div>
           </div>
@@ -496,38 +439,16 @@
             <div class="option-row">
               <span class="option-label">Page size</span>
               <div class="option-control option-control-split">
-                <div class="segmented" role="radiogroup" aria-label="PDF page size">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={pageMode === 'canvas'}
-                    class="seg-btn"
-                    class:active={pageMode === 'canvas'}
-                    onclick={() => { pageMode = 'canvas' }}
-                  >
-                    Fit to canvas
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={pageMode === 'a4'}
-                    class="seg-btn"
-                    class:active={pageMode === 'a4'}
-                    onclick={() => { pageMode = 'a4' }}
-                  >
-                    A4
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={pageMode === 'letter'}
-                    class="seg-btn"
-                    class:active={pageMode === 'letter'}
-                    onclick={() => { pageMode = 'letter' }}
-                  >
-                    Letter
-                  </button>
-                </div>
+                <SegmentedControl
+                  label="PDF page size"
+                  value={pageMode}
+                  options={[
+                    { id: 'canvas', label: 'Fit to canvas' },
+                    { id: 'a4', label: 'A4' },
+                    { id: 'letter', label: 'Letter' },
+                  ] as const}
+                  onchange={(next) => { pageMode = next }}
+                />
                 <span class="option-hint">{pdfOrientationHint}</span>
               </div>
             </div>
@@ -535,20 +456,16 @@
             <div class="option-row">
               <span class="option-label">Resolution</span>
               <div class="option-control option-control-split">
-                <div class="segmented" role="radiogroup" aria-label="Export resolution">
-                  {#each ([1, 2, 3] as const) as s (s)}
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={scale === s}
-                      class="seg-btn"
-                      class:active={scale === s}
-                      onclick={() => { scale = s }}
-                    >
-                      {s}×
-                    </button>
-                  {/each}
-                </div>
+                <SegmentedControl
+                  label="Export resolution"
+                  value={String(scale)}
+                  options={[
+                    { id: '1', label: '1×' },
+                    { id: '2', label: '2×' },
+                    { id: '3', label: '3×' },
+                  ] as const}
+                  onchange={(next) => { scale = Number(next) as CanvasExportScale }}
+                />
                 <span class="option-hint">
                   {pixelReadout}{outputSizing.clamped ? ' (max)' : ''}
                 </span>
@@ -567,10 +484,10 @@
     {:else}
       <!-- Secondary JSON Canvas 1.0 Compatibility View -->
       <div class="jc-back-row">
-        <button type="button" class="back-link" onclick={backToVisualMode}>
+        <Button variant="plain" class="back-link" onclick={backToVisualMode}>
           <ArrowLeft size={14} strokeWidth={1.85} />
           <span>Back to PDF / Image</span>
-        </button>
+        </Button>
       </div>
 
       {#if jcLoading}
@@ -668,20 +585,16 @@
 
   {#snippet footer()}
     {#if exportedResult}
-      <button type="button" class="primary" onclick={onclose}>Done</button>
+      <Button variant="primary" onclick={onclose}>Done</Button>
     {:else if mode === 'visual'}
-      <button
-        type="button"
-        class="interchange-link"
-        onclick={openJSONCanvasMode}
-        disabled={exporting}
-      >
-        Need JSON Canvas (.canvas)?
-      </button>
-      <button type="button" class="secondary" onclick={onclose} disabled={exporting}>Cancel</button>
-      <button
-        type="button"
-        class="primary"
+      <span class="interchange-link">
+        <Button variant="plain" onclick={openJSONCanvasMode} disabled={exporting}>
+          Need JSON Canvas (.canvas)?
+        </Button>
+      </span>
+      <Button onclick={onclose} disabled={exporting}>Cancel</Button>
+      <Button
+        variant="primary"
         onclick={handleVisualExport}
         disabled={exporting}
       >
@@ -692,12 +605,11 @@
           <Download size={14} strokeWidth={1.75} />
           <span>{primaryCtaLabel}</span>
         {/if}
-      </button>
+      </Button>
     {:else}
-      <button type="button" class="secondary" onclick={onclose} disabled={exporting}>Cancel</button>
-      <button
-        type="button"
-        class="primary"
+      <Button onclick={onclose} disabled={exporting}>Cancel</Button>
+      <Button
+        variant="primary"
         onclick={handleJSONCanvasExport}
         disabled={jcLoading || exporting || !jcReport}
       >
@@ -708,7 +620,7 @@
           <Download size={14} strokeWidth={1.75} />
           <span>Export .canvas</span>
         {/if}
-      </button>
+      </Button>
     {/if}
   {/snippet}
 </Modal>
@@ -736,7 +648,7 @@
   }
 
   .preview-stage.dark-stage {
-    background: #16181d;
+    background: color-mix(in srgb, var(--shade) 90%, var(--control-white));
   }
 
   .preview-stage.checkerboard {
@@ -754,8 +666,8 @@
     max-inline-size: 100%;
     max-block-size: 100%;
     object-fit: contain;
-    border-radius: 6px;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+    border-radius: var(--r-chip);
+    box-shadow: var(--paper-shadow);
     transition: opacity 120ms var(--ease);
   }
 
@@ -792,13 +704,20 @@
     opacity: 0.55;
   }
 
-  /* Primary Format Cards (WebKit-safe: display:block button + inner flex span, no overflow:hidden) */
+  /* Primary Format Cards (WebKit-safe: display:block label + inner flex span, no overflow:hidden) */
   .format-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
     align-content: start;
     grid-auto-rows: max-content;
+  }
+
+  .format-card :global(.ui-radio) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
   }
 
   .format-card {
@@ -827,7 +746,7 @@
     border-color: var(--accent-solid);
   }
 
-  .format-card:focus-visible {
+  .format-card:focus-within {
     background: var(--hover);
     border-color: var(--accent-solid);
   }
@@ -901,55 +820,18 @@
     row-gap: 6px;
   }
 
-  .segmented {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px;
-    border-radius: var(--r-control);
-    border: 1px solid var(--line);
-    background: color-mix(in srgb, var(--line) 42%, var(--paper));
+  .option-control :global(.ui-choices) {
+    --ui-choice-bg: color-mix(in srgb, var(--line) 42%, var(--paper));
     gap: 2px;
+    border: 1px solid var(--line);
   }
 
-  .seg-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    min-block-size: 26px;
-    block-size: 26px;
-    padding: 0 10px;
-    border: 1px solid transparent;
-    border-radius: calc(var(--r-control) - 2px);
-    background: transparent;
-    color: var(--muted);
+  .option-control :global(.ui-choices > button) {
     font-size: var(--fs-12);
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-    outline: none;
-    transition: background-color 110ms var(--ease), color 110ms var(--ease), border-color 110ms var(--ease);
+    min-block-size: 26px;
   }
 
-  .seg-btn:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--ink);
-  }
-
-  .seg-btn.active {
-    background: var(--elevated);
-    border-color: color-mix(in srgb, var(--bezel) 80%, transparent);
-    color: var(--ink);
-    font-weight: 600;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
-  }
-
-  .seg-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .toggle-chip {
+  .export-body :global(.toggle-chip) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -968,12 +850,12 @@
     outline: none;
   }
 
-  .toggle-chip:hover {
+  .export-body :global(.toggle-chip:hover) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .toggle-chip.active {
+  .export-body :global(.toggle-chip.active) {
     background: var(--accent-tint);
     border-color: var(--accent-solid);
     color: var(--accent);
@@ -989,6 +871,9 @@
   /* Quiet Secondary JSON Canvas Disclosure */
   .interchange-link {
     margin-inline-end: auto;
+  }
+
+  .interchange-link :global(button) {
     min-block-size: 28px;
     padding: 0 4px;
     border: none;
@@ -1000,7 +885,7 @@
     outline: none;
   }
 
-  .interchange-link:hover:not(:disabled) {
+  .interchange-link :global(button:hover:not(:disabled)) {
     color: var(--ink);
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -1011,12 +896,13 @@
     align-items: center;
   }
 
-  .back-link {
+  .export-body :global(.back-link) {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     min-block-size: 26px;
-    padding: 0 6px 0 2px;
+    padding-block: 0;
+    padding-inline: 2px 6px;
     border: none;
     border-radius: var(--r-chip);
     background: transparent;
@@ -1027,7 +913,7 @@
     outline: none;
   }
 
-  .back-link:hover {
+  .export-body :global(.back-link:hover) {
     background: var(--hover);
     color: var(--ink);
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import {
     formatParam,
     type AutocompleteContext,
@@ -71,10 +72,7 @@
         aria-label="Matching spreadsheet functions"
       >
         {#each autocomplete.matches as entry, idx (entry.name)}
-          <button
-            type="button"
-            class="assist-item"
-            class:active={idx === activeIndex}
+          <Button variant="plain" class={['assist-item', idx === activeIndex && 'active']}
             role="option"
             aria-selected={idx === activeIndex}
             data-option-index={idx}
@@ -90,7 +88,7 @@
               <span class="cat-pill">{entry.category}</span>
             </span>
             <span class="fn-summary">{entry.summary}</span>
-          </button>
+          </Button>
         {/each}
       </div>
       <div class="assist-foot" aria-hidden="true">
@@ -107,7 +105,7 @@
     position: absolute;
     inset-block-start: calc(100% + 4px);
     inset-inline-start: 0;
-    z-index: 25;
+    z-index: var(--ui-popup-layer);
     display: flex;
     flex-direction: column;
     inline-size: max-content;
@@ -171,7 +169,7 @@
   .sig-param.active {
     display: inline;
     padding: 0 4px;
-    border-radius: 4px;
+    border-radius: var(--r-option);
     background: var(--accent-tint);
     color: var(--accent);
     font-weight: 700;
@@ -194,7 +192,7 @@
     padding: 4px;
   }
 
-  .assist-item {
+  .assist-list :global(.assist-item) {
     flex: none;
     display: flex;
     flex-direction: column;
@@ -215,12 +213,12 @@
     cursor: pointer;
   }
 
-  .assist-item:hover {
+  .assist-list :global(.assist-item:hover) {
     background: var(--hover);
   }
 
-  .assist-item.active,
-  .assist-item.active:hover {
+  .assist-list :global(.assist-item.active),
+  .assist-list :global(.assist-item.active:hover) {
     background: var(--selection);
   }
 
@@ -238,7 +236,7 @@
     letter-spacing: -0.01em;
   }
 
-  .assist-item.active .fn-name {
+  .assist-list :global(.assist-item.active .fn-name) {
     color: var(--accent);
   }
 
@@ -266,7 +264,7 @@
     white-space: nowrap;
   }
 
-  .assist-item.active .cat-pill {
+  .assist-list :global(.assist-item.active .cat-pill) {
     background: color-mix(in srgb, var(--accent-solid) 15%, transparent);
     color: var(--accent);
   }
@@ -296,9 +294,9 @@
     display: inline-block;
     padding: 0 4px;
     margin-inline-end: 2px;
-    border-radius: 4px;
+    border-radius: var(--r-option);
     background: var(--pill);
     color: var(--muted);
-    font: 500 10.5px/1.4 var(--mono-font);
+    font: 500 var(--fs-badge)/1.4 var(--mono-font);
   }
 </style>

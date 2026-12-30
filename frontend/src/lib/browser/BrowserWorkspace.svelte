@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { ArrowRight, Globe, Plus } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import {
@@ -149,18 +150,17 @@
         <Globe size={24} strokeWidth={1.5} />
       </span>
       <p class="empty-note">No browser workspace in this folder yet.</p>
-      <button
-        type="button"
-        class="primary lg empty-cta"
+      <Button
+        variant="primary" size="lg" class="empty-cta"
         disabled={creating || store.fileLoading}
         onclick={() => void createBrowserWorkspace()}
       >
         <Plus size={16} strokeWidth={1.9} aria-hidden="true" />
         <span>New browser</span>
-      </button>
+      </Button>
 
       <form class="quick-url-form" onsubmit={handleQuickOpen}>
-        <input
+        <Input
           type="text"
           dir="auto"
           class="quick-url-input"
@@ -171,15 +171,15 @@
           spellcheck="false"
           bind:value={quickUrl}
         />
-        <button
+        <IconButton
           type="submit"
-          class="sm icon quick-url-submit"
+          variant="secondary" size="sm" class="quick-url-submit"
           disabled={creating || store.fileLoading || !quickUrl.trim()}
-          aria-label="Open URL in new browser file"
+          label="Open URL in new browser file"
           title="Open URL in new browser file"
         >
           <ArrowRight size={14} strokeWidth={1.85} />
-        </button>
+        </IconButton>
       </form>
 
       {#if store.error}
@@ -295,7 +295,7 @@
     position: absolute;
     inset-block: 0;
     inline-size: 6px;
-    z-index: 4;
+    z-index: var(--z-chat);
     cursor: col-resize;
     background: transparent;
     touch-action: none;
@@ -359,7 +359,7 @@
     font-weight: 500;
   }
 
-  .empty-cta {
+  .browser-empty :global(.empty-cta) {
     gap: 6px;
     font-size: var(--fs-13);
     font-weight: 600;
@@ -371,14 +371,14 @@
     gap: 6px;
     inline-size: min(340px, 100%);
     margin-block-start: 4px;
-    padding: 3px 4px 3px 10px;
+    padding-block: 3px; padding-inline: 10px 4px;
     border-radius: var(--r-control);
     border: 1px solid var(--line);
     background: var(--paper);
     box-shadow: var(--raise-1);
   }
 
-  .quick-url-input {
+  .quick-url-form :global(.quick-url-input) {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 28px;
@@ -388,14 +388,14 @@
     font-size: var(--fs-13);
     color: var(--ink);
   }
-  .quick-url-input:focus-visible,
-  .quick-url-input:hover {
+  .quick-url-form :global(.quick-url-input:focus-visible),
+  .quick-url-form :global(.quick-url-input:hover) {
     border-color: transparent;
     outline: none;
     box-shadow: none;
   }
 
-  .quick-url-submit {
+  .quick-url-form :global(.quick-url-submit) {
     flex: none;
   }
 

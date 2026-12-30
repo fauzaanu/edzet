@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import { circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
@@ -260,7 +261,7 @@
       <div class="map-status" role="alert">
         <p class="review">{resolvedMapError}</p>
         {#if onmapretry}
-          <button type="button" class="ghost sm" onclick={onmapretry}>Retry</button>
+          <Button variant="ghost" size="sm" onclick={onmapretry}>Retry</Button>
         {/if}
       </div>
     {:else if resolvedMapScene}
@@ -291,7 +292,7 @@
       <div class="map-status" role="alert">
         <p class="review">Local GeoJSON map preview unavailable.</p>
         {#if onmapretry}
-          <button type="button" class="ghost sm" onclick={onmapretry}>Retry</button>
+          <Button variant="ghost" size="sm" onclick={onmapretry}>Retry</Button>
         {/if}
       </div>
     {/if}
@@ -444,10 +445,10 @@
         {#if expanded}
           {#if pages > 1}
             <div class="pager">
-              <button type="button" class="ghost sm" disabled={!page || review?.busy} onclick={() => goTo(page - 1)}>Previous</button>
-              <label>Page <input type="number" min="1" max={pages} value={page + 1} disabled={review?.busy}
+              <Button variant="ghost" size="sm" disabled={!page || review?.busy} onclick={() => goTo(page - 1)}>Previous</Button>
+              <label>Page <Input type="number" min="1" max={pages} value={page + 1} disabled={review?.busy}
                 onchange={event => goTo(Math.trunc(event.currentTarget.valueAsNumber || 1) - 1)} /> of {pages}</label>
-              <button type="button" class="ghost sm" disabled={page >= pages - 1 || review?.busy} onclick={() => goTo(page + 1)}>Next</button>
+              <Button variant="ghost" size="sm" disabled={page >= pages - 1 || review?.busy} onclick={() => goTo(page + 1)}>Next</Button>
             </div>
           {/if}
           {#if plot.mixed && !plot.problem}<p>Area cells show the raw value, then the stack base → total.</p>{/if}
@@ -471,7 +472,7 @@
                       {@const text = reason ? reasons[reason] : numberText(review?.rows[i].values.get(series.column) ?? series.values[row]!)}
                       <td class:gap={reason} title={ref}>
                         {#if ondrill}
-                          <button type="button" class="cell-link" aria-label={text + ' · Go to ' + ref} onclick={() => ondrill?.(ref)}>{text}</button>
+                          <Button variant="plain" class="cell-link" aria-label={text + ' · Go to ' + ref} onclick={() => ondrill?.(ref)}>{text}</Button>
                         {:else}
                           {text}
                         {/if}
@@ -499,38 +500,47 @@
   .chart { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; font-size: var(--fs-12); }
   figcaption { font-weight: 600; font-size: var(--fs-13); }
   svg { inline-size: 100%; block-size: auto; }
-  text { fill: var(--muted); font-size: 11px; font-family: var(--ui-font); }
+  text { fill: var(--muted); font-size: var(--fs-11); font-family: var(--ui-font); }
   .axis-titles { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
   .axis-titles span + span { text-align: end; }
   .key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; max-block-size: 7rem; overflow: auto; }
   @media screen { .key.mixed { max-block-size: 14rem; } }
   .key li { display: inline-flex; align-items: center; gap: 5px; }
-  .key span { flex: none; inline-size: 10px; block-size: 10px; border-radius: 2px; }
+  .key span { flex: none; inline-size: 10px; block-size: 10px; border-radius: var(--r-mark); }
   .map-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .map-status p { margin: 0; flex: 1 1 auto; min-inline-size: 0; }
   p { margin: 0; color: var(--muted); line-height: 1.5; }
   .review { color: var(--warning); }
   summary { cursor: pointer; color: var(--accent); }
-  summary:focus-visible, button:focus-visible { text-decoration: underline; }
+  summary:focus-visible, .chart :global(button:focus-visible) { text-decoration: underline; }
   .scroll { max-block-size: 15rem; overflow: auto; margin-block-start: 6px; }
   table { border-spacing: 0; inline-size: 100%; text-align: start; font-variant-numeric: tabular-nums; }
   th, td { text-align: start; padding: 5px; border-block-end: 1px solid var(--line); }
   th { position: sticky; background: var(--surface); white-space: nowrap; }
-  thead th { inset-block-start: 0; z-index: 1; }
+  thead th { inset-block-start: 0; z-index: var(--z-sticky); }
   tbody th { inset-inline-start: 0; }
   td { min-inline-size: 5rem; }
   .band { display: block; white-space: nowrap; color: var(--muted); }
   .share { white-space: nowrap; color: var(--muted); }
-  .cell-link { padding: 0; min-block-size: 0; background: transparent; color: inherit; border: 0; box-shadow: none; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-  .cell-link:focus { background-color: var(--selection); color: var(--accent); text-decoration-color: currentColor; }
-  .cell-link:hover, .cell-link:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
+  .chart :global(.cell-link) { padding: 0; min-block-size: 0; background: transparent; color: inherit; border: 0; box-shadow: none; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+  .chart :global(.cell-link:focus) { background-color: var(--selection); color: var(--accent); text-decoration-color: currentColor; }
+  .chart :global(.cell-link:hover), .chart :global(.cell-link:focus-visible) { color: var(--accent); text-decoration-color: currentColor; }
   .gap { color: var(--muted); font-style: italic; }
   .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .pager label { display: flex; align-items: center; gap: 4px; }
-  .pager input { inline-size: 5em; padding: 2px; }
+  .pager :global(input) { inline-size: 5em; padding: 2px; }
   @media print {
     details { display: none; }
     .key { max-block-size: none; overflow: visible; }
-    .chart { color: black; --ink: black; --paper: white; --muted: #333; --line: #ccc; --warning: #733800; print-color-adjust: exact; }
+    .chart {
+      color-scheme: light;
+      --ink: var(--shade);
+      --paper: var(--control-white);
+      --muted: color-mix(in srgb, var(--ink) 80%, var(--paper));
+      --line: color-mix(in srgb, var(--ink) 20%, var(--paper));
+      background: var(--paper);
+      color: var(--ink);
+      print-color-adjust: exact;
+    }
   }
 </style>

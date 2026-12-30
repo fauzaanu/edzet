@@ -94,7 +94,7 @@
   const blocks = $derived(previewBlocks(body, title, lines))
 </script>
 
-<div class="paper-thumbnail" style:aspect-ratio={ratio} style:--thumb-fs="{fontSize}px" aria-hidden="true">
+<div class="paper-thumbnail" style:aspect-ratio={ratio} style:--fs-thumbnail="{fontSize}px" aria-hidden="true">
   {#if blocks.length}
     <div class="page">
       {#each blocks as block, index (index)}
@@ -115,15 +115,15 @@
     inline-size: 100%;
     overflow: hidden;
     background: var(--paper);
-    border-radius: 8px;
+    border-radius: var(--r-control);
     box-shadow: var(--paper-shadow);
     transition: transform 150ms var(--ease), box-shadow 150ms var(--ease);
   }
   .page {
     position: absolute;
     inset: 0;
-    padding: calc(var(--thumb-fs) * 2) calc(var(--thumb-fs) * 2.2) 0;
-    font-size: var(--thumb-fs);
+    padding: calc(var(--fs-thumbnail) * 2) calc(var(--fs-thumbnail) * 2.2) 0;
+    font-size: var(--fs-thumbnail);
     line-height: 1.55;
     color: color-mix(in srgb, var(--ink) 62%, var(--paper));
     font-family: var(--writing-font, var(--ui-font));
@@ -137,9 +137,9 @@
   }
   p { margin: 0 0 .65em; }
   .h1, .h2, .h3 { color: var(--ink); font-weight: 600; line-height: 1.3; }
-  .h1 { font-size: 1.75em; margin-block-end: .45em; letter-spacing: -.01em; }
-  .h2 { font-size: 1.3em; margin-block: .9em .35em; }
-  .h3 { font-size: 1.12em; margin-block: .7em .3em; }
+  .h1 { font-size: calc(var(--fs-thumbnail) * 1.75); margin-block-end: .45em; letter-spacing: -.01em; }
+  .h2 { font-size: calc(var(--fs-thumbnail) * 1.3); margin-block: .9em .35em; }
+  .h3 { font-size: calc(var(--fs-thumbnail) * 1.12); margin-block: .7em .3em; }
   .page > :first-child { margin-block-start: 0; }
   .li { position: relative; margin-block-end: .3em; padding-inline-start: 1.2em; }
   .li::before {
@@ -149,7 +149,7 @@
     inset-inline-start: .35em;
     inline-size: .32em;
     block-size: .32em;
-    border-radius: 50%;
+    border-radius: var(--r-circle);
     background: currentColor;
   }
   .quote { padding-inline-start: .9em; border-inline-start: 2px solid var(--field-line); color: var(--muted); }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../../ui'
   import { ArrowDown, ExternalLink } from '@lucide/svelte'
   import { Browser } from '../../core/runtime'
   import type { ModelScorecard } from '../../api/benchmark'
@@ -60,10 +61,10 @@
           <th scope="col">Model</th>
           {#each columns as column (column.key)}
             <th scope="col" class="num" aria-sort={sort === column.key ? (column.key === 'latency' ? 'ascending' : 'descending') : 'none'}>
-              <button type="button" class="sort" class:on={sort === column.key} title={'Sort by ' + column.title}
+              <Button variant="plain" class={['sort', sort === column.key && 'on']} title={'Sort by ' + column.title}
                 onclick={() => { picked = column.key }}>
                 {column.label}{#if sort === column.key}<ArrowDown size={12} strokeWidth={2} aria-hidden="true" />{/if}
-              </button>
+              </Button>
             </th>
           {/each}
           <th scope="col" class="num" title="Characters per second">Speed</th>
@@ -76,11 +77,11 @@
           <tr>
             <td class="num rank">{index + 1}</td>
             <th scope="row">
-              <button type="button" class="model" title="Inspect this model's answers" onclick={() => oninspect(card.targetKey)}>
+              <Button variant="plain" class="model" title="Inspect this model's answers" onclick={() => oninspect(card.targetKey)}>
                 <ProviderIcon provider={card.target.harness as HarnessId} size={15} />
                 <span class="label">{shown.name}</span>
                 {#if shown.level}<span class="effort" title="Thinking level">{shown.level}</span>{/if}
-              </button>
+              </Button>
             </th>
             {#each columns as column (column.key)}
               {#if column.key === 'arena'}
@@ -107,9 +108,9 @@
   <p class="credit">
     <strong>FENVARU by Mohamed Jailam</strong>
     <span>Datasets &amp; methodology by Mohamed Jailam (FENVARU); scoring ported to Go in Edzet.</span>
-    <button type="button" class="link" title="Open FENVARU on GitHub" onclick={() => void Browser.OpenURL(FENVARU_URL).catch(() => undefined)}>
+    <Button variant="plain" class="link" title="Open FENVARU on GitHub" onclick={() => void Browser.OpenURL(FENVARU_URL).catch(() => undefined)}>
       github.com/muhammedjailam/fenvaru<ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
-    </button>
+    </Button>
   </p>
 {/if}
 
@@ -123,15 +124,16 @@
   tbody tr:hover { background: var(--hover); }
   .num { text-align: end; }
   .rank { color: var(--quiet); }
-  .sort { display: inline-flex; gap: 2px; align-items: center; min-block-size: 0; padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; }
-  .sort.on { color: var(--ink); }
-  .model { display: inline-flex; align-items: center; gap: 6px; min-block-size: 0; padding: 2px 4px; border: 0; background: none; font-weight: 500; max-inline-size: 260px; }
+  th :global(.sort) { display: inline-flex; gap: 2px; align-items: center; min-block-size: 0; padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; }
+  th :global(.sort.on) { color: var(--ink); }
+  th :global(.model) { display: inline-flex; align-items: center; gap: 6px; min-block-size: 0; padding: 2px 4px; border: 0; background: none; font-weight: 500; max-inline-size: 260px; }
+  th :global(.sort:hover), th :global(.model:hover) { background: var(--hover); }
   .label { overflow: hidden; text-overflow: ellipsis; }
   .effort { color: var(--muted); font-size: var(--fs-11); padding: 0 5px; border-radius: var(--r-chip); background: var(--pill); }
   .lead { font-weight: 600; }
   .credit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 0 0; padding: 8px 12px; border-radius: var(--r-card); background: var(--pill); font-size: var(--fs-12); color: var(--muted); }
   .credit strong { color: var(--ink); font-weight: 600; }
-  .link { display: inline-flex; align-items: center; gap: 3px; min-block-size: 0; padding: 0; border: 0; background: none; color: var(--accent, var(--ink)); font: inherit; text-decoration: underline; }
+  .credit :global(.link) { display: inline-flex; align-items: center; gap: 3px; min-block-size: 0; padding: 0; border: 0; background: none; color: var(--accent, var(--ink)); font: inherit; text-decoration: underline; }
   small, .quiet { color: var(--quiet); font-size: var(--fs-11); }
   .failed { color: var(--danger); padding: 0 6px; border-radius: var(--r-chip); background: var(--danger-tint); }
 </style>

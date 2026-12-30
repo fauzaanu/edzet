@@ -139,7 +139,7 @@ internal class ChatPicker(
         }
         val msg = box.getChildAt(0) as TextView
         msg.text = item.note
-        msg.textSize = if (item.reset) 13f else TypeScale.BodySmall.size
+        msg.textSize = if (item.reset) EdzetUi.FS_13 else TypeScale.BodySmall.size
         msg.textAlignment = if (item.reset) View.TEXT_ALIGNMENT_CENTER else View.TEXT_ALIGNMENT_TEXT_START
         val vis = if (item.reset) View.VISIBLE else View.GONE
         box.getChildAt(1).visibility = vis
@@ -148,7 +148,7 @@ internal class ChatPicker(
     }
 
     private fun bindMore(recycled: View?, item: Item): View {
-        val label = (recycled as? TextView) ?: caption("", 12).apply {
+        val label = (recycled as? TextView) ?: caption("", EdzetUi.FS_12).apply {
             setPadding(dp(9), 0, 0, 0)
             minHeight = dp(48)
         }
@@ -166,7 +166,7 @@ internal class ChatPicker(
                 addView(android.widget.FrameLayout(ctx), WRAP, WRAP)
                 gap(7)
                 fill(caption("", weight = 600).apply { isAccessibilityHeading = true })
-                addView(caption("", 11, p.muted, 500).apply { maxWidth = dp(160) })
+                addView(caption("", EdzetUi.FS_11, p.muted, 500).apply { maxWidth = dp(160) })
             })
         }
         val divVis = if (divider) View.VISIBLE else View.GONE
@@ -196,7 +196,7 @@ internal class ChatPicker(
                     metaView.text = "$left% left"
                     metaView.setTextColor(when {
                         left <= 5 -> p.danger
-                        left <= 20 -> if (p.dark) 0xffffbc67.toInt() else 0xff995400.toInt()
+                        left <= 20 -> p.warning
                         else -> p.muted
                     })
                 } else metaView.visibility = View.GONE
@@ -214,7 +214,7 @@ internal class ChatPicker(
     private inner class ModelRowView(ctx: Context) : LinearLayout(ctx) {
         val providerSlot = android.widget.FrameLayout(ctx)
         val providerGap = View(ctx)
-        val label = caption("", 13, p.ink)
+        val label = caption("", EdzetUi.FS_13, p.ink)
         val badgeGap = View(ctx)
         val badgeIcon = icon(R.drawable.picker_languages, p.muted, 12)
         val badgeRankGap = View(ctx)
@@ -336,15 +336,15 @@ internal class ChatPicker(
         return holder
     }
 
-    private fun caption(value: String, size: Int = 11, color: Int = p.muted, weight: Int = 400) =
+    private fun caption(value: String, size: Float = EdzetUi.FS_11, color: Int = p.muted, weight: Int = 400) =
         text(value, color = color, lines = 1).apply {
-            textSize = size.toFloat()
+            textSize = size
             typeface = Typeface.create(Typeface.DEFAULT, weight, false)
             gravity = Gravity.CENTER_VERTICAL
             includeFontPadding = false
         }
 
-    private fun action(title: String) = caption(title, 12, weight = 500).apply {
+    private fun action(title: String) = caption(title, EdzetUi.FS_12, weight = 500).apply {
         minHeight = dp(48)
         setPadding(dp(10), 0, dp(10), 0)
         foreground = feedback()
@@ -358,11 +358,11 @@ internal class ChatPicker(
         val left = source.quotaLeft ?: return
         val color = when {
             left <= 5 -> p.danger
-            left <= 20 -> if (p.dark) 0xffffbc67.toInt() else 0xff995400.toInt()
+            left <= 20 -> p.warning
             else -> p.muted
         }
         gap(6)
-        addView(caption("$left% left", 11, color, 500))
+        addView(caption("$left% left", EdzetUi.FS_11, color, 500))
     }
 
     private fun header(item: Item, divider: Boolean) = column().apply {
@@ -404,7 +404,7 @@ internal class ChatPicker(
             gap(10)
             fill(column().apply {
                 inset(0, 2, 2)
-                addView(caption(option.pick, 13, if (source.available) p.ink else p.muted, 550))
+                addView(caption(option.pick, EdzetUi.FS_13, if (source.available) p.ink else p.muted, 550))
                 val low = if (option.pick == "Best Dhivehi" && "low" in model.efforts) " · Low" else ""
                 val note = if (source.available) "${source.label} · ${model.label}$low" else "Needs ${source.label}"
                 addView(text(note, TypeScale.BodySmall, p.muted, 3).apply { includeFontPadding = false })
@@ -419,7 +419,7 @@ internal class ChatPicker(
                 addView(providerIcon(source.id, source = source.source))
                 gap(8)
             }
-            val label = caption(model.label, 13, p.ink)
+            val label = caption(model.label, EdzetUi.FS_13, p.ink)
             // Measure the fit badge before truncating a long model name.
             fill(object : LinearLayout(ctx) {
                 init { gravity = Gravity.CENTER_VERTICAL }
@@ -513,7 +513,7 @@ internal class ChatPicker(
                     if (!choice.available && !active) alpha = .65f
                     if (wide) gap(5)
                 }
-                if (choice == null || wide) addView(caption(name, if (wide) 12 else 11, color, if (active) 600 else 400))
+                if (choice == null || wide) addView(caption(name, if (wide) EdzetUi.FS_12 else EdzetUi.FS_11, color, if (active) 600 else 400))
                 setOnClickListener {
                     filter = if (active) ChatFilter.All else mode
                     provider = if (active) null else choice
@@ -543,9 +543,9 @@ internal class ChatPicker(
         thinking.visibility = View.GONE
         if (option == null || !option.provider.available || option.model.id.isEmpty() || option.model.efforts.size < 2) return
         thinking.visibility = View.VISIBLE
-        thinking.addView(caption("Thinking", 12, p.ink, 600))
+        thinking.addView(caption("Thinking", EdzetUi.FS_12, p.ink, 600))
         thinking.gap(5)
-        if (ctx.resources.configuration.screenWidthDp > 406) thinking.fill(caption(option.model.label, 12))
+        if (ctx.resources.configuration.screenWidthDp > 406) thinking.fill(caption(option.model.label, EdzetUi.FS_12))
         else thinking.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         val levels = row().apply {
             background = surface(p.container, 8, p.line)
@@ -554,7 +554,7 @@ internal class ChatPicker(
         val level = preferredLevel(option.copy(pick = ""))
         option.model.efforts.forEach { effort ->
             val selected = effort == level
-            levels.addView(caption(effortLabel(effort), 12, if (selected) p.ink else p.muted, 500).apply {
+            levels.addView(caption(effortLabel(effort), EdzetUi.FS_12, if (selected) p.ink else p.muted, 500).apply {
                 minWidth = dp(48)
                 minHeight = dp(48)
                 val pad = dp(if (wide) 9 else 5)
@@ -604,7 +604,7 @@ internal class ChatPicker(
                     textAlignment = View.TEXT_ALIGNMENT_TEXT_START
                     setPadding(0, 0, 0, 0)
                     minHeight = dp(48)
-                    textSize = 13f
+                    textSize = EdzetUi.FS_13
                     background = null
                     setOnFocusChangeListener { v, focused ->
                         (v.parent as View).background = surface(if (focused) p.paper else p.container, 8, if (focused) p.fieldLine else p.line)
@@ -636,13 +636,13 @@ internal class ChatPicker(
             setBackgroundColor(p.canvas)
             addView(refreshButton)
             addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(caption("AI Setup on desktop", 12))
+            addView(caption("AI Setup on desktop", EdzetUi.FS_12))
             gap(10)
         }, FULL, WRAP)
     }
 
     var trigger: View? = null
-    val sheet = androidx.appcompat.app.AlertDialog.Builder(ctx).create().apply {
+    val sheet = studioDialog(ctx).create().apply {
         setOnShowListener {
             setContentView(panel)
             window?.apply {

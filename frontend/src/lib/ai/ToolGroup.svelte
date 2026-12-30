@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { Check, ChevronRight, CircleX, LoaderCircle, Wrench } from '@lucide/svelte'
   import MCPActivity from './MCPActivity.svelte'
   import { actionLabel, summarizeToolGroup, type CallActivity } from './toolActivity'
@@ -49,19 +50,19 @@
 </script>
 
 <div class="controls" class:divider>
-  <button type="button" class="tools" aria-expanded={open} aria-controls={id}
+  <Button class="tools" aria-expanded={open} aria-controls={id}
     title="{open ? 'Hide' : 'Show'} {label}" aria-label="{label}{summary.running ? ', ' + summary.running + ' running' : ''}"
     onclick={() => { open = !open; selected = undefined }}>
     <Wrench size={14} aria-hidden="true" /><span class="badge">{summary.count}</span>
     {#if summary.running}<LoaderCircle size={13} class="spin" aria-hidden="true" />{/if}
     <ChevronRight class="chevron" size={12} aria-hidden="true" />
-  </button>
+  </Button>
   {#if summary.failed.length}
-    <button type="button" class="failure" aria-controls={id} aria-pressed={current?.status === 'Failed'}
+    <Button class="failure" aria-controls={id} aria-pressed={current?.status === 'Failed'}
       title="Inspect {summary.failed.length} failed {summary.failed.length === 1 ? 'call' : 'calls'}"
       aria-label="Inspect {summary.failed.length} failed {summary.failed.length === 1 ? 'call' : 'calls'}" onclick={showFailure}>
       <CircleX size={13} aria-hidden="true" /><span class="badge">{summary.failed.length}</span>
-    </button>
+    </Button>
   {/if}
 </div>
 <div {id} class="calls" hidden={!open}>
@@ -69,14 +70,14 @@
     <div class="flow" bind:this={flow}>
       {#each calls as call, index}
         {@const label = labels[index]}
-        <button type="button" class="step" class:failed={call.status === 'Failed'} class:running={call.status === 'Running'}
+        <Button class={['step', { failed: call.status === 'Failed', running: call.status === 'Running' }]}
           title="{label} · {call.toolName} · {call.status}" aria-label="{index + 1} of {calls.length} · {label} · {call.status}"
           aria-expanded={index === selected} onclick={() => selected = index === selected ? undefined : index}>
           {#if call.status === 'Running'}<LoaderCircle class="spin" size={13} aria-hidden="true" />
           {:else if call.status === 'Failed'}<CircleX size={13} aria-hidden="true" />
           {:else}<Check size={13} aria-hidden="true" />{/if}
           <bdi dir="auto">{label}</bdi>
-        </button>
+        </Button>
       {/each}
       <svg aria-hidden="true"><path d={connectors} /></svg>
     </div>
@@ -89,34 +90,34 @@
 <style>
   .controls { display: flex; align-items: center; flex-wrap: nowrap; min-inline-size: 0; gap: 2px; }
   .divider::before { content: ''; block-size: 13px; inline-size: 1px; margin-inline: 4px 6px; background: var(--bezel); }
-  button {
+  .controls > :global(button), .flow > :global(button) {
     min-block-size: 26px;
     gap: 4px;
     padding: 2px 5px;
     background: transparent;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-12);
     border: 0;
     border-radius: var(--r-chip);
   }
-  .badge { min-inline-size: 17px; padding-inline: 4px; line-height: 17px; font-size: 11px; font-weight: 600; color: var(--ink); background: var(--pressed); border-radius: 5px; }
-  .failure, .failed { color: var(--danger); }
-  .failure .badge, .failed, .failure[aria-pressed=true] { background: var(--danger-tint); color: var(--danger); }
-  .tools :global(.chevron) { color: var(--quiet); }
-  .tools[aria-expanded=true] :global(.chevron) { transform: rotate(90deg); }
+  .badge { min-inline-size: 17px; padding-inline: 4px; line-height: 17px; font-size: var(--fs-11); font-weight: 600; color: var(--ink); background: var(--pressed); border-radius: var(--r-option); }
+  .controls :global(.failure), .flow :global(.failed) { color: var(--danger); }
+  .controls :global(.failure .badge), .flow :global(.failed), .controls :global(.failure[aria-pressed=true]) { background: var(--danger-tint); color: var(--danger); }
+  .controls :global(.tools) :global(.chevron) { color: var(--quiet); }
+  .controls :global(.tools[aria-expanded=true]) :global(.chevron) { transform: rotate(90deg); }
   .calls { flex: 1 0 100%; min-inline-size: 0; order: 2; container-type: inline-size; }
-  .flow { position: relative; display: flex; flex-wrap: wrap; gap: 8px 0; padding: 5px 0 5px 16px; }
+  .flow { position: relative; display: flex; flex-wrap: wrap; gap: 8px 0; padding-block: 5px; padding-inline: 16px 0; }
   .flow > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--quiet); stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
-  .step { flex: none; min-inline-size: 0; max-inline-size: calc(100% - 17px); min-block-size: 24px; padding: 2px 4px; margin-inline-end: 17px; font-weight: 400; }
-  .step:last-of-type { margin-inline-end: 0; max-inline-size: 100%; }
-  .step bdi { overflow: hidden; text-overflow: ellipsis; }
-  .step[aria-expanded=true] { background: var(--selection); color: var(--accent); }
-  .failed[aria-expanded=true] { background: color-mix(in srgb, var(--danger) 19%, transparent); color: var(--danger); }
-  .running { color: var(--ink); font-weight: 500; }
-  button :global(.spin) { color: var(--ai-teal); animation: activity-spin 1s linear infinite; }
+  .flow :global(.step) { flex: none; min-inline-size: 0; max-inline-size: calc(100% - 17px); min-block-size: 24px; padding: 2px 4px; margin-inline-end: 17px; font-weight: 400; }
+  .flow :global(.step:last-of-type) { margin-inline-end: 0; max-inline-size: 100%; }
+  .flow :global(.step bdi) { overflow: hidden; text-overflow: ellipsis; }
+  .flow :global(.step[aria-expanded=true]) { background: var(--selection); color: var(--accent); }
+  .flow :global(.failed[aria-expanded=true]) { background: color-mix(in srgb, var(--danger) 19%, transparent); color: var(--danger); }
+  .flow :global(.running) { color: var(--ink); font-weight: 500; }
+  .controls > :global(button) :global(.spin), .flow > :global(button) :global(.spin) { color: var(--ai-teal); animation: activity-spin 1s linear infinite; }
   @keyframes activity-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { button :global(.spin) { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .controls > :global(button) :global(.spin), .flow > :global(button) :global(.spin) { animation: none; } }
   @container (max-width: 340px) {
-    .step { font-size: 11.5px; gap: 3px; padding-inline: 2px; margin-inline-end: 15px; }
+    .flow :global(.step) { font-size: var(--fs-11-5); gap: 3px; padding-inline: 2px; margin-inline-end: 15px; }
   }
 </style>

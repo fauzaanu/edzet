@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { AlertTriangle, Download, LoaderCircle, Play, ShieldAlert, ShieldCheck, Terminal, X } from '@lucide/svelte'
   import type { ScriptCellDiagnostic } from '../../../bindings/edzet/internal/app/models'
   import type { ScriptLanguage } from './formula'
@@ -80,18 +81,18 @@
       </div>
     </div>
     <div class="banner-actions">
-      <button type="button" class="sm" disabled={busy} onclick={() => onruntimes()}>
+      <Button size="sm" disabled={busy} onclick={() => onruntimes()}>
         <Terminal size={13} strokeWidth={1.75} />
         <span>Runtimes…</span>
-      </button>
-      <button type="button" class="primary sm" disabled={busy || evaluating} onclick={onenable}>
+      </Button>
+      <Button variant="primary" size="sm" disabled={busy || evaluating} onclick={onenable}>
         {#if busy || evaluating}
           <LoaderCircle size={13} strokeWidth={1.75} class="spin" />
           <span>Enabling…</span>
         {:else}
           <span>Enable scripts</span>
         {/if}
-      </button>
+      </Button>
     </div>
   </div>
 {:else}
@@ -112,45 +113,41 @@
           <span>Running…</span>
         </span>
       {:else if errorDiagnostics.length > 0}
-        <button
-          type="button"
-          class="diag-toggle"
+        <Button variant="plain" class="diag-toggle"
           aria-expanded={showDiagnostics}
           title={showDiagnostics ? 'Hide script formula errors' : 'Inspect per-cell script formula errors'}
           onclick={() => { showDiagnostics = !showDiagnostics }}
         >
           <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>{errorCount} script {errorCount === 1 ? 'error' : 'errors'} · {showDiagnostics ? 'Hide' : 'Details'}</span>
-        </button>
+        </Button>
       {:else if errorCount > 0}
         <span class="status-note warn" role="status">
           {errorCount} script {errorCount === 1 ? 'error' : 'errors'}
         </span>
       {/if}
       {#each missingRuntimes as rt (rt)}
-        <button
-          type="button"
-          class="runtime-pill"
+        <Button variant="plain" class="runtime-pill"
           title={'Install Edzet-managed ' + runtimeName(rt) + ' runtime'}
           onclick={() => onruntimes(rt)}
         >
           <Download size={12} strokeWidth={1.75} />
           <span>Install {runtimeName(rt)} runtime</span>
-        </button>
+        </Button>
       {/each}
     </div>
     <div class="banner-actions">
-      <button type="button" class="ghost sm" disabled={evaluating || busy} title="Re-run all script formulas in this workbook" onclick={onrun}>
+      <Button variant="ghost" size="sm" disabled={evaluating || busy} title="Re-run all script formulas in this workbook" onclick={onrun}>
         <Play size={12} strokeWidth={1.75} />
         <span>Run scripts</span>
-      </button>
-      <button type="button" class="ghost sm" title="Manage isolated script runtimes and data libraries" onclick={() => onruntimes()}>
+      </Button>
+      <Button variant="ghost" size="sm" title="Manage isolated script runtimes and data libraries" onclick={() => onruntimes()}>
         <Terminal size={12} strokeWidth={1.75} />
         <span>Runtimes</span>
-      </button>
-      <button type="button" class="ghost sm" disabled={busy || evaluating} title="Revoke local script trust for this workbook" onclick={ondisable}>
+      </Button>
+      <Button variant="ghost" size="sm" disabled={busy || evaluating} title="Revoke local script trust for this workbook" onclick={ondisable}>
         <span>Disable trust</span>
-      </button>
+      </Button>
     </div>
   </div>
 
@@ -161,14 +158,12 @@
           <li class="diag-item">
             <div class="diag-row">
               {#if onjump && diag.cell}
-                <button
-                  type="button"
-                  class="ghost diag-jump"
+                <Button variant="ghost" class="diag-jump"
                   title={'Jump to ' + diagLocation(diag)}
                   onclick={() => onjump(diag.sheet, diag.cell)}
                 >
                   <bdi dir="ltr">{diagLocation(diag)}</bdi>
-                </button>
+                </Button>
               {:else}
                 <code class="diag-ref" dir="ltr">{diagLocation(diag)}</code>
               {/if}
@@ -189,41 +184,11 @@
   <div class="script-error" role="alert">
     <span>{error}</span>
     {#if ondismisserror}
-      <button type="button" class="icon ghost sm" aria-label="Dismiss script error" title="Dismiss" onclick={ondismisserror}>
+      <IconButton size="sm" label="Dismiss script error" title="Dismiss" onclick={ondismisserror}>
         <X size={13} strokeWidth={1.75} />
-      </button>
+      </IconButton>
     {/if}
   </div>
-
-  {#if showDiagnostics && errorDiagnostics.length > 0}
-    <div class="script-diagnostics" role="region" aria-label="Script formula error details">
-      <ul class="diag-list">
-        {#each errorDiagnostics as diag, i (`${diag.sheet}!${diag.cell}:${i}`)}
-          <li class="diag-item">
-            <div class="diag-row">
-              {#if onjump && diag.cell}
-                <button
-                  type="button"
-                  class="ghost diag-jump"
-                  title={'Jump to ' + diagLocation(diag)}
-                  onclick={() => onjump(diag.sheet, diag.cell)}
-                >
-                  <bdi dir="ltr">{diagLocation(diag)}</bdi>
-                </button>
-              {:else}
-                <code class="diag-ref" dir="ltr">{diagLocation(diag)}</code>
-              {/if}
-              <code class="lang-tag">{formulaTag(diag.lang)}</code>
-              <span class="diag-message" dir="auto" data-selectable>{diag.error}</span>
-            </div>
-            {#if diag.stdout}
-              <pre class="diag-stdout" dir="ltr" data-selectable>{diag.stdout}</pre>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    </div>
-  {/if}
 {/if}
 
 <style>
@@ -334,7 +299,7 @@
     color: var(--warning);
     font-weight: 500;
   }
-  .diag-toggle {
+  .trusted-lead :global(.diag-toggle) {
     min-block-size: 24px;
     padding: 1px 8px;
     gap: 5px;
@@ -345,10 +310,10 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .diag-toggle:hover:not(:disabled) {
+  .trusted-lead :global(.diag-toggle:hover:not(:disabled)) {
     background: color-mix(in srgb, var(--warning-tint) 85%, var(--warning) 15%);
   }
-  .diag-toggle:focus-visible {
+  .trusted-lead :global(.diag-toggle:focus-visible) {
     text-decoration: underline;
   }
   .script-diagnostics {
@@ -385,7 +350,7 @@
     gap: 6px 8px;
     min-inline-size: 0;
   }
-  .diag-jump {
+  .diag-row :global(.diag-jump) {
     flex: none;
     min-block-size: 22px;
     padding: 0 6px;
@@ -395,8 +360,8 @@
     font-size: var(--fs-11);
     font-weight: 600;
   }
-  .diag-jump:hover,
-  .diag-jump:focus-visible {
+  .diag-row :global(.diag-jump:hover),
+  .diag-row :global(.diag-jump:focus-visible) {
     background: var(--selection);
     text-decoration: underline;
   }
@@ -427,7 +392,7 @@
     max-block-size: 80px;
     overflow-y: auto;
   }
-  .runtime-pill {
+  .trusted-lead :global(.runtime-pill) {
     min-block-size: 24px;
     padding: 1px 8px;
     gap: 5px;
@@ -438,7 +403,7 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .runtime-pill:hover:not(:disabled) {
+  .trusted-lead :global(.runtime-pill:hover:not(:disabled)) {
     background: color-mix(in srgb, var(--warning-tint) 85%, var(--warning) 15%);
   }
   .banner-actions {
@@ -448,7 +413,7 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .script-banner.trusted .banner-actions button {
+  .script-banner.trusted .banner-actions :global(button) {
     min-block-size: 26px;
     padding: 2px 8px;
     font-size: var(--fs-12);

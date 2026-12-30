@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { ArrowRight, Ban, Check, ChevronRight, CircleX, Clock, Loader, Square, Workflow } from '@lucide/svelte'
   import type { Subagent } from '../api/chat'
   import { errorMessage } from '../api/errors'
@@ -50,7 +51,7 @@
 <div class="agents">
   {#if grouped}
     <div class="agents-head">
-      <button type="button" class="heading" aria-expanded={open} aria-controls={id} onclick={() => open = !open}>
+      <Button class="heading" aria-expanded={open} aria-controls={id} onclick={() => open = !open}>
         <Workflow size={14} aria-hidden="true" />{tasks.length} sub-agents
         {#if !open}
           {#each totals as [icon, total]}
@@ -62,14 +63,14 @@
           {/each}
         {/if}
         <ChevronRight size={12} aria-hidden="true" />
-      </button>
+      </Button>
       {#if liveTasks.length > 1}
-        <button type="button" class="cancel-all" disabled={allCancelling}
+        <Button class="cancel-all" disabled={allCancelling}
           title={allCancelling ? 'Cancelling running sub-agents…' : 'Cancel all running sub-agents'}
           aria-label={allCancelling ? 'Cancelling running sub-agents' : 'Cancel all running sub-agents'}
           onclick={() => void cancelAll()}>
           <Square size={9} fill="currentColor" aria-hidden="true" />{allCancelling ? 'Cancelling…' : 'Cancel all'}
-        </button>
+        </Button>
       {/if}
     </div>
   {/if}
@@ -80,7 +81,7 @@
       {@const StatusIcon = statusIcons[card.statusIcon]}
       {@const model = modelLabel(card.harness, card.model)}
       <div class="branch">
-        <button type="button" class="subagent" data-subagent={card.taskId}
+        <Button class="subagent" data-subagent={card.taskId}
           title="{card.title} · {card.roleLabel} · {model}" aria-label="Open sub-agent {card.title} · {model} · {cancelling ? 'Cancelling' : card.statusLabel}"
           onclick={() => chatThreads.inspect(card.taskId)}>
           <ProviderIcon provider={card.harness} size={16} />
@@ -95,14 +96,14 @@
             {/if}
           </span>
           <ArrowRight size={14} aria-hidden="true" />
-        </button>
+        </Button>
         {#if card.canCancel}
-          <button type="button" class="cancel-task" disabled={cancelling}
+          <Button class="cancel-task" disabled={cancelling}
             title={cancelling ? 'Cancelling sub-agent…' : 'Cancel sub-agent'}
             aria-label={cancelling ? 'Cancelling sub-agent ' + card.title : 'Cancel sub-agent ' + card.title}
             onclick={() => void cancelOne(card.taskId)}>
             <Square size={9} fill="currentColor" aria-hidden="true" />
-          </button>
+          </Button>
         {/if}
       </div>
     {/each}
@@ -113,29 +114,29 @@
 <style>
   .agents { min-inline-size: 0; }
   .agents-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-inline-size: 0; }
-  button { gap: 6px; padding: 2px 4px; background: transparent; font-size: 12px; color: var(--muted); }
-  .heading { flex: 1 1 auto; min-inline-size: 0; flex-wrap: wrap; justify-content: start; min-block-size: 26px; padding-inline-start: 0; }
-  .heading[aria-expanded=true] :global(svg:last-child) { transform: rotate(90deg); }
-  .cancel-all { flex: none; min-block-size: 24px; padding: 2px 6px; font-size: 11.5px; color: var(--muted); }
-  .cancel-all:hover:not(:disabled) { background: var(--danger-tint); color: var(--danger); }
+  .agents :global(button) { gap: 6px; padding: 2px 4px; background: transparent; font-size: var(--fs-12); color: var(--muted); }
+  .agents-head :global(.heading) { flex: 1 1 auto; min-inline-size: 0; flex-wrap: wrap; justify-content: start; min-block-size: 26px; padding-inline-start: 0; }
+  .agents-head :global(.heading[aria-expanded=true]) :global(svg:last-child) { transform: rotate(90deg); }
+  .agents-head :global(.cancel-all) { flex: none; min-block-size: 24px; padding: 2px 6px; font-size: var(--fs-11-5); color: var(--muted); }
+  .agents-head :global(.cancel-all:hover:not(:disabled)) { background: var(--danger-tint); color: var(--danger); }
   .grouped { margin-inline-start: 7px; min-inline-size: 0; }
   .branch { display: flex; align-items: center; gap: 2px; min-inline-size: 0; }
-  .has-cancel .branch:not(:has(.cancel-task)) { padding-inline-end: 28px; }
+  .has-cancel .branch:not(:has(:global(.cancel-task))) { padding-inline-end: 28px; }
   .grouped .branch { position: relative; padding-inline-start: 16px; }
   .grouped .branch::before, .grouped .branch:not(:last-child)::after {
-    content: ''; position: absolute; left: 0; top: 0; border-left: 1px solid var(--bezel);
+    content: ''; position: absolute; inset-inline-start: 0; top: 0; border-inline-start: 1px solid var(--bezel);
   }
-  .grouped .branch::before { width: 12px; height: 16px; border-bottom: 1px solid var(--bezel); border-bottom-left-radius: 7px; }
+  .grouped .branch::before { width: 12px; height: 16px; border-bottom: 1px solid var(--bezel); border-end-start-radius: var(--r-small); }
   .grouped .branch:not(:last-child)::after { top: 14px; bottom: 0; }
-  .subagent { flex: 1 1 auto; min-inline-size: 0; justify-content: start; min-block-size: 32px; }
-  .cancel-task { flex: none; inline-size: 26px; min-block-size: 26px; padding: 0; color: var(--muted); }
-  .cancel-task:hover:not(:disabled) { background: var(--danger-tint); color: var(--danger); }
-  .title { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: start; font-size: 12.5px; color: var(--ink); }
-  .kind { flex: none; font-size: 11px; white-space: nowrap; }
-  .status { display: inline-flex; flex: none; gap: 4px; align-items: center; font-size: 11.5px; white-space: nowrap; }
+  .branch :global(.subagent) { flex: 1 1 auto; min-inline-size: 0; justify-content: start; min-block-size: 32px; }
+  .branch :global(.cancel-task) { flex: none; inline-size: 26px; min-block-size: 26px; padding: 0; color: var(--muted); }
+  .branch :global(.cancel-task:hover:not(:disabled)) { background: var(--danger-tint); color: var(--danger); }
+  .title { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: start; font-size: var(--fs-12-5); color: var(--ink); }
+  .kind { flex: none; font-size: var(--fs-11); white-space: nowrap; }
+  .status { display: inline-flex; flex: none; gap: 4px; align-items: center; font-size: var(--fs-11-5); white-space: nowrap; }
   .status.danger { color: var(--danger); }
   .status.live :global(svg) { color: var(--ai-teal); animation: task-spin 1.1s linear infinite; }
-  .error { margin: 4px 0 0; font-size: 12px; }
+  .error { margin: 4px 0 0; font-size: var(--fs-12); }
   @keyframes task-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .status.live :global(svg) { animation: none; }

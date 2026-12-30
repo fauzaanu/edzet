@@ -56,7 +56,7 @@ test('Appearance owns file browser positioning on both sides', () => {
 test('the active project always shows its files and only inactive headers switch projects', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.match(tree, /\{#if card.active\}\s*<div class="card-title" role="heading"[^>]*aria-current="location"/)
-  assert.match(tree, /\{:else\}\s*<button class="ft-item card-title"[^]*?onclick=\{\(\) => switchTo\(card\)\}/)
+  assert.match(tree, /\{:else\}\s*<Button variant="plain" class="ft-item card-title"[^]*?onclick=\{\(\) => switchTo\(card\)\}/)
   assert.match(tree, /\{#if card.active && studio.project\}[^]*?<FileListPane/)
   assert.doesNotMatch(tree, /other-projects|Other projects/)
 })
@@ -97,7 +97,7 @@ test('shell layout aligns docked vertical tools, empty canvas under overlay chat
   assert.match(dock, /onpointercancel=\{finishResize\}/)
 
   // DocumentTree and FileListPane prevent horizontal blow-out on narrow sidebars.
-  assert.match(tree, /\.card-head \.card-title > span \{ min-inline-size: 0; \}/)
+  assert.match(tree, /\.card-head :global\(\.card-title > span\) \{ min-inline-size: 0; \}/)
   assert.match(pane, /overflow-x: hidden;\s*overflow-y: auto;/)
 })
 
@@ -150,7 +150,7 @@ test('only the active project has a monogram and Add menu, inactive projects sho
   const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project}'))
   assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if card.active && view.summary/)
   assert.match(head, /\{#if card.active\}[^]*?class="monogram"[^]*?class="card-side"[^]*?<Popover label=\{'Add to '/)
-  assert.match(head, /\{:else\}\s*<button class="ft-item card-title"[^]*?<ArrowLeftRight[^]*?view.summary && !card.missing[^]*?class="tab-count"[^]*?>\{count\}/)
+  assert.match(head, /\{:else\}\s*<Button variant="plain" class="ft-item card-title"[^]*?<ArrowLeftRight[^]*?view.summary && !card.missing[^]*?class="tab-count"[^]*?>\{count\}/)
   assert.match(head, /<Popover label=\{'Add to '/)
   assert.doesNotMatch(head, /moreButton|<Plus /)
   assert.match(head, /triggerClass="ghost card-new"[^]*trigger\(\)\}Add/)
@@ -212,10 +212,10 @@ test('Sheets groups every tool into Home, Insert, Data and View tabs', () => {
   for (const name of ['Sort ascending', 'Sort descending', 'aria-label="Filter"', 'Data validation', 'Conditional formatting']) assert.ok(data.includes(name), 'Data: ' + name)
   for (const name of ['label="Freeze"', 'Right to left', 'label="Export"', 'Keyboard shortcuts']) assert.ok(view.includes(name), 'View: ' + name)
   // Undo, Redo and Find stay on every tab.
-  assert.match(toolbar, /\{#snippet lead\(\)\}[^]*aria-label="Undo"[^]*aria-label="Redo"[^]*\{\/snippet\}/)
-  assert.match(toolbar, /\{#snippet trail\(\)\}[^]*aria-label="Find and replace"[^]*\{\/snippet\}/)
+  assert.match(toolbar, /\{#snippet lead\(\)\}[^]*<IconButton\b[^>]*label="Undo"[^]*<IconButton\b[^>]*label="Redo"[^]*\{\/snippet\}/)
+  assert.match(toolbar, /\{#snippet trail\(\)\}[^]*<IconButton\b[^>]*label="Find and replace"[^]*\{\/snippet\}/)
   // The number format keeps room for its chevron.
-  assert.match(toolbar, /select \{ padding-inline: 8px 26px; background-position: right 13px center, right 9px center; \}/)
+  assert.match(toolbar, /:global\(\.sheet-toolbar select\) \{ padding-inline: 8px 26px; background-position: right 13px center, right 9px center; \}/)
   // Labels stay at one word or two.
   for (const [, label] of toolbar.matchAll(/<span class="tt-label">([^<]+)<\/span>/g)) assert.ok(label.split(/\s+/).length <= 3, label)
 })
@@ -224,7 +224,7 @@ test('Slides uses the same tabbed toolbar and its format bar never wraps', () =>
   const deck = read('../src/lib/presentations/PresentationWorkspace.svelte')
   assert.match(deck, /<ToolbarTabs label="Presentation tools" storageKey="slides" tabs=\{toolbarTabs\} class="deck-toolbar">/)
   assert.match(deck, /id: 'home', label: 'Home'[^]*deckEditor\.view === 'edit' \? \[\{ id: 'insert', label: 'Insert'[^]*id: 'design', label: 'Design'/)
-  assert.match(deck, /\{#snippet trail\(\)\}\s*<div class="segmented" role="radiogroup" aria-label="Deck view">[^]*label="Present"[^]*label="Export"[^]*\{\/snippet\}/)
+  assert.match(deck, /\{#snippet trail\(\)\}\s*<div class="deck-views">\s*<SegmentedControl label="Deck view" options=\{views\} value=\{deckEditor\.view\}[^]*label="Present"[^]*label="Export"[^]*\{\/snippet\}/)
   for (const name of ['Insert text box', 'Insert image', 'Insert shape', 'Insert table', 'Insert chart', 'Insert audio or video',
     'label="Masters"', 'label="Transition"', 'Duplicate slide', 'Delete slide', 'label="New slide"']) assert.ok(deck.includes(name), name)
   assert.match(deck, /\.format-bar \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/)

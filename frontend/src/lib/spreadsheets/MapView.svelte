@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import {
     MAP_DIVERGING,
     MAX_MAP_ZOOM,
@@ -549,7 +550,7 @@
                       <span class="ref-list">
                         {#each diag.refs as ref, ri (ri)}
                           {#if ondrill}
-                            <button type="button" class="ref-btn" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</button>
+                            <Button variant="plain" class="ref-btn" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</Button>
                           {:else}
                             <span class="ref-label">{ref}</span>
                           {/if}
@@ -570,19 +571,19 @@
 
   <div class="camera-bar" role="toolbar" aria-label="Map camera controls">
     <div class="cam-group">
-      <button type="button" class="ghost sm" aria-label="Zoom out" title="Zoom out" disabled={oncamera ? (summary.zoom ?? 0) <= 0 : localZoom <= 1} onclick={() => adjustZoom(-1)}>−</button>
+      <Button variant="ghost" size="sm" aria-label="Zoom out" title="Zoom out" disabled={oncamera ? (summary.zoom ?? 0) <= 0 : localZoom <= 1} onclick={() => adjustZoom(-1)}>−</Button>
       <span class="cam-readout" dir="ltr">
         Zoom {(oncamera ? summary.zoom : summary.zoom + Math.log2(localZoom)).toFixed(1)}
       </span>
-      <button type="button" class="ghost sm" aria-label="Zoom in" title="Zoom in" disabled={oncamera ? (summary.zoom ?? 0) >= MAX_MAP_ZOOM : localZoom >= 8} onclick={() => adjustZoom(1)}>+</button>
+      <Button variant="ghost" size="sm" aria-label="Zoom in" title="Zoom in" disabled={oncamera ? (summary.zoom ?? 0) >= MAX_MAP_ZOOM : localZoom >= 8} onclick={() => adjustZoom(1)}>+</Button>
     </div>
     <div class="cam-group" aria-label="Pan controls">
-      <button type="button" class="ghost sm" aria-label="Pan west" title="Pan west" onclick={() => panCamera(-1, 0)}>←</button>
-      <button type="button" class="ghost sm" aria-label="Pan north" title="Pan north" onclick={() => panCamera(0, 1)}>↑</button>
-      <button type="button" class="ghost sm" aria-label="Pan south" title="Pan south" onclick={() => panCamera(0, -1)}>↓</button>
-      <button type="button" class="ghost sm" aria-label="Pan east" title="Pan east" onclick={() => panCamera(1, 0)}>→</button>
+      <Button variant="ghost" size="sm" aria-label="Pan west" title="Pan west" onclick={() => panCamera(-1, 0)}>←</Button>
+      <Button variant="ghost" size="sm" aria-label="Pan north" title="Pan north" onclick={() => panCamera(0, 1)}>↑</Button>
+      <Button variant="ghost" size="sm" aria-label="Pan south" title="Pan south" onclick={() => panCamera(0, -1)}>↓</Button>
+      <Button variant="ghost" size="sm" aria-label="Pan east" title="Pan east" onclick={() => panCamera(1, 0)}>→</Button>
     </div>
-    <button type="button" class="ghost sm" title="Reset camera" onclick={resetCameraView}>Reset</button>
+    <Button variant="ghost" size="sm" title="Reset camera" onclick={resetCameraView}>Reset</Button>
     <span class="cam-meta" dir="ltr">
       {summary.projection || 'equirectangular'} · {summary.centerLon.toFixed(1)}°, {summary.centerLat.toFixed(1)}°
     </span>
@@ -893,14 +894,14 @@
       <div class="status-actions">
         {#if selectedMark.mark.ref}
           {#if ondrill}
-            <button type="button" class="ref-btn" aria-label={'Go to ' + selectedMark.mark.ref} onclick={() => ondrill?.(selectedMark.mark.ref!)}>
+            <Button variant="plain" class="ref-btn" aria-label={'Go to ' + selectedMark.mark.ref} onclick={() => ondrill?.(selectedMark.mark.ref!)}>
               Ref {selectedMark.mark.ref}
-            </button>
+            </Button>
           {:else}
             <span class="ref-label" dir="ltr">{selectedMark.mark.ref}</span>
           {/if}
         {/if}
-        <button type="button" class="ghost sm" onclick={() => { selected = null }}>Clear</button>
+        <Button variant="ghost" size="sm" onclick={() => { selected = null }}>Clear</Button>
       </div>
     {:else if selectedCluster}
       <div class="cluster-detail">
@@ -917,7 +918,7 @@
             <span class="status-meta" dir="ltr">({selectedCluster.lat.toFixed(4)}°, {selectedCluster.lon.toFixed(4)}°)</span>
           </div>
           <div class="status-actions">
-            <button type="button" class="ghost sm" onclick={() => { selected = null }}>Clear</button>
+            <Button variant="ghost" size="sm" onclick={() => { selected = null }}>Clear</Button>
           </div>
         </div>
         {#if selectedCluster.refs?.length}
@@ -926,7 +927,7 @@
             <span class="ref-list">
               {#each selectedCluster.refs as ref, ri (ri)}
                 {#if ondrill}
-                  <button type="button" class="ref-btn" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</button>
+                  <Button variant="plain" class="ref-btn" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</Button>
                 {:else}
                   <span class="ref-label" dir="ltr">{ref}</span>
                 {/if}
@@ -956,14 +957,14 @@
       <div class="status-actions">
         {#if selectedArc.ref}
           {#if ondrill}
-            <button type="button" class="ref-btn" aria-label={'Go to ' + selectedArc.ref} onclick={() => ondrill?.(selectedArc.ref!)}>
+            <Button variant="plain" class="ref-btn" aria-label={'Go to ' + selectedArc.ref} onclick={() => ondrill?.(selectedArc.ref!)}>
               Ref {selectedArc.ref}
-            </button>
+            </Button>
           {:else}
             <span class="ref-label" dir="ltr">{selectedArc.ref}</span>
           {/if}
         {/if}
-        <button type="button" class="ghost sm" onclick={() => { selected = null }}>Clear</button>
+        <Button variant="ghost" size="sm" onclick={() => { selected = null }}>Clear</Button>
       </div>
     {:else}
       <span class="status-caption">
@@ -1001,9 +1002,9 @@
     {#if tablePages > 1}
       <div class="table-controls">
         <div class="pager">
-          <button type="button" class="ghost sm" disabled={safeTablePage === 0} onclick={() => { tablePage = safeTablePage - 1 }}>Previous</button>
+          <Button variant="ghost" size="sm" disabled={safeTablePage === 0} onclick={() => { tablePage = safeTablePage - 1 }}>Previous</Button>
           <span dir="ltr">{safeTablePage + 1} / {tablePages}</span>
-          <button type="button" class="ghost sm" disabled={safeTablePage >= tablePages - 1} onclick={() => { tablePage = safeTablePage + 1 }}>Next</button>
+          <Button variant="ghost" size="sm" disabled={safeTablePage >= tablePages - 1} onclick={() => { tablePage = safeTablePage + 1 }}>Next</Button>
         </div>
       </div>
     {/if}
@@ -1023,9 +1024,9 @@
             {#each visibleMarks as item (item.key)}
               <tr class:active-row={selected?.kind === 'mark' && selected.key === item.key}>
                 <td>
-                  <button type="button" class="row-select" onclick={() => toggleSelection({ kind: 'mark', key: item.key })}>
+                  <Button variant="plain" class="row-select" onclick={() => toggleSelection({ kind: 'mark', key: item.key })}>
                     <bdi>{item.display}</bdi>
-                  </button>
+                  </Button>
                 </td>
                 <td dir="ltr">{item.mark.id}</td>
                 <td>
@@ -1043,7 +1044,7 @@
                 <td dir="ltr">
                   {#if item.mark.ref}
                     {#if ondrill}
-                      <button type="button" class="ref-btn" aria-label={'Go to ' + item.mark.ref} onclick={() => ondrill?.(item.mark.ref!)}>{item.mark.ref}</button>
+                      <Button variant="plain" class="ref-btn" aria-label={'Go to ' + item.mark.ref} onclick={() => ondrill?.(item.mark.ref!)}>{item.mark.ref}</Button>
                     {:else}
                       {item.mark.ref}
                     {/if}
@@ -1070,9 +1071,9 @@
             {#each visibleClusters as cl (cl.id)}
               <tr class:active-row={selected?.kind === 'cluster' && selected.id === cl.id}>
                 <td>
-                  <button type="button" class="row-select" onclick={() => toggleSelection({ kind: 'cluster', id: cl.id })}>
+                  <Button variant="plain" class="row-select" onclick={() => toggleSelection({ kind: 'cluster', id: cl.id })}>
                     <bdi>{cl.label || cl.id}</bdi>
-                  </button>
+                  </Button>
                 </td>
                 <td dir="ltr">{cl.count}</td>
                 <td dir="ltr">{cl.hasValue && cl.value != null ? mapNumber(cl.value) : '—'}</td>
@@ -1082,7 +1083,7 @@
                     <span class="ref-list">
                       {#each cl.refs.slice(0, 6) as ref, ri (ri)}
                         {#if ondrill}
-                          <button type="button" class="ref-btn" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</button>
+                          <Button variant="plain" class="ref-btn" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</Button>
                         {:else}
                           {ref}
                         {/if}
@@ -1112,9 +1113,9 @@
             {#each visibleArcs as a (a.id)}
               <tr class:active-row={selected?.kind === 'arc' && selected.id === a.id}>
                 <td>
-                  <button type="button" class="row-select" onclick={() => toggleSelection({ kind: 'arc', id: a.id })}>
+                  <Button variant="plain" class="row-select" onclick={() => toggleSelection({ kind: 'arc', id: a.id })}>
                     <bdi>{a.from || '?'}</bdi>
-                  </button>
+                  </Button>
                 </td>
                 <td><bdi>{a.to || '?'}</bdi></td>
                 <td dir="ltr">{mapNumber(a.weight)}</td>
@@ -1124,7 +1125,7 @@
                 <td dir="ltr">
                   {#if a.ref}
                     {#if ondrill}
-                      <button type="button" class="ref-btn" aria-label={'Go to ' + a.ref} onclick={() => ondrill?.(a.ref!)}>{a.ref}</button>
+                      <Button variant="plain" class="ref-btn" aria-label={'Go to ' + a.ref} onclick={() => ondrill?.(a.ref!)}>{a.ref}</Button>
                     {:else}
                       {a.ref}
                     {/if}
@@ -1143,17 +1144,29 @@
 
 <style>
   .map-view {
+    /* ui-ignore color -- Water fill separates land from the map background */
     --map-ocean: light-dark(#eef4fa, #18212b);
+    /* ui-ignore color -- Water outline preserves the map boundary */
     --map-ocean-stroke: light-dark(#cbd6e2, #324152);
+    /* ui-ignore color -- Graticule contrast against water */
     --map-grid: light-dark(#dce6f0, #253344);
+    /* ui-ignore color -- Unmatched basemap land fill */
     --map-basemap: light-dark(#e7edf4, #28323e);
+    /* ui-ignore color -- Basemap boundaries remain distinct from data strokes */
     --map-basemap-stroke: light-dark(#bcc8d6, #3e4d5e);
+    /* ui-ignore color -- Regions lacking observations use a neutral fill */
     --map-nodata: light-dark(#e6ecf2, #2b323b);
+    /* ui-ignore color -- Hatching distinguishes missing data from low values */
     --map-nodata-hatch: light-dark(#c5d0dc, #46515e);
+    /* ui-ignore color -- Outline for missing observations */
     --map-nodata-stroke: light-dark(#8b99a8, #6c7a89);
+    /* ui-ignore color -- Region boundaries contrast with the choropleth scale */
     --map-data-stroke: light-dark(#334155, #0f172a);
+    /* ui-ignore color -- Matched regions need a separate categorical fill */
     --map-matched: light-dark(#cde2f5, #2b4c70);
+    /* ui-ignore color -- Locator marks must contrast with the map palette */
     --map-locator: light-dark(#c2410c, #fb923c);
+    /* ui-ignore color -- Geographic outlines separate adjacent features */
     --map-stroke: light-dark(#8d9ead, #5d6e80);
 
     display: grid;
@@ -1170,7 +1183,7 @@
   }
   .loading-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .loading-pct { font-weight: 600; color: var(--ink); }
-  .progress-track { block-size: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .progress-track { block-size: 4px; border-radius: var(--r-mark); background: var(--line); overflow: hidden; }
   .progress-fill { block-size: 100%; background: var(--accent-solid); transition: inline-size 120ms ease; }
 
   .diag-banner {
@@ -1207,7 +1220,7 @@
 
   .region-label {
     fill: var(--ink);
-    font-size: 10.5px;
+    font-size: var(--fs-badge);
     font-weight: 600;
     paint-order: stroke;
     stroke: var(--paper);
@@ -1215,7 +1228,7 @@
     stroke-linejoin: round;
     pointer-events: none;
   }
-  .cluster-count { fill: #ffffff; font-size: 10.5px; font-weight: 700; pointer-events: none; }
+  .cluster-count { color-scheme: light; fill: var(--on-accent); font-size: var(--fs-badge); font-weight: 700; pointer-events: none; }
 
   .legend-strip {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -1223,11 +1236,11 @@
   }
   .legend-cats, .legend-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .legend-ramp { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; }
-  .ramp-bar { display: inline-flex; border: 1px solid var(--bezel); border-radius: 3px; overflow: hidden; }
+  .ramp-bar { display: inline-flex; border: 1px solid var(--bezel); border-radius: var(--r-link); overflow: hidden; }
   .ramp-bar span { inline-size: 20px; block-size: 10px; }
   .legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); }
   .legend-meta { color: var(--muted); }
-  .swatch { flex: none; inline-size: 11px; block-size: 11px; border-radius: 2px; border: 1px solid var(--bezel); }
+  .swatch { flex: none; inline-size: 11px; block-size: 11px; border-radius: var(--r-mark); border: 1px solid var(--bezel); }
   .solid-zero { border-color: var(--map-data-stroke); }
   .missing-swatch {
     background: repeating-linear-gradient(
@@ -1240,7 +1253,7 @@
     border: 1px dashed var(--map-nodata-stroke);
   }
   .tiny-swatch {
-    flex: none; inline-size: 12px; block-size: 12px; border-radius: 999px;
+    flex: none; inline-size: 12px; block-size: 12px; border-radius: var(--r-full);
     border: 1.5px dashed var(--map-locator);
     background: radial-gradient(circle, var(--ink) 26%, transparent 28%);
   }
@@ -1275,12 +1288,12 @@
   }
   .members-label { color: var(--muted); font-weight: 500; }
   .ref-list { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
-  .ref-btn {
+  .map-view :global(.ref-btn) {
     padding: 1px 4px; min-block-size: 0; border: 0; background: transparent;
     color: var(--accent); font: inherit; font-family: var(--mono-font);
     text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px;
   }
-  .ref-btn:hover, .ref-btn:focus-visible { background: var(--selection); text-decoration-color: currentColor; }
+  .map-view :global(.ref-btn:hover), .map-view :global(.ref-btn:focus-visible) { background: var(--selection); text-decoration-color: currentColor; }
   .ref-label { font-family: var(--mono-font); color: var(--muted); }
 
   .attribution-footer {
@@ -1293,19 +1306,19 @@
 
   .data-table { min-inline-size: 0; }
   .data-table summary { cursor: pointer; color: var(--accent); }
-  .data-table summary:focus-visible, button:focus-visible { text-decoration: underline; }
+  .data-table summary:focus-visible, .map-view :global(button:focus-visible) { text-decoration: underline; }
   .table-controls { display: flex; justify-content: flex-end; margin-block-start: 6px; }
   .pager { display: flex; align-items: center; gap: 4px; color: var(--muted); }
   .scroll { max-block-size: 14rem; overflow: auto; margin-block-start: 6px; }
   table { border-spacing: 0; inline-size: 100%; text-align: start; font-variant-numeric: tabular-nums; }
   th, td { text-align: start; padding: 5px 6px; border-block-end: 1px solid var(--line); }
-  th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--surface); white-space: nowrap; color: var(--muted); font-weight: 600; }
+  th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--surface); white-space: nowrap; color: var(--muted); font-weight: 600; }
   tr.active-row td { background: var(--selection); }
-  .row-select {
+  .map-view :global(.row-select) {
     padding: 0; min-block-size: 0; border: 0; background: transparent;
     color: var(--ink); font: inherit; text-align: start;
   }
-  .row-select:hover, .row-select:focus-visible { color: var(--accent); text-decoration: underline; }
+  .map-view :global(.row-select:hover), .map-view :global(.row-select:focus-visible) { color: var(--accent); text-decoration: underline; }
 
   @media (prefers-reduced-motion: reduce) {
     .progress-fill { transition: none; }
@@ -1313,8 +1326,7 @@
   @media print {
     .loading-banner, .camera-bar, .status-actions, .data-table { display: none; }
     .map-view {
-      color: black; --ink: black; --paper: white; --surface: #f8fafc; --muted: #333;
-      --line: #ccc; --warning: #8f2b1e; --warning-tint: #fff4e6; print-color-adjust: exact;
+      color-scheme: light; color: var(--ink); print-color-adjust: exact;
     }
   }
 </style>

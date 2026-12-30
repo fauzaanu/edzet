@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { tick } from 'svelte'
   import { Keyboard, RotateCcw, Search, TriangleAlert } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -224,7 +225,7 @@
     <div class="palette">
       <label class="search">
         <Search size={16} strokeWidth={1.75} aria-hidden="true" />
-        <input bind:this={input} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
+        <Input bind:ref={input} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
           placeholder="Search commands" aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls={listId}
           aria-activedescendant={active < count ? listId + '-' + active : undefined} onkeydown={key} />
       </label>
@@ -233,10 +234,10 @@
         <ul id={listId} role="listbox" aria-label="Commands" bind:this={list}>
           {#each coreShown as own, index (own.key)}
             <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { if (active !== index) active = index }}>
-              <button class="run" type="button" tabindex="-1" title={own.description} onclick={() => runCore(own)}>
+              <Button variant="plain" class="run" tabindex={-1} title={own.description} onclick={() => runCore(own)}>
                 <span class="name">{own.name}</span>
                 <span class="group">Edzet</span>
-              </button>
+              </Button>
               {#if own.chord}<span class="keys">{@render shortcutKeys(own.chord)}</span>{/if}
             </li>
           {/each}
@@ -244,29 +245,28 @@
             {@const index = coreShown.length + position}
             {@const shortcut = shortcuts.get(command.key)}
             <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { if (active !== index) active = index }}>
-              <button class="run" type="button" tabindex="-1" title={command.description || command.name} onclick={() => run(command)}>
+              <Button variant="plain" class="run" tabindex={-1} title={command.description || command.name} onclick={() => run(command)}>
                 <span class="name" dir="auto">{command.name}</span>
                 <span class="group" dir="auto">{groupOf(command)}</span>
-              </button>
+              </Button>
               <span class="keys">
                 {#if capturing === command.key}
-                  <!-- svelte-ignore a11y_autofocus -->
-                  <button class="ghost sm capture" type="button" autofocus title="Press the new shortcut. Backspace clears it, Escape cancels."
-                    onkeydown={event => capture(event, command)} onblur={() => { if (capturing === command.key) capturing = '' }}>Press keys</button>
+                  <Button variant="ghost" size="sm" class="capture" autofocus title="Press the new shortcut. Backspace clears it, Escape cancels."
+                    onkeydown={event => capture(event, command)} onblur={() => { if (capturing === command.key) capturing = '' }}>Press keys</Button>
                 {:else}
                   {#if shortcut?.note}
                     <span class="conflict" title={shortcut.note}><TriangleAlert size={12} strokeWidth={2} aria-hidden="true" /><span class="sr">{shortcut.note}</span></span>
                   {/if}
                   {#if shortcut?.chord}{@render shortcutKeys(shortcut.chord, !!shortcut.note)}{/if}
-                  <button class="ghost icon sm" type="button" title={'Rebind shortcut for ' + command.name}
-                    aria-label={'Rebind shortcut for ' + command.name} onclick={() => { error = ''; capturing = command.key }}>
+                  <IconButton size="sm" title={'Rebind shortcut for ' + command.name}
+                    label={'Rebind shortcut for ' + command.name} onclick={() => { error = ''; capturing = command.key }}>
                     <Keyboard size={13} strokeWidth={1.75} />
-                  </button>
+                  </IconButton>
                   {#if shortcut?.overridden}
-                    <button class="ghost icon sm" type="button" title="Reset to the plugin's shortcut"
-                      aria-label={'Reset shortcut for ' + command.name} onclick={() => set(command, null)}>
+                    <IconButton size="sm" title="Reset to the plugin's shortcut"
+                      label={'Reset shortcut for ' + command.name} onclick={() => set(command, null)}>
                       <RotateCcw size={13} strokeWidth={1.75} />
-                    </button>
+                    </IconButton>
                   {/if}
                 {/if}
               </span>
@@ -275,11 +275,11 @@
           {#each results as result, offset (result.key)}
             {@const index = coreShown.length + shown.length + offset}
             <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { if (active !== index) active = index }}>
-              <button class="run" type="button" tabindex="-1" title={result.subtitle || result.title} onclick={() => pick(result)}>
+              <Button variant="plain" class="run" tabindex={-1} title={result.subtitle || result.title} onclick={() => pick(result)}>
                 <span class="name" dir="auto">{result.title}</span>
                 {#if result.subtitle}<span class="group detail" dir="auto">{result.subtitle}</span>{/if}
                 <span class="group" dir="auto">{result.label}</span>
-              </button>
+              </Button>
             </li>
           {/each}
         </ul>
@@ -306,7 +306,7 @@
   .search:hover { border-color: var(--field-line); }
   .search:focus-within { border-color: var(--field-line); background: var(--paper); color: var(--muted); }
   .search :global(svg) { flex: none; }
-  .palette .search input {
+  .palette .search :global(input) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: var(--h-control);
@@ -346,10 +346,14 @@
     translate: 0 -50%;
     inline-size: 3px;
     block-size: 18px;
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     background: var(--accent-solid);
   }
-  .run {
+  .palette :global(.run) {
+    display: inline-flex;
+    min-block-size: var(--h-control);
+    font-size: var(--fs-control);
+    font-weight: 500;
     flex: 1;
     align-items: center;
     justify-content: flex-start;
@@ -360,20 +364,20 @@
     background: transparent;
     text-align: start;
   }
-  .run:hover:not(:disabled) { background: transparent; }
+  .palette :global(.run:hover:not(:disabled)) { background: transparent; }
   .name, .group { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name { color: var(--ink); font-size: var(--fs-13); }
   .group { max-inline-size: 42%; color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .detail { flex: 1; }
   .keys, .chord { display: flex; flex: none; align-items: center; gap: 4px; }
-  .keys .icon { color: var(--quiet); }
-  .keys .icon:hover:not(:disabled) { color: var(--ink); }
+  .keys :global(.icon) { color: var(--quiet); }
+  .keys :global(.icon:hover:not(:disabled)) { color: var(--ink); }
   kbd {
     min-inline-size: 21px;
     padding-inline: 5px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--bezel), 0 1px 0 var(--line);
+    box-shadow: var(--raise-1);
     color: var(--muted);
     font-size: var(--fs-12);
     font-weight: 500;
@@ -382,7 +386,7 @@
   }
   .clash kbd { color: var(--danger); }
   .conflict { display: inline-flex; color: var(--danger); }
-  .capture { color: var(--accent); }
+  .palette :global(.capture) { color: var(--accent); }
   .sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .alert { padding: 6px 10px; border-radius: var(--r-control); background: var(--danger-tint); color: var(--danger); font-size: var(--fs-13); }
   .none { margin: 0; padding: 14px; text-align: center; color: var(--quiet); font-size: var(--fs-13); }

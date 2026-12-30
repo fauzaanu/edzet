@@ -146,7 +146,7 @@ test('DocumentTree, Masthead, CommandPalette, and App wire Templates into the Do
   const masthead = read('../src/lib/components/Masthead.svelte')
   assert.match(masthead, /export type Panel = ToolPanel \| 'mcp' \| 'templates'/)
   const strip = masthead.slice(masthead.indexOf('{#snippet documentStrip()}'), masthead.indexOf('<svelte:window'))
-  assert.match(strip, /aria-label=\{t\('templates'\)\} title=\{t\('templates'\)\} disabled=\{studio\.switching\}\s*onclick=\{\(\) => onopen\('templates'\)\}><LayoutTemplate/)
+  assert.match(strip, /<IconButton label=\{t\('templates'\)\} title=\{t\('templates'\)\} disabled=\{studio\.switching\}\s*onclick=\{\(\) => onopen\('templates'\)\}><LayoutTemplate/)
   const editing = masthead.slice(masthead.indexOf('{#snippet editingCommands('), masthead.indexOf('{#snippet documentStrip()}'))
   assert.doesNotMatch(editing, /templates/)
 

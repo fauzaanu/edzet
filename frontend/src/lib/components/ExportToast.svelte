@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { Check, ExternalLink, FolderOpen, X } from '@lucide/svelte'
   import { untrack } from 'svelte'
   import { openExportedFile, revealExportedFile } from '../api/exports'
@@ -76,17 +77,17 @@
     <span class="check" aria-hidden="true"><Check size={15} strokeWidth={2.25} /></span>
     <p title={file.filename}>{saved[0]}<bdi>{file.filename}</bdi>{saved[1]}</p>
   </div>
-  <button class="icon ghost dismiss" type="button" onclick={dismiss} title={t('dismissExport')} aria-label={t('dismissExport')}>
+  <IconButton class="dismiss" onclick={dismiss} title={t('dismissExport')} label={t('dismissExport')}>
     <X size={15} strokeWidth={1.75} />
-  </button>
+  </IconButton>
   <div class="actions">
-    <button class="primary sm" type="button" aria-disabled={busy} onclick={() => void launch(openExportedFile)}>
+    <Button variant="primary" size="sm" aria-disabled={busy} onclick={() => void launch(openExportedFile)}>
       <ExternalLink size={14} />{t('openExport')}
-    </button>
-    <button class="secondary sm" type="button" aria-disabled={busy} title={revealTitle} aria-label={revealTitle}
+    </Button>
+    <Button size="sm" aria-disabled={busy} title={revealTitle} aria-label={revealTitle}
       onclick={() => void launch(revealExportedFile)}>
       <FolderOpen size={15} /><span lang="en">{manager}</span>
-    </button>
+    </Button>
   </div>
   {#if failed}<p class="error" role="alert">{t('exportActionFailed')}</p>{/if}
 </div>
@@ -104,7 +105,8 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
-    padding: 10px 8px 12px 12px;
+    padding-block: 10px 12px;
+    padding-inline: 12px 8px;
     background: var(--elevated);
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
@@ -112,8 +114,8 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .toast { animation: toast-in 160ms var(--ease); }
-    .actions button :global(svg) { transition: transform 120ms var(--ease); }
-    .actions button:active:not(:focus-visible, [aria-disabled="true"]) :global(svg) { transform: scale(.92); }
+    .actions :global(button svg) { transition: transform 120ms var(--ease); }
+    .actions :global(button:active:not(:focus-visible, [aria-disabled="true"]) svg) { transform: scale(.92); }
   }
   @keyframes toast-in {
     from { opacity: 0; translate: 0 4px; }
@@ -126,12 +128,12 @@
     flex: none;
     inline-size: 24px;
     block-size: 24px;
-    border-radius: 50%;
+    border-radius: var(--r-circle);
     background: var(--success-tint);
     color: var(--success);
   }
-  .dismiss { inline-size: 28px; min-block-size: 28px; color: var(--quiet); }
+  .toast :global(.dismiss) { inline-size: 28px; min-block-size: 28px; color: var(--quiet); }
   .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-inline-start: 34px; }
-  .actions button[aria-disabled="true"] { background: var(--surface); color: var(--quiet); box-shadow: none; cursor: default; }
+  .actions :global(button[aria-disabled="true"]) { background: var(--surface); color: var(--quiet); box-shadow: none; cursor: default; }
   .error { grid-column: 1 / -1; padding-inline-start: 34px; }
 </style>

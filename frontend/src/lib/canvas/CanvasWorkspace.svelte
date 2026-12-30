@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, FileInput, Input, Textarea } from '../ui'
   import {
     ArrowDown,
     ArrowDownToLine,
@@ -241,8 +242,10 @@
   let editingId = $state<string | null>(null)
   let editText = $state('')
   let editIsNew = $state(false)
-  let editInputEl = $state<HTMLTextAreaElement | HTMLInputElement | null>(null)
-  let inlineUploadInputEl = $state<HTMLInputElement | null>(null)
+  let multilineEditor = $state<HTMLTextAreaElement>()
+  let singlelineEditor = $state<HTMLInputElement>()
+  const editInputEl = $derived(multilineEditor ?? singlelineEditor)
+  let inlineUploadInputEl = $state<HTMLInputElement>()
   let inlineUploadTargetId: string | null = null
   let editBeforeScene: CanvasScene | null = null
 
@@ -287,8 +290,9 @@
   let lastLodCacheKey = ''
   let cardOverlayRef = $state<ReturnType<typeof CanvasCardOverlay> | null>(null)
   let toolbarHeight = $state(40)
+  // Leave room on both sides of the centered toolbar for a 320px inspector and its gutters.
   const panelTopOffset = $derived(
-    viewportWidth < 1188 ? Math.max(62, toolbarHeight + 22) : 14,
+    viewportWidth < 1280 ? Math.max(62, toolbarHeight + 22) : 14,
   )
 
   // Live accessibility status message
@@ -1816,6 +1820,26 @@
     }
     rootEl?.focus({ preventScroll: true })
     scheduleRender()
+  }
+
+  // Write individual CSS properties so document colors and fonts remain property values.
+  function positionEditor(node: HTMLInputElement | HTMLTextAreaElement) {
+    const layout = inlineEditStyle
+    if (!layout) return
+    Object.assign(node.style, {
+      left: `${layout.left}px`,
+      top: `${layout.top}px`,
+      width: `${layout.width}px`,
+      [layout.multiline ? 'minHeight' : 'height']: `${layout.height}px`,
+      fontSize: `${layout.fontSize}px`,
+      fontWeight: layout.fontWeight,
+      fontFamily: layout.fontFamily,
+      color: layout.color,
+      textAlign: layout.textAlign,
+      background: layout.bg,
+      transform: layout.rotation ? `rotate(${layout.rotation}deg)` : '',
+      transformOrigin: 'center center',
+    })
   }
 
   const inlineEditStyle = $derived.by(() => {
@@ -4125,9 +4149,8 @@
   <div class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 
   <!-- Kept outside the conditional inline editor so native file-picker blur does not unmount it -->
-  <input
-    bind:this={inlineUploadInputEl}
-    type="file"
+  <FileInput
+    bind:ref={inlineUploadInputEl}
     accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
     hidden
     onchange={(e) => {
@@ -4146,10 +4169,10 @@
     <div class="workspace-banner danger" role="alert">
       <TriangleExclamationPoint size={16} strokeWidth={1.75} />
       <span>{workspaceError}</span>
-      <button type="button" class="banner-btn" aria-label="Dismiss error" onclick={dismissWorkspaceError}>
+      <Button variant="plain" class="banner-btn" aria-label="Dismiss error" onclick={dismissWorkspaceError}>
         <X size={13} strokeWidth={1.75} />
         <span>Dismiss</span>
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -4157,10 +4180,10 @@
     <div class="workspace-banner danger" role="alert">
       <TriangleExclamationPoint size={16} strokeWidth={1.75} />
       <span>{loadError}</span>
-      <button type="button" class="banner-btn" onclick={() => void loadBoard(documentId, false)}>
+      <Button variant="plain" class="banner-btn" onclick={() => void loadBoard(documentId, false)}>
         <RefreshCw size={13} strokeWidth={1.75} />
         <span>Retry</span>
-      </button>
+      </Button>
     </div>
   {:else if corrupt || readOnlyReason === 'corrupt'}
     <div class="workspace-banner warning" role="alert">
@@ -4182,12 +4205,12 @@
       <TriangleExclamationPoint size={16} strokeWidth={1.75} />
       <span>This board was updated elsewhere while you had unsaved changes.</span>
       <div class="banner-actions">
-        <button type="button" class="banner-btn" onclick={() => void resolveLoadNewer()}>
+        <Button variant="plain" class="banner-btn" onclick={() => void resolveLoadNewer()}>
           Load newer version
-        </button>
-        <button type="button" class="banner-btn primary-tint" onclick={() => void resolveKeepMine()}>
+        </Button>
+        <Button variant="plain" class="banner-btn primary-tint" onclick={() => void resolveKeepMine()}>
           Keep my edits
-        </button>
+        </Button>
       </div>
     </div>
   {/if}
@@ -4282,6 +4305,7 @@
           {@const handles = getResizeHandles(resizableSelectionBounds)}
           {#each handles as h (h.kind)}
             {@const pt = worldToScreen({ x: h.x, y: h.y }, camera)}
+            <!-- ui-ignore logical -- the canvas transform returns a physical screen X coordinate -->
             <div
               class="resize-handle"
               role="presentation"
@@ -4296,6 +4320,7 @@
           {@const anchorObj = connectorAnchorTarget}
           {#each connectorAnchorPoints as anchor (anchor.side)}
             {@const pt = worldToScreen({ x: anchor.x, y: anchor.y }, camera)}
+            <!-- ui-ignore logical -- the canvas transform returns a physical screen X coordinate -->
             <div
               class="connector-anchor-handle"
               role="presentation"
@@ -4315,6 +4340,7 @@
         {#if editingObject.type === 'note' || editingObject.type === 'text'}
           {@const barTop = Math.max(panelTopOffset, inlineEditStyle.top - (editingObject.type === 'note' ? 52 : 40))}
           {@const barLeft = clamp(inlineEditStyle.left, 10, Math.max(10, viewportWidth - 220))}
+          <!-- ui-ignore logical -- the canvas transform returns a physical screen X coordinate -->
           <div
             class="inline-format-bar"
             role="toolbar"
@@ -4324,55 +4350,49 @@
             style:top={`${barTop}px`}
             onpointerdown={(e) => { e.preventDefault(); e.stopPropagation() }}
           >
-            <button
-              type="button"
-              class="inline-fmt-btn"
+            <Button
+              variant="plain" class="inline-fmt-btn"
               aria-label="Bold"
               title="Bold"
               onclick={() => applyInlineMarkdownFormat('bold')}
             >
               <Bold size={13} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              class="inline-fmt-btn"
+            </Button>
+            <Button
+              variant="plain" class="inline-fmt-btn"
               aria-label="Italic"
               title="Italic"
               onclick={() => applyInlineMarkdownFormat('italic')}
             >
               <Italic size={13} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              class="inline-fmt-btn"
+            </Button>
+            <Button
+              variant="plain" class="inline-fmt-btn"
               aria-label="Heading"
               title="Heading"
               onclick={() => applyInlineMarkdownFormat('heading')}
             >
               <Heading3 size={13} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              class="inline-fmt-btn"
+            </Button>
+            <Button
+              variant="plain" class="inline-fmt-btn"
               aria-label="Bullet list"
               title="Bullet list"
               onclick={() => applyInlineMarkdownFormat('list')}
             >
               <List size={13} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              class="inline-fmt-btn"
+            </Button>
+            <Button
+              variant="plain" class="inline-fmt-btn"
               aria-label="Checklist"
               title="Checklist"
               onclick={() => applyInlineMarkdownFormat('checklist')}
             >
               <ListChecks size={13} strokeWidth={2} />
-            </button>
+            </Button>
             <span class="inline-fmt-sep" aria-hidden="true"></span>
-            <button
-              type="button"
-              class="inline-fmt-btn"
+            <Button
+              variant="plain" class="inline-fmt-btn"
               aria-label="Insert image"
               title="Insert image"
               onclick={() => {
@@ -4381,26 +4401,15 @@
               }}
             >
               <ImagePlus size={13} strokeWidth={1.85} />
-            </button>
+            </Button>
           </div>
         {/if}
-        <textarea
-          bind:this={editInputEl}
+        <Textarea
+          bind:ref={multilineEditor}
           class="inline-editor multiline"
           dir="auto"
           lang={isThaanaText(editText) ? 'dv' : undefined}
-          style:left={`${inlineEditStyle.left}px`}
-          style:top={`${inlineEditStyle.top}px`}
-          style:width={`${inlineEditStyle.width}px`}
-          style:min-height={`${inlineEditStyle.height}px`}
-          style:font-size={`${inlineEditStyle.fontSize}px`}
-          style:font-weight={inlineEditStyle.fontWeight}
-          style:font-family={inlineEditStyle.fontFamily}
-          style:color={inlineEditStyle.color}
-          style:text-align={inlineEditStyle.textAlign}
-          style:background={inlineEditStyle.bg}
-          style:transform={inlineEditStyle.rotation ? `rotate(${inlineEditStyle.rotation}deg)` : undefined}
-          style:transform-origin="center center"
+          {@attach positionEditor}
           bind:value={editText}
           oninput={syncInlineTextareaHeight}
           onpointerdown={(e) => e.stopPropagation()}
@@ -4417,26 +4426,15 @@
               commitInlineEdit()
             }
           }}
-        ></textarea>
+        ></Textarea>
       {:else}
-        <input
-          bind:this={editInputEl}
+        <Input
+          bind:ref={singlelineEditor}
           type="text"
           class="inline-editor singleline"
           dir="auto"
           lang={isThaanaText(editText) ? 'dv' : undefined}
-          style:left={`${inlineEditStyle.left}px`}
-          style:top={`${inlineEditStyle.top}px`}
-          style:width={`${inlineEditStyle.width}px`}
-          style:height={`${inlineEditStyle.height}px`}
-          style:font-size={`${inlineEditStyle.fontSize}px`}
-          style:font-weight={inlineEditStyle.fontWeight}
-          style:font-family={inlineEditStyle.fontFamily}
-          style:color={inlineEditStyle.color}
-          style:text-align={inlineEditStyle.textAlign}
-          style:background={inlineEditStyle.bg}
-          style:transform={inlineEditStyle.rotation ? `rotate(${inlineEditStyle.rotation}deg)` : undefined}
-          style:transform-origin="center center"
+          {@attach positionEditor}
           bind:value={editText}
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitInlineEdit}
@@ -4580,7 +4578,7 @@
         {:else if saveError}
           <TriangleExclamationPoint size={14} strokeWidth={1.75} class="status-danger" />
           <span>Save failed</span>
-          <button type="button" class="strip-inline-btn" onclick={() => void flush()}>Retry</button>
+          <Button variant="plain" class="strip-inline-btn" onclick={() => void flush()}>Retry</Button>
         {:else if effectiveReadOnly}
           <Lock size={13} strokeWidth={1.75} />
           <span>Read-only</span>
@@ -4608,69 +4606,62 @@
 
     <div class="status-right">
       <div class="zoom-controls">
-        <button
-          type="button"
-          class="strip-icon-btn"
+        <Button
+          variant="plain" class="strip-icon-btn"
           aria-label="Zoom out"
           title="Zoom out (-)"
           onclick={() => zoomBy(1 / 1.2)}
         >
           <Minus size={14} strokeWidth={1.75} />
-        </button>
-        <button
-          type="button"
-          class="strip-zoom-btn"
+        </Button>
+        <Button
+          variant="plain" class="strip-zoom-btn"
           aria-label={`Zoom level ${zoomPercent} percent, click to reset`}
           title="Reset zoom to 100%"
           onclick={resetZoom100}
         >
           {zoomPercent}%
-        </button>
-        <button
-          type="button"
-          class="strip-icon-btn"
+        </Button>
+        <Button
+          variant="plain" class="strip-icon-btn"
           aria-label="Zoom in"
           title="Zoom in (+)"
           onclick={() => zoomBy(1.2)}
         >
           <Plus size={14} strokeWidth={1.75} />
-        </button>
+        </Button>
       </div>
 
-      <button
-        type="button"
-        class="strip-icon-btn"
+      <Button
+        variant="plain" class="strip-icon-btn"
         disabled={selectedIds.size === 0}
         aria-label="Fit selection"
         title="Fit selection (2)"
         onclick={fitSelectedObjects}
       >
         <Focus size={14} strokeWidth={1.75} />
-      </button>
-      <button
-        type="button"
-        class="strip-icon-btn"
+      </Button>
+      <Button
+        variant="plain" class="strip-icon-btn"
         aria-label="Fit all objects"
         title="Fit all (1)"
         onclick={fitAllObjects}
       >
         <Maximize2 size={14} strokeWidth={1.75} />
-      </button>
-      <button
-        type="button"
-        class="strip-icon-btn"
+      </Button>
+      <Button
+        variant="plain" class="strip-icon-btn"
         aria-label="Home camera"
         title="Home (0)"
         onclick={goHome}
       >
         <House size={14} strokeWidth={1.75} />
-      </button>
+      </Button>
 
       <span class="strip-sep" aria-hidden="true"></span>
 
-      <button
-        type="button"
-        class="strip-icon-btn"
+      <Button
+        variant="plain" class="strip-icon-btn"
         aria-pressed={showObjectList}
         aria-label="Toggle object list"
         title="Objects (O)"
@@ -4680,29 +4671,27 @@
         }}
       >
         <Layers size={14} strokeWidth={1.75} />
-      </button>
+      </Button>
 
       {#if onhistory}
-        <button
-          type="button"
-          class="strip-icon-btn"
+        <Button
+          variant="plain" class="strip-icon-btn"
           aria-label="Board history"
           title="Version history"
           onclick={onhistory}
         >
           <Clock size={14} strokeWidth={1.75} />
-        </button>
+        </Button>
       {/if}
 
-      <button
-        type="button"
-        class="strip-text-btn"
+      <Button
+        variant="plain" class="strip-text-btn"
         title="Export canvas (PDF, JPEG, PNG)"
         onclick={openExport}
       >
         <Download size={13} strokeWidth={1.75} />
         <span>Export</span>
-      </button>
+      </Button>
     </div>
   </footer>
 
@@ -4750,6 +4739,15 @@
 
 <style>
   .canvas-workspace {
+    /* Keep the scene, editor and floating controls in a single stacking order. */
+    --z-canvas-handles: 4;
+    --z-canvas-editor: 6;
+    --z-canvas-format: 8;
+    --z-canvas-status: 15;
+    --z-canvas-list: 25;
+    --z-canvas-inspector: 26;
+    --z-canvas-tools: 28;
+    --z-canvas-banner: 30;
     position: relative;
     container-type: inline-size;
     container-name: canvas-workspace;
@@ -4783,7 +4781,7 @@
     padding: 8px 16px;
     font-size: var(--fs-12);
     border-block-end: 1px solid var(--line);
-    z-index: 30;
+    z-index: var(--z-canvas-banner);
   }
 
   .workspace-banner.warning {
@@ -4808,7 +4806,7 @@
     gap: 6px;
   }
 
-  .banner-btn {
+  .canvas-workspace :global(.banner-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -4826,11 +4824,11 @@
     white-space: nowrap;
   }
 
-  .banner-btn:hover {
+  .canvas-workspace :global(.banner-btn:hover) {
     background: var(--hover);
   }
 
-  .banner-btn.primary-tint {
+  .canvas-workspace :global(.banner-btn.primary-tint) {
     background: var(--accent-solid);
     border-color: transparent;
     color: var(--on-accent);
@@ -4856,7 +4854,7 @@
     inline-size: 100%;
     block-size: 100%;
     display: block;
-    z-index: 1;
+    z-index: var(--z-sticky);
   }
 
   .dom-overlay-stack {
@@ -4864,7 +4862,7 @@
     inset: 0;
     overflow: hidden;
     pointer-events: none;
-    z-index: 2;
+    z-index: var(--z-dock);
     isolation: isolate;
   }
 
@@ -4875,14 +4873,14 @@
     block-size: 100%;
     display: block;
     pointer-events: none;
-    z-index: 3;
+    z-index: var(--z-workspace);
   }
 
   .handle-overlay {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    z-index: 4;
+    z-index: var(--z-canvas-handles);
   }
 
   .resize-handle {
@@ -4890,11 +4888,11 @@
     inline-size: 9px;
     block-size: 9px;
     transform: translate(-50%, -50%);
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     background: var(--elevated);
     border: 1.5px solid var(--accent-solid);
     pointer-events: auto;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 16%);
+    box-shadow: var(--ui-thumb-shadow);
   }
 
   .connector-anchor-handle {
@@ -4902,12 +4900,12 @@
     inline-size: 11px;
     block-size: 11px;
     transform: translate(-50%, -50%);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--elevated);
     border: 2px solid var(--accent-solid);
     pointer-events: auto;
     cursor: crosshair;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+    box-shadow: var(--ui-thumb-shadow);
     transition: transform 0.1s ease, background-color 0.1s ease;
   }
 
@@ -4918,7 +4916,7 @@
 
   .inline-format-bar {
     position: absolute;
-    z-index: 8;
+    z-index: var(--z-canvas-format);
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -4929,7 +4927,7 @@
     pointer-events: auto;
   }
 
-  .inline-fmt-btn {
+  .canvas-workspace :global(.inline-fmt-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -4944,7 +4942,7 @@
     color: var(--ink);
   }
 
-  .inline-fmt-btn:hover {
+  .canvas-workspace :global(.inline-fmt-btn:hover) {
     background: var(--hover);
   }
 
@@ -4956,9 +4954,9 @@
     background: var(--line);
   }
 
-  .inline-editor {
+  .canvas-workspace :global(.inline-editor) {
     position: absolute;
-    z-index: 6;
+    z-index: var(--z-canvas-editor);
     margin: 0;
     padding: 0;
     border: 0;
@@ -4968,7 +4966,7 @@
     line-height: 1.48;
   }
 
-  .inline-editor.singleline {
+  .canvas-workspace :global(.inline-editor.singleline) {
     padding: 2px 8px;
     border: 1.5px solid var(--accent-solid);
     box-shadow: var(--raise-1);
@@ -4988,7 +4986,7 @@
     color: var(--muted);
     overflow-x: auto;
     scrollbar-width: none;
-    z-index: 15;
+    z-index: var(--z-canvas-status);
   }
 
   .status-strip::-webkit-scrollbar {
@@ -5048,10 +5046,10 @@
     margin-inline: 2px;
   }
 
-  .strip-icon-btn,
-  .strip-zoom-btn,
-  .strip-text-btn,
-  .strip-inline-btn {
+  .canvas-workspace :global(.strip-icon-btn),
+  .canvas-workspace :global(.strip-zoom-btn),
+  .canvas-workspace :global(.strip-text-btn),
+  .canvas-workspace :global(.strip-inline-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -5067,25 +5065,25 @@
     white-space: nowrap;
   }
 
-  .strip-icon-btn {
+  .canvas-workspace :global(.strip-icon-btn) {
     inline-size: 26px;
     padding: 0;
   }
 
-  .strip-zoom-btn {
+  .canvas-workspace :global(.strip-zoom-btn) {
     min-inline-size: 46px;
     padding: 0 6px;
     font-variant-numeric: tabular-nums;
     color: var(--ink);
   }
 
-  .strip-text-btn {
+  .canvas-workspace :global(.strip-text-btn) {
     padding: 0 8px;
     color: var(--ink);
     font-weight: 500;
   }
 
-  .strip-inline-btn {
+  .canvas-workspace :global(.strip-inline-btn) {
     min-block-size: 22px;
     block-size: 22px;
     padding: 0 7px;
@@ -5094,15 +5092,15 @@
     font-size: var(--fs-11);
   }
 
-  .strip-icon-btn:hover:not(:disabled),
-  .strip-zoom-btn:hover:not(:disabled),
-  .strip-text-btn:hover:not(:disabled),
-  .strip-inline-btn:hover:not(:disabled) {
+  .canvas-workspace :global(.strip-icon-btn:hover:not(:disabled)),
+  .canvas-workspace :global(.strip-zoom-btn:hover:not(:disabled)),
+  .canvas-workspace :global(.strip-text-btn:hover:not(:disabled)),
+  .canvas-workspace :global(.strip-inline-btn:hover:not(:disabled)) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .strip-icon-btn[aria-pressed="true"] {
+  .canvas-workspace :global(.strip-icon-btn[aria-pressed="true"]) {
     background: var(--selection);
     color: var(--accent);
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { Download, ExternalLink, RotateCw } from '@lucide/svelte'
   import Modal from '../components/Modal.svelte'
   import ReleaseDetails from './ReleaseDetails.svelte'
@@ -16,23 +17,23 @@
 </Modal>
 
 {#snippet actions()}
-  <button type="button" class="ghost footer-start" title="Open the release on GitHub" onclick={() => updates.viewRelease()}>
+  <Button variant="ghost" class="footer-start" title="Open the release on GitHub" onclick={() => updates.viewRelease()}>
     <ExternalLink size={14} strokeWidth={1.75} />View release
-  </button>
+  </Button>
   {#if installing(updates.status)}
-    <button type="button" onclick={() => void updates.cancel()}>Cancel</button>
+    <Button onclick={() => void updates.cancel()}>Cancel</Button>
   {:else if phase === 'ready_to_restart'}
-    <button type="button" onclick={() => updates.close()}>Later</button>
-    <button type="button" class="primary" onclick={() => void updates.restart()}>
+    <Button onclick={() => updates.close()}>Later</Button>
+    <Button variant="primary" onclick={() => void updates.restart()}>
       <RotateCw size={14} strokeWidth={1.75} />Restart now
-    </button>
+    </Button>
   {:else}
-    <button type="button" title="Do not offer this version again" onclick={() => updates.skip()}>Skip version</button>
-    <button type="button" onclick={() => updates.later()}>Later</button>
+    <Button title="Do not offer this version again" onclick={() => updates.skip()}>Skip version</Button>
+    <Button onclick={() => updates.later()}>Later</Button>
     {#if canInstall(updates.status)}
-      <button type="button" class="primary" onclick={() => void updates.install()}>
+      <Button variant="primary" onclick={() => void updates.install()}>
         <Download size={14} strokeWidth={1.75} />Install update
-      </button>
+      </Button>
     {/if}
   {/if}
 {/snippet}

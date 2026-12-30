@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, ColorInput, IconButton, Input, Modal, Select, Switch, Textarea } from '../ui'
   import { Plus, RotateCcw, Trash2, X } from '@lucide/svelte'
   import { documentProfile, styleProperties } from '../editor/styleProfiles'
   import {
@@ -12,7 +13,6 @@
   } from '../editor/pageStylePatch'
   import StyleProfilePicker from './StyleProfilePicker.svelte'
   import FontPicker from '../components/FontPicker.svelte'
-  import Modal from '../components/Modal.svelte'
   import { builtin, preset } from '../docmodel/schema'
   import { canonicalLength, formatTwipsPt, parseBorder, parseColor, parseLengthText, safeFontFamily, validName } from '../docmodel/values'
 
@@ -310,7 +310,7 @@
   <label class="field">
     <span>{label}</span>
     <span class="unit">
-      <input type="number" min="0" step={unit === 'mm' ? 1 : 0.5} value={shown(value, unit)} placeholder={shown(fallback, unit) || 'Auto'}
+      <Input type="number" min={0} step={unit === 'mm' ? 1 : 0.5} value={shown(value, unit)} placeholder={shown(fallback, unit) || 'Auto'}
         onchange={event => set(length(event.currentTarget.value, unit))} />
       <span aria-hidden="true">{unit}</span>
     </span>
@@ -320,7 +320,7 @@
 {#snippet num(label: string, value: unknown, fallback: unknown, min: number, max: number, step: number, set: (value: number | null) => void)}
   <label class="field">
     <span>{label}</span>
-    <input type="number" {min} {max} {step} value={str(value)} placeholder={str(fallback) || 'Auto'}
+    <Input type="number" {min} {max} {step} value={str(value)} placeholder={str(fallback) || 'Auto'}
       onchange={event => set(number(event.currentTarget.value, min, max))} />
   </label>
 {/snippet}
@@ -328,9 +328,9 @@
 {#snippet pick(label: string, value: string, options: Array<[string, string]>, set: (value: string) => void)}
   <label class="field">
     <span>{label}</span>
-    <select {value} onchange={event => set(event.currentTarget.value)}>
+    <Select {value} onchange={event => set(event.currentTarget.value)}>
       {#each options as [option, name] (option)}<option value={option}>{name}</option>{/each}
-    </select>
+    </Select>
   </label>
 {/snippet}
 
@@ -338,11 +338,11 @@
   <div class="field">
     <span>{label}</span>
     <span class="color">
-      <input type="color" aria-label={label} value={hex(value) ?? fallback} onchange={event => set(event.currentTarget.value)} />
+      <ColorInput label={label} value={hex(value) ?? fallback} onchange={event => set(event.currentTarget.value)} />
       <span class="hex">{hex(value) ?? 'Default'}</span>
       {#if hex(value)}
-        <button type="button" class="ghost sm icon" aria-label={'Clear ' + label.toLowerCase()} title="Use the default"
-          onclick={() => set(null)}><X size={14} strokeWidth={1.75} /></button>
+        <IconButton size="sm" label={'Clear ' + label.toLowerCase()} title="Use the default"
+          onclick={() => set(null)}><X size={14} strokeWidth={1.75} /></IconButton>
       {/if}
     </span>
   </div>
@@ -351,8 +351,7 @@
 {#snippet toggle(key: string, label: string, checked: boolean, set: (value: boolean) => void)}
   <div class="switch-row">
     <span id={`${id}-${key}`}>{label}</span>
-    <button type="button" class="switch" role="switch" aria-checked={checked} aria-labelledby={`${id}-${key}`}
-      onclick={() => set(!checked)}></button>
+    <Switch {label} {checked} aria-labelledby={`${id}-${key}`} onchange={set} />
   </div>
 {/snippet}
 
@@ -361,16 +360,16 @@
   <div class="field">
     <span>{label}</span>
     <span class="line">
-      <select aria-label={label + ' style'} value={view.kind} onchange={event => set(borderText({ ...view, kind: event.currentTarget.value }))}>
+      <Select label={label + ' style'} value={view.kind} onchange={event => set(borderText({ ...view, kind: event.currentTarget.value }))}>
         <option value="">None</option>
         {#each BORDER_STYLES as kind (kind)}<option value={kind}>{kind[0]!.toUpperCase() + kind.slice(1)}</option>{/each}
-      </select>
+      </Select>
       <span class="unit">
-        <input type="number" min="0.25" max="20" step="0.25" aria-label={label + ' width'} value={view.width} disabled={view.kind === ''}
+        <Input type="number" min={0.25} max={20} step={0.25} label={label + ' width'} value={view.width} disabled={view.kind === ''}
           onchange={event => set(borderText({ ...view, width: event.currentTarget.value }))} />
         <span aria-hidden="true">pt</span>
       </span>
-      <input type="color" aria-label={label + ' color'} title="Line color" value={view.color} disabled={view.kind === ''}
+      <ColorInput label={label + ' color'} title="Line color" value={view.color} disabled={view.kind === ''}
         onchange={event => set(borderText({ ...view, color: event.currentTarget.value }))} />
     </span>
   </div>
@@ -383,12 +382,12 @@
       <h3>{label}</h3>
       {#if variant !== 'default'}
         <div class="seg" role="group" aria-label={label + ' on these pages'}>
-          <button type="button" class="ghost sm" aria-pressed={state === 'same'} title="Use the default pages' text"
-            onclick={() => patchBand(kind, null)}>Same</button>
-          <button type="button" class="ghost sm" aria-pressed={state === 'none'} title="Leave it blank"
-            onclick={() => patchBand(kind, 'none')}>None</button>
-          <button type="button" class="ghost sm" aria-pressed={state === 'custom'} title="Write different text"
-            onclick={() => { if (state !== 'custom') patchBand(kind, { center: '' }) }}>Custom</button>
+          <Button variant="ghost" size="sm" aria-pressed={state === 'same'} title="Use the default pages' text"
+            onclick={() => patchBand(kind, null)}>Same</Button>
+          <Button variant="ghost" size="sm" aria-pressed={state === 'none'} title="Leave it blank"
+            onclick={() => patchBand(kind, 'none')}>None</Button>
+          <Button variant="ghost" size="sm" aria-pressed={state === 'custom'} title="Write different text"
+            onclick={() => { if (state !== 'custom') patchBand(kind, { center: '' }) }}>Custom</Button>
         </div>
       {/if}
     </div>
@@ -399,11 +398,11 @@
           <label class="field">
             <span>{name}</span>
             {#if multi}
-              <textarea rows="3" dir="auto" value={slotValue(kind, slot)}
+              <Textarea rows={3} dir="auto" value={slotValue(kind, slot)}
                 onfocus={event => { lastSlot = { kind, slot, multi, el: event.currentTarget } }}
-                onchange={event => setSlot(kind, slot, event.currentTarget.value, multi)}></textarea>
+                onchange={event => setSlot(kind, slot, event.currentTarget.value, multi)} />
             {:else}
-              <input type="text" dir="auto" value={slotValue(kind, slot)}
+              <Input type="text" dir="auto" value={slotValue(kind, slot)}
                 onfocus={event => { lastSlot = { kind, slot, multi, el: event.currentTarget } }}
                 onchange={event => setSlot(kind, slot, event.currentTarget.value, multi)} />
             {/if}
@@ -423,8 +422,8 @@
     <div class="page-styles" dir="ltr" lang="en">
       <div class="tabs" role="tablist" aria-label="Page and styles" tabindex="-1" onkeydown={tabKey}>
         {#each TABS as [name, label] (name)}
-          <button type="button" role="tab" class="ghost sm" id={`${id}-tab-${name}`} aria-selected={tab === name}
-            aria-controls={`${id}-panel`} tabindex={tab === name ? 0 : -1} onclick={() => { tab = name }}>{label}</button>
+          <Button variant="ghost" size="sm" role="tab" id={`${id}-tab-${name}`} aria-selected={tab === name}
+            aria-controls={`${id}-panel`} tabindex={tab === name ? 0 : -1} onclick={() => { tab = name }}>{label}</Button>
         {/each}
       </div>
 
@@ -440,7 +439,7 @@
                 <span class="preset-group-label">General</span>
                 <div class="presets">
                   {#each GENERAL_PRESETS as [name, label] (name)}
-                    <button type="button" class="sm" title={'Apply the ' + label + ' layout'} onclick={() => applyPreset(name)}>{label}</button>
+                    <Button size="sm" title={'Apply the ' + label + ' layout'} onclick={() => applyPreset(name)}>{label}</Button>
                   {/each}
                 </div>
               </div>
@@ -448,7 +447,7 @@
                 <span class="preset-group-label">Academic</span>
                 <div class="presets">
                   {#each ACADEMIC_PRESETS as [name, label] (name)}
-                    <button type="button" class="sm" title={'Apply the ' + label + ' academic layout'} onclick={() => applyPreset(name)}>{label}</button>
+                    <Button size="sm" title={'Apply the ' + label + ' academic layout'} onclick={() => applyPreset(name)}>{label}</Button>
                   {/each}
                 </div>
               </div>
@@ -509,7 +508,7 @@
             <div class="block-head">
               <h3>Watermark</h3>
               {#if Object.keys(watermark).length}
-                <button type="button" class="ghost sm danger" onclick={() => onPatchLayout({ watermark: null })}><Trash2 size={14} strokeWidth={1.75} />Remove</button>
+                <Button variant="ghost" size="sm" class="danger" onclick={() => onPatchLayout({ watermark: null })}><Trash2 size={14} strokeWidth={1.75} />Remove</Button>
               {/if}
             </div>
             {#if str(watermark.image)}
@@ -518,7 +517,7 @@
             <div class="grid">
               <label class="field span">
                 <span>Text</span>
-                <input type="text" dir="auto" maxlength="200" value={str(watermark.text)} placeholder="DRAFT"
+                <Input type="text" dir="auto" maxlength={200} value={str(watermark.text)} placeholder="DRAFT"
                   onchange={event => onPatchLayout({ watermark: event.currentTarget.value.trim() === '' ? null : { text: event.currentTarget.value.trim(), image: null, width: null } })} />
               </label>
               {#if str(watermark.text)}
@@ -576,20 +575,20 @@
               <ul class="style-list" aria-label="Styles">
                 {#each styleNames as name (name)}
                   <li>
-                    <button type="button" class="style-row" aria-pressed={current === name} onclick={() => { selected = name }}>
+                    <Button variant="plain" class="style-row" aria-pressed={current === name} onclick={() => { selected = name }}>
                       <span class="style-name">
                         <bdi>{name}</bdi>
                         {#if !isBuiltin(name)}<span class="tag">Custom</span>{:else if name === 'Normal' ? isNormalEdited(defaults, rawStyles) : hasStyleOverrides(rawStyles[name])}<span class="tag">Edited</span>{/if}
                       </span>
                       <span class="style-sample" dir="auto" style={sample(name, 17)} style:background={paper}>English ދިވެހި</span>
-                    </button>
+                    </Button>
                   </li>
                 {/each}
               </ul>
               <form class="new-style" onsubmit={createStyle}>
-                <input type="text" dir="auto" maxlength="64" aria-label="New style name" placeholder="New style name" bind:value={newStyle}
+                <Input type="text" dir="auto" maxlength={64} label="New style name" placeholder="New style name" bind:value={newStyle}
                   aria-invalid={newStyle.trim() !== '' && !newStyleOk} title="Letters, numbers, - and _" />
-                <button class="sm icon" disabled={!newStyleOk} aria-label="Add style" title="Add style"><Plus size={15} strokeWidth={1.75} /></button>
+                <IconButton variant="secondary" size="sm" type="submit" disabled={!newStyleOk} label="Add style"><Plus size={15} strokeWidth={1.75} /></IconButton>
               </form>
             </div>
 
@@ -597,9 +596,9 @@
               <div class="block-head">
                 <h3><bdi>{current}</bdi></h3>
                 {#if custom && !fromProfile}
-                  <button type="button" class="ghost sm danger" onclick={removeStyle}><Trash2 size={14} strokeWidth={1.75} />Delete</button>
+                  <Button variant="ghost" size="sm" class="danger" onclick={removeStyle}><Trash2 size={14} strokeWidth={1.75} />Delete</Button>
                 {:else if edited}
-                  <button type="button" class="ghost sm" title="Reset document overrides" onclick={removeStyle}><RotateCcw size={14} strokeWidth={1.75} />Reset</button>
+                  <Button variant="ghost" size="sm" title="Reset document overrides" onclick={removeStyle}><RotateCcw size={14} strokeWidth={1.75} />Reset</Button>
                 {/if}
               </div>
               <div class="sample" style:background={paper}>
@@ -658,7 +657,7 @@
           <div class="block-head">
             <div class="seg" role="group" aria-label="Pages">
               {#each [['default', 'Default'], ['first', 'First page'], ['even', 'Even pages']] as const as [name, label] (name)}
-                <button type="button" class="ghost sm" aria-pressed={variant === name} onclick={() => { variant = name; lastSlot = null }}>{label}</button>
+                <Button variant="ghost" size="sm" aria-pressed={variant === name} onclick={() => { variant = name; lastSlot = null }}>{label}</Button>
               {/each}
             </div>
           </div>
@@ -668,8 +667,8 @@
             <h3>Insert field</h3>
             <div class="presets">
               {#each FIELDS as field (field)}
-                <button type="button" class="sm field-chip" disabled={!lastSlot} title={lastSlot ? 'Insert ' + field : 'Click a slot first'}
-                  onpointerdown={event => event.preventDefault()} onclick={() => insertField(field)}>{field}</button>
+                <Button size="sm" class="field-chip" disabled={!lastSlot} title={lastSlot ? 'Insert ' + field : 'Click a slot first'}
+                  onpointerdown={event => event.preventDefault()} onclick={() => insertField(field)}>{field}</Button>
               {/each}
             </div>
             <p class="note">Start, center and end follow the document direction.</p>
@@ -688,17 +687,17 @@
                 {#each levels as pattern, index (index)}
                   <label class="field">
                     <span>Level {index + 1}</span>
-                    <input type="text" dir="ltr" maxlength="40" value={pattern}
+                    <Input type="text" dir="ltr" maxlength={40} value={pattern}
                       onchange={event => patchNumbering({ headings: { levels: levels.map((item, i) => i === index ? event.currentTarget.value : item) } })} />
                   </label>
                 {/each}
               </div>
               <div class="presets">
-                <button type="button" class="ghost sm" disabled={levels.length >= 9}
+                <Button variant="ghost" size="sm" disabled={levels.length >= 9}
                   onclick={() => patchNumbering({ headings: { levels: [...levels, Array.from({ length: levels.length + 1 }, (_, i) => '%' + (i + 1)).join('.')] } })}>
-                  <Plus size={14} strokeWidth={1.75} />Add level</button>
-                <button type="button" class="ghost sm" disabled={levels.length <= 1}
-                  onclick={() => patchNumbering({ headings: { levels: levels.slice(0, -1) } })}><Trash2 size={14} strokeWidth={1.75} />Remove last</button>
+                  <Plus size={14} strokeWidth={1.75} />Add level</Button>
+                <Button variant="ghost" size="sm" disabled={levels.length <= 1}
+                  onclick={() => patchNumbering({ headings: { levels: levels.slice(0, -1) } })}><Trash2 size={14} strokeWidth={1.75} />Remove last</Button>
               </div>
               <p class="note"><code>%1</code> is the level 1 number, <code>%2</code> the level 2 number, and so on.</p>
             {/if}
@@ -718,7 +717,7 @@
               {#each [['figure', 'Figure'], ['table', 'Table']] as const as [kind, label] (kind)}
                 <label class="field">
                   <span>{label}</span>
-                  <input type="text" dir="auto" maxlength="60" value={str(captions[kind])} placeholder={base.captions[kind] ?? label + ' {n}'}
+                  <Input type="text" dir="auto" maxlength={60} value={str(captions[kind])} placeholder={base.captions[kind] ?? label + ' {n}'}
                     onchange={event => patchNumbering({ captions: { [kind]: event.currentTarget.value.trim() || null } })} />
                 </label>
               {/each}
@@ -746,7 +745,7 @@
   .tabs {
     position: sticky;
     inset-block-start: -4px;
-    z-index: 2;
+    z-index: var(--z-sticky);
     display: flex;
     gap: 2px;
     margin-inline: -20px;
@@ -756,8 +755,8 @@
     border-block-start: 1px solid var(--line);
     border-block-end: 1px solid var(--line);
   }
-  .tabs button { flex: none; color: var(--muted); }
-  .tabs button[aria-selected='true'] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
+  .tabs :global(button) { flex: none; color: var(--muted); }
+  .tabs :global(button[aria-selected='true']) { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
 
   .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; min-inline-size: 0; }
   .block {
@@ -781,7 +780,7 @@
   .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .field { display: grid; gap: 4px; min-inline-size: 0; color: var(--muted); font-size: var(--fs-13); font-weight: 500; }
   .field.span { grid-column: 1 / -1; }
-  .field :is(input[type='number'], input[type='text'], select, textarea) {
+  .field :global(:is(input[type='number'], input[type='text'], select, textarea)) {
     inline-size: 100%;
     color: var(--ink);
     border-color: var(--line);
@@ -789,13 +788,13 @@
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
-  .field :is(input, select, textarea):focus-visible { border-color: var(--field-line); background-color: var(--paper); }
+  .field :global(:is(input, select, textarea)):focus-visible { border-color: var(--field-line); background-color: var(--paper); }
   .field > :global(.font-picker) { inline-size: 100%; }
   .unit { position: relative; display: flex; align-items: center; min-inline-size: 0; }
-  .unit input { padding-inline-end: 30px; }
+  .unit :global(input) { padding-inline-end: 30px; }
   .unit > span { position: absolute; inset-inline-end: 10px; color: var(--quiet); font-size: var(--fs-12); pointer-events: none; }
 
-  input[type='color'] {
+  .field :global(input[type='color']) {
     flex: none;
     inline-size: 36px;
     block-size: var(--h-control);
@@ -819,11 +818,11 @@
   .preset-group { display: flex; flex-direction: column; gap: 5px; }
   .preset-group-label { color: var(--muted); font-size: var(--fs-11); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
   .presets { display: flex; flex-wrap: wrap; gap: 6px; }
-  .field-chip { font-family: var(--mono-font); font-size: var(--fs-12); }
+  .presets :global(.field-chip) { font-family: var(--mono-font); font-size: var(--fs-12); }
 
   .seg { display: inline-flex; gap: 2px; padding: 2px; max-inline-size: 100%; overflow-x: auto; border-radius: var(--r-control); background: var(--surface); }
-  .seg button[aria-pressed="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
-  .seg button { flex: none; border-radius: 6px; font-size: var(--fs-12); }
+  .seg :global(button[aria-pressed="true"]) { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
+  .seg :global(button) { flex: none; border-radius: var(--r-chip); font-size: var(--fs-12); }
 
   .sample { display: grid; gap: 4px; padding: 12px 14px; border-radius: var(--r-control); box-shadow: var(--paper-shadow); user-select: text; }
   .sample p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
@@ -841,10 +840,12 @@
     list-style: none;
     border-radius: var(--r-card);
     background: var(--chrome);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
   }
   .style-list li { flex: none; }
-  .style-row {
+  .style-list :global(.style-row:hover) { background: var(--hover); }
+  .style-list :global(.style-row) {
+    border-radius: var(--r-control);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;
@@ -855,8 +856,8 @@
     white-space: normal;
   }
   .style-name { display: flex; overflow-wrap: anywhere; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
-  .style-row[aria-pressed='true'] { background: var(--selection); }
-  .style-row[aria-pressed='true'] .style-name { color: var(--accent); }
+  .style-list :global(.style-row[aria-pressed='true']) { background: var(--selection); }
+  :global(.style-row[aria-pressed='true']) .style-name { color: var(--accent); }
   .tag { color: var(--quiet); font-size: var(--fs-11); font-weight: 400; }
   .style-sample {
     display: block;
@@ -869,11 +870,11 @@
     text-align: start;
   }
   .new-style { display: flex; gap: 6px; }
-  .new-style input { flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); font-size: var(--fs-13); }
+  .new-style :global(input) { flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); font-size: var(--fs-13); }
 
   .slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
   .levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
-  .levels input { font-family: var(--mono-font); }
+  .levels :global(input) { font-family: var(--mono-font); }
 
   @media (max-width: 720px) {
     .styles { grid-template-columns: minmax(0, 1fr); }

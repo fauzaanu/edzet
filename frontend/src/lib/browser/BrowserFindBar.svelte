@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { ChevronDown, ChevronUp, Search, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { focusUnlessInChat } from '../ai/chatFocus'
@@ -6,7 +7,7 @@
 
   let { store = browserStore }: { store?: BrowserStore } = $props()
 
-  let inputEl: HTMLInputElement | undefined
+  let inputEl = $state<HTMLInputElement>()
 
   onMount(() => {
     if (focusUnlessInChat(inputEl, { preventScroll: true })) inputEl?.select()
@@ -35,8 +36,8 @@
   <span class="find-icon" aria-hidden="true">
     <Search size={13} strokeWidth={1.75} />
   </span>
-  <input
-    bind:this={inputEl}
+  <Input
+    bind:ref={inputEl}
     type="text"
     dir="auto"
     class="find-input"
@@ -51,46 +52,42 @@
     <span class="match-count" class:empty={store.findMatches === 0} aria-live="polite">{matchLabel}</span>
   {/if}
 
-  <button
-    type="button"
-    class="ghost sm case-toggle"
+  <Button
+    variant="ghost" size="sm" class="case-toggle"
     aria-pressed={store.findMatchCase}
     aria-label="Match case"
     title="Match case"
     onclick={() => void store.toggleFindMatchCase()}
-  >Aa</button>
+  >Aa</Button>
 
-  <button
-    type="button"
-    class="ghost sm icon"
+  <IconButton
+    size="sm"
     disabled={!store.findQuery || store.findMatches === 0}
-    aria-label="Previous match"
+    label="Previous match"
     title="Previous match (Shift+Enter)"
     onclick={() => void store.findPrevious()}
   >
     <ChevronUp size={14} strokeWidth={1.75} />
-  </button>
+  </IconButton>
 
-  <button
-    type="button"
-    class="ghost sm icon"
+  <IconButton
+    size="sm"
     disabled={!store.findQuery || store.findMatches === 0}
-    aria-label="Next match"
+    label="Next match"
     title="Next match (Enter)"
     onclick={() => void store.findNext()}
   >
     <ChevronDown size={14} strokeWidth={1.75} />
-  </button>
+  </IconButton>
 
-  <button
-    type="button"
-    class="ghost sm icon"
-    aria-label="Close find bar"
+  <IconButton
+    size="sm"
+    label="Close find bar"
     title="Close (Escape)"
     onclick={() => void store.closeFind()}
   >
     <X size={14} strokeWidth={1.75} />
-  </button>
+  </IconButton>
 </div>
 
 <style>
@@ -105,7 +102,7 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .find-bar > button {
+  .find-bar > :global(button) {
     flex: none;
   }
   .find-icon {
@@ -113,7 +110,7 @@
     display: inline-flex;
     color: var(--muted);
   }
-  .find-input {
+  .find-bar :global(.find-input) {
     flex: 1 1 180px;
     min-inline-size: 0;
     min-block-size: var(--h-compact);
@@ -134,7 +131,7 @@
   .match-count.empty {
     color: var(--danger);
   }
-  .case-toggle {
+  .find-bar :global(.case-toggle) {
     flex: none;
     min-inline-size: 28px;
     padding-inline: 6px;

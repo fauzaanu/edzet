@@ -65,5 +65,5 @@ test('overlay chat stays inside viewport and escape guards respect open popovers
   assert.match(app, /event\.key === 'Escape' && voice\.active && !document\.querySelector\('dialog:modal, :popover-open'\)/)
   assert.match(exportToast, /dialog:modal, :popover-open/)
   assert.match(followToast, /dialog:modal, :popover-open/)
-  assert.match(status, /\.document-view \{[^}]*padding-inline: 8px 26px;/)
+  assert.match(status, /\.studio-status :global\(\.document-view\) \{[^}]*padding-inline: 8px 26px;/)
 })

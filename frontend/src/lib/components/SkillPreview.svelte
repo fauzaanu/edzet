@@ -11,6 +11,6 @@
 
 <style>
   article, pre { min-inline-size: 0; margin: 0; padding: 16px; border-radius: var(--r-control); background: var(--paper); overflow: auto; overflow-wrap: anywhere; }
-  article { font-size: 16px; }
+  article { font-size: var(--fs-16); }
   pre { white-space: pre-wrap; line-height: 1.6; font-size: var(--fs-13); }
 </style>

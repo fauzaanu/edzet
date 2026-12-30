@@ -45,6 +45,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, IconButton, Input, ListRow } from '../ui'
   import {
     ArrowUpCircle, Bookmark, Camera, Clock, FilePen, GitCompareArrows, Plug, RotateCcw, Sparkles, Wrench,
   } from '@lucide/svelte'
@@ -174,11 +175,11 @@
 
 <div class="history-popover" lang="en" dir="ltr">
   <form class="snapshot-form" onsubmit={save}>
-    <input class="snapshot-name" lang="dv" dir="auto" aria-label={t('snapshotName')}
+    <Input class="snapshot-name" lang="dv" dir="auto" label={t('snapshotName')}
       placeholder={t('snapshotName')} bind:value={label} />
-    <button class="sm" type="submit" disabled={actionDisabled} title={t('saveSnapshot')}>
+    <Button size="sm" type="submit" disabled={actionDisabled} title={t('saveSnapshot')}>
       <Camera size={14} strokeWidth={1.75} />{t('save')}
-    </button>
+    </Button>
   </form>
   {#if status}<p class="popover-note" role="status">{status}</p>{/if}
   {#if error}<p class="popover-note error" role="alert">{error}</p>{/if}
@@ -188,11 +189,11 @@
     <div class="filter-bar" role="tablist" aria-label="Filter history">
       {#each filters as tab (tab.id)}
         {@const count = countFor(tab.id)}
-        <button type="button" role="tab" class="filter-tab" aria-selected={filter === tab.id}
+        <Button variant="plain" class="filter-tab" role="tab" aria-selected={filter === tab.id}
           onclick={() => { filter = tab.id }}>
           <span>{tab.label}</span>
           {#if count > 0}<span class="filter-count">{count}</span>{/if}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -213,7 +214,7 @@
             {@const modelName = compactModelName(entry.model, entry.harness)}
             {@const tools = formatToolsBadge(entry.tools)}
             <li class="revision ai-turn">
-              <button type="button" class="revision-open turn-open" disabled={busy}
+              <ListRow density="compact" class="revision-open turn-open" disabled={busy}
                 title={'View AI changes · ' + date}
                 aria-label={'View AI changes · ' + modelName + ' · ' + (entry.summary || 'AI edit') + ' · ' + date}
                 onclick={() => openTurn(entry)}>
@@ -244,12 +245,12 @@
                     <GitCompareArrows size={11} strokeWidth={1.85} aria-hidden="true" />View changes
                   </span>
                 </span>
-              </button>
-              <button type="button" class="ghost icon sm revision-restore" disabled={actionDisabled}
-                title="Revert to before turn" aria-label={'Revert to before turn · ' + modelName + ' · ' + date}
+              </ListRow>
+              <IconButton size="sm" class="revision-restore" disabled={actionDisabled}
+                title="Revert to before turn" label={'Revert to before turn · ' + modelName + ' · ' + date}
                 onclick={() => void run(() => editor.restore(entry.revertRevisionId), 'revisionRestored')}>
                 <RotateCcw size={14} strokeWidth={1.75} />
-              </button>
+              </IconButton>
             </li>
           {:else}
             {@const item = entry.revision}
@@ -257,7 +258,7 @@
             {@const date = revisionDate(item.createdAt, uiLanguage)}
             {@const BadgeIcon = badgeIcons[entry.badge.icon]}
             <li class="revision">
-              <button type="button" class="revision-open" disabled={busy} title={'Preview · ' + date}
+              <ListRow density="compact" class="revision-open" disabled={busy} title={'Preview · ' + date}
                 aria-label={'Preview · ' + name + ' · ' + date + ' · ' + entry.badge.label}
                 onclick={() => openRevision(item)}>
                 <bdi class="revision-name" dir="auto">{name}</bdi>
@@ -267,12 +268,12 @@
                     <BadgeIcon size={10} strokeWidth={1.9} aria-hidden="true" />{entry.badge.label}
                   </span>
                 </span>
-              </button>
-              <button type="button" class="ghost icon sm revision-restore" disabled={actionDisabled}
-                title={t('restore')} aria-label={t('restore') + ' · ' + name + ' · ' + date}
+              </ListRow>
+              <IconButton size="sm" class="revision-restore" disabled={actionDisabled}
+                title={t('restore')} label={t('restore') + ' · ' + name + ' · ' + date}
                 onclick={() => void run(() => editor.restore(item.id), 'revisionRestored')}>
                 <RotateCcw size={14} strokeWidth={1.75} />
-              </button>
+              </IconButton>
             </li>
           {/if}
         {/each}
@@ -284,8 +285,8 @@
 <style>
   .history-popover { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; }
   .snapshot-form { display: flex; align-items: center; gap: 6px; padding: 2px; }
-  .snapshot-name { flex: 1; min-inline-size: 0; min-block-size: 30px; font-size: var(--fs-13); }
-  .snapshot-form button { flex: none; min-block-size: 30px; }
+  .snapshot-form :global(.snapshot-name) { flex: 1; min-inline-size: 0; min-block-size: 30px; font-size: var(--fs-13); }
+  .snapshot-form :global(button) { flex: none; min-block-size: 30px; }
   .popover-note { margin: 2px 6px; font-size: var(--fs-12); }
   .muted { color: var(--quiet); }
 
@@ -298,24 +299,27 @@
     border-radius: var(--r-control);
     background: var(--surface);
   }
-  .filter-tab {
+  .filter-bar :global(.filter-tab) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-block-size: 26px;
     padding: 0 8px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--muted);
     font-size: var(--fs-12);
     font-weight: 500;
     gap: 5px;
   }
-  .filter-tab:hover:not([aria-selected="true"]) { color: var(--ink); background: var(--hover); }
-  .filter-tab[aria-selected="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
+  .filter-bar :global(.filter-tab:hover:not([aria-selected="true"])) { color: var(--ink); background: var(--hover); }
+  .filter-bar :global(.filter-tab[aria-selected="true"]) { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
   .filter-count {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--quiet);
     font-variant-numeric: tabular-nums;
   }
-  .filter-tab[aria-selected="true"] .filter-count { color: var(--muted); }
+  :global(.filter-tab[aria-selected="true"]) .filter-count { color: var(--muted); }
 
   .revisions-scroll {
     max-block-size: min(46vh, 360px);
@@ -341,14 +345,14 @@
   }
   .revision.ai-turn {
     background: color-mix(in srgb, var(--surface) 55%, transparent);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
   }
   .revision:hover, .revision:focus-within { background: var(--hover); }
   .revision.ai-turn:hover, .revision.ai-turn:focus-within {
     background: color-mix(in srgb, var(--accent-tint) 45%, var(--hover));
   }
 
-  .revision-open {
+  .revision :global(.revision-open) {
     flex: 1;
     min-inline-size: 0;
     display: grid;
@@ -356,15 +360,15 @@
     justify-items: start;
     gap: 3px;
     min-block-size: 44px;
-    padding: 7px 38px 7px 9px;
+    padding-block: 7px; padding-inline: 9px 38px;
     border-radius: var(--r-control);
     background: transparent;
     text-align: start;
     white-space: normal;
     font-weight: 400;
   }
-  .revision-open:hover:not(:disabled) { background: transparent; }
-  .revision-open:focus-visible { outline-offset: -2px; }
+  .revision :global(.revision-open):hover:not(:disabled) { background: transparent; }
+  .revision :global(.revision-open):focus-visible { outline-offset: -2px; }
 
   .revision-name {
     max-inline-size: 100%;
@@ -385,7 +389,7 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .turn-open { gap: 4px; padding-block: 8px; }
+  .revision :global(.turn-open) { gap: 4px; padding-block: 8px; }
   .turn-head {
     inline-size: 100%;
     display: flex;
@@ -437,7 +441,7 @@
     align-items: center;
     gap: 4px;
     color: var(--accent);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
 
@@ -450,7 +454,7 @@
     border-radius: var(--r-chip);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     line-height: 1;
   }
@@ -458,11 +462,11 @@
   .pill.source.accent { background: var(--accent-tint); color: var(--accent); }
   .pill.source.warning { background: var(--warning-tint); color: var(--warning); }
   .pill.source.mcp {
-    background: light-dark(rgb(114 81 165 / 11%), rgb(197 169 255 / 14%));
-    color: light-dark(#6741a8, #c5a9ff);
+    background: var(--accent-tint);
+    color: var(--accent);
   }
 
-  .revision-restore {
+  .revision :global(.revision-restore) {
     position: absolute;
     inset-inline-end: 6px;
     inset-block-start: 8px;
@@ -470,9 +474,9 @@
     opacity: 0;
     transition: opacity 120ms var(--ease);
   }
-  .revision:not(.ai-turn) .revision-restore { inset-block-start: auto; }
-  .revision:hover .revision-restore, .revision:focus-within .revision-restore { opacity: 1; }
-  .revision-restore:hover:not(:disabled) { color: var(--ink); background: var(--elevated); }
-  @media (hover: none) { .revision-restore { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .revision-restore { transition: none; } }
+  .revision:not(.ai-turn) :global(.revision-restore) { inset-block-start: auto; }
+  .revision:hover :global(.revision-restore), .revision:focus-within :global(.revision-restore) { opacity: 1; }
+  .revision :global(.revision-restore):hover:not(:disabled) { color: var(--ink); background: var(--elevated); }
+  @media (hover: none) { .revision :global(.revision-restore) { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .revision :global(.revision-restore) { transition: none; } }
 </style>

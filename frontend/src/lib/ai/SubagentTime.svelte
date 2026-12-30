@@ -21,5 +21,5 @@
 {/if}
 
 <style>
-  time { color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  time { color: var(--quiet); font-size: var(--fs-11); font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

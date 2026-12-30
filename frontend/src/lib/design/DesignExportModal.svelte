@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, Select } from '../ui'
   import Modal from '../components/Modal.svelte'
   import { exportDesign } from './exportRenderer'
   import { errorMessage } from '../api/errors'
@@ -31,24 +32,24 @@
 <Modal title="Export design" onclose={() => (d.exporting = false)} closable={!saving}>
   <div class="options">
     <label>
-      Format<select bind:value={format}>
+      Format<Select bind:value={format}>
         <option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option><option
           value="pdf"
         >
           PDF
         </option>
-      </select>
+      </Select>
     </label>
     <label>
-      Scale<select bind:value={scale}>
+      Scale<Select bind:value={scale}>
         {#each [1, 2, 3] as n}<option value={n}>{n}× · {a.width * n} × {a.height * n} px</option>{/each}
-      </select>
+      </Select>
     </label>
     {#if format === 'png' || format === 'webp'}<label>
-        <input type="checkbox" bind:checked={transparent} />Transparent background
+        <Checkbox bind:checked={transparent} />Transparent background
       </label>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button class="primary" disabled={saving} onclick={save}>{saving ? 'Exporting…' : 'Save file'}</button>
+    <Button variant="primary" disabled={saving} onclick={save}>{saving ? 'Exporting…' : 'Save file'}</Button>
   </div>
 </Modal>
 
@@ -58,18 +59,18 @@
     flex-direction: column;
     gap: 14px;
     padding: 14px;
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   label {
     display: flex;
     align-items: center;
     gap: 9px;
   }
-  select {
+  .options :global(select) {
     margin-inline-start: auto;
     min-width: 165px;
   }
-  button {
+  .options :global(button) {
     align-self: flex-end;
   }
 </style>

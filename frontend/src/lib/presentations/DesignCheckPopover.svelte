@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { AlertTriangle, CheckCircle2, CircleX, Info, ShieldCheck } from '@lucide/svelte'
   import { onDestroy, untrack } from 'svelte'
   import Popover from '../components/Popover.svelte'
@@ -169,9 +170,9 @@
                 {#each findings as finding, i (`${finding.code}-${i}`)}
                   <li>
                     {#if slideIndex >= 0}
-                      <button type="button" class="finding-btn" onclick={() => { onselect(slideIndex); close() }}>
+                      <Button variant="plain" class="finding-btn" onclick={() => { onselect(slideIndex); close() }}>
                         {@render issue(finding)}
-                      </button>
+                      </Button>
                     {:else}
                       <div class="finding-row">
                         {@render issue(finding)}
@@ -200,22 +201,22 @@
   .metrics { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
   .metric { display: flex; flex-direction: column; gap: 2px; align-items: center; }
   .metric + .metric { border-inline-start: 1px solid var(--bezel); }
-  .metric-label { font-size: 11px; color: var(--muted); }
+  .metric-label { font-size: var(--fs-11); color: var(--muted); }
   .metric-val { font-size: var(--fs-13); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
   .empty { display: flex; align-items: center; gap: 8px; padding: 12px 8px; color: var(--muted); font-size: var(--fs-13); }
-  .groups { flex: 1 1 auto; min-block-size: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overscroll-behavior: contain; padding: 1px 3px 4px 1px; }
+  .groups { flex: 1 1 auto; min-block-size: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overscroll-behavior: contain; padding-block: 1px 4px; padding-inline: 1px 3px; }
   .group { flex: none; display: flex; flex-direction: column; gap: 6px; }
   .group-title { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
   .findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .findings li { flex: none; }
-  .finding-btn, .finding-row {
+  .findings :global(.finding-btn), .finding-row {
     display: flex; flex: none; align-items: flex-start; justify-content: flex-start; gap: 8px;
     inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 8px 9px;
     border-radius: var(--r-control); text-align: start; white-space: normal; font-size: var(--fs-12);
     background: var(--paper); border: 1px solid var(--line); color: var(--ink); box-sizing: border-box;
   }
-  .finding-btn { cursor: pointer; }
-  .finding-btn:hover:not(:disabled), .finding-btn:focus-visible { border-color: var(--field-line); background: var(--surface); }
+  .findings :global(.finding-btn) { cursor: pointer; }
+  .findings :global(.finding-btn:hover:not(:disabled)), .findings :global(.finding-btn:focus-visible) { border-color: var(--field-line); background: var(--surface); }
   .sev { flex: none; margin-block-start: 1px; display: inline-flex; }
   .sev-error { color: var(--danger); }
   .sev-warning { color: var(--warning); }

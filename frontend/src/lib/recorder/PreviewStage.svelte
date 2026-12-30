@@ -42,6 +42,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Slider } from '../ui'
   import { onDestroy } from 'svelte'
   import { Play, Pause, Volume2, VolumeX, MonitorPlay } from '@lucide/svelte'
 
@@ -126,6 +127,7 @@
 
 <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
   <div class="output" style:width={outW * scale + 'px'} style:height={outH * scale + 'px'} style:background={paint(canvas.background)}>
+    <!-- ui-ignore radius -- Scaled recording corners must match the exported frame. -->
     <div class="capture" style:width={Math.round(follow ? availW : srcW * fit) * scale + 'px'}
       style:height={Math.round(follow ? availH : srcH * fit) * scale + 'px'}
       style:border-radius={canvas.cornerRadiusPx * scale + 'px'} style:box-shadow={shadow}>
@@ -144,16 +146,16 @@
   </div>
 </div>
 <div class="transport">
-  <button class="sm ghost" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : 'Play'} disabled={!video || !total} onclick={toggle}>
+  <Button variant="ghost" size="sm" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : 'Play'} disabled={!video || !total} onclick={toggle}>
     {#if playing}<Pause size={15} fill="currentColor" />{:else}<Play size={15} fill="currentColor" />{/if}
-  </button>
+  </Button>
   <span><b>{clock(outputTime(time))}</b> / {clock(total)}</span>
   <span>Raw {clock(duration)}</span>
   {#if skipped}<span class="badge">Skipping {skipped} cut{skipped === 1 ? '' : 's'}</span>{/if}
   {#if !take.previewUrl || offline}<span>Preview unavailable</span>{/if}
   {#if capture.desktopAudio || capture.microphone}
     <label>{#if volume}<Volume2 size={15} />{:else}<VolumeX size={15} />{/if}
-      <input type="range" aria-label="Preview volume" min="0" max="1" step=".01" bind:value={volume} />
+      <Slider aria-label="Preview volume" min="0" max="1" step=".01" bind:value={volume} />
     </label>
   {/if}
 </div>
@@ -161,17 +163,17 @@
 <style>
   .stage, .output, .poster { display:grid; place-items:center; overflow:hidden }
   .stage { flex:1; min-height:0; margin:20px 20px 0; contain:size }
-  .output { border-radius:5px }
-  .capture { overflow:hidden; container-type:inline-size; background:#111318 }
+  .output { border-radius:var(--r-option) }
+  .capture { overflow:hidden; container-type:inline-size; background:var(--shade) }
   video { object-fit:fill; transform-origin:top left }
   video, .poster { display:block; width:100%; height:100% }
-  .poster { display:grid; color:#28364a; background:linear-gradient(120deg,#f9f6ef,#d8e2ee); font:2.2cqw system-ui }
+  .poster { display:grid; color:var(--ink); background:linear-gradient(120deg,var(--paper),var(--active-project)); font:2.2cqw system-ui }
   .poster div { display:grid; justify-items:center; gap:.7em; max-width:80%; min-width:0 }
-  .poster strong { font:500 2em Georgia,serif; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .poster strong { font:500 calc(var(--fs-normal) * 2) Georgia,serif; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
   .transport, label { display:flex; align-items:center; gap:10px }
-  .transport { padding:10px 16px; flex-wrap:wrap; font-size:12px; font-variant-numeric:tabular-nums; color:var(--muted) }
+  .transport { padding:10px 16px; flex-wrap:wrap; font-size:var(--fs-12); font-variant-numeric:tabular-nums; color:var(--muted) }
   b { color:var(--ink) }
-  .badge { background:var(--pill); border-radius:5px; padding:3px 6px }
-  label { margin-left:auto }
-  input { width:68px }
+  .badge { background:var(--pill); border-radius:var(--r-option); padding:3px 6px }
+  label { margin-inline-start:auto }
+  .transport :global(input) { width:68px }
 </style>

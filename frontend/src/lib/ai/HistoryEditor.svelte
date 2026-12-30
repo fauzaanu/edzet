@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Textarea } from '../ui'
   import { ArrowDown, ArrowUp, Plus, Trash2 } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
   import type { EditableMessage } from '../api/chat'
@@ -128,10 +129,10 @@
     <div class="bar-top">
       <h3>Edit history</h3>
       <div class="bar-actions">
-        <button type="button" class="ghost sm" disabled={saving} onclick={oncancel}>Cancel</button>
-        <button type="button" class="solid sm save-btn" disabled={saving} onclick={() => void submit()}>
+        <Button variant="ghost" size="sm" disabled={saving} onclick={oncancel}>Cancel</Button>
+        <Button variant="primary" size="sm" class="save-btn" disabled={saving} onclick={() => void submit()}>
           {saving ? 'Saving…' : 'Save'}
-        </button>
+        </Button>
       </div>
     </div>
     <p class="bar-note">Changes update what the agent sees as prior turns and reset the provider session.</p>
@@ -150,38 +151,37 @@
           <div class="turn-head">
             <span class="turn-index" aria-hidden="true">#{index + 1}</span>
             <div class="role-switch" role="group" aria-label={'Role for turn ' + (index + 1)}>
-              <button type="button" class="role-pill" aria-pressed={turn.role === 'user'}
-                disabled={saving} onclick={() => setRole(index, 'user')}>User</button>
-              <button type="button" class="role-pill" aria-pressed={turn.role === 'assistant'}
-                disabled={saving} onclick={() => setRole(index, 'assistant')}>Assistant</button>
+              <Button class="role-pill" aria-pressed={turn.role === 'user'}
+                disabled={saving} onclick={() => setRole(index, 'user')}>User</Button>
+              <Button class="role-pill" aria-pressed={turn.role === 'assistant'}
+                disabled={saving} onclick={() => setRole(index, 'assistant')}>Assistant</Button>
             </div>
             <div class="turn-actions">
-              <button type="button" class="ghost sm icon" title="Move turn up" aria-label={'Move turn ' + (index + 1) + ' up'}
+              <IconButton size="sm" title="Move turn up" label={'Move turn ' + (index + 1) + ' up'}
                 disabled={saving || index === 0} onclick={() => moveTurn(index, -1)}>
                 <ArrowUp size={13} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-              <button type="button" class="ghost sm icon" title="Move turn down" aria-label={'Move turn ' + (index + 1) + ' down'}
+              </IconButton>
+              <IconButton size="sm" title="Move turn down" label={'Move turn ' + (index + 1) + ' down'}
                 disabled={saving || index === turns.length - 1} onclick={() => moveTurn(index, 1)}>
                 <ArrowDown size={13} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-              <button type="button" class="ghost sm icon danger" title="Delete turn" aria-label={'Delete turn ' + (index + 1)}
+              </IconButton>
+              <IconButton variant="danger" size="sm" title="Delete turn" label={'Delete turn ' + (index + 1)}
                 disabled={saving} onclick={() => removeTurn(index)}>
                 <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" />
-              </button>
+              </IconButton>
             </div>
           </div>
           <div class="turn-grow">
             <div aria-hidden="true">{turn.text + '\u200b'}</div>
-            <textarea
-              bind:this={textareas[turn.key]}
+            <Textarea
+              bind:ref={textareas[turn.key]}
               bind:value={turn.text}
-              rows="2"
+              rows={2}
               dir="auto"
               placeholder={turn.role === 'user' ? 'User message…' : 'Assistant reply…'}
               aria-label={(turn.role === 'user' ? 'User' : 'Assistant') + ' turn ' + (index + 1)}
               disabled={saving}
-              oninput={() => clearInvalid(turn.key)}
-            ></textarea>
+              oninput={() => clearInvalid(turn.key)} />
           </div>
         </div>
       {/each}
@@ -189,16 +189,16 @@
   </div>
 
   <div class="editor-footer">
-    <button type="button" class="add-pair" disabled={saving} title="Append a User and Assistant turn pair" onclick={() => void addPair()}>
+    <Button class="add-pair" disabled={saving} title="Append a User and Assistant turn pair" onclick={() => void addPair()}>
       <Plus size={13} strokeWidth={2} aria-hidden="true" /> Add pair
-    </button>
+    </Button>
     <div class="add-singles">
-      <button type="button" class="ghost sm add-single" disabled={saving} title="Append a User turn" onclick={() => void addTurn('user')}>
+      <Button variant="ghost" size="sm" class="add-single" disabled={saving} title="Append a User turn" onclick={() => void addTurn('user')}>
         <Plus size={12} strokeWidth={2} aria-hidden="true" /> User
-      </button>
-      <button type="button" class="ghost sm add-single" disabled={saving} title="Append an Assistant turn" onclick={() => void addTurn('assistant')}>
+      </Button>
+      <Button variant="ghost" size="sm" class="add-single" disabled={saving} title="Append an Assistant turn" onclick={() => void addTurn('assistant')}>
         <Plus size={12} strokeWidth={2} aria-hidden="true" /> Assistant
-      </button>
+      </Button>
     </div>
   </div>
 </section>
@@ -242,15 +242,7 @@
     gap: 6px;
     flex: none;
   }
-  .save-btn {
-    background: var(--accent-solid);
-    color: var(--on-accent);
-    padding-inline: 12px;
-    font-weight: 500;
-  }
-  .save-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent-solid) 90%, #000);
-  }
+  .bar-actions :global(.save-btn) { padding-inline: 12px; }
   .bar-note {
     margin: 0;
     font-size: var(--fs-12);
@@ -332,7 +324,7 @@
     gap: 2px;
     flex: none;
   }
-  .role-pill {
+  .role-switch :global(.role-pill) {
     min-block-size: 22px;
     block-size: 22px;
     padding: 0 8px;
@@ -344,15 +336,15 @@
     font-weight: 500;
     line-height: 1;
   }
-  .role-pill:hover:not(:disabled) {
+  .role-switch :global(.role-pill:hover:not(:disabled)) {
     color: var(--ink);
   }
-  .role-pill[aria-pressed='true'] {
+  .role-switch :global(.role-pill[aria-pressed='true']) {
     background: var(--elevated);
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
-  .role-pill:focus-visible {
+  .role-switch :global(.role-pill:focus-visible) {
     outline: none;
     color: var(--accent);
   }
@@ -364,20 +356,20 @@
     gap: 0;
     flex: none;
   }
-  .turn-actions button {
+  .turn-actions :global(button) {
     min-block-size: 24px;
     block-size: 24px;
     inline-size: 24px;
     padding: 0;
     color: var(--muted);
   }
-  .turn-actions button:hover:not(:disabled) {
+  .turn-actions :global(button:hover:not(:disabled)) {
     color: var(--ink);
   }
-  .turn-actions button.danger:hover:not(:disabled) {
+  .turn-actions :global(button.danger:hover:not(:disabled)) {
     color: var(--danger);
   }
-  .turn-actions button:focus-visible {
+  .turn-actions :global(button:focus-visible) {
     outline: none;
     background: var(--hover);
     color: var(--ink);
@@ -388,7 +380,7 @@
     min-inline-size: 0;
   }
   .turn-grow div,
-  .turn-grow textarea {
+  .turn-grow :global(textarea) {
     display: block;
     inline-size: 100%;
     min-block-size: 46px;
@@ -403,7 +395,7 @@
     visibility: hidden;
     pointer-events: none;
   }
-  .turn-grow textarea {
+  .turn-grow :global(textarea) {
     position: absolute;
     inset: 0;
     block-size: 100%;
@@ -413,11 +405,11 @@
     background: transparent;
     color: var(--ink);
   }
-  .turn-grow textarea:dir(rtl),
+  .turn-grow :global(textarea:dir(rtl)),
   .turn-grow div:dir(rtl) {
     font-family: var(--writing-font);
   }
-  .turn-grow textarea:focus-visible {
+  .turn-grow :global(textarea:focus-visible) {
     outline: none;
   }
 
@@ -430,7 +422,7 @@
     gap: 8px;
     padding-block-start: 4px;
   }
-  .add-pair {
+  .editor-footer :global(.add-pair) {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -443,10 +435,10 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .add-pair:hover:not(:disabled) {
+  .editor-footer :global(.add-pair:hover:not(:disabled)) {
     background: var(--hover);
   }
-  .add-pair:focus-visible {
+  .editor-footer :global(.add-pair:focus-visible) {
     outline: none;
     border-color: var(--field-line);
   }
@@ -455,12 +447,12 @@
     align-items: center;
     gap: 4px;
   }
-  .add-single {
+  .editor-footer :global(.add-single) {
     gap: 4px;
     color: var(--muted);
     font-size: var(--fs-12);
   }
-  .add-single:hover:not(:disabled) {
+  .editor-footer :global(.add-single:hover:not(:disabled)) {
     color: var(--ink);
   }
 </style>

@@ -1,9 +1,9 @@
 package com.edzet.remote
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.util.Base64
 import android.util.LruCache
+import java.nio.ByteBuffer
 import org.json.JSONObject
 
 internal data class SidebarFile(
@@ -45,11 +45,9 @@ internal fun sidebarIcon(value: String): Bitmap? {
     faviconCache.get(value)?.takeIf { !it.isRecycled }?.let { return it }
     val bytes = try { Base64.decode(value, Base64.NO_WRAP) } catch (_: IllegalArgumentException) { return null }
     if (bytes.size != 1024) return null
-    fun channel(i: Int) = bytes[i].toInt() and 255
-    val pixels = IntArray(256) {
-        val i = it * 4
-        Color.argb(channel(i + 3), channel(i), channel(i + 1), channel(i + 2))
-    }
+    // The wire format is RGBA. Move each pixel's trailing alpha byte to the front for Android ARGB.
+    val rgba = ByteBuffer.wrap(bytes)
+    val pixels = IntArray(256) { rgba.int.rotateRight(8) }
     val bitmap = Bitmap.createBitmap(pixels, 16, 16, Bitmap.Config.ARGB_8888)
     faviconCache.put(value, bitmap)
     return bitmap

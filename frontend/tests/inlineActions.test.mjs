@@ -162,42 +162,44 @@ test('no focus box is drawn around text in any state', () => {
   const slip = read('../src/lib/editor/InlineSlip.svelte')
   // Focusable text containers use a margin rule for keyboard focus.
   assert.match(editor, /\.writing-preview:is\(:focus, :focus-visible\) \{ outline: none; \}/)
-  assert.match(editor, /\.writing-append:is\(:focus, :focus-visible\) \{ outline: none; \}/)
+  assert.match(editor, /\.writing-body :global\(\.writing-append:is\(:focus, :focus-visible\)\) \{ outline: none; \}/)
   assert.match(editor, /\.change:is\(:focus, :focus-visible\) \{ outline: none; \}/)
-  assert.match(editor, /\.writing-preview:focus-visible \{[^}]*box-shadow: inset 2px 0 0 var\(--accent\)/)
+  assert.match(editor, /\.writing-preview:focus-visible \{[^}]*background: linear-gradient\(var\(--accent\), var\(--accent\)\) no-repeat left \/ 2px 100%;/)
+  assert.match(editor, /\.writing-body\[dir='rtl'\] \.writing-preview:focus-visible \{ background-position: right; \}/)
   assert.doesNotMatch(editor, /class="[^"]*(?:writing-target|target-text)[^"]*"[^>]*tabindex/, 'the text under a slip never takes focus')
   // Fields inside the slip show focus on their container, and the slip itself is never focusable.
-  assert.match(slip, /\.ask input:is\(:focus, :focus-visible, :hover\) \{ outline: none; border: 0; box-shadow: none; \}/)
-  assert.match(slip, /\.proposed textarea:is\(:focus, :focus-visible, :hover\) \{ outline: none; border: 0; box-shadow: none; \}/)
+  assert.match(slip, /\.ask > :global\(input:is\(:focus, :focus-visible, :hover\)\) \{ outline: none; border: 0; box-shadow: none; \}/)
+  assert.match(slip, /\.proposed > :global\(textarea:is\(:focus, :focus-visible, :hover\)\) \{ outline: none; border: 0; box-shadow: none; \}/)
   assert.doesNotMatch(slip, /<section class="inline-slip"[^>]*tabindex/)
   assert.doesNotMatch(slip, /contenteditable/)
   // The field's container shows focus with an underline.
-  assert.match(slip, /\.ask:focus-within \{ box-shadow: var\(--slip-underline\); \}/)
+  assert.match(slip, /\.ask \{[^}]*border-block-end: 1px solid var\(--line\);/)
+  assert.match(slip, /\.ask:focus-within \{ border-block-end-color: var\(--accent\); \}/)
 })
 
 test('margin marks stay out of print, follow the page direction and use no dots', () => {
   const editor = read('../src/lib/editor/ThaanaEditor.svelte')
   const slip = read('../src/lib/editor/InlineSlip.svelte')
-  assert.match(editor, /@media print \{ \.margin-mark, \.ai-glow::before, \.ai-glow::after \{ display: none; \} \}/)
+  assert.match(editor, /@media print \{ \.writing-body :global\(\.margin-mark\), \.ai-glow::before, \.ai-glow::after \{ display: none; \} \}/)
   assert.match(slip, /@media print \{\s*\.inline-slip \{ display: none; \}/)
-  assert.match(editor, /\.writing-body\[dir='rtl'\] \.margin-mark \{ left: auto; right: -20px; \}/)
-  assert.match(editor, /class="margin-mark"[^>]*tabindex="-1"/)
-  assert.match(editor, /\.margin-mark \{[^}]*opacity: 0;/)
-  assert.match(editor, /:hover > \.margin-mark:enabled,/)
-  assert.match(editor, /:focus-within > \.margin-mark:enabled \{ opacity: 1;/)
+  assert.match(editor, /\.writing-body :global\(\.margin-mark\) \{[^}]*inset-inline-start: -20px;/)
+  assert.match(editor, /<Button\b[^>]*class=\{\['margin-mark',[^>]*tabindex=\{-1\}/)
+  assert.match(editor, /:global\(\.margin-mark\) \{[^}]*opacity: 0;/)
+  assert.match(editor, /:hover > :global\(\.margin-mark:enabled\),/)
+  assert.match(editor, /:focus-within > :global\(\.margin-mark:enabled\) \{ opacity: 1;/)
   assert.doesNotMatch(editor, /\.margin-mark\.selected[^{}]*\{[^}]*opacity: 1;/, 'a previous selection must not leave a second pen visible')
   for (const source of [editor, slip]) {
     assert.doesNotMatch(source, /border-radius: 50%|class="[^"]*\bdot\b/, 'state is never a coloured dot')
   }
   assert.match(slip, /<div class="slip-body" lang="en" dir="ltr">/)
-  assert.match(slip, /<input bind:value=\{query\}[^>]*dir="auto"/)
-  assert.match(slip, /<textarea bind:value=\{proposed\} dir="auto"/)
+  assert.match(slip, /<Input bind:value=\{query\}[^>]*dir="auto"/)
+  assert.match(slip, /<Textarea bind:value=\{proposed\} dir="auto"/)
 })
 
 test('labels stay within three words', () => {
   const slip = read('../src/lib/editor/InlineSlip.svelte')
   const labels = [...Object.values(verbLabels), 'Again: Polish', 'To English', 'Try Claude Code', 'Try Antigravity']
-  for (const match of slip.matchAll(/>([A-Za-z][A-Za-z ]*)<\/button>/g)) labels.push(match[1])
+  for (const match of slip.matchAll(/>([A-Za-z][A-Za-z ]*)<\/Button>/g)) labels.push(match[1])
   assert.ok(labels.includes('Ask again') && labels.includes('Edit request'))
   for (const label of labels) assert.ok(shortLabel(label), label + ' is longer than three words')
 })
@@ -378,7 +380,7 @@ test('the slip is one compact bar per state and closes itself', () => {
   const store = read('../src/lib/stores/editor.svelte.ts')
   const editor = read('../src/lib/editor/ThaanaEditor.svelte')
   // Ask: scope chip, field, model trigger and one close in a single row, with no register dial or key-hint footer.
-  assert.match(slip, /<div class="ask">\s*<span class="chip scope">[^]*?<input bind:value=\{query\}[^]*?<ModelPicker variant="slip"[^]*?\{@render close\('Close'\)\}\s*<\/div>/)
+  assert.match(slip, /<div class="ask">\s*<span class="chip scope">[^]*?<Input bind:value=\{query\}[^]*?<ModelPicker variant="slip"[^]*?\{@render close\('Close'\)\}\s*<\/div>/)
   assert.doesNotMatch(slip, /class="dial"|registers|Register<|class="keys"|<kbd|class="row head"|class="row foot"/)
   // Thinking: a thin progress line over one strip with the provider, a live status, a call count and Stop.
   assert.match(slip, /<div class="bar" aria-hidden="true"><\/div>\s*<div class="row strip">[^]*?<ProviderIcon[^]*?class="status" role="log"[^]*?calls\.length[^]*?\{t\('stop'\)\}/)

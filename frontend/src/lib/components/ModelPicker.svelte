@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, SegmentedControl } from '../ui'
   import { Check, ChevronDown, Coins, Gauge, Languages, Pin, RefreshCw, Search, SlidersHorizontal, X } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
   import { browserFeature } from '../browser/feature.svelte'
@@ -433,17 +434,14 @@
     {:else}
       <span class="head-state">{providerState(section.id)}</span>
       {#if assistant.harnesses}
-        <button type="button" class="head-setup" aria-label={`Set up ${providerLabel(section.id)}`} onclick={openSetup}>Set up</button>
+        <Button class="head-setup" aria-label={`Set up ${providerLabel(section.id)}`} onclick={openSetup}>Set up</Button>
       {/if}
     {/if}
   {/if}
 {/snippet}
 
-<button
-  bind:this={anchor}
-  type="button"
-  class="picker-trigger"
-  class:slip={variant === 'slip'}
+<Button variant="plain" class={['picker-trigger', { slip: variant === 'slip' }]}
+  bind:ref={anchor}
   {disabled}
   title={triggerTitle}
   aria-label={triggerTitle}
@@ -472,7 +470,7 @@
   <span class="trigger-chevron" aria-hidden="true">
     <ChevronDown size={13} strokeWidth={2} />
   </span>
-</button>
+</Button>
 
 {#if open}
   <div
@@ -488,8 +486,8 @@
     <div class="picker-shell">
       <div class="search-bar">
       <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
-      <input
-        bind:this={searchInput}
+      <Input
+        bind:ref={searchInput}
         bind:value={query}
         type="text"
         dir="auto"
@@ -505,26 +503,26 @@
         oninput={() => { highlightedIndex = 0; keyboardNav = true }}
       />
       {#if query}
-        <button type="button" class="clear-search" aria-label="Clear search" title="Clear search" onclick={clearSearch}>
+        <Button variant="plain" class="clear-search" aria-label="Clear search" title="Clear search" onclick={clearSearch}>
           <X size={13} />
-        </button>
+        </Button>
       {/if}
     </div>
 
     <!-- Filter chips: a concept first, then one provider at a time. -->
     <div class="filters" role="toolbar" aria-label="Filter models">
       {#each PICKER_CONCEPT_FILTERS as item (item.id)}
-        <button type="button" class="filter-chip" aria-pressed={filter === item.id} title={item.title}
-          onclick={() => setFilter(item.id)}>{item.label}</button>
+        <Button variant="plain" class="filter-chip" aria-pressed={filter === item.id} title={item.title}
+          onclick={() => setFilter(item.id)}>{item.label}</Button>
       {/each}
       <div class="providers">
         {#each chipOrder as harness (harness)}
           {@const ready = assistant.available(harness)}
-          <button type="button" class="filter-chip provider" class:dim={!ready} aria-pressed={filter === harness}
+          <Button variant="plain" class="filter-chip provider" data-dim={!ready || undefined} aria-pressed={filter === harness}
             aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models${ready ? '' : ' · ' + providerState(harness)}`}
             onclick={() => setFilter(harness)}>
             <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{chipLabel(harness)}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -544,7 +542,7 @@
               class:unavailable={row.kind !== 'more' && !ready} data-index={index}>
               {#if row.kind === 'pick'}
                 {@const Icon = pickIcons[row.pick.id]}
-                <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select"
+                <Button variant="plain" class="model-select" id={`${listId}-opt-${index}`} role="option"
                   aria-selected={current} onclick={() => activate(row)}>
                   <span class="pick-icon"><Icon size={15} strokeWidth={1.9} aria-hidden="true" /></span>
                   <span class="pick-text">
@@ -555,12 +553,12 @@
                     <span class="row-icon"><ProviderIcon provider={row.pick.entry.harness} size={14} /></span>
                     {@render quotaLeft(row.pick.entry.harness, false)}
                   {/if}
-                </button>
+                </Button>
                 <div class="row-trailing">{@render trailing(index, current, ready)}</div>
               {:else if row.kind === 'model'}
                 {@const pinned = modelPicker.isFavorite(row.entry.harness, row.entry.baseId)}
                 {@const tip = fitTip(row.entry)}
-                <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select"
+                <Button variant="plain" class="model-select" id={`${listId}-opt-${index}`} role="option"
                   aria-selected={current} onclick={() => activate(row)}>
                   {#if section.id === 'pinned' || !ready}
                     <span class="row-icon"><ProviderIcon provider={row.entry.harness} size={14} colored={ready} /></span>
@@ -574,26 +572,23 @@
                       <span class="sr-only">{tip}</span>
                     </span>
                   {/if}
-                </button>
+                </Button>
                 <div class="row-trailing">
-                  <button
-                    type="button"
-                    class="pin-toggle"
-                    class:pinned
+                  <Button variant="plain" class={['pin-toggle', { pinned }]}
                     aria-label={pinned ? `Unpin ${row.entry.label}` : `Pin ${row.entry.label}`}
                     aria-pressed={pinned}
                     title={pinned ? 'Unpin' : 'Pin to the top'}
                     onclick={event => togglePin(event, row.entry)}
                   >
                     <Pin size={13} strokeWidth={1.85} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
-                  </button>
+                  </Button>
                   {@render trailing(index, current, ready)}
                 </div>
               {:else}
-                <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select more"
+                <Button variant="plain" class="model-select more" id={`${listId}-opt-${index}`} role="option"
                   aria-selected="false" title={`Show every ${providerLabel(row.harness)} model`} onclick={() => activate(row)}>
                   {row.hidden} more models
-                </button>
+                </Button>
               {/if}
             </div>
           {/each}
@@ -611,44 +606,32 @@
           {:else}
             <p>{filter === 'pinned' ? 'No pinned models yet. Pin one from its row.' : 'Nothing here yet. Set up an AI to see models.'}</p>
           {/if}
-          <button type="button" class="reset-search" onclick={clearSearch}>Show all</button>
+          <Button class="reset-search" onclick={clearSearch}>Show all</Button>
         </div>
       {/if}
     </div>
 
     {#if thinkingEntry}
       <div class="thinking-strip">
-        <span class="thinking-title" id={`${uid}-thinking`}>
+        <span class="thinking-title">
           Thinking <span class="thinking-model" dir="auto" title={thinkingEntry.label}>{thinkingEntry.shortLabel}</span>
         </span>
-        <div class="thinking-levels" role="radiogroup" aria-labelledby={`${uid}-thinking`}>
-          {#each thinkingEntry.levels as level (level)}
-            <button
-              type="button"
-              role="radio"
-              class="thinking-option"
-              class:selected={thinkingLevel === level}
-              aria-checked={thinkingLevel === level}
-              title={levelHints[level]}
-              onclick={() => selectThinking(level)}
-            >
-              {THINKING_LABELS[level]}
-            </button>
-          {/each}
-        </div>
+        <SegmentedControl label={`Thinking · ${thinkingEntry.shortLabel}`} value={thinkingLevel}
+          options={thinkingEntry.levels.map(id => ({ id, label: THINKING_LABELS[id], title: levelHints[id] }))}
+          onchange={selectThinking} />
       </div>
     {/if}
 
     <footer class="picker-footer">
-      <button type="button" class="footer-btn" title="Check models and quota again" disabled={refreshing}
+      <Button variant="plain" class="footer-btn" title="Check models and quota again" disabled={refreshing}
         onclick={() => void refresh()}>
         <RefreshCw size={13} strokeWidth={1.9} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
         <span>Refresh</span>
-      </button>
-      <button type="button" class="footer-btn" title="Open AI Setup" onclick={openSetup}>
+      </Button>
+      <Button variant="plain" class="footer-btn" title="Open AI Setup" onclick={openSetup}>
         <SlidersHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>AI Setup</span>
-      </button>
+      </Button>
     </footer>
     </div>
   </div>
@@ -656,7 +639,8 @@
 
 <style>
   /* Trigger: 28px surface pill in the composer row. */
-  .picker-trigger {
+  :global(button.picker-trigger[aria-haspopup="dialog"]) {
+    white-space: nowrap;
     display: inline-flex;
     flex: 0 1 auto;
     align-items: center;
@@ -668,7 +652,7 @@
     padding-block: 0;
     padding-inline: 9px 8px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--surface);
     color: var(--ink);
     font-size: var(--fs-13);
@@ -676,13 +660,13 @@
     line-height: 1.25;
   }
   @container (max-inline-size: 489px) {
-    .picker-trigger:not(.slip) .trigger-fit { display: none; }
+    :global(button.picker-trigger[aria-haspopup="dialog"]:not(.slip)) .trigger-fit { display: none; }
   }
   @container (max-inline-size: 290px) {
-    .picker-trigger:not(.slip) { padding-inline: 6px; gap: 4px; }
-    .picker-trigger:not(.slip) :is(.trigger-effort, .quota) { display: none; }
+    :global(button.picker-trigger[aria-haspopup="dialog"]:not(.slip)) { padding-inline: 6px; gap: 4px; }
+    :global(button.picker-trigger[aria-haspopup="dialog"]:not(.slip)) :is(.trigger-effort, .quota) { display: none; }
   }
-  .picker-trigger.slip {
+  :global(button.picker-trigger[aria-haspopup="dialog"].slip) {
     flex: 0 1 auto;
     min-block-size: 24px;
     block-size: 24px;
@@ -690,19 +674,19 @@
     min-inline-size: 0;
     padding-inline: 7px 5px;
     border-color: var(--line);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--paper);
     font-size: var(--fs-12);
   }
-  .picker-trigger.slip :is(.trigger-effort, .trigger-fit) { display: none; }
-  .picker-trigger:hover:not(:disabled) {
+  :global(button.picker-trigger[aria-haspopup="dialog"].slip) :is(.trigger-effort, .trigger-fit) { display: none; }
+  :global(button.picker-trigger[aria-haspopup="dialog"]:hover:not(:disabled)) {
     background: color-mix(in srgb, var(--ink) 7%, var(--surface));
   }
-  .picker-trigger[aria-expanded="true"] {
+  :global(button.picker-trigger[aria-haspopup="dialog"][aria-expanded="true"]) {
     background: var(--selection);
     color: var(--ink);
   }
-  .picker-trigger:disabled { color: var(--quiet); }
+  :global(button.picker-trigger[aria-haspopup="dialog"]:disabled) { color: var(--quiet); }
   .trigger-icon, .trigger-chevron, .trigger-fit {
     display: inline-flex;
     align-items: center;
@@ -713,7 +697,7 @@
     color: var(--quiet);
     transition: transform 160ms var(--ease);
   }
-  .picker-trigger[aria-expanded="true"] .trigger-chevron { transform: rotate(180deg); color: var(--accent); }
+  :global(button.picker-trigger[aria-haspopup="dialog"][aria-expanded="true"]) .trigger-chevron { transform: rotate(180deg); color: var(--accent); }
   .trigger-model {
     min-inline-size: 0;
     overflow: hidden;
@@ -794,7 +778,13 @@
     overscroll-behavior-inline: contain;
     scrollbar-width: none;
   }
-  .filter-chip {
+  .model-picker-popover :global(.filter-chip) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    font-weight: 500;
+    border: 1px solid transparent;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -807,19 +797,19 @@
     font-size: var(--fs-12);
     line-height: 1;
   }
-  .filter-chip.provider { flex: 1 0 auto; padding-inline: 8px; background: transparent; border-color: var(--line); }
-  .filter-chip:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-  .filter-chip[aria-pressed="true"] {
+  .model-picker-popover :global(.filter-chip.provider) { flex: 1 0 auto; padding-inline: 8px; background: transparent; border-color: var(--line); }
+  .model-picker-popover :global(.filter-chip:hover:not(:disabled)) { background: var(--hover); color: var(--ink); }
+  .model-picker-popover :global(.filter-chip[aria-pressed="true"]) {
     border-color: color-mix(in srgb, var(--accent) 25%, transparent);
     background: var(--accent-tint);
     color: var(--accent);
     font-weight: 600;
   }
-  .filter-chip.dim:not([aria-pressed="true"]) { color: var(--quiet); }
+  .model-picker-popover :global(.filter-chip[data-dim]:not([aria-pressed="true"])) { color: var(--quiet); }
   @container picker (max-width: 370px) {
     .chip-name { display: none; }
-    .filter-chip { padding-inline: 2px; font-size: var(--fs-11); }
-    .filter-chip.provider { min-inline-size: 32px; padding-inline: 2px; }
+    .model-picker-popover :global(.filter-chip) { padding-inline: 2px; font-size: var(--fs-11); }
+    .model-picker-popover :global(.filter-chip.provider) { min-inline-size: 32px; padding-inline: 2px; }
   }
 
   .search-bar {
@@ -841,7 +831,7 @@
     box-shadow: var(--sheen);
     color: var(--muted);
   }
-  .search-bar input[type="text"] {
+  .search-bar :global(input[type="text"]) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: 0;
@@ -852,7 +842,8 @@
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .clear-search {
+  .model-picker-popover :global(.clear-search), .model-picker-popover :global(.pin-toggle) { display: grid; place-items: center; }
+  .model-picker-popover :global(.clear-search) {
     flex: none;
     inline-size: 22px;
     block-size: 22px;
@@ -862,7 +853,7 @@
     background: transparent;
     color: var(--muted);
   }
-  .clear-search:hover { background: var(--hover); color: var(--ink); }
+  .model-picker-popover :global(.clear-search:hover) { background: var(--hover); color: var(--ink); }
 
   .model-list {
     flex: 1 1 auto;
@@ -892,7 +883,7 @@
   .head-brand.dim { opacity: .45; }
   .head-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head-state { flex: none; color: var(--quiet); font-weight: 500; letter-spacing: 0; }
-  .head-setup {
+  .model-picker-popover :global(.head-setup) {
     flex: none;
     min-block-size: 22px;
     block-size: 22px;
@@ -917,9 +908,12 @@
   }
   .model-list:not(.keyboard) .model-row:hover { background: var(--hover); }
   .model-list.keyboard .model-row.highlighted { background: var(--selection); }
-  .model-row.unavailable .model-select { color: var(--muted); }
+  .model-row.unavailable :global(.model-select) { color: var(--muted); }
 
-  .model-select {
+  .model-picker-popover :global(.model-select) {
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
     flex: 1;
     min-inline-size: 0;
     min-block-size: 32px;
@@ -933,9 +927,9 @@
     font-weight: 400;
     text-align: start;
   }
-  .model-select:hover:not(:disabled) { background: transparent; }
-  .model-select:focus-visible { outline-offset: -2px; }
-  .model-select.more { color: var(--muted); font-size: var(--fs-12); }
+  .model-picker-popover :global(.model-select:hover:not(:disabled)) { background: transparent; }
+  .model-picker-popover :global(.model-select:focus-visible) { outline-offset: -2px; }
+  .model-picker-popover :global(.model-select.more) { color: var(--muted); font-size: var(--fs-12); }
   .row-icon {
     display: inline-flex;
     align-items: center;
@@ -965,7 +959,7 @@
   }
 
   /* A pick says what the writer gets first, and the model it stands for second. */
-  .model-row.pick .model-select { min-block-size: 44px; gap: 10px; }
+  .model-row.pick :global(.model-select) { min-block-size: 44px; gap: 10px; }
   .pick .quota { min-inline-size: 7ch; text-align: end; }
   .pick-icon {
     display: inline-grid;
@@ -996,7 +990,7 @@
     gap: 4px;
     flex: none;
   }
-  .pin-toggle {
+  .model-picker-popover :global(.pin-toggle) {
     inline-size: 24px;
     block-size: 24px;
     min-block-size: 24px;
@@ -1007,15 +1001,15 @@
     opacity: 0;
     transition: none;
   }
-  .model-list:not(.keyboard) .model-row:hover .pin-toggle,
-  .model-list.keyboard .model-row.highlighted .pin-toggle,
-  .pin-toggle:focus-visible,
-  .pin-toggle.pinned {
+  .model-list:not(.keyboard) .model-row:hover :global(.pin-toggle),
+  .model-list.keyboard .model-row.highlighted :global(.pin-toggle),
+  .model-picker-popover :global(.pin-toggle:focus-visible),
+  .model-picker-popover :global(.pin-toggle.pinned) {
     opacity: 1;
   }
-  .pin-toggle:hover { background: var(--hover); color: var(--ink); }
-  .pin-toggle.pinned { color: var(--accent); }
-  .pin-toggle[aria-pressed="true"] { background: transparent; }
+  .model-picker-popover :global(.pin-toggle:hover) { background: var(--hover); color: var(--ink); }
+  .model-picker-popover :global(.pin-toggle.pinned) { color: var(--accent); }
+  .model-picker-popover :global(.pin-toggle[aria-pressed="true"]) { background: transparent; }
 
   .shortcut-hint {
     min-inline-size: 24px;
@@ -1043,7 +1037,7 @@
     align-items: center;
     block-size: 18px;
     padding-inline: 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--surface);
     color: var(--muted);
     font-size: var(--fs-11);
@@ -1060,10 +1054,10 @@
     color: var(--muted);
     font-size: var(--fs-13);
   }
-  .reset-search {
+  .model-picker-popover :global(.reset-search) {
     min-block-size: 28px;
     padding: 0 10px;
-    border-radius: 7px;
+    border-radius: var(--r-small);
     font-size: var(--fs-12);
   }
 
@@ -1094,48 +1088,37 @@
     color: var(--quiet);
     font-weight: 400;
   }
-  .thinking-levels {
-    display: inline-flex;
+  .thinking-strip :global(.ui-choices) {
+    flex-wrap: nowrap;
     flex: none;
     max-inline-size: calc(100% - 64px);
     overflow-x: auto;
     overscroll-behavior-inline: contain;
     scrollbar-width: none;
     gap: 2px;
-    padding: 2px;
-    box-shadow: inset 0 0 0 1px var(--line);
-    border-radius: var(--r-control);
-    background: var(--surface);
+    box-shadow: var(--ui-switch-shadow);
   }
-  .thinking-option {
+  .thinking-strip :global(.ui-choices > button) {
     flex: none;
-    block-size: 24px;
-    min-block-size: 24px;
-    padding: 0 9px;
-    border-radius: calc(var(--r-control) - 2px);
-    background: transparent;
-    color: var(--muted);
+    padding-inline: 9px;
     font-size: var(--fs-12);
-    font-weight: 500;
+    white-space: nowrap;
   }
-  .thinking-option:hover:not(.selected) { background: var(--hover); color: var(--ink); }
-  .thinking-option.selected { background: var(--elevated); box-shadow: var(--raise-1); color: var(--ink); }
-  .thinking-option:focus-visible { outline-offset: -2px; }
 
   @container picker (max-width: 390px) {
     .pick-note { white-space: normal; overflow-wrap: anywhere; }
-    .model-row.pick .model-select { padding-block: 2px; }
+    .model-row.pick :global(.model-select) { padding-block: 2px; }
     .pick .row-icon { display: none; }
     .thinking-model { display: none; }
-    .thinking-option { padding-inline: 5px; }
+    .thinking-strip :global(.ui-choices > button) { padding-inline: 5px; }
     .thinking-strip { padding-inline: 16px 10px; gap: 6px; }
-    .thinking-levels { max-inline-size: calc(100% - 64px); }
+    .thinking-strip :global(.ui-choices) { max-inline-size: calc(100% - 64px); }
   }
   @container picker (max-width: 310px) {
     .thinking-strip { padding-inline: 10px; gap: 4px; }
-    .thinking-levels { max-inline-size: calc(100% - 56px); }
-    .thinking-option { padding-inline: 3px; font-size: var(--fs-11); }
-    .model-row.pick .model-select { gap: 6px; }
+    .thinking-strip :global(.ui-choices) { max-inline-size: calc(100% - 56px); }
+    .thinking-strip :global(.ui-choices > button) { padding-inline: 3px; font-size: var(--fs-11); }
+    .model-row.pick :global(.model-select) { gap: 6px; }
     .shortcut-hint { display: none; }
   }
 
@@ -1149,18 +1132,20 @@
     border-block-start: 1px solid var(--line);
     background: var(--chrome);
   }
-  .footer-btn {
+  .model-picker-popover :global(.footer-btn) {
+    display: inline-flex;
+    align-items: center;
     min-block-size: 28px;
     block-size: 28px;
     padding: 0 10px;
     gap: 6px;
-    border-radius: 7px;
+    border-radius: var(--r-small);
     background: transparent;
     color: var(--muted);
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .footer-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .model-picker-popover :global(.footer-btn:hover:not(:disabled)) { background: var(--hover); color: var(--ink); }
   :global(.spinning) {
     animation: model-picker-spin 0.8s linear infinite;
   }

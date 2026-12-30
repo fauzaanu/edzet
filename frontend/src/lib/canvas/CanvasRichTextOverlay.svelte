@@ -318,14 +318,14 @@
       style:height={`${obj.height}px`}
       style:z-index={zIndex}
       style:opacity={obj.style?.opacity !== undefined && obj.style.opacity < 1 ? obj.style.opacity : undefined}
-      style:border-radius={`${radius}px`}
+      style:--r-canvas-object={`${radius}px`}
       style:transform={nodeTransform(obj)}
       style:--note-bg={swatch?.fill}
       style:--note-border={swatch?.border}
       style:--note-ink={swatch?.text}
       style:--rich-ink={isNote ? swatch?.text : (obj.style?.textColor || theme.ink)}
       style:--rich-font={fontCss}
-      style:--rich-fs={`${fontSize}px`}
+      style:--fs-canvas-object={`${fontSize}px`}
       style:text-align={obj.style?.textAlign ?? 'start'}
       role="group"
       aria-label={isNote ? 'Sticky note' : 'Text block'}
@@ -343,7 +343,7 @@
         onobjectcontextmenu(e, obj)
       }}
     >
-      <div class="canvas-rich-surface" style:border-radius={`${radius}px`}>
+      <div class="canvas-rich-surface">
         {#if !isEditing}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -382,6 +382,7 @@
   }
 
   .canvas-rich-node {
+    border-radius: var(--r-canvas-object);
     position: absolute;
     inset-block-start: 0;
     inset-inline-start: 0;
@@ -397,6 +398,7 @@
   }
 
   .canvas-rich-surface {
+    border-radius: inherit;
     position: relative;
     inline-size: 100%;
     block-size: 100%;
@@ -429,57 +431,30 @@
   .kind-note .canvas-rich-surface {
     background: linear-gradient(
       174deg,
-      color-mix(in srgb, #ffffff 34%, var(--note-bg)) 0%,
+      color-mix(in srgb, var(--control-white) 34%, var(--note-bg)) 0%,
       var(--note-bg) 44%,
-      color-mix(in srgb, #000000 3.5%, var(--note-bg)) 100%
+      color-mix(in srgb, var(--shade) 3.5%, var(--note-bg)) 100%
     );
     border: 1px solid color-mix(in srgb, var(--note-border) 74%, transparent);
-    box-shadow:
-      0 1px 2px rgb(16 24 40 / 7%),
-      0 6px 16px -4px rgb(16 24 40 / 12%),
-      inset 0 1px 0 rgb(255 255 255 / 58%);
+    box-shadow: var(--paper-shadow);
   }
 
   .kind-note.dark-theme .canvas-rich-surface {
     background: linear-gradient(
       174deg,
-      color-mix(in srgb, #ffffff 7%, var(--note-bg)) 0%,
+      color-mix(in srgb, var(--control-white) 7%, var(--note-bg)) 0%,
       var(--note-bg) 46%,
-      color-mix(in srgb, #000000 11%, var(--note-bg)) 100%
+      color-mix(in srgb, var(--shade) 11%, var(--note-bg)) 100%
     );
     border-color: color-mix(in srgb, var(--note-border) 78%, transparent);
-    box-shadow:
-      0 1px 3px rgb(0 0 0 / 32%),
-      0 8px 20px -4px rgb(0 0 0 / 44%),
-      inset 0 1px 0 rgb(255 255 255 / 9%);
   }
 
   .select-mode .kind-note:not(.dragging):not(.editing):hover .canvas-rich-surface {
-    box-shadow:
-      0 2px 4px rgb(16 24 40 / 9%),
-      0 10px 24px -5px rgb(16 24 40 / 16%),
-      inset 0 1px 0 rgb(255 255 255 / 66%);
-  }
-
-  .select-mode .kind-note.dark-theme:not(.dragging):not(.editing):hover .canvas-rich-surface {
-    box-shadow:
-      0 2px 5px rgb(0 0 0 / 38%),
-      0 12px 26px -5px rgb(0 0 0 / 54%),
-      inset 0 1px 0 rgb(255 255 255 / 13%);
+    box-shadow: var(--raise-popover);
   }
 
   .kind-note.dragging .canvas-rich-surface {
-    box-shadow:
-      0 4px 10px rgb(16 24 40 / 12%),
-      0 16px 34px -6px rgb(16 24 40 / 22%),
-      inset 0 1px 0 rgb(255 255 255 / 65%);
-  }
-
-  .kind-note.dark-theme.dragging .canvas-rich-surface {
-    box-shadow:
-      0 4px 12px rgb(0 0 0 / 46%),
-      0 18px 36px -6px rgb(0 0 0 / 62%),
-      inset 0 1px 0 rgb(255 255 255 / 14%);
+    box-shadow: var(--raise-dialog);
   }
 
   /* =========================================================================
@@ -499,9 +474,8 @@
   /* Drop target highlight when dragging OS image files over a note/text */
   .canvas-rich-node.drop-target .canvas-rich-surface {
     border-color: var(--accent-solid);
-    box-shadow:
-      0 0 0 2px var(--accent-solid),
-      0 0 0 6px var(--accent-tint);
+    outline: 2px solid var(--accent-solid);
+    box-shadow: var(--raise-popover);
   }
 
   .drop-target-badge {
@@ -509,14 +483,14 @@
     inset-block-end: 8px;
     inset-inline-end: 8px;
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--accent-solid);
     color: var(--on-accent);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
     letter-spacing: 0.01em;
     pointer-events: none;
-    box-shadow: 0 2px 6px rgb(0 0 0 / 22%);
+    box-shadow: var(--raise-1);
   }
 
   /* =========================================================================
@@ -527,7 +501,7 @@
     block-size: auto;
     color: var(--rich-ink);
     font-family: var(--rich-font);
-    font-size: var(--rich-fs);
+    font-size: var(--fs-canvas-object);
     line-height: 1.48;
     overflow-wrap: break-word;
     word-break: break-word;
@@ -553,7 +527,7 @@
 
   .empty-placeholder {
     opacity: 0.42;
-    font-size: 0.9em;
+    font-size: calc(var(--fs-normal) * 0.9);
     font-style: italic;
   }
 
@@ -579,10 +553,10 @@
     color: inherit;
   }
 
-  .canvas-rich-body :global(h1) { font-size: 1.38em; }
-  .canvas-rich-body :global(h2) { font-size: 1.2em; }
-  .canvas-rich-body :global(h3) { font-size: 1.06em; }
-  .canvas-rich-body :global(h4) { font-size: 0.96em; }
+  .canvas-rich-body :global(h1) { font-size: calc(var(--fs-normal) * 1.38); }
+  .canvas-rich-body :global(h2) { font-size: calc(var(--fs-normal) * 1.2); }
+  .canvas-rich-body :global(h3) { font-size: calc(var(--fs-normal) * 1.06); }
+  .canvas-rich-body :global(h4) { font-size: calc(var(--fs-normal) * 0.96); }
 
   .kind-note .canvas-rich-body :global(h1:first-child),
   .kind-note .canvas-rich-body :global(h2:first-child),
@@ -609,7 +583,7 @@
     background: color-mix(in srgb, var(--accent-solid) 20%, transparent);
     color: inherit;
     padding: 0 3px;
-    border-radius: 3px;
+    border-radius: var(--r-link);
   }
 
   .canvas-rich-body :global(a) {
@@ -676,8 +650,8 @@
     padding: 1px 7px;
     margin-inline-end: 4px;
     margin-block: 1px;
-    border-radius: 999px;
-    font-size: 0.75em;
+    border-radius: var(--r-full);
+    font-size: calc(var(--fs-normal) * 0.75);
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1.45;
@@ -688,21 +662,21 @@
 
   .canvas-rich-body :global(code) {
     font-family: var(--mono-font);
-    font-size: 0.85em;
+    font-size: var(--fs-code);
     padding: 1px 4px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: color-mix(in srgb, currentColor 9%, transparent);
   }
 
   .canvas-rich-body :global(pre) {
     margin: 0.48em 0;
     padding: 8px 10px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: color-mix(in srgb, currentColor 7%, transparent);
     border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     overflow-x: auto;
     font-family: var(--mono-font);
-    font-size: 0.82em;
+    font-size: calc(var(--fs-normal) * 0.82);
     line-height: 1.45;
   }
 
@@ -715,7 +689,8 @@
 
   .canvas-rich-body :global(blockquote) {
     margin: 0.48em 0;
-    padding: 2px 0 2px 10px;
+    padding-block: 2px;
+    padding-inline: 10px 0;
     border-inline-start: 2.5px solid color-mix(in srgb, currentColor 32%, transparent);
     opacity: 0.86;
   }
@@ -734,7 +709,7 @@
   .canvas-rich-body :global(table) {
     border-collapse: collapse;
     inline-size: 100%;
-    font-size: 0.86em;
+    font-size: var(--fs-inline-code);
   }
 
   .canvas-rich-body :global(th),
@@ -753,7 +728,7 @@
   .canvas-rich-body :global(figure.markdown-media) {
     position: relative;
     margin: 0.52em 0;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     overflow: hidden;
     background: color-mix(in srgb, currentColor 6%, transparent);
     border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
@@ -767,7 +742,7 @@
     block-size: auto;
     max-block-size: 260px;
     object-fit: cover;
-    border-radius: 5px;
+    border-radius: var(--r-option);
   }
 
   .canvas-rich-body :global(button.canvas-img-expand) {
@@ -778,10 +753,10 @@
     block-size: 26px;
     min-block-size: 26px;
     padding: 0;
-    border: 1px solid rgb(255 255 255 / 22%);
-    border-radius: 6px;
-    background: rgb(16 24 40 / 62%);
-    color: #ffffff;
+    border: 1px solid color-mix(in srgb, var(--control-white) 22%, transparent);
+    border-radius: var(--r-chip);
+    background: color-mix(in srgb, var(--shade) 62%, transparent);
+    color: var(--control-white);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -796,6 +771,6 @@
   }
 
   .canvas-rich-body :global(button.canvas-img-expand:hover) {
-    background: rgb(16 24 40 / 82%);
+    background: color-mix(in srgb, var(--shade) 82%, transparent);
   }
 </style>

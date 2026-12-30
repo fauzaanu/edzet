@@ -42,7 +42,7 @@
 
 <svelte:head><title>Edzet audience</title></svelte:head>
 
-<main class="audience" lang="en" dir="ltr" bind:clientWidth={width} bind:clientHeight={height}>
+<main class="app audience" lang="en" dir="ltr" bind:clientWidth={width} bind:clientHeight={height}>
   {#if deck && deck.slides[index] && !ended}
     <SlideView {deck} slide={deck.slides[index]} width={fit} media="live" label={`Slide ${index + 1}`} />
   {:else}
@@ -52,8 +52,8 @@
 </main>
 
 <style>
-  .audience { position: fixed; inset: 0; display: grid; place-items: center; background: #000; color: #a6abb3; overflow: hidden; }
+  .app.audience { color-scheme: dark; position: fixed; inset: 0; display: grid; place-items: center; background: var(--shade); color: var(--muted); overflow: hidden; }
   .blank { position: absolute; inset: 0; }
-  .blank.black { background: #000; }
-  .blank.white { background: #fff; }
+  .blank.black { background: var(--shade); }
+  .blank.white { background: var(--control-white); }
 </style>

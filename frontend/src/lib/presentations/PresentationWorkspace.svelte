@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, ColorInput, Input, SegmentedControl, Select, Textarea } from '../ui'
   import {
     ChartColumn, Copy, Eye, EyeOff, FileDown, Folder, FolderOpen, FolderPlus, Image as ImageIcon, LayoutTemplate, ListOrdered, List, MonitorPlay,
     Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
@@ -24,7 +25,7 @@
   import { slideIndex } from '../ai/itemFocus'
   import { settings } from '../stores/settings.svelte'
   import {
-    LAYOUT_LABELS, customizeTheme, dimensions, elementRange, indentLine, mapLines, newId, parse, resolveSlideVariant, resolveTheme, setSize, slideTitle, toggleList,
+    LAYOUT_LABELS, customizeTheme, dimensions, effectiveBackground, elementRange, indentLine, mapLines, newId, parse, resolveColor, resolveSlideVariant, resolveTheme, setSize, slideTitle, toggleList,
     type Chart, type LayoutDef, type Slide, type SlideElement, type Style, type Theme, type Transition,
   } from './deck'
   import { DeckEditor, type DeckView } from './editor.svelte'
@@ -926,16 +927,14 @@
 <div class="deck-workspace" lang="en" dir="ltr" onkeydown={keydown} onpaste={paste}>
   <ToolbarTabs label="Presentation tools" storageKey="slides" tabs={toolbarTabs} class="deck-toolbar">
     {#snippet lead()}
-      <button type="button" class="ghost icon" title="Undo (⌘Z)" aria-label="Undo" disabled={locked || !deckEditor.canUndo} onclick={() => deckEditor.undo()}><Undo2 size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="ghost icon" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={locked || !deckEditor.canRedo} onclick={() => deckEditor.redo()}><Redo2 size={15} strokeWidth={1.75} /></button>
+      <Button variant="ghost" class="icon" title="Undo (⌘Z)" aria-label="Undo" disabled={locked || !deckEditor.canUndo} onclick={() => deckEditor.undo()}><Undo2 size={15} strokeWidth={1.75} /></Button>
+      <Button variant="ghost" class="icon" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={locked || !deckEditor.canRedo} onclick={() => deckEditor.redo()}><Redo2 size={15} strokeWidth={1.75} /></Button>
       <span class="tt-sep" aria-hidden="true"></span>
     {/snippet}
     {#snippet trail()}
-      <div class="segmented" role="radiogroup" aria-label="Deck view">
-        {#each views as item (item.id)}
-          <button type="button" class="ghost" role="radio" aria-checked={deckEditor.view === item.id} title={item.title}
-            onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
-        {/each}
+      <div class="deck-views">
+        <SegmentedControl label="Deck view" options={views} value={deckEditor.view}
+          onchange={view => { deckEditor.view = view; if (view !== 'edit') deckEditor.master = null }} />
       </div>
       <DesignCheckPopover
         {deck}
@@ -949,10 +948,10 @@
         {#snippet trigger()}<Play size={15} strokeWidth={1.75} /><span class="tt-label">Present</span>{/snippet}
         {#snippet children(close)}
           <div class="menu" role="menu">
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', 0) }}><Presentation size={14} strokeWidth={1.75} />From start</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', deckEditor.current) }}><Play size={14} strokeWidth={1.75} />From this slide</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('presenter', deckEditor.current) }}><MonitorPlay size={14} strokeWidth={1.75} />Presenter view</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('rehearse', 0) }}><Timer size={14} strokeWidth={1.75} />Rehearse</button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); present('show', 0) }}><Presentation size={14} strokeWidth={1.75} />From start</Button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); present('show', deckEditor.current) }}><Play size={14} strokeWidth={1.75} />From this slide</Button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); present('presenter', deckEditor.current) }}><MonitorPlay size={14} strokeWidth={1.75} />Presenter view</Button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); present('rehearse', 0) }}><Timer size={14} strokeWidth={1.75} />Rehearse</Button>
           </div>
         {/snippet}
       </Popover>
@@ -960,24 +959,24 @@
         {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="tt-label">Export</span>{/snippet}
         {#snippet children(close)}
           <div class="form">
-            <button type="button" class="ghost wide" onclick={() => void exportDeck('pptx', close)}><FileDown size={14} strokeWidth={1.75} />PowerPoint (.pptx)</button>
+            <Button variant="ghost" class="wide" onclick={() => void exportDeck('pptx', close)}><FileDown size={14} strokeWidth={1.75} />PowerPoint (.pptx)</Button>
             <hr />
             <label>Print layout
-              <select bind:value={printMode}>
+              <Select bind:value={printMode}>
                 <option value="slides">Slides</option><option value="handouts">Handouts</option><option value="notes">Notes pages</option>
-              </select>
+              </Select>
             </label>
             {#if printMode === 'handouts'}
               <label>Slides per page
-                <select bind:value={perPage}>{#each [1, 2, 3, 4, 6] as n (n)}<option value={n}>{n}</option>{/each}</select>
+                <Select bind:value={perPage}>{#each [1, 2, 3, 4, 6] as n (n)}<option value={n}>{n}</option>{/each}</Select>
               </label>
-              <label class="check"><input type="checkbox" bind:checked={noteLines} />Lines for notes</label>
-              <label class="check"><input type="checkbox" bind:checked={thumbnails} />Slide thumbnails</label>
+              <label class="check"><Checkbox bind:checked={noteLines} />Lines for notes</label>
+              <label class="check"><Checkbox bind:checked={thumbnails} />Slide thumbnails</label>
             {/if}
-            <label class="check"><input type="checkbox" bind:checked={slideNumbers} />Slide numbers</label>
+            <label class="check"><Checkbox bind:checked={slideNumbers} />Slide numbers</label>
             <div class="row">
-              <button type="button" class="secondary" onclick={() => void exportDeck('pdf', close)}><FileDown size={14} strokeWidth={1.75} />Save PDF</button>
-              <button type="button" class="secondary" onclick={() => void exportDeck('print', close)}><Printer size={14} strokeWidth={1.75} />Print</button>
+              <Button onclick={() => void exportDeck('pdf', close)}><FileDown size={14} strokeWidth={1.75} />Save PDF</Button>
+              <Button onclick={() => void exportDeck('print', close)}><Printer size={14} strokeWidth={1.75} />Print</Button>
             </div>
           </div>
         {/snippet}
@@ -990,17 +989,17 @@
           {#snippet children(close)}
             <div class="menu" role="menu">
               {#each deck.settings ? Object.keys(deck.settings.masters) : [] as layout (layout)}
-                <button type="button" role="menuitem" class="ghost" onclick={() => { close(); deckEditor.addSlide(layout) }}>
+                <Button variant="ghost" role="menuitem" onclick={() => { close(); deckEditor.addSlide(layout) }}>
                   <LayoutTemplate size={14} strokeWidth={1.75} />{deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}
-                </button>
+                </Button>
               {/each}
             </div>
           {/snippet}
         </Popover>
-        <button type="button" class="ghost icon" title="Duplicate slide (⌘D)" aria-label="Duplicate slide" disabled={locked} onclick={() => deckEditor.duplicate()}><Copy size={15} strokeWidth={1.75} /></button>
-        <button type="button" class="ghost icon" title="Delete slide" aria-label="Delete slide" disabled={locked || deck.slides.length <= 1} onclick={() => deleteSlide()}><Trash size={15} strokeWidth={1.75} /></button>
+        <Button variant="ghost" class="icon" title="Duplicate slide (⌘D)" aria-label="Duplicate slide" disabled={locked} onclick={() => deckEditor.duplicate()}><Copy size={15} strokeWidth={1.75} /></Button>
+        <Button variant="ghost" class="icon" title="Delete slide" aria-label="Delete slide" disabled={locked || deck.slides.length <= 1} onclick={() => deleteSlide()}><Trash size={15} strokeWidth={1.75} /></Button>
       {:else if tab === 'insert'}
-      <button type="button" class="ghost labelled" title="Text box" aria-label="Insert text box" disabled={locked} onclick={insertText}><Type size={15} strokeWidth={1.75} /><span class="tt-label">Text</span></button>
+      <Button variant="ghost" class="labelled" title="Text box" aria-label="Insert text box" disabled={locked} onclick={insertText}><Type size={15} strokeWidth={1.75} /><span class="tt-label">Text</span></Button>
       <Popover label="Insert image" title="Image from vault assets" triggerClass="ghost labelled" disabled={locked} width="17rem">
         {#snippet trigger()}<ImageIcon size={15} strokeWidth={1.75} /><span class="tt-label">Image</span>{/snippet}
         {#snippet children(close)}{@render mediaMenu('image', close)}{/snippet}
@@ -1009,10 +1008,10 @@
         {#snippet trigger()}<Shapes size={15} strokeWidth={1.75} /><span class="tt-label">Shape</span>{/snippet}
         {#snippet children(close)}
           <div class="menu" role="menu">
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('rect') }}>Rectangle</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('roundRect') }}>Rounded rectangle</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('ellipse') }}>Ellipse</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertLine() }}>Line</button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); insertShape('rect') }}>Rectangle</Button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); insertShape('roundRect') }}>Rounded rectangle</Button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); insertShape('ellipse') }}>Ellipse</Button>
+            <Button variant="ghost" role="menuitem" onclick={() => { close(); insertLine() }}>Line</Button>
           </div>
         {/snippet}
       </Popover>
@@ -1020,13 +1019,13 @@
         {#snippet trigger()}<Table size={15} strokeWidth={1.75} /><span class="tt-label">Table</span>{/snippet}
         {#snippet children(close)}
           <form class="table-form" onsubmit={event => { event.preventDefault(); close(); insertTable() }}>
-            <label>Rows <input type="number" min="1" max="30" bind:value={tableRows} /></label>
-            <label>Columns <input type="number" min="1" max="12" bind:value={tableColumns} /></label>
-            <button type="submit" class="primary">Insert</button>
+            <label>Rows <Input type="number" min="1" max="30" bind:value={tableRows} /></label>
+            <label>Columns <Input type="number" min="1" max="12" bind:value={tableColumns} /></label>
+            <Button variant="primary" type="submit">Insert</Button>
           </form>
         {/snippet}
       </Popover>
-      <button type="button" class="ghost labelled" title="Chart" aria-label="Insert chart" disabled={locked} onclick={insertChart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></button>
+      <Button variant="ghost" class="labelled" title="Chart" aria-label="Insert chart" disabled={locked} onclick={insertChart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></Button>
       <Popover label="Insert audio or video" title="Audio or video" triggerClass="ghost labelled" disabled={locked} width="17rem">
         {#snippet trigger()}<Video size={15} strokeWidth={1.75} /><span class="tt-label">Media</span>{/snippet}
         {#snippet children(close)}
@@ -1045,10 +1044,10 @@
         {#snippet children(close)}
           <div class="menu" role="menu">
             {#each Object.keys(deck.settings.masters) as layout (layout)}
-              <button type="button" role="menuitemradio" class="ghost" aria-checked={deckEditor.master === layout}
+              <Button variant="ghost" role="menuitemradio" aria-checked={deckEditor.master === layout}
                 onclick={() => { close(); deckEditor.view = 'edit'; deckEditor.master = layout; deckEditor.selected = null }}>
                 {deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}
-              </button>
+              </Button>
             {/each}
           </div>
         {/snippet}
@@ -1060,7 +1059,7 @@
           {#snippet children()}
             <div class="form">
               <label>Layout
-                <select value={deckEditor.slide?.layout} onchange={event => setLayout(event.currentTarget.value)}>
+                <Select value={deckEditor.slide?.layout} onchange={event => setLayout(event.currentTarget.value)}>
                   <optgroup label="Classic">
                     {#each Object.keys(deck.settings.masters) as layout (layout)}
                       <option value={layout}>{deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}</option>
@@ -1078,22 +1077,22 @@
                       {/each}
                     </optgroup>
                   {/if}
-                </select>
+                </Select>
               </label>
               <label>Transition
-                <select value={own ? own.type : 'deck'} onchange={event => event.currentTarget.value === 'deck' ? slideTransition(null) : slideTransition({ type: event.currentTarget.value })}>
+                <Select value={own ? own.type : 'deck'} onchange={event => event.currentTarget.value === 'deck' ? slideTransition(null) : slideTransition({ type: event.currentTarget.value })}>
                   <option value="deck">Deck default ({deck.settings.transition.type})</option>
                   <option value="none">None</option><option value="fade">Fade</option><option value="slide">Slide</option>
-                </select>
+                </Select>
               </label>
               <label>Advance
-                <select value={(own ?? deck.settings.transition).advance ?? 'click'} onchange={event => slideTransition({ advance: event.currentTarget.value })}>
+                <Select value={(own ?? deck.settings.transition).advance ?? 'click'} onchange={event => slideTransition({ advance: event.currentTarget.value })}>
                   <option value="click">On click</option><option value="delay">After delay</option><option value="media">After media finishes</option>
-                </select>
+                </Select>
               </label>
               {#if (own ?? deck.settings.transition).advance === 'delay'}
                 <label>Delay seconds
-                  <input type="number" min="1" max="600" value={(own ?? deck.settings.transition).delaySeconds ?? 5}
+                  <Input type="number" min="1" max="600" value={(own ?? deck.settings.transition).delaySeconds ?? 5}
                     onchange={event => slideTransition({ delaySeconds: Math.max(1, Number(event.currentTarget.value) || 5) })} />
                 </label>
               {/if}
@@ -1106,14 +1105,15 @@
   </ToolbarTabs>
 
   {#if deckEditor.master}
+    {@const background = effectiveBackground(deck.settings.masters[deckEditor.master]?.background)}
     <div class="master-banner" role="status">
       <Layers size={14} strokeWidth={1.75} />
       <span>Editing master <strong>{deck.settings.masters[deckEditor.master]?.name || deckEditor.master}</strong>. Changes apply to {masterUsers} {masterUsers === 1 ? 'slide' : 'slides'}.</span>
       <label class="inline">Background
-        <input type="color" value={deck.settings.masters[deckEditor.master]?.background || deck.settings.theme.background}
+        <ColorInput value={resolveColor(deck.settings.theme, resolvedTheme.roles, background?.color, resolvedTheme.roles.surface)}
           onchange={event => { const name = deckEditor.master!; const value = event.currentTarget.value; deckEditor.commit(d => { d.settings.masters[name].background = value }) }} />
       </label>
-      <button type="button" class="ghost sm" onclick={() => { deckEditor.master = null; deckEditor.selected = null }}><X size={13} strokeWidth={1.75} />Done</button>
+      <Button variant="ghost" size="sm" onclick={() => { deckEditor.master = null; deckEditor.selected = null }}><X size={13} strokeWidth={1.75} />Done</Button>
     </div>
   {/if}
 
@@ -1124,7 +1124,7 @@
   {#if documentEditor.conflict}
     <div class="deck-notice deck-conflict" role="alert">
       <p dir="auto">This presentation changed outside this view. Live updates are paused until you review.</p>
-      <button type="button" onclick={() => onreview?.()} title="Compare your edits with the saved presentation">Review</button>
+      <Button onclick={() => onreview?.()} title="Compare your edits with the saved presentation">Review</Button>
     </div>
   {/if}
   {#if notice || deckEditor.error}
@@ -1136,9 +1136,9 @@
       <aside class="filmstrip-pane" aria-label="Slides">
         <div class="filmstrip-head">
           <span class="filmstrip-count">{deck.slides.length} {deck.slides.length === 1 ? 'slide' : 'slides'}</span>
-          <button type="button" class="ghost sm" aria-label="Add section" title="Add a deck section" disabled={locked} onclick={addSection}>
+          <Button variant="ghost" size="sm" aria-label="Add section" title="Add a deck section" disabled={locked} onclick={addSection}>
             <FolderPlus size={13} strokeWidth={1.75} /><span>Section</span>
-          </button>
+          </Button>
         </div>
         <ol class="filmstrip" bind:this={filmstrip} bind:contentRect={stripBox} style:--number-gutter={numberGutter + 'px'}
           style:--thumb-block-size={thumbnailHeight > 0 ? Math.round(thumbnailHeight + 10) + 'px' : undefined}
@@ -1150,12 +1150,12 @@
               {@const secSlides = sectionedSlides.bySection.get(sec.id) ?? []}
               <li class="section-group" role="presentation">
                 <div class="section-header">
-                  <button type="button" class="ghost icon xs" aria-label={collapsed ? `Expand ${sec.title}` : `Collapse ${sec.title}`}
+                  <Button variant="ghost" size="xs" class="icon" aria-label={collapsed ? `Expand ${sec.title}` : `Collapse ${sec.title}`}
                     title={collapsed ? 'Expand section' : 'Collapse section'} onclick={() => toggleSection(sec.id)}>
                     {#if collapsed}<Folder size={13} strokeWidth={1.75} />{:else}<FolderOpen size={13} strokeWidth={1.75} />{/if}
-                  </button>
+                  </Button>
                   {#if renamingSectionId === sec.id}
-                    <input class="section-rename" dir="auto" aria-label="Section title" bind:value={renamingSectionTitle}
+                    <Input class="section-rename" dir="auto" aria-label="Section title" bind:value={renamingSectionTitle}
                       onblur={() => commitRenameSection(sec.id)}
                       onkeydown={e => {
                         if (e.isComposing || e.keyCode === 229) return
@@ -1163,13 +1163,13 @@
                         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); renamingSectionId = null }
                       }} />
                   {:else}
-                    <button type="button" class="section-title" dir="auto" title={sec.title + ' · Double-click to rename section'}
-                      ondblclick={() => startRenameSection(sec.id, sec.title)}>{sec.title}</button>
+                    <Button variant="plain" class="section-title" dir="auto" title={sec.title + ' · Double-click to rename section'}
+                      ondblclick={() => startRenameSection(sec.id, sec.title)}>{sec.title}</Button>
                   {/if}
-                  <button type="button" class="section-variant" title="Cycle section default variant" disabled={locked}
-                    onclick={() => cycleSectionVariant(sec.id, sec.variant)}>{sectionVariantLabel(sec.variant)}</button>
-                  <button type="button" class="ghost icon xs danger" aria-label={`Delete ${sec.title}`} title="Delete section" disabled={locked}
-                    onclick={() => deckEditor.removeSection(sec.id)}><Trash size={12} strokeWidth={1.75} /></button>
+                  <Button variant="plain" class="section-variant" title="Cycle section default variant" disabled={locked}
+                    onclick={() => cycleSectionVariant(sec.id, sec.variant)}>{sectionVariantLabel(sec.variant)}</Button>
+                  <Button variant="ghost" size="xs" class="icon danger" aria-label={`Delete ${sec.title}`} title="Delete section" disabled={locked}
+                    onclick={() => deckEditor.removeSection(sec.id)}><Trash size={12} strokeWidth={1.75} /></Button>
                 </div>
                 {#if !collapsed}
                   <ol class="section-slides">
@@ -1217,8 +1217,8 @@
         {:else if deckEditor.slide && !deckEditor.master}
           <label class="notes">
             <span class="notes-label">Speaker notes <span class="private">· Only you see these</span></span>
-            <textarea dir="auto" rows="4" placeholder="Notes for this slide" disabled={locked} value={deckEditor.slide.notes}
-              oninput={event => deckEditor.setNotes(event.currentTarget.value)}></textarea>
+            <Textarea dir="auto" rows={4} placeholder="Notes for this slide" disabled={locked} value={deckEditor.slide.notes}
+              oninput={event => deckEditor.setNotes(event.currentTarget.value)} />
           </label>
         {/if}
       </section>
@@ -1252,11 +1252,11 @@
     {:else}
       <section class="source">
         <p class="source-help">Portable Markdown: the deck line holds theme, size and masters (stored as <code>deck</code> frontmatter in the file), <code>---</code> separates slides, and <code>&lt;!-- notes --&gt;</code> holds speaker notes.</p>
-        <textarea class="source-text" dir="ltr" spellcheck="false" bind:value={sourceDraft} disabled={locked} aria-label="Deck source"></textarea>
+        <Textarea class="source-text" dir="ltr" spellcheck="false" bind:value={sourceDraft} disabled={locked} aria-label="Deck source" />
         {#if sourceError}<p class="error" role="alert">{sourceError}</p>{/if}
         <div class="row">
-          <button type="button" class="primary" disabled={locked || sourceDraft === doc.body} onclick={applySource}>Apply</button>
-          <button type="button" class="ghost" disabled={sourceDraft === doc.body} onclick={() => { sourceDraft = doc.body; sourceError = '' }}>Revert</button>
+          <Button variant="primary" disabled={locked || sourceDraft === doc.body} onclick={applySource}>Apply</Button>
+          <Button variant="ghost" disabled={sourceDraft === doc.body} onclick={() => { sourceDraft = doc.body; sourceError = '' }}>Revert</Button>
         </div>
       </section>
     {/if}
@@ -1285,16 +1285,16 @@
 
 {#snippet mediaMenu(kind: MediaKind, close: () => void)}
   <div class="media-menu">
-    <button type="button" class="ghost wide" onclick={() => void pickAndInsert(kind, close)}><Plus size={14} strokeWidth={1.75} />Import {kind}</button>
-    <button type="button" class="ghost wide" onclick={() => void loadMedia(kind)}>Vault {kind === 'audio' ? 'audio' : kind + 's'}</button>
+    <Button variant="ghost" class="wide" onclick={() => void pickAndInsert(kind, close)}><Plus size={14} strokeWidth={1.75} />Import {kind}</Button>
+    <Button variant="ghost" class="wide" onclick={() => void loadMedia(kind)}>Vault {kind === 'audio' ? 'audio' : kind + 's'}</Button>
     {#if mediaLoading[kind]}
       <p class="muted" role="status">Loading</p>
     {:else if mediaLoaded[kind] && mediaItems[kind].length === 0}
       <p class="muted" role="status">No vault {kind === 'audio' ? 'audio' : kind + 's'} found.</p>
     {/if}
     {#each mediaItems[kind] as item (item.path)}
-      <button type="button" class="ghost wide asset" title={item.path}
-        onclick={() => { close(); void insertMediaPath(encodeMediaPath(item.path), kind) }}><bdi dir="auto">{item.name}</bdi></button>
+      <Button variant="ghost" class="wide asset" title={item.path}
+        onclick={() => { close(); void insertMediaPath(encodeMediaPath(item.path), kind) }}><bdi dir="auto">{item.name}</bdi></Button>
     {/each}
   </div>
 {/snippet}
@@ -1305,68 +1305,68 @@
   <div class="format-bar" role="toolbar" aria-label="Format"
     onmousedown={event => { if ((event.target as HTMLElement).closest('button')) event.preventDefault() }}>
     {#if el.type === 'text' || el.type === 'shape' || el.type === 'table'}
-      <input class="font" list="deck-fonts" placeholder="Font" title="Font family (empty uses the theme)" value={el.style?.fontFamily ?? ''}
+      <Input class="font" list="deck-fonts" placeholder="Font" title="Font family (empty uses the theme)" value={el.style?.fontFamily ?? ''}
         onchange={event => setStyle({ fontFamily: event.currentTarget.value.trim() || undefined })} />
       <datalist id="deck-fonts">
         <option value="MV Faseyha"></option><option value="Faruma"></option><option value="Noto Sans Thaana"></option>
         <option value="Georgia"></option><option value="Helvetica"></option><option value="system-ui"></option>
       </datalist>
-      <input class="size" type="number" min="8" max="200" title="Font size" aria-label="Font size" value={style.fontSize ?? 24}
+      <Input class="size" type="number" min="8" max="200" title="Font size" aria-label="Font size" value={style.fontSize ?? 24}
         onchange={event => setStyle({ fontSize: Math.max(8, Math.min(200, Number(event.currentTarget.value) || 24)) })} />
-      <button type="button" class="ghost icon glyph" aria-pressed={!!style.bold} title="Bold (or wrap the selected text)" aria-label="Bold" onclick={() => emphasis('bold')}><strong>B</strong></button>
-      <button type="button" class="ghost icon glyph" aria-pressed={!!style.italic} title="Italic (or wrap the selected text)" aria-label="Italic" onclick={() => emphasis('italic')}><em>I</em></button>
+      <Button variant="ghost" class="icon glyph" aria-pressed={!!style.bold} title="Bold (or wrap the selected text)" aria-label="Bold" onclick={() => emphasis('bold')}><strong>B</strong></Button>
+      <Button variant="ghost" class="icon glyph" aria-pressed={!!style.italic} title="Italic (or wrap the selected text)" aria-label="Italic" onclick={() => emphasis('italic')}><em>I</em></Button>
       <span class="format-sep" aria-hidden="true"></span>
-      <button type="button" class="ghost icon" aria-pressed={!style.align || style.align === 'start'} title="Align to start" aria-label="Align to start" onclick={() => setStyle({ align: 'start' })}><TextAlignStart size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="ghost icon" aria-pressed={style.align === 'center'} title="Center" aria-label="Center" onclick={() => setStyle({ align: 'center' })}><TextAlignCenter size={15} strokeWidth={1.75} /></button>
-      <button type="button" class="ghost icon" aria-pressed={style.align === 'end'} title="Align to end" aria-label="Align to end" onclick={() => setStyle({ align: 'end' })}><TextAlignEnd size={15} strokeWidth={1.75} /></button>
+      <Button variant="ghost" class="icon" aria-pressed={!style.align || style.align === 'start'} title="Align to start" aria-label="Align to start" onclick={() => setStyle({ align: 'start' })}><TextAlignStart size={15} strokeWidth={1.75} /></Button>
+      <Button variant="ghost" class="icon" aria-pressed={style.align === 'center'} title="Center" aria-label="Center" onclick={() => setStyle({ align: 'center' })}><TextAlignCenter size={15} strokeWidth={1.75} /></Button>
+      <Button variant="ghost" class="icon" aria-pressed={style.align === 'end'} title="Align to end" aria-label="Align to end" onclick={() => setStyle({ align: 'end' })}><TextAlignEnd size={15} strokeWidth={1.75} /></Button>
       {#if el.type !== 'table'}
-        <button type="button" class="ghost icon" title="Bulleted list" aria-label="Bulleted list" onclick={() => editLines(line => toggleList(line, 'bullet'))}><List size={15} strokeWidth={1.75} /></button>
-        <button type="button" class="ghost icon" title="Numbered list" aria-label="Numbered list" onclick={() => editLines(line => toggleList(line, 'number'))}><ListOrdered size={15} strokeWidth={1.75} /></button>
-        <button type="button" class="ghost icon" title="Indent" aria-label="Indent" onclick={() => editLines(line => indentLine(line, 1))}><ListIndentIncrease size={15} strokeWidth={1.75} /></button>
-        <button type="button" class="ghost icon" title="Outdent" aria-label="Outdent" onclick={() => editLines(line => indentLine(line, -1))}><ListIndentDecrease size={15} strokeWidth={1.75} /></button>
+        <Button variant="ghost" class="icon" title="Bulleted list" aria-label="Bulleted list" onclick={() => editLines(line => toggleList(line, 'bullet'))}><List size={15} strokeWidth={1.75} /></Button>
+        <Button variant="ghost" class="icon" title="Numbered list" aria-label="Numbered list" onclick={() => editLines(line => toggleList(line, 'number'))}><ListOrdered size={15} strokeWidth={1.75} /></Button>
+        <Button variant="ghost" class="icon" title="Indent" aria-label="Indent" onclick={() => editLines(line => indentLine(line, 1))}><ListIndentIncrease size={15} strokeWidth={1.75} /></Button>
+        <Button variant="ghost" class="icon" title="Outdent" aria-label="Outdent" onclick={() => editLines(line => indentLine(line, -1))}><ListIndentDecrease size={15} strokeWidth={1.75} /></Button>
       {/if}
       <span class="format-sep" aria-hidden="true"></span>
       <label class="swatch" title="Text colour"><span class="sr-only">Text colour</span>
-        <input type="color" value={style.color || deck.settings.theme.text} onchange={event => setStyle({ color: event.currentTarget.value })} /></label>
+        <ColorInput value={style.color || deck.settings.theme.text} onchange={event => setStyle({ color: event.currentTarget.value })} /></label>
     {/if}
     {#if el.type === 'shape' || el.type === 'text' || el.type === 'line' || el.type === 'table'}
       {#if el.type !== 'line' && el.type !== 'table'}
         <label class="swatch" title="Fill"><span class="sr-only">Fill</span>
-          <input type="color" value={style.fill || (el.type === 'shape' ? deck.settings.theme.accent : '#ffffff')} onchange={event => setStyle({ fill: event.currentTarget.value })} /></label>
+          <ColorInput value={style.fill || (el.type === 'shape' ? deck.settings.theme.accent : '#ffffff')} onchange={event => setStyle({ fill: event.currentTarget.value })} /></label>
       {/if}
       <label class="swatch" title={el.type === 'line' ? 'Line colour' : 'Outline'}><span class="sr-only">Outline</span>
-        <input type="color" value={style.stroke || deck.settings.theme.text} onchange={event => setStyle({ stroke: event.currentTarget.value, strokeWidth: style.strokeWidth || 2 })} /></label>
+        <ColorInput value={style.stroke || deck.settings.theme.text} onchange={event => setStyle({ stroke: event.currentTarget.value, strokeWidth: style.strokeWidth || 2 })} /></label>
       {#if el.type !== 'table'}
-        <input class="size" type="number" min="0" max="40" title="Outline width" aria-label="Outline width" value={style.strokeWidth ?? 0}
+        <Input class="size" type="number" min="0" max="40" title="Outline width" aria-label="Outline width" value={style.strokeWidth ?? 0}
           onchange={event => setStyle({ strokeWidth: Math.max(0, Math.min(40, Number(event.currentTarget.value) || 0)) })} />
       {/if}
     {/if}
     {#if el.type === 'shape'}
-      <select value={el.shape ?? 'rect'} aria-label="Shape" onchange={event => deckEditor.updateElement(el.id, { shape: event.currentTarget.value })}>
+      <Select value={el.shape ?? 'rect'} aria-label="Shape" onchange={event => deckEditor.updateElement(el.id, { shape: event.currentTarget.value })}>
         <option value="rect">Rectangle</option><option value="roundRect">Rounded</option><option value="ellipse">Ellipse</option>
-      </select>
+      </Select>
     {/if}
     {#if el.type === 'table'}
-      <button type="button" class="ghost sm" onclick={() => tableEdit('add-row')}>+ Row</button>
-      <button type="button" class="ghost sm" onclick={() => tableEdit('remove-row')}>− Row</button>
-      <button type="button" class="ghost sm" onclick={() => tableEdit('add-column')}>+ Column</button>
-      <button type="button" class="ghost sm" onclick={() => tableEdit('remove-column')}>− Column</button>
-      <button type="button" class="ghost sm" onclick={() => void canvas?.edit(el.id)}>Edit cells</button>
+      <Button variant="ghost" size="sm" onclick={() => tableEdit('add-row')}>+ Row</Button>
+      <Button variant="ghost" size="sm" onclick={() => tableEdit('remove-row')}>− Row</Button>
+      <Button variant="ghost" size="sm" onclick={() => tableEdit('add-column')}>+ Column</Button>
+      <Button variant="ghost" size="sm" onclick={() => tableEdit('remove-column')}>− Column</Button>
+      <Button variant="ghost" size="sm" onclick={() => void canvas?.edit(el.id)}>Edit cells</Button>
     {/if}
     {#if el.type === 'chart'}
-      <button type="button" class="ghost sm" onclick={openChartEditor}><ChartColumn size={14} strokeWidth={1.75} />Edit data</button>
+      <Button variant="ghost" size="sm" onclick={openChartEditor}><ChartColumn size={14} strokeWidth={1.75} />Edit data</Button>
     {/if}
     {#if el.type === 'image' || el.type === 'audio' || el.type === 'video'}
-      <input class="alt" placeholder="Description" dir="auto" title="Alternative text" value={el.alt ?? ''}
+      <Input class="alt" placeholder="Description" dir="auto" title="Alternative text" value={el.alt ?? ''}
         onchange={event => deckEditor.updateElement(el.id, { alt: event.currentTarget.value.trim() || undefined })} />
     {/if}
     <span class="format-sep end" aria-hidden="true"></span>
     {#if (el.type === 'text' || el.type === 'shape') && !deckEditor.master}
-      <button type="button" class="ghost labelled" aria-label="AI" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={15} strokeWidth={1.75} /><span class="tt-label">AI</span></button>
+      <Button variant="ghost" class="labelled" aria-label="AI" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={15} strokeWidth={1.75} /><span class="tt-label">AI</span></Button>
     {/if}
-    <button type="button" class="ghost icon" title="Bring forward" aria-label="Bring forward" onclick={() => deckEditor.reorderElement(el.id, 1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
-    <button type="button" class="ghost icon" title="Send backward" aria-label="Send backward" onclick={() => deckEditor.reorderElement(el.id, -1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
-    <button type="button" class="ghost icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Trash size={15} strokeWidth={1.75} /></button>
+    <Button variant="ghost" class="icon" title="Bring forward" aria-label="Bring forward" onclick={() => deckEditor.reorderElement(el.id, 1)}><ArrowUp size={15} strokeWidth={1.75} /></Button>
+    <Button variant="ghost" class="icon" title="Send backward" aria-label="Send backward" onclick={() => deckEditor.reorderElement(el.id, -1)}><ArrowDown size={15} strokeWidth={1.75} /></Button>
+    <Button variant="ghost" class="icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Trash size={15} strokeWidth={1.75} /></Button>
   </div>
 {/snippet}
 
@@ -1375,35 +1375,35 @@
     <div class="theme-form">
       <div class="presets" role="group" aria-label="Theme presets">
         {#each themePresets as preset (preset.name)}
-          <button type="button" class="preset" title={preset.name} onclick={() => {
+          <Button class="preset" title={preset.name} onclick={() => {
             if (!themeDraft) return
             themeDraft.theme = customizeTheme(themeDraft.theme, { ...themeDraft.theme, ...preset }, { preset: true })
             themeDraft.presetApplied = true
           }}
-            style:background={preset.background} style:color={preset.text}>
+            style="background: {preset.background}; color: {preset.text}">
             <span style:background={preset.accent}></span>{preset.name}
-          </button>
+          </Button>
         {/each}
       </div>
       <div class="grid">
-        <label>Background <input type="color" bind:value={themeDraft.theme.background} /></label>
-        <label>Text <input type="color" bind:value={themeDraft.theme.text} /></label>
-        <label>Accent <input type="color" bind:value={themeDraft.theme.accent} /></label>
-        <label>Second accent <input type="color" value={themeDraft.theme.accent2 || '#b45309'} oninput={event => { if (themeDraft) themeDraft.theme.accent2 = event.currentTarget.value }} /></label>
-        <label>Heading font <input list="deck-fonts-theme" placeholder="Edzet typography" value={themeDraft.theme.headingFont ?? ''} oninput={event => { if (themeDraft) themeDraft.theme.headingFont = event.currentTarget.value }} /></label>
-        <label>Body font <input list="deck-fonts-theme" placeholder="Edzet typography" value={themeDraft.theme.bodyFont ?? ''} oninput={event => { if (themeDraft) themeDraft.theme.bodyFont = event.currentTarget.value }} /></label>
+        <label>Background <ColorInput bind:value={themeDraft.theme.background} /></label>
+        <label>Text <ColorInput bind:value={themeDraft.theme.text} /></label>
+        <label>Accent <ColorInput bind:value={themeDraft.theme.accent} /></label>
+        <label>Second accent <ColorInput value={themeDraft.theme.accent2 || '#b45309'} oninput={event => { if (themeDraft) themeDraft.theme.accent2 = event.currentTarget.value }} /></label>
+        <label>Heading font <Input list="deck-fonts-theme" placeholder="Edzet typography" value={themeDraft.theme.headingFont ?? ''} oninput={event => { if (themeDraft) themeDraft.theme.headingFont = event.currentTarget.value }} /></label>
+        <label>Body font <Input list="deck-fonts-theme" placeholder="Edzet typography" value={themeDraft.theme.bodyFont ?? ''} oninput={event => { if (themeDraft) themeDraft.theme.bodyFont = event.currentTarget.value }} /></label>
         <datalist id="deck-fonts-theme"><option value="MV Faseyha"></option><option value="Faruma"></option><option value="Noto Sans Thaana"></option><option value="Georgia"></option><option value="Helvetica"></option></datalist>
         <label>Slide size
-          <select bind:value={themeDraft.size}><option value="16:9">Widescreen 16:9</option><option value="4:3">Standard 4:3</option></select>
+          <Select bind:value={themeDraft.size}><option value="16:9">Widescreen 16:9</option><option value="4:3">Standard 4:3</option></Select>
         </label>
         <label>Transition
-          <select bind:value={themeDraft.transition.type}><option value="none">None</option><option value="fade">Fade</option><option value="slide">Slide</option></select>
+          <Select bind:value={themeDraft.transition.type}><option value="none">None</option><option value="fade">Fade</option><option value="slide">Slide</option></Select>
         </label>
         <label>Advance
-          <select bind:value={themeDraft.transition.advance}><option value="click">On click</option><option value="delay">After delay</option><option value="media">After media finishes</option></select>
+          <Select bind:value={themeDraft.transition.advance}><option value="click">On click</option><option value="delay">After delay</option><option value="media">After media finishes</option></Select>
         </label>
         {#if themeDraft.transition.advance === 'delay'}
-          <label>Delay seconds <input type="number" min="1" max="600" value={themeDraft.transition.delaySeconds ?? 5}
+          <label>Delay seconds <Input type="number" min="1" max="600" value={themeDraft.transition.delaySeconds ?? 5}
             oninput={event => { if (themeDraft) themeDraft.transition.delaySeconds = Math.max(1, Number(event.currentTarget.value) || 5) }} /></label>
         {/if}
       </div>
@@ -1413,8 +1413,8 @@
 {/if}
 
 {#snippet themeFooter()}
-  <button type="button" onclick={() => { themeDraft = null }}>Cancel</button>
-  <button type="button" class="primary" onclick={saveTheme}>Apply</button>
+  <Button onclick={() => { themeDraft = null }}>Cancel</Button>
+  <Button variant="primary" onclick={saveTheme}>Apply</Button>
 {/snippet}
 
 {#if chartDraft}
@@ -1422,28 +1422,28 @@
     <div class="chart-form">
       <div class="row">
         <label>Type
-          <select bind:value={chartDraft.type}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option></select>
+          <Select bind:value={chartDraft.type}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option></Select>
         </label>
-        <label class="grow">Title <input dir="auto" bind:value={chartDraft.title} /></label>
+        <label class="grow">Title <Input dir="auto" bind:value={chartDraft.title} /></label>
       </div>
       <div class="data-grid" style:grid-template-columns={`8rem repeat(${chartDraft.series.length}, minmax(5rem, 1fr)) auto`}>
         <span></span>
         {#each chartDraft.series as series, s (s)}
-          <input dir="auto" aria-label={`Series ${s + 1} name`} bind:value={series.name} />
+          <Input dir="auto" aria-label={`Series ${s + 1} name`} bind:value={series.name} />
         {/each}
-        <button type="button" class="ghost sm" onclick={() => chartDraft?.series.push({ name: `Series ${chartDraft.series.length + 1}`, values: chartDraft.labels.map(() => 0) })}>+ Series</button>
+        <Button variant="ghost" size="sm" onclick={() => chartDraft?.series.push({ name: `Series ${chartDraft.series.length + 1}`, values: chartDraft.labels.map(() => 0) })}>+ Series</Button>
         {#each chartDraft.labels as _, i (i)}
-          <input dir="auto" aria-label={`Label ${i + 1}`} bind:value={chartDraft.labels[i]} />
+          <Input dir="auto" aria-label={`Label ${i + 1}`} bind:value={chartDraft.labels[i]} />
           {#each chartDraft.series as series, s (s)}
-            <input type="number" step="any" aria-label={`${series.name} ${chartDraft.labels[i]}`} bind:value={series.values[i]} />
+            <Input type="number" step="any" aria-label={`${series.name} ${chartDraft.labels[i]}`} bind:value={series.values[i]} />
           {/each}
-          <button type="button" class="ghost sm" aria-label={`Remove row ${i + 1}`} onclick={() => { chartDraft?.labels.splice(i, 1); chartDraft?.series.forEach(series => series.values.splice(i, 1)) }}>Remove</button>
+          <Button variant="ghost" size="sm" aria-label={`Remove row ${i + 1}`} onclick={() => { chartDraft?.labels.splice(i, 1); chartDraft?.series.forEach(series => series.values.splice(i, 1)) }}>Remove</Button>
         {/each}
       </div>
       <div class="row">
-        <button type="button" class="ghost sm" onclick={() => { chartDraft?.labels.push(`Item ${chartDraft.labels.length + 1}`); chartDraft?.series.forEach(series => series.values.push(0)) }}>+ Row</button>
+        <Button variant="ghost" size="sm" onclick={() => { chartDraft?.labels.push(`Item ${chartDraft.labels.length + 1}`); chartDraft?.series.forEach(series => series.values.push(0)) }}>+ Row</Button>
         {#if chartDraft.series.length > 1}
-          <button type="button" class="ghost sm" onclick={() => chartDraft?.series.pop()}>− Series</button>
+          <Button variant="ghost" size="sm" onclick={() => chartDraft?.series.pop()}>− Series</Button>
         {/if}
       </div>
     </div>
@@ -1451,8 +1451,8 @@
 {/if}
 
 {#snippet chartFooter()}
-  <button type="button" onclick={() => { chartDraft = null }}>Cancel</button>
-  <button type="button" class="primary" onclick={saveChart}>Apply</button>
+  <Button onclick={() => { chartDraft = null }}>Cancel</Button>
+  <Button variant="primary" onclick={saveChart}>Apply</Button>
 {/snippet}
 
 {#if show}
@@ -1495,23 +1495,23 @@
   .format-bar :global(button.ghost:not([popover] *):disabled) { color: var(--quiet); }
   :global(.deck-toolbar) :global(button.secondary:not([popover] *)) { background: var(--surface); color: var(--ink); }
   :global(.deck-toolbar) :global(button.secondary:not([popover] *, :disabled):is(:hover, [aria-expanded='true'])) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
-  .format-bar :is(input, select) { min-block-size: 0; block-size: var(--h-compact); padding-block: 2px; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
-  .format-bar input:is(.font, .size, .alt) { padding-inline: 6px; border-radius: var(--r-chip); }
-  .format-bar button.labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
-  .glyph { font-family: Georgia, serif; font-size: 15px; }
-  .segmented { flex: none; display: inline-flex; padding: 2px; gap: 2px; margin-inline-end: 3px; border-radius: var(--r-control); background: var(--pill); }
-  .deck-workspace .segmented button.ghost[role="radio"] { min-block-size: 24px; padding: 0 8px; border-radius: var(--r-chip); font-size: var(--fs-13); color: var(--muted); }
-  .deck-workspace .segmented button.ghost[role="radio"][aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .format-bar :global(:is(input, select)) { min-block-size: 0; block-size: var(--h-compact); padding-block: 2px; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+  .format-bar :global(input:is(.font, .size, .alt)) { padding-inline: 6px; border-radius: var(--r-chip); }
+  .format-bar :global(button.labelled) { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
+  .format-bar :global(.glyph) { font-family: Georgia, serif; font-size: var(--fs-15); }
+  .deck-views { flex: none; margin-inline-end: 3px; --ui-choice-bg: var(--pill); --ui-choice-selected: var(--paper); }
+  .deck-views :global(.ui-choices) { flex-wrap: nowrap; gap: 2px; }
+  .deck-views :global(.ui-choices > button) { padding-inline: 8px; white-space: nowrap; }
   .menu, .media-menu, .form { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
-  .menu button, .wide { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
+  .menu :global(button), .form :global(.wide), .media-menu :global(.wide) { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
   .menu-heading { margin: 6px 8px 2px; color: var(--muted); font-size: var(--fs-12); }
-  .asset { font-size: var(--fs-13); }
+  .media-menu :global(.asset) { font-size: var(--fs-13); }
   .form { gap: 8px; padding: 8px; }
   .form label, .table-form label, .grid label, .chart-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-13); color: var(--muted); }
   .form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
   .form hr { inline-size: 100%; border: 0; border-block-start: 1px solid var(--line); margin: 2px 0; }
   .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
-  .row button { display: inline-flex; align-items: center; gap: 6px; }
+  .row :global(button) { display: inline-flex; align-items: center; gap: 6px; }
   .table-form { display: grid; gap: 8px; padding: 10px; }
   .master-banner {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-inline-size: 0; padding: 6px 14px;
@@ -1519,23 +1519,23 @@
   }
   .master-banner span { flex: 1 1 12rem; min-inline-size: 0; }
   .master-banner .inline { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
-  .master-banner button { display: inline-flex; align-items: center; gap: 4px; }
+  .master-banner :global(button) { display: inline-flex; align-items: center; gap: 4px; }
   .deck-notice { margin: 0; padding: 6px 14px; font-size: var(--fs-13); background: var(--paper); border-block-end: 1px solid var(--line); }
   .deck-notice.error { color: var(--danger); }
   .deck-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0; color: var(--danger); }
   .deck-conflict p { margin: 0; flex: 1 1 14rem; min-inline-size: 0; }
-  .format-bar input.font { inline-size: clamp(90px, 15cqi, 140px); max-inline-size: 100%; min-inline-size: 0; }
-  .format-bar input.size { inline-size: 54px; margin-inline-end: 3px; }
-  .format-bar input.alt { inline-size: 14rem; max-inline-size: 100%; min-inline-size: 0; }
-  .format-bar select { inline-size: auto; }
+  .format-bar :global(input.font) { inline-size: clamp(90px, 15cqi, 140px); max-inline-size: 100%; min-inline-size: 0; }
+  .format-bar :global(input.size) { inline-size: 54px; margin-inline-end: 3px; }
+  .format-bar :global(input.alt) { inline-size: 14rem; max-inline-size: 100%; min-inline-size: 0; }
+  .format-bar :global(select) { inline-size: auto; }
   .swatch { position: relative; display: inline-grid; place-items: center; inline-size: var(--h-compact); block-size: var(--h-compact); border-radius: var(--r-control); }
   .swatch:hover { background: var(--pill); }
-  .format-bar .swatch input { inline-size: 18px; block-size: 18px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; box-shadow: var(--raise-1); }
-  .swatch input::-webkit-color-swatch-wrapper { padding: 0; }
-  .swatch input::-webkit-color-swatch { border: none; border-radius: 4px; }
+  .format-bar .swatch :global(input) { inline-size: 18px; block-size: 18px; padding: 0; border: 0; border-radius: var(--r-paper); background: none; cursor: pointer; box-shadow: var(--raise-1); }
+  .swatch :global(input::-webkit-color-swatch-wrapper) { padding: 0; }
+  .swatch :global(input::-webkit-color-swatch) { border: none; border-radius: var(--r-paper); }
   .swatch:focus-within { background: var(--selection); }
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .danger { color: var(--danger); }
+  .format-bar :global(button.danger), .section-header :global(button.danger) { color: var(--danger); }
   .deck-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
   .filmstrip-pane {
     flex: none;
@@ -1547,8 +1547,8 @@
     display: flex;
     flex-direction: column;
   }
-  .filmstrip-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 2px; padding: 4px 6px 4px 10px; border-block-end: 1px solid var(--line); }
-  .filmstrip-head button.sm { flex: none; gap: 4px; padding-inline: 5px; font-size: var(--fs-12); }
+  .filmstrip-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 2px; padding-block: 4px; padding-inline: 10px 6px; border-block-end: 1px solid var(--line); }
+  .filmstrip-head :global(button.sm) { flex: none; gap: 4px; padding-inline: 5px; font-size: var(--fs-12); }
   .filmstrip-count { white-space: nowrap; flex: none; font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
   .filmstrip, .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .filmstrip {
@@ -1564,25 +1564,25 @@
   .filmstrip li, .sorter li { flex: none; position: relative; display: flex; min-inline-size: 0; }
   .section-group { flex-direction: column; gap: 3px; margin-block: 5px; }
   .section-header { display: flex; align-items: center; gap: 1px; margin-inline-end: -6px; padding-block-end: 5px; border-block-end: 1px solid var(--line); }
-  .section-title {
+  .section-header :global(.section-title) {
     flex: 1; display: block; min-inline-size: 0; min-block-size: 24px; padding: 2px 0;
     border: 0; background: transparent; text-align: start; white-space: normal; overflow-wrap: anywhere;
     font-size: var(--fs-12); font-weight: 600; color: var(--ink);
   }
-  .section-rename { flex: 1; min-inline-size: 0; min-block-size: 24px; padding: 1px 4px; font-size: var(--fs-12); }
-  .section-variant {
+  .section-header :global(.section-rename) { flex: 1; min-inline-size: 0; min-block-size: 24px; padding: 1px 4px; font-size: var(--fs-12); }
+  .section-header :global(.section-variant) {
     flex: none; max-inline-size: 42%; min-block-size: 21px; padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--r-chip);
     background: var(--surface); color: var(--muted); font-size: var(--fs-11); white-space: normal; overflow-wrap: anywhere;
   }
-  .section-variant:hover { color: var(--ink); border-color: var(--field-line); }
+  .section-header :global(.section-variant:hover) { color: var(--ink); border-color: var(--field-line); }
   .ungrouped-label { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 2px 5px; }
-  button.xs { flex: none; min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
+  .section-header :global(button.xs) { flex: none; min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
   li[role="option"] { align-items: flex-start; cursor: pointer; border-radius: var(--r-chip); content-visibility: auto; contain: layout style; contain-intrinsic-block-size: auto var(--thumb-block-size, 96px); }
   .filmstrip li[role="option"] { margin-inline-end: -6px; padding-inline-end: 6px; padding-block: 5px; }
   .sorter li[role="option"] { contain-intrinsic-block-size: auto var(--sorter-block-size, 170px); }
   li[role="option"]:hover { background: var(--hover); }
   li[aria-selected="true"] { background: var(--accent-tint); }
-  li[role="option"] :global(.slide-view), li[role="option"] .slide-placeholder { border-radius: 3px; box-shadow: var(--raise-1); flex: none; }
+  li[role="option"] :global(.slide-view), li[role="option"] .slide-placeholder { border-radius: var(--r-link); box-shadow: var(--raise-1); flex: none; }
   li[role="option"]:hover :global(.slide-view), li[role="option"]:hover .slide-placeholder { box-shadow: var(--raise-2); }
   li[aria-selected="true"] :global(.slide-view),
   li[aria-selected="true"]:hover :global(.slide-view),
@@ -1592,11 +1592,11 @@
   .filmstrip .number { inline-size: var(--number-gutter); padding-inline-end: 7px; }
   li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }
   .hidden-slide :global(.slide-view), .hidden-slide .slide-placeholder { opacity: .45; }
-  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2px; border-radius: 1px; background: var(--accent); z-index: 2; pointer-events: none; }
+  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2px; border-radius: calc(var(--r-mark) / 2); background: var(--accent); z-index: var(--z-dock); pointer-events: none; }
   .stage-column { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
 
   .canvas-frame { position: relative; display: grid; place-items: center; }
-  .canvas-frame.ai-frame::after, li.ai-frame::after { inset: -3px; border-radius: 6px; }
+  .canvas-frame.ai-frame::after, li.ai-frame::after { inset: -3px; border-radius: var(--r-chip); }
   .filmstrip li.ai-frame::after { inset-block: 2px; inset-inline: calc(var(--number-gutter) - 3px) 3px; }
   .stage {
     flex: 1; min-inline-size: 0; min-block-size: 0;
@@ -1606,14 +1606,14 @@
   .notes { display: flex; flex-direction: column; padding: 0 12px 10px; border-block-start: 1px solid var(--bezel); background: var(--chrome); }
   .notes-label { display: flex; align-items: baseline; gap: 5px; padding: 7px 2px; font-size: var(--fs-12); color: var(--ink); font-weight: 600; }
   .private { font-weight: 400; color: var(--muted); }
-  .notes textarea {
+  .notes :global(textarea) {
     resize: vertical; min-block-size: 3.5rem; max-block-size: 42vh;
     padding: 8px 12px; border-radius: var(--r-chip); border-color: var(--line);
-    background: var(--surface); box-shadow: inset 0 1px 2px var(--hover);
-    font-family: var(--writing-font); font-size: 15px; line-height: 1.6;
+    background: var(--surface); box-shadow: var(--ui-pill-shadow);
+    font-family: var(--writing-font); font-size: var(--fs-15); line-height: 1.6;
   }
-  .notes textarea:focus { background: var(--paper); border-color: var(--field-line); }
-  .notes textarea:dir(rtl) { line-height: 1.8; letter-spacing: 0; }
+  .notes :global(textarea:focus) { background: var(--paper); border-color: var(--field-line); }
+  .notes :global(textarea:dir(rtl)) { line-height: 1.8; letter-spacing: 0; }
   .slip-host { padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); max-block-size: 50%; overflow: auto; }
   .sorter {
     flex: 1; min-inline-size: 0; list-style: none; margin: 0; padding: 12px;
@@ -1626,19 +1626,19 @@
   .caption bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; min-block-size: 0; min-inline-size: 0; background: var(--chrome); }
   .source-help { margin: 0; color: var(--muted); font-size: var(--fs-13); }
-  .source-help code { color: var(--ink); font-family: var(--mono-font); background: var(--pill); padding: 1px 4px; border-radius: 3px; }
-  .source-text {
+  .source-help code { color: var(--ink); font-family: var(--mono-font); background: var(--pill); padding: 1px 4px; border-radius: var(--r-link); }
+  .source :global(.source-text) {
     flex: 1; min-block-size: 0; resize: none; padding: 14px; border-color: var(--bezel);
     background: var(--paper); font-family: var(--mono-font); font-size: var(--fs-13); line-height: 1.65; white-space: pre;
   }
-  .source-text:focus { border-color: var(--field-line); }
+  .source :global(.source-text:focus) { border-color: var(--field-line); }
   .source .row { justify-content: flex-end; }
   .theme-form { display: flex; flex-direction: column; gap: 14px; }
   .presets { display: flex; gap: 8px; flex-wrap: wrap; }
-  .preset { display: inline-flex; align-items: center; gap: 8px; padding-inline: 12px; border: 1px solid var(--bezel); }
-  .preset span { inline-size: 12px; block-size: 12px; border-radius: 3px; }
+  .presets :global(.preset) { display: inline-flex; align-items: center; gap: 8px; padding-inline: 12px; border: 1px solid var(--bezel); }
+  .presets :global(.preset span) { inline-size: 12px; block-size: 12px; border-radius: var(--r-link); }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .grid input[type='color'] { inline-size: 100%; block-size: var(--h-control); padding: 2px; }
+  .grid :global(input[type='color']) { inline-size: 100%; block-size: var(--h-control); padding: 2px; }
   .chart-form { display: flex; flex-direction: column; gap: 12px; }
   .chart-form .grow { flex: 1; }
   .data-grid { display: grid; gap: 4px; align-items: center; overflow-x: auto; }
@@ -1647,15 +1647,15 @@
   @container deck (max-width: 815px) {
     .deck-workspace :global(.tt-row:has(.design-controls) button.labelled:not([popover] *)) { font-size: var(--fs-12); padding-inline: 5px; gap: 4px; }
     .format-bar { gap: 1px; padding-inline: 5px; }
-    .format-bar input.font { inline-size: clamp(84px, 100cqi - 598px, 132px); }
-    .format-bar input.size { inline-size: 50px; }
+    .format-bar :global(input.font) { inline-size: clamp(84px, 100cqi - 598px, 132px); }
+    .format-bar :global(input.size) { inline-size: 50px; }
     .format-bar .swatch { inline-size: 24px; }
     .format-bar .format-sep:not(.end) { margin-inline: 3px; }
     .format-bar .tt-label { display: none; }
-    .format-bar button.labelled { padding-inline: 6px; }
+    .format-bar :global(button.labelled) { padding-inline: 6px; }
   }
   @container deck (max-width: 760px) {
-    .deck-workspace .segmented button.ghost[role="radio"] { font-size: var(--fs-12); padding-inline: 6px; }
+    .deck-views :global(.ui-choices > button) { font-size: var(--fs-12); padding-inline: 6px; }
   }
   @container deck (max-width: 680px) {
     .deck-workspace :global(.tt-row:has(.design-controls) .tt-label) { display: none; }
@@ -1664,13 +1664,13 @@
     .stage { padding: 10px; }
   }
   @container deck (max-width: 515px) {
-    .deck-workspace .segmented button.ghost[role="radio"] { padding-inline: 3px; }
+    .deck-views :global(.ui-choices > button) { padding-inline: 3px; }
   }
   @container deck (max-width: 440px) {
     .filmstrip-pane { inline-size: 124px; }
-    .filmstrip-head button span, .private { display: none; }
+    .filmstrip-head :global(button span), .private { display: none; }
     .section-header { flex-wrap: wrap; }
-    .section-title, .section-rename { flex-basis: calc(100% - 26px); }
-    .section-variant { margin-inline-start: auto; max-inline-size: 70%; }
+    .section-header :global(.section-title), .section-header :global(.section-rename) { flex-basis: calc(100% - 26px); }
+    .section-header :global(.section-variant) { margin-inline-start: auto; max-inline-size: 70%; }
   }
 </style>

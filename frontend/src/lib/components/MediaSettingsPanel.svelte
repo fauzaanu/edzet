@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, FileInput, IconButton } from '../ui'
   import { Film, ImageOff, Music, RefreshCw, Trash2, Upload } from '@lucide/svelte'
   import { untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
@@ -199,16 +200,16 @@
 
 {#if active}
   <SettingsHeading title="Media">
-    <input bind:this={mediaInput} type="file" multiple accept="image/*,audio/*,video/*" hidden
+    <FileInput bind:ref={mediaInput} multiple accept="image/*,audio/*,video/*" hidden
       onchange={event => void importMedia(Array.from(event.currentTarget.files ?? []))} />
-    <button type="button" class="ghost sm" disabled={!studio.folder || studio.switching || mediaBusy}
+    <Button variant="ghost" size="sm" disabled={!studio.folder || studio.switching || mediaBusy}
       title="Import media files into assets/" onclick={() => mediaInput?.click()}>
       <Upload size={13} strokeWidth={1.75} />Import
-    </button>
-    <button type="button" class="ghost sm" disabled={!studio.folder || studio.switching || mediaLoading || mediaBusy}
+    </Button>
+    <Button variant="ghost" size="sm" disabled={!studio.folder || studio.switching || mediaLoading || mediaBusy}
       title="Reload vault media" onclick={() => void loadMedia()}>
       <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}
-    </button>
+    </Button>
   </SettingsHeading>
   <p class="helper">Images, audio and video in the vault's <code>assets/</code> folder.</p>
   {#if !studio.folder}
@@ -221,18 +222,18 @@
     <div class="summary">
       {#if confirmingCleanup}
         <span class="summary-text" role="alert">Delete {plural(orphans.length, 'unused file')}? Referenced files are kept.</span>
-        <button type="button" class="sm" disabled={mediaBusy || studio.switching} onclick={() => { confirmingCleanup = false }}>{t('cancel')}</button>
-        <button type="button" class="sm danger" disabled={mediaBusy || studio.switching} onclick={() => void cleanUpMedia()}>
+        <Button size="sm" disabled={mediaBusy || studio.switching} onclick={() => { confirmingCleanup = false }}>{t('cancel')}</Button>
+        <Button variant="danger" size="sm" disabled={mediaBusy || studio.switching} onclick={() => void cleanUpMedia()}>
           <Trash2 size={13} strokeWidth={1.75} />{t('delete')}
-        </button>
+        </Button>
       {:else}
         <span class="summary-text">
           {plural(mediaItems.length, 'file')} · {formatBytes(mediaItems.reduce((total, item) => total + item.size, 0))}
           {#if orphans.length}<span class="summary-warning"> · {plural(orphans.length, 'unused file')}</span>{/if}
         </span>
         {#if orphans.length}
-          <button type="button" class="sm" disabled={mediaBusy || studio.switching} title="Delete media files no document references"
-            onclick={() => { confirmingCleanup = true; confirmingMedia = null }}>Clean up</button>
+          <Button size="sm" disabled={mediaBusy || studio.switching} title="Delete media files no document references"
+            onclick={() => { confirmingCleanup = true; confirmingMedia = null }}>Clean up</Button>
         {/if}
       {/if}
     </div>
@@ -263,18 +264,18 @@
           </span>
           {#if confirmingMedia === item.path}
             <span class="row-confirm">
-              <button type="button" class="sm" disabled={mediaBusy || studio.switching} onclick={() => { confirmingMedia = null }}>{t('cancel')}</button>
-              <button type="button" class="sm danger" disabled={mediaBusy || studio.switching}
+              <Button size="sm" disabled={mediaBusy || studio.switching} onclick={() => { confirmingMedia = null }}>{t('cancel')}</Button>
+              <Button variant="danger" size="sm" disabled={mediaBusy || studio.switching}
                 title={item.orphan ? 'Delete unused file' : `Used by ${refCount} document(s). Delete anyway`}
-                onclick={() => void removeMedia(item)}>{item.orphan ? t('delete') : 'Delete anyway'}</button>
+                onclick={() => void removeMedia(item)}>{item.orphan ? t('delete') : 'Delete anyway'}</Button>
             </span>
           {:else}
-            <button type="button" class="ghost icon sm row-delete" disabled={mediaBusy || studio.switching}
+            <IconButton size="sm" class="row-delete" disabled={mediaBusy || studio.switching}
               title={item.orphan ? 'Delete media' : `Delete media (${mediaUsageTitle(item)})`}
-              aria-label={t('delete') + ' · ' + item.name}
+              label={t('delete') + ' · ' + item.name}
               onclick={() => { confirmingMedia = item.path; confirmingCleanup = false }}>
               <Trash2 size={14} strokeWidth={1.75} />
-            </button>
+            </IconButton>
           {/if}
         </li>
       {/each}
@@ -285,7 +286,7 @@
 
 <style>
   .helper { margin-block: 0 14px; color: var(--muted); font-size: var(--fs-13); line-height: 1.5; }
-  .helper code { font-size: 12px; }
+  .helper code { font-size: var(--fs-12); }
   .empty { padding: 14px 0; color: var(--quiet); font-size: var(--fs-13); }
 
   .media-list {
@@ -329,7 +330,7 @@
     display: grid;
     place-items: center;
     overflow: hidden;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--surface);
     color: var(--quiet);
   }
@@ -339,8 +340,8 @@
   .media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-control); font-weight: 500; }
   .media-meta { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .row-confirm { display: flex; align-items: center; gap: 6px; flex: none; }
-  .row-delete { color: var(--quiet); }
-  .row-delete:hover:not(:disabled) { color: var(--danger); background: var(--danger-tint); }
+  .media-row :global(.row-delete) { color: var(--quiet); }
+  .media-row :global(.row-delete:hover:not(:disabled)) { color: var(--danger); background: var(--danger-tint); }
   @container preferences (max-width: 395px) {
     .summary, .media-row { flex-wrap: wrap; }
     .row-confirm { margin-inline-start: auto; }

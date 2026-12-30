@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Checkbox } from '../ui'
   import { reasons } from './chart'
   import { numberText } from './formula'
 
@@ -40,7 +41,7 @@
           {#each choices as row (row.ref)}
             {@const checked = subtotals.includes(row.ref)}
             <label>
-              <input type="checkbox" aria-label={'Subtotal at ' + row.ref} {checked}
+              <Checkbox aria-label={'Subtotal at ' + row.ref} {checked}
                 disabled={!checked && (row.opening || row.value === null)}
                 onchange={e => subtotals = markSubtotal(subtotals, row.ref, e.currentTarget.checked)} />
               <span>{row.ref} · <bdi>{row.label}</bdi>{row.opening ? ' (opening)' : ''}</span>
@@ -52,10 +53,10 @@
     </details>
     {#if choices.length && outside.length}
       <p class="warning">Outside the selected values · {outside.join(', ')}</p>
-      <button type="button" class="ghost sm" onclick={() => subtotals = subtotals.filter(ref => !outside.includes(ref))}>Remove unmatched rows</button>
+      <Button variant="ghost" size="sm" onclick={() => subtotals = subtotals.filter(ref => !outside.includes(ref))}>Remove unmatched rows</Button>
     {/if}
     {#if subtotals.length}
-      <button type="button" class="ghost sm" onclick={() => subtotals = []}>Clear subtotals</button>
+      <Button variant="ghost" size="sm" onclick={() => subtotals = []}>Clear subtotals</Button>
     {/if}
   </div>
 {:else}
@@ -72,6 +73,6 @@
   label span:last-child { text-align: end; max-inline-size: 10ch; }
   label:has(:disabled) { color: var(--muted); }
   label:focus-within, label:hover { background: var(--hover); }
-  button:focus-visible, summary:focus-visible { text-decoration: underline; }
+  .settings :global(button:focus-visible), summary:focus-visible { text-decoration: underline; }
   .warning { color: var(--warning); }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from './lib/ui'
   import { Tooltip as BitsTooltip } from 'bits-ui'
   import { t } from './lib/i18n.svelte'
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
@@ -1744,9 +1745,9 @@
     <section class="plugin-view" class:replace={replacing} aria-label={activePluginView.label}>
       <div class="plugin-view-bar">
         <span class="plugin-view-title" dir="auto">{activePluginView.label}</span>
-        <button type="button" class="ghost sm" title={'Return to the ' + back.toLowerCase() + ' (Esc)'} onclick={() => void closePluginView()}>
+        <Button variant="ghost" size="sm" title={'Return to the ' + back.toLowerCase() + ' (Esc)'} onclick={() => void closePluginView()}>
           {back}
-        </button>
+        </Button>
       </div>
       {#if viewError}<p class="plugin-view-error" role="alert" dir="auto">{viewError}</p>{/if}
       {#key activePluginView.key}
@@ -1834,15 +1835,15 @@
                     {#if showReturnToCanvas && canvasStatus.returnToCanvas}
                       {@const back = canvasStatus.returnToCanvas}
                       <div class="canvas-return-bar" role="region" aria-label="Return to canvas">
-                        <button type="button" class="canvas-return-pill" title={'Return to ' + back.canvasTitle}
+                        <Button variant="plain" class="canvas-return-pill" title={'Return to ' + back.canvasTitle}
                           disabled={studio.switching} onclick={() => void returnToCanvasBoard()}>
                           <ArrowLeft size={14} strokeWidth={1.85} aria-hidden="true" />
                           <span>Back to <bdi dir="auto">{back.canvasTitle}</bdi></span>
-                        </button>
-                        <button type="button" class="ghost icon canvas-return-dismiss" aria-label="Dismiss return to canvas" title="Dismiss"
+                        </Button>
+                        <IconButton class="canvas-return-dismiss" label="Dismiss return to canvas" title="Dismiss"
                           onclick={() => canvasStatus.clearReturnToCanvas()}>
                           <X size={13} strokeWidth={1.85} aria-hidden="true" />
-                        </button>
+                        </IconButton>
                       </div>
                     {/if}
                     {#if editor.draft && studio.importNoticeId === editor.draft.document.id}
@@ -1853,13 +1854,13 @@
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
-                      <button class="ghost" onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
+                      <Button variant="ghost" onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</Button>
                     </div>
                   {/if}
                   {#if studio.importError}
                     <div class="workspace-error">
                       <p role="alert" dir="auto">{studio.importError}</p>
-                      <button class="ghost" onclick={() => { studio.importError = '' }}>{t('close')}</button>
+                      <Button variant="ghost" onclick={() => { studio.importError = '' }}>{t('close')}</Button>
                     </div>
                   {/if}
                   {#if editor.draft && isPresentation}
@@ -1987,8 +1988,8 @@
                     <span class="safe-mode-text">
                       {plugins.safeMode.reason === 'crash_guard' ? 'Edzet did not start cleanly twice. Added plugins are paused.' : 'Added plugins are paused.'}
                     </span>
-                    <button type="button" class="ghost sm" title="Review plugins in Plugins Studio" onclick={() => { studioView = 'plugins' }}>Open Plugins</button>
-                    <button type="button" class="ghost sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</button>
+                    <Button variant="ghost" size="sm" title="Review plugins in Plugins Studio" onclick={() => { studioView = 'plugins' }}>Open Plugins</Button>
+                    <Button variant="ghost" size="sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</Button>
                   </div>
                 {/if}
                 <div class="canvas-notices-anchor" bind:clientWidth={canvasNoticesWidth} style:--overlay-chat-inset={overlayChatInset + 'px'}>
@@ -2009,11 +2010,11 @@
                         </span>
                         {#if job.status === 'done' && job.url}<span class="publish-url" dir="ltr" title={job.url}>{job.url}</span>{/if}
                         {#if job.status === 'running'}
-                          <button type="button" class="ghost sm" title="Cancel publishing" onclick={() => job.cancel()}>Cancel</button>
+                          <Button variant="ghost" size="sm" title="Cancel publishing" onclick={() => job.cancel()}>Cancel</Button>
                         {:else}
-                          <button type="button" class="ghost sm icon" aria-label="Dismiss" title="Dismiss" onclick={() => plugins.dismissPublish()}>
+                          <IconButton size="sm" label="Dismiss" title="Dismiss" onclick={() => plugins.dismissPublish()}>
                             <X size={14} strokeWidth={1.75} />
-                          </button>
+                          </IconButton>
                         {/if}
                       </div>
                     {/if}
@@ -2067,22 +2068,22 @@
         onpanelclose={() => { if (inspectorOpen) layout.selectRight('design'); else if (rightPanel) layout.selectRight(rightPanel.id) }} />
     </div>
     <nav class="right-rail" aria-label="Right sidebar">
-      <button id="chat-toggle" type="button" class="rail-button" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
+      <Button variant="plain" class="rail-button" id="chat-toggle" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
         onclick={toggleChat}>
         <MessageSquare size={17} strokeWidth={1.75} />
-      </button>
+      </Button>
       {#if designActive}
-        <button type="button" class="rail-button" title="Design Inspector" aria-label="Design Inspector"
-          aria-pressed={inspectorOpen} onclick={() => layout.selectRight('design')}><SlidersHorizontal size={17} strokeWidth={1.75}/></button>
+        <Button variant="plain" class="rail-button" title="Design Inspector" aria-label="Design Inspector"
+          aria-pressed={inspectorOpen} onclick={() => layout.selectRight('design')}><SlidersHorizontal size={17} strokeWidth={1.75}/></Button>
       {/if}
       {#each railPanels as item (item.id)}
         {@const Icon = railIcon(item.id)}
         {@const pluginPanel = railPanel(item.id)}
-        <button type="button" class="rail-button" class:indicator-active={Boolean(pluginPanel?.active)}
+        <Button variant="plain" class={['rail-button', { 'indicator-active': Boolean(pluginPanel?.active) }]}
           data-tone={pluginPanel?.tone} title={railTooltip(item.id)} aria-label={railAriaLabel(item.id)}
           aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
           <Icon size={17} strokeWidth={1.75} />
-        </button>
+        </Button>
       {/each}
     </nav>
   </div>
@@ -2207,7 +2208,7 @@
     background: var(--chrome);
     border-inline-start: 1px solid var(--line);
   }
-  .rail-button {
+  .right-rail :global(.rail-button) {
     position: relative;
     flex: none;
     display: grid;
@@ -2220,11 +2221,11 @@
     background: transparent;
     color: var(--muted);
   }
-  .rail-button:hover { background: var(--hover); color: var(--ink); }
-  .rail-button[aria-pressed='true'] { background: transparent; color: var(--accent); }
-  .rail-button[aria-pressed='true']:hover { background: var(--hover); }
-  .rail-button:active { background: var(--pressed); }
-  .rail-button[aria-pressed='true']::before {
+  .right-rail :global(.rail-button:hover) { background: var(--hover); color: var(--ink); }
+  .right-rail :global(.rail-button[aria-pressed='true']) { background: transparent; color: var(--accent); }
+  .right-rail :global(.rail-button[aria-pressed='true']:hover) { background: var(--hover); }
+  .right-rail :global(.rail-button:active) { background: var(--pressed); }
+  .right-rail :global(.rail-button[aria-pressed='true']::before) {
     content: '';
     position: absolute;
     inset-block: 7px;
@@ -2232,34 +2233,34 @@
     inline-size: 2px;
     background: var(--accent);
   }
-  .rail-button[data-tone='danger'] {
+  .right-rail :global(.rail-button[data-tone='danger']) {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
-  .rail-button[data-tone='danger']:hover {
+  .right-rail :global(.rail-button[data-tone='danger']:hover) {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 20%, transparent);
   }
-  .rail-button[data-tone='danger'][aria-pressed='true'] {
+  .right-rail :global(.rail-button[data-tone='danger'][aria-pressed='true']) {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
-  .rail-button[data-tone='danger'][aria-pressed='true']::before {
+  .right-rail :global(.rail-button[data-tone='danger'][aria-pressed='true']::before) {
     background: var(--danger);
   }
-  .rail-button[data-tone='accent'] {
+  .right-rail :global(.rail-button[data-tone='accent']) {
     color: var(--accent);
     background: var(--selection);
   }
-  .rail-button[data-tone='accent']:hover {
+  .right-rail :global(.rail-button[data-tone='accent']:hover) {
     color: var(--accent);
     background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
   }
-  .rail-button[data-tone='accent'][aria-pressed='true'] {
+  .right-rail :global(.rail-button[data-tone='accent'][aria-pressed='true']) {
     color: var(--accent);
     background: var(--selection);
   }
-  .rail-button.indicator-active :global(svg) {
+  .right-rail :global(.rail-button.indicator-active svg) {
     animation: rail-indicator-pulse 1.8s ease-in-out infinite;
   }
   @keyframes rail-indicator-pulse {
@@ -2267,7 +2268,7 @@
     50% { opacity: 0.45; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .rail-button.indicator-active :global(svg) { animation: none; }
+    .right-rail :global(.rail-button.indicator-active svg) { animation: none; }
   }
   @media print { .right-rail { display: none; } }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
@@ -2314,7 +2315,7 @@
     gap: 4px;
     padding-block: 6px 0; padding-inline: 12px calc(12px + var(--overlay-chat-inset, 0px));
   }
-  .canvas-return-pill {
+  .canvas-return-bar :global(.canvas-return-pill) {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -2329,15 +2330,15 @@
     font-weight: 500;
     white-space: nowrap;
   }
-  .canvas-return-pill span {
+  .canvas-return-bar :global(.canvas-return-pill span) {
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .canvas-return-pill:hover:enabled { background: var(--hover); }
-  .canvas-return-pill:focus-visible { outline: none; background: var(--selection); color: var(--accent); }
-  .canvas-return-dismiss {
+  .canvas-return-bar :global(.canvas-return-pill:hover:enabled) { background: var(--hover); }
+  .canvas-return-bar :global(.canvas-return-pill:focus-visible) { outline: none; background: var(--selection); color: var(--accent); }
+  .canvas-return-bar :global(.canvas-return-dismiss) {
     flex: none;
     inline-size: 24px;
     min-block-size: 24px;
@@ -2345,7 +2346,7 @@
     border-radius: var(--r-full);
     color: var(--muted);
   }
-  .canvas-return-dismiss:hover:enabled { color: var(--ink); }
+  .canvas-return-bar :global(.canvas-return-dismiss:hover:enabled) { color: var(--ink); }
   @media print { .canvas-return-bar { display: none; } }
 
   .sheet.ai-frame { position: relative; }
@@ -2410,7 +2411,7 @@
   .safe-mode :global(svg) { flex: none; }
   .safe-mode-label { flex: none; font-weight: 600; }
   .safe-mode-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-  .safe-mode button { flex: none; }
+  .safe-mode :global(button) { flex: none; }
   @media (max-width: 720px) { .safe-mode-text { display: none; } }
   @media print { .safe-mode, .canvas-notices-anchor { display: none; } }
   .publish-state, .publish-url { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

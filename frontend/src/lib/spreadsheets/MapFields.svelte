@@ -100,6 +100,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, Checkbox, Input, Select } from '../ui'
   import {
     DEFAULT_CLUSTER_RADIUS,
     MAP_PRESETS,
@@ -304,35 +305,29 @@
   <div class="section">
     <span class="section-label">Offline geometry</span>
     <div class="mode-row" role="group" aria-label="Geometry source">
-      <button
-        type="button"
-        class="ghost sm"
+      <Button variant="ghost" size="sm"
         aria-pressed={geoSourceMode === 'preset'}
         onclick={() => setGeoSource('preset')}
-      >Offline preset</button>
-      <button
-        type="button"
-        class="ghost sm"
+      >Offline preset</Button>
+      <Button variant="ghost" size="sm"
         aria-pressed={geoSourceMode === 'asset'}
         onclick={() => setGeoSource('asset')}
-      >Local GeoJSON</button>
+      >Local GeoJSON</Button>
       {#if !requiresGeometry}
-        <button
-          type="button"
-          class="ghost sm"
+        <Button variant="ghost" size="sm"
           aria-pressed={geoSourceMode === 'none'}
           onclick={() => setGeoSource('none')}
-        >None</button>
+        >None</Button>
       {/if}
     </div>
 
     {#if geoSourceMode === 'preset'}
       <label class="stack">Preset
-        <select aria-label="Offline map preset" value={draft.preset || DEFAULT_MAP_PRESET} onchange={e => setPreset(e.currentTarget.value)}>
+        <Select aria-label="Offline map preset" value={draft.preset || DEFAULT_MAP_PRESET} onchange={e => setPreset(e.currentTarget.value)}>
           {#each MAP_PRESETS as preset (preset.id)}
             <option value={preset.id}>{preset.name}</option>
           {/each}
-        </select>
+        </Select>
       </label>
       {#if selectedPreset}
         <div class="provenance" data-selectable>
@@ -343,7 +338,7 @@
       {/if}
     {:else if geoSourceMode === 'asset'}
       <label class="stack">Project GeoJSON path
-        <input
+        <Input
           dir="ltr"
           aria-label="Local GeoJSON asset path"
           placeholder="maps/regions.geojson"
@@ -358,28 +353,28 @@
       {/if}
       <div class="pair">
         <label class="stack">ID property
-          <input dir="ltr" aria-label="GeoJSON ID property" placeholder="Feature id" value={draft.idProperty ?? ''} onchange={e => setTextField('idProperty', e.currentTarget.value)} />
+          <Input dir="ltr" aria-label="GeoJSON ID property" placeholder="Feature id" value={draft.idProperty ?? ''} onchange={e => setTextField('idProperty', e.currentTarget.value)} />
         </label>
         <label class="stack">Name property
-          <input dir="ltr" aria-label="GeoJSON Name property" placeholder="name" value={draft.nameProperty ?? ''} onchange={e => setTextField('nameProperty', e.currentTarget.value)} />
+          <Input dir="ltr" aria-label="GeoJSON Name property" placeholder="name" value={draft.nameProperty ?? ''} onchange={e => setTextField('nameProperty', e.currentTarget.value)} />
         </label>
       </div>
       <details class="meta-details" bind:open={metadataOpen}>
         <summary>Attribution, license &amp; SHA-256</summary>
         <div class="meta-body">
           <label class="stack">Attribution
-            <input dir="auto" aria-label="Dataset attribution" placeholder="Required source credit" value={draft.attribution ?? ''} onchange={e => setTextField('attribution', e.currentTarget.value)} />
+            <Input dir="auto" aria-label="Dataset attribution" placeholder="Required source credit" value={draft.attribution ?? ''} onchange={e => setTextField('attribution', e.currentTarget.value)} />
           </label>
           <div class="pair">
             <label class="stack">License
-              <input dir="auto" aria-label="Dataset license" placeholder="e.g. CC-BY-4.0" value={draft.license ?? ''} onchange={e => setTextField('license', e.currentTarget.value)} />
+              <Input dir="auto" aria-label="Dataset license" placeholder="e.g. CC-BY-4.0" value={draft.license ?? ''} onchange={e => setTextField('license', e.currentTarget.value)} />
             </label>
             <label class="stack">Dataset version
-              <input dir="ltr" aria-label="Dataset version" placeholder="1" value={draft.datasetVersion ?? ''} onchange={e => setTextField('datasetVersion', e.currentTarget.value)} />
+              <Input dir="ltr" aria-label="Dataset version" placeholder="1" value={draft.datasetVersion ?? ''} onchange={e => setTextField('datasetVersion', e.currentTarget.value)} />
             </label>
           </div>
           <label class="stack">SHA-256 hash (optional pin)
-            <input dir="ltr" aria-label="Asset SHA-256 hash" placeholder={resolvedHash || '64-char hex digest'} value={draft.assetHash ?? ''} onchange={e => setTextField('assetHash', e.currentTarget.value)} />
+            <Input dir="ltr" aria-label="Asset SHA-256 hash" placeholder={resolvedHash || '64-char hex digest'} value={draft.assetHash ?? ''} onchange={e => setTextField('assetHash', e.currentTarget.value)} />
           </label>
           {#if resolvedHash && !draft.assetHash}
             <span class="hash" dir="ltr" title={resolvedHash} data-selectable>Verified SHA-256 {resolvedHash.slice(0, 20)}…</span>
@@ -395,7 +390,7 @@
     {#if type === 'geomap'}
       <p class="hint">Exact key match (case-sensitive, leading zeros preserved). Blank cells stay missing; 0 stays zero.</p>
       <label class="role">Key
-        <select aria-label="Region key column" value={draft.key ?? ''} onchange={e => setRole('key', e.currentTarget.value)}>
+        <Select aria-label="Region key column" value={draft.key ?? ''} onchange={e => setRole('key', e.currentTarget.value)}>
           <option value="">Choose column…</option>
           {#if draft.key && !colLetters.includes(draft.key)}
             <option value={draft.key} disabled>Outside range · {draft.key}</option>
@@ -405,10 +400,10 @@
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Value
-        <select aria-label="Value column" value={draft.value ?? ''} onchange={e => setRole('value', e.currentTarget.value)}>
+        <Select aria-label="Value column" value={draft.value ?? ''} onchange={e => setRole('value', e.currentTarget.value)}>
           <option value="">None</option>
           {#if draft.value && !colLetters.includes(draft.value)}
             <option value={draft.value} disabled>Outside range · {draft.value}</option>
@@ -418,10 +413,10 @@
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Category
-        <select aria-label="Category column" value={draft.category ?? ''} onchange={e => setRole('category', e.currentTarget.value)}>
+        <Select aria-label="Category column" value={draft.category ?? ''} onchange={e => setRole('category', e.currentTarget.value)}>
           <option value="">None</option>
           {#if draft.category && !colLetters.includes(draft.category)}
             <option value={draft.category} disabled>Outside range · {draft.category}</option>
@@ -431,10 +426,10 @@
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Label
-        <select aria-label="Label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
+        <Select aria-label="Label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
           <option value="">Use feature name</option>
           {#if draft.label && !colLetters.includes(draft.label)}
             <option value={draft.label} disabled>Outside range · {draft.label}</option>
@@ -444,17 +439,17 @@
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
     {:else if type === 'markermap'}
       <div class="mode-row" role="group" aria-label="Marker placement mode">
-        <button type="button" class="ghost sm" aria-pressed={markerMode === 'coords'} onclick={() => setMarkerMode('coords')}>Lat / Lon</button>
-        <button type="button" class="ghost sm" aria-pressed={markerMode === 'key'} onclick={() => setMarkerMode('key')}>Region key</button>
+        <Button variant="ghost" size="sm" aria-pressed={markerMode === 'coords'} onclick={() => setMarkerMode('coords')}>Lat / Lon</Button>
+        <Button variant="ghost" size="sm" aria-pressed={markerMode === 'key'} onclick={() => setMarkerMode('key')}>Region key</Button>
       </div>
       {#if markerMode === 'coords'}
         <div class="pair">
           <label class="stack">Latitude
-            <select aria-label="Latitude column" value={draft.lat ?? ''} onchange={e => setRole('lat', e.currentTarget.value)}>
+            <Select aria-label="Latitude column" value={draft.lat ?? ''} onchange={e => setRole('lat', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#if draft.lat && !colLetters.includes(draft.lat)}
                 <option value={draft.lat} disabled>Outside · {draft.lat}</option>
@@ -464,10 +459,10 @@
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
           <label class="stack">Longitude
-            <select aria-label="Longitude column" value={draft.lon ?? ''} onchange={e => setRole('lon', e.currentTarget.value)}>
+            <Select aria-label="Longitude column" value={draft.lon ?? ''} onchange={e => setRole('lon', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#if draft.lon && !colLetters.includes(draft.lon)}
                 <option value={draft.lon} disabled>Outside · {draft.lon}</option>
@@ -477,12 +472,12 @@
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
         </div>
       {:else}
         <label class="role">Key
-          <select aria-label="Marker region key column" value={draft.key ?? ''} onchange={e => setRole('key', e.currentTarget.value)}>
+          <Select aria-label="Marker region key column" value={draft.key ?? ''} onchange={e => setRole('key', e.currentTarget.value)}>
             <option value="">Choose column…</option>
             {#if draft.key && !colLetters.includes(draft.key)}
               <option value={draft.key} disabled>Outside range · {draft.key}</option>
@@ -492,41 +487,41 @@
                 {field.column} · {field.name}
               </option>
             {/each}
-          </select>
+          </Select>
         </label>
       {/if}
       <label class="role">Value
-        <select aria-label="Marker value column" value={draft.value ?? ''} onchange={e => setRole('value', e.currentTarget.value)}>
+        <Select aria-label="Marker value column" value={draft.value ?? ''} onchange={e => setRole('value', e.currentTarget.value)}>
           <option value="">None</option>
           {#each columns as field (field.column)}
             <option value={field.column} disabled={draft.value !== field.column && usedCols.has(field.column)}>
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Size
-        <select aria-label="Marker size column" value={draft.size ?? ''} onchange={e => setRole('size', e.currentTarget.value)}>
+        <Select aria-label="Marker size column" value={draft.size ?? ''} onchange={e => setRole('size', e.currentTarget.value)}>
           <option value="">Fixed</option>
           {#each columns as field (field.column)}
             <option value={field.column} disabled={draft.size !== field.column && usedCols.has(field.column)}>
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Label
-        <select aria-label="Marker label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
+        <Select aria-label="Marker label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
           <option value="">Coordinates / name</option>
           {#each columns as field (field.column)}
             <option value={field.column} disabled={draft.label !== field.column && usedCols.has(field.column)}>
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Cluster px
-        <input
+        <Input
           type="number"
           dir="ltr"
           aria-label="Cluster radius in pixels"
@@ -540,13 +535,13 @@
       </label>
     {:else}
       <div class="mode-row" role="group" aria-label="Arc endpoint mode">
-        <button type="button" class="ghost sm" aria-pressed={arcMode === 'keys'} onclick={() => setArcMode('keys')}>From / To keys</button>
-        <button type="button" class="ghost sm" aria-pressed={arcMode === 'coords'} onclick={() => setArcMode('coords')}>Lat / Lon</button>
+        <Button variant="ghost" size="sm" aria-pressed={arcMode === 'keys'} onclick={() => setArcMode('keys')}>From / To keys</Button>
+        <Button variant="ghost" size="sm" aria-pressed={arcMode === 'coords'} onclick={() => setArcMode('coords')}>Lat / Lon</Button>
       </div>
       {#if arcMode === 'keys'}
         <div class="pair">
           <label class="stack">From key
-            <select aria-label="From key column" value={draft.fromKey ?? ''} onchange={e => setRole('fromKey', e.currentTarget.value)}>
+            <Select aria-label="From key column" value={draft.fromKey ?? ''} onchange={e => setRole('fromKey', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#if draft.fromKey && !colLetters.includes(draft.fromKey)}
                 <option value={draft.fromKey} disabled>Outside · {draft.fromKey}</option>
@@ -556,10 +551,10 @@
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
           <label class="stack">To key
-            <select aria-label="To key column" value={draft.toKey ?? ''} onchange={e => setRole('toKey', e.currentTarget.value)}>
+            <Select aria-label="To key column" value={draft.toKey ?? ''} onchange={e => setRole('toKey', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#if draft.toKey && !colLetters.includes(draft.toKey)}
                 <option value={draft.toKey} disabled>Outside · {draft.toKey}</option>
@@ -569,78 +564,77 @@
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
         </div>
       {:else}
         <div class="pair">
           <label class="stack">From lat
-            <select aria-label="From latitude column" value={draft.fromLat ?? ''} onchange={e => setRole('fromLat', e.currentTarget.value)}>
+            <Select aria-label="From latitude column" value={draft.fromLat ?? ''} onchange={e => setRole('fromLat', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#each columns as field (field.column)}
                 <option value={field.column} disabled={draft.fromLat !== field.column && usedCols.has(field.column)}>
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
           <label class="stack">From lon
-            <select aria-label="From longitude column" value={draft.fromLon ?? ''} onchange={e => setRole('fromLon', e.currentTarget.value)}>
+            <Select aria-label="From longitude column" value={draft.fromLon ?? ''} onchange={e => setRole('fromLon', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#each columns as field (field.column)}
                 <option value={field.column} disabled={draft.fromLon !== field.column && usedCols.has(field.column)}>
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
         </div>
         <div class="pair">
           <label class="stack">To lat
-            <select aria-label="To latitude column" value={draft.toLat ?? ''} onchange={e => setRole('toLat', e.currentTarget.value)}>
+            <Select aria-label="To latitude column" value={draft.toLat ?? ''} onchange={e => setRole('toLat', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#each columns as field (field.column)}
                 <option value={field.column} disabled={draft.toLat !== field.column && usedCols.has(field.column)}>
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
           <label class="stack">To lon
-            <select aria-label="To longitude column" value={draft.toLon ?? ''} onchange={e => setRole('toLon', e.currentTarget.value)}>
+            <Select aria-label="To longitude column" value={draft.toLon ?? ''} onchange={e => setRole('toLon', e.currentTarget.value)}>
               <option value="">Choose…</option>
               {#each columns as field (field.column)}
                 <option value={field.column} disabled={draft.toLon !== field.column && usedCols.has(field.column)}>
                   {field.column} · {field.name}
                 </option>
               {/each}
-            </select>
+            </Select>
           </label>
         </div>
       {/if}
       <label class="role">Weight
-        <select aria-label="Arc weight column" value={draft.weight ?? ''} onchange={e => setRole('weight', e.currentTarget.value)}>
+        <Select aria-label="Arc weight column" value={draft.weight ?? ''} onchange={e => setRole('weight', e.currentTarget.value)}>
           <option value="">Equal weight (1)</option>
           {#each columns as field (field.column)}
             <option value={field.column} disabled={draft.weight !== field.column && usedCols.has(field.column)}>
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="role">Label
-        <select aria-label="Arc label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
+        <Select aria-label="Arc label column" value={draft.label ?? ''} onchange={e => setRole('label', e.currentTarget.value)}>
           <option value="">None</option>
           {#each columns as field (field.column)}
             <option value={field.column} disabled={draft.label !== field.column && usedCols.has(field.column)}>
               {field.column} · {field.name}
             </option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label class="check">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={!!draft.directed}
           onchange={e => { draft = { ...draft, directed: e.currentTarget.checked || undefined } }}
         />
@@ -653,17 +647,17 @@
     <span class="section-label">Camera &amp; projection</span>
     <div class="pair">
       <label class="stack">Projection
-        <select
+        <Select
           aria-label="Map projection"
           value={draft.projection || 'equirectangular'}
           onchange={e => { draft = { ...draft, projection: e.currentTarget.value } }}
         >
           <option value="equirectangular">Equirectangular</option>
           <option value="mercator">Mercator</option>
-        </select>
+        </Select>
       </label>
       <label class="stack">Scale mode
-        <select
+        <Select
           aria-label="Color scale mode"
           value={draft.scaleMode || 'continuous'}
           onchange={e => { draft = { ...draft, scaleMode: e.currentTarget.value } }}
@@ -671,13 +665,13 @@
           <option value="continuous">Continuous</option>
           <option value="diverging">Diverging</option>
           <option value="categorical">Categorical</option>
-        </select>
+        </Select>
       </label>
     </div>
 
     <div class="zoom-row">
       <label class="stack zoom-input">Zoom (0–22)
-        <input
+        <Input
           type="number"
           dir="ltr"
           aria-label="Map zoom level"
@@ -690,15 +684,15 @@
         />
       </label>
       <div class="zoom-btns" role="group" aria-label="Quick camera zoom">
-        <button type="button" class="ghost sm" aria-label="Zoom out" disabled={(draft.zoom ?? 0) <= 0} onclick={() => stepZoom(-1)}>−</button>
-        <button type="button" class="ghost sm" aria-label="Zoom in" disabled={(draft.zoom ?? 0) >= MAX_MAP_ZOOM} onclick={() => stepZoom(1)}>+</button>
-        <button type="button" class="ghost sm" onclick={resetCamera}>Reset</button>
+        <Button variant="ghost" size="sm" aria-label="Zoom out" disabled={(draft.zoom ?? 0) <= 0} onclick={() => stepZoom(-1)}>−</Button>
+        <Button variant="ghost" size="sm" aria-label="Zoom in" disabled={(draft.zoom ?? 0) >= MAX_MAP_ZOOM} onclick={() => stepZoom(1)}>+</Button>
+        <Button variant="ghost" size="sm" onclick={resetCamera}>Reset</Button>
       </div>
     </div>
 
     <div class="pair">
       <label class="stack">Center lon
-        <input
+        <Input
           type="number"
           dir="ltr"
           aria-label="Center longitude"
@@ -711,7 +705,7 @@
         />
       </label>
       <label class="stack">Center lat
-        <input
+        <Input
           type="number"
           dir="ltr"
           aria-label="Center latitude"
@@ -726,7 +720,7 @@
     </div>
 
     <label class="stack">Simplification tolerance (px)
-      <input
+      <Input
         type="number"
         dir="ltr"
         aria-label="Simplification tolerance in pixels"
@@ -749,16 +743,16 @@
   .hint { margin: 0; color: var(--muted); line-height: 1.4; }
   .field-error { margin: 0; color: var(--warning); line-height: 1.4; }
   .mode-row { display: flex; flex-wrap: wrap; gap: 4px; }
-  .mode-row button[aria-pressed='true'] { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .mode-row :global(button[aria-pressed='true']) { background: var(--selection); color: var(--accent); font-weight: 600; }
   .role { display: grid; grid-template-columns: 4.8rem minmax(0, 1fr); gap: 6px; align-items: center; color: var(--muted); font-weight: 500; }
   .stack { display: grid; gap: 4px; min-inline-size: 0; color: var(--muted); font-weight: 500; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  select, input:not([type='checkbox']) {
+  .map-fields :global(select), .map-fields :global(input:not([type='checkbox'])) {
     inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control);
     border-color: var(--bezel); font-variant-numeric: tabular-nums;
   }
   .check { display: flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; }
-  .check input { inline-size: auto; min-block-size: 0; }
+  .check :global(input) { inline-size: auto; min-block-size: 0; }
   .provenance {
     display: grid; gap: 2px; padding: 7px 9px;
     border-radius: var(--r-control); background: var(--surface);
@@ -768,7 +762,7 @@
   .hash { font-family: var(--mono-font); font-size: var(--fs-11); color: var(--muted); }
   .meta-details { min-inline-size: 0; }
   .meta-details summary { cursor: pointer; font-weight: 500; color: var(--accent); }
-  .meta-details summary:focus-visible, button:focus-visible { text-decoration: underline; }
+  .meta-details summary:focus-visible, .map-fields :global(button:focus-visible) { text-decoration: underline; }
   .meta-body { display: grid; gap: 8px; margin-block-start: 6px; }
   .zoom-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
   .zoom-input { flex: 1 1 6rem; }

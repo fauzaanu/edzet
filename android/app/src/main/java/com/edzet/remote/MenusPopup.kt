@@ -77,14 +77,14 @@ internal class MenusPopup(private val anchor: View, private val style: MenusStyl
             }
             fill(TextView(ctx).apply {
                 text = label
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 setTextColor(if (available) p.ink else p.quiet)
                 includeFontPadding = false
                 setPadding(0, dp(4), 0, dp(4))
             })
             if (key.isNotEmpty()) addView(TextView(ctx).apply {
                 text = key
-                textSize = 11f
+                textSize = EdzetUi.FS_11
                 includeFontPadding = false
                 gravity = Gravity.CENTER
                 minWidth = dp(24)

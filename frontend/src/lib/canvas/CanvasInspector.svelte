@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, SegmentedControl, Select } from '../ui'
   import {
     AudioLines,
     Camera,
@@ -395,15 +396,14 @@
         {preview?.title || card.title || 'Linked card'}
       </h3>
     </div>
-    <button
-      type="button"
-      class="insp-icon-btn"
+    <Button
+      variant="plain" class="insp-icon-btn"
       aria-label="Close inspector"
       title="Close (I)"
       onclick={onclose}
     >
       <X size={15} strokeWidth={1.75} />
-    </button>
+    </Button>
   </header>
 
   <div class="insp-scroll">
@@ -421,19 +421,19 @@
         </div>
       </div>
       <div class="insp-broken-actions">
-        <button type="button" class="secondary sm" onclick={onretry}>
+        <Button size="sm" onclick={onretry}>
           <RefreshCw size={13} strokeWidth={1.75} />
           <span>Retry</span>
-        </button>
+        </Button>
         {#if !readOnly}
-          <button type="button" class="secondary sm" onclick={onrelink}>
+          <Button size="sm" onclick={onrelink}>
             <Link2 size={13} strokeWidth={1.75} />
             <span>Relink</span>
-          </button>
-          <button type="button" class="danger sm" onclick={onremove}>
+          </Button>
+          <Button variant="danger" size="sm" onclick={onremove}>
             <Trash size={13} strokeWidth={1.75} />
             <span>Remove</span>
-          </button>
+          </Button>
         {/if}
       </div>
     {:else if status === 'missing_target'}
@@ -597,16 +597,15 @@
           {/if}
         </div>
         <div class="ratio-row">
-          <button
-            type="button"
-            class="ratio-toggle-btn"
+          <Button
+            variant="plain" class="ratio-toggle-btn"
             aria-pressed={Boolean(card.target?.lockAspectRatio)}
             disabled={Boolean(card.locked)}
             onclick={ontoggleimageratio}
           >
             <Ratio size={13} strokeWidth={1.75} />
             <span>{card.target?.lockAspectRatio ? 'Ratio fixed' : 'Fix ratio'}</span>
-          </button>
+          </Button>
           <span class="ratio-hint">
             {card.target?.lockAspectRatio
               ? 'Locked to image aspect ratio'
@@ -622,7 +621,7 @@
         {#if onupdatecard}
           <label class="insp-field">
             <span>Title</span>
-            <input
+            <Input
               type="text"
               class="range-input"
               dir="auto"
@@ -633,7 +632,7 @@
           </label>
           <label class="insp-field">
             <span>URL</span>
-            <input
+            <Input
               type="url"
               class="range-input"
               placeholder="https://example.com"
@@ -644,7 +643,7 @@
           </label>
           <label class="insp-field">
             <span>Description</span>
-            <input
+            <Input
               type="text"
               class="range-input"
               dir="auto"
@@ -659,7 +658,7 @@
         {#if card.docId && targets?.trailNodes && targets.trailNodes.length > 0}
           <label class="insp-field">
             <span>Trail page</span>
-            <select
+            <Select
               class="insp-select"
               value={card.target?.trailNodeId ?? ''}
               onchange={(e) => applyTrailNodeChoice(e.currentTarget.value)}
@@ -668,27 +667,26 @@
               {#each targets.trailNodes as node (node.id)}
                 <option value={node.id}>{node.title || node.url}</option>
               {/each}
-            </select>
+            </Select>
           </label>
         {/if}
 
         {#if matchingTab || card.target?.snapshotAsset}
           <div class="snap-actions">
             {#if matchingTab && onrefreshsnapshot}
-              <button
-                type="button"
-                class="secondary sm"
+              <Button
+                size="sm"
                 disabled={refreshingSnap}
                 onclick={() => void handleRefreshSnapshot(matchingTab.id)}
               >
                 <Camera size={13} strokeWidth={1.75} />
                 <span>{refreshingSnap ? 'Capturing…' : 'Refresh snapshot'}</span>
-              </button>
+              </Button>
             {/if}
             {#if card.target?.snapshotAsset}
-              <button type="button" class="secondary sm" onclick={clearSnapshot}>
+              <Button size="sm" onclick={clearSnapshot}>
                 <span>Clear snapshot</span>
-              </button>
+              </Button>
             {/if}
           </div>
         {/if}
@@ -704,7 +702,7 @@
             <span>Loading targets…</span>
           </div>
         {:else if card.cardKind === 'presentation'}
-          <select
+          <Select
             class="insp-select"
             aria-label="Pinned slide"
             value={card.target?.mode === 'slide' ? (card.target?.slideId ?? '') : ''}
@@ -716,9 +714,9 @@
                 Slide {slide.index + 1}{slide.title ? ` — ${slide.title}` : ''}
               </option>
             {/each}
-          </select>
+          </Select>
         {:else if card.cardKind === 'document'}
-          <select
+          <Select
             class="insp-select"
             aria-label="Linked heading"
             value={card.target?.mode === 'heading' ? (card.target?.headingSlug ?? '') : ''}
@@ -728,36 +726,23 @@
             {#each targets?.headings ?? [] as heading (heading.slug + ':' + heading.line)}
               <option value={heading.slug}>{heading.text}</option>
             {/each}
-          </select>
+          </Select>
         {:else if card.cardKind === 'spreadsheet'}
           <div class="sheet-controls">
             {#if availableCharts.length > 0}
-              <div class="mode-toggle" role="radiogroup" aria-label="Spreadsheet card mode">
-                <button
-                  type="button"
-                  role="radio"
-                  class="mode-btn"
-                  aria-checked={sheetViewMode === 'range'}
-                  onclick={() => switchSpreadsheetView('range')}
-                >
-                  <Table2 size={12} strokeWidth={1.75} />
-                  <span>Table</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  class="mode-btn"
-                  aria-checked={sheetViewMode === 'chart'}
-                  onclick={() => switchSpreadsheetView('chart')}
-                >
-                  <ChartColumn size={12} strokeWidth={1.75} />
-                  <span>Chart</span>
-                </button>
-              </div>
+              <SegmentedControl
+                label="Spreadsheet card mode"
+                value={sheetViewMode}
+                options={[
+                  { id: 'range', label: 'Table' },
+                  { id: 'chart', label: 'Chart' },
+                ] as const}
+                onchange={switchSpreadsheetView}
+              />
             {/if}
 
             {#if sheetViewMode === 'chart' && availableCharts.length > 0}
-              <select
+              <Select
                 class="insp-select"
                 aria-label="Linked chart"
                 value={chartIdDraft}
@@ -768,7 +753,7 @@
                     {ch.title || `${ch.type.toUpperCase()} chart`} ({ch.sheetName} · {ch.range})
                   </option>
                 {/each}
-              </select>
+              </Select>
               {#if preview?.spreadsheet?.chart}
                 <span class="trunc-note">
                   Source range: <code>{preview.spreadsheet.chart.sheetName}!{preview.spreadsheet.chart.rangeRef}</code>
@@ -776,7 +761,7 @@
               {/if}
             {:else}
               {#if targets?.sheets && targets.sheets.length > 0}
-                <select
+                <Select
                   class="insp-select"
                   aria-label="Sheet tab"
                   value={sheetNameDraft}
@@ -785,10 +770,10 @@
                   {#each targets.sheets as sh (sh.name)}
                     <option value={sh.name}>{sh.name}</option>
                   {/each}
-                </select>
+                </Select>
               {/if}
               <div class="range-row">
-                <input
+                <Input
                   type="text"
                   class="range-input"
                   aria-label="Cell range"
@@ -796,7 +781,7 @@
                   bind:value={rangeDraft}
                   onkeydown={(e) => { if (e.key === 'Enter') applySheetTarget() }}
                 />
-                <button type="button" class="secondary sm" onclick={applySheetTarget}>Apply</button>
+                <Button size="sm" onclick={applySheetTarget}>Apply</Button>
               </div>
             {/if}
           </div>
@@ -807,26 +792,26 @@
 
   <footer class="insp-footer">
     {#if card.cardKind === 'media' && status === 'ok'}
-      <button type="button" class="primary sm" onclick={onopenmedia}>
+      <Button variant="primary" size="sm" onclick={onopenmedia}>
         <ExternalLink size={13} strokeWidth={1.75} />
         <span>Open viewer</span>
-      </button>
+      </Button>
     {:else if (card.cardKind === 'url' || card.cardKind === 'browser') && onopenbrowser}
-      <button type="button" class="primary sm" onclick={onopenbrowser}>
+      <Button variant="primary" size="sm" onclick={onopenbrowser}>
         <ExternalLink size={13} strokeWidth={1.75} />
         <span>Open in Browser</span>
-      </button>
+      </Button>
     {:else if card.docId && status !== 'missing_source'}
-      <button type="button" class="primary sm" onclick={onopenlink}>
+      <Button variant="primary" size="sm" onclick={onopenlink}>
         <ExternalLink size={13} strokeWidth={1.75} />
         <span>Open source</span>
-      </button>
+      </Button>
     {/if}
     {#if !readOnly && card.cardKind !== 'url'}
-      <button type="button" class="secondary sm" onclick={onrelink}>
+      <Button size="sm" onclick={onrelink}>
         <Link2 size={13} strokeWidth={1.75} />
         <span>Relink</span>
-      </button>
+      </Button>
     {/if}
   </footer>
 </aside>
@@ -844,7 +829,7 @@
     border-radius: var(--r-card);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
-    z-index: 26;
+    z-index: var(--z-canvas-inspector);
     overflow: hidden;
   }
 
@@ -854,7 +839,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 10px 10px 14px;
+    padding-block: 10px;
+    padding-inline: 14px 10px;
     border-block-end: 1px solid var(--line);
   }
 
@@ -881,7 +867,7 @@
     white-space: nowrap;
   }
 
-  .insp-icon-btn {
+  .inspector-panel :global(.insp-icon-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -897,7 +883,7 @@
     white-space: nowrap;
   }
 
-  .insp-icon-btn:hover {
+  .inspector-panel :global(.insp-icon-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -1171,7 +1157,7 @@
     flex-wrap: wrap;
   }
 
-  .ratio-toggle-btn {
+  .inspector-panel :global(.ratio-toggle-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1189,11 +1175,11 @@
     white-space: nowrap;
   }
 
-  .ratio-toggle-btn:hover:not(:disabled) {
+  .inspector-panel :global(.ratio-toggle-btn:hover:not(:disabled)) {
     background: var(--hover);
   }
 
-  .ratio-toggle-btn[aria-pressed='true'] {
+  .inspector-panel :global(.ratio-toggle-btn[aria-pressed='true']) {
     background: var(--selection);
     border-color: var(--accent-solid);
     color: var(--accent);
@@ -1213,7 +1199,7 @@
     color: var(--muted);
   }
 
-  .insp-select {
+  .inspector-panel :global(.insp-select) {
     inline-size: 100%;
     border: 1px solid var(--line);
     border-radius: var(--r-control);
@@ -1222,37 +1208,15 @@
     font-size: var(--fs-12);
   }
 
-  .mode-toggle {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    padding: 3px;
-    border-radius: var(--r-control);
-    background: var(--surface);
+  .sheet-controls :global(.ui-choices) {
+    inline-size: 100%;
     border: 1px solid var(--line);
   }
 
-  .mode-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    min-block-size: 26px;
-    block-size: 26px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--r-chip);
-    background: transparent;
-    color: var(--muted);
+  .sheet-controls :global(.ui-choices > button) {
+    flex: 1;
+    padding-inline: var(--ui-spacing);
     font-size: var(--fs-12);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .mode-btn[aria-checked='true'] {
-    background: var(--elevated);
-    color: var(--ink);
-    box-shadow: var(--raise-1);
   }
 
   .sheet-controls {
@@ -1267,7 +1231,7 @@
     gap: 6px;
   }
 
-  .range-input {
+  .inspector-panel :global(.range-input) {
     flex: 1 1 auto;
     min-inline-size: 0;
     border: 1px solid var(--line);

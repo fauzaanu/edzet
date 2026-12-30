@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import {
     AlertTriangle,
     ArrowDown,
@@ -286,28 +287,23 @@
     </div>
 
     <div class="status-actions">
-      <button
-        type="button"
-        class="ghost sm"
+      <Button variant="ghost" size="sm"
         disabled={usingDefaults || busy}
         title="Restore saved dashboard default filters"
         onclick={onreset}
       >
         <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
         Reset defaults
-      </button>
+      </Button>
       {#if onsavedefaults && !readonly}
-        <button
-          type="button"
-          class="sm"
-          class:primary={allowSaveDefaults}
+        <Button variant={allowSaveDefaults ? 'primary' : 'secondary'} size="sm"
           disabled={!allowSaveDefaults || busy || cycleCheck.hasCycle}
           title="Save current non-private session filters as dashboard defaults"
           onclick={onsavedefaults}
         >
           <BookmarkCheck size={13} strokeWidth={1.75} aria-hidden="true" />
           Make defaults
-        </button>
+        </Button>
       {/if}
     </div>
   </header>
@@ -324,14 +320,12 @@
               <span class="mini-tag" title="Private to your session">Session</span>
             {/if}
             {#if ctrl.kind === 'slicer' && (effectiveSelection.slicers?.[ctrl.id]?.length ?? 0) > 0}
-              <button
-                type="button"
-                class="ghost clear-btn"
+              <Button variant="ghost" class="clear-btn"
                 title="Clear slicer filter"
                 onclick={() => handleSlicerClear(ctrl)}
               >
                 All
-              </button>
+              </Button>
             {/if}
           </div>
 
@@ -343,15 +337,13 @@
               {:else}
                 {#each options as opt (typedFilterKey(opt))}
                   {@const pressed = isSlicerSelected(ctrl.id, opt)}
-                  <button
-                    type="button"
-                    class="chip-btn"
+                  <Button variant="plain" class="chip-btn"
                     aria-pressed={pressed}
                     title={ctrl.multiSelect ? 'Toggle filter value' : 'Select single value'}
                     onclick={() => handleSlicerToggle(ctrl, opt)}
                   >
                     <bdi dir="auto">{typedFilterLabel(opt)}</bdi>
-                  </button>
+                  </Button>
                 {/each}
               {/if}
             </div>
@@ -360,7 +352,7 @@
             <div class="range-inputs">
               <label class="field-pair">
                 <span>From</span>
-                <input
+                <Input
                   type="date"
                   dir="ltr"
                   aria-label={`${ctrl.label || ctrl.field} start date`}
@@ -372,7 +364,7 @@
               </label>
               <label class="field-pair">
                 <span>To</span>
-                <input
+                <Input
                   type="date"
                   dir="ltr"
                   aria-label={`${ctrl.label || ctrl.field} end date`}
@@ -388,7 +380,7 @@
             <div class="range-inputs">
               <label class="field-pair">
                 <span>Min</span>
-                <input
+                <Input
                   type="number"
                   dir="ltr"
                   step="any"
@@ -400,7 +392,7 @@
               </label>
               <label class="field-pair">
                 <span>Max</span>
-                <input
+                <Input
                   type="number"
                   dir="ltr"
                   step="any"
@@ -412,7 +404,7 @@
               </label>
             </div>
           {:else if ctrl.kind === 'measure'}
-            <input
+            <Input
               type="text"
               dir="auto"
               aria-label={ctrl.label || ctrl.field}
@@ -434,15 +426,13 @@
       {#each activeBrushChips as chip (chip.id)}
         <span class="brush-pill">
           <bdi dir="auto">{chip.label}: {chip.value}</bdi>
-          <button
-            type="button"
-            class="icon ghost brush-clear"
-            aria-label={`Clear cross-filter from ${chip.label}`}
+          <IconButton class="brush-clear"
+            label={`Clear cross-filter from ${chip.label}`}
             title="Clear cross-filter"
             onclick={() => clearPanelBrush(chip.id)}
           >
             <X size={11} strokeWidth={2} />
-          </button>
+          </IconButton>
         </span>
       {/each}
     </div>
@@ -638,9 +628,7 @@
                         {@const isSorted = (tbl.sortField || '').toLowerCase() === col.key.toLowerCase() || (tbl.sortField || '').toLowerCase() === col.label.toLowerCase()}
                         {@const sortDir = isSorted ? (tbl.sortDir === 'desc' ? 'descending' : 'ascending') : 'none'}
                         <th aria-sort={sortDir} class:num-col={col.type === 'number'}>
-                          <button
-                            type="button"
-                            class="ghost sort-btn"
+                          <Button variant="ghost" class="sort-btn"
                             title={`Sort by ${col.label}`}
                             onclick={() => handleTableSort(panel, tbl, col.key)}
                           >
@@ -652,7 +640,7 @@
                             {:else}
                               <ArrowUpDown size={12} strokeWidth={1.75} aria-hidden="true" />
                             {/if}
-                          </button>
+                          </Button>
                         </th>
                       {/each}
                       <th class="ref-col">Ref</th>
@@ -671,15 +659,13 @@
                           {#each row.cells ?? [] as cell, ci (ci)}
                             <td class:num-col={cell.kind === 'number'}>
                               {#if brushHit && ci === 0}
-                                <button
-                                  type="button"
-                                  class="ghost cell-brush-btn"
+                                <Button variant="ghost" class="cell-brush-btn"
                                   aria-pressed={brushed}
                                   title={`Cross-filter linked panels by ${brushHit.field}`}
                                   onclick={() => handlePanelBrush(panel.id, brushHit.field, brushHit.value)}
                                 >
                                   <bdi dir={cell.kind === 'number' ? 'ltr' : 'auto'}>{cell.display || '—'}</bdi>
-                                </button>
+                                </Button>
                               {:else}
                                 <bdi dir={cell.kind === 'number' ? 'ltr' : 'auto'}>{cell.display || '—'}</bdi>
                               {/if}
@@ -689,15 +675,13 @@
                             {#if ondrill}
                               {@const firstColKey = cols[0]?.key || 'A'}
                               {@const refStr = `${firstColKey}${row.sourceRow}`}
-                              <button
-                                type="button"
-                                class="ghost ref-btn"
+                              <Button variant="ghost" class="ref-btn"
                                 title={`Jump to ${refStr} on sheet`}
                                 onclick={() => ondrill(refStr, panel.sourceSheet)}
                               >
                                 <span dir="ltr">{refStr}</span>
                                 <ExternalLink size={11} strokeWidth={1.75} aria-hidden="true" />
-                              </button>
+                              </Button>
                             {:else}
                               <span class="ref-static" dir="ltr">R{row.sourceRow}</span>
                             {/if}
@@ -715,22 +699,18 @@
                 </span>
                 {#if tbl.totalPages > 1}
                   <div class="pager-btns">
-                    <button
-                      type="button"
-                      class="ghost sm"
+                    <Button variant="ghost" size="sm"
                       disabled={tbl.page <= 0 || busy}
                       onclick={() => handleTablePage(panel, tbl, tbl.page - 1)}
                     >
                       Previous
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm"
+                    </Button>
+                    <Button variant="ghost" size="sm"
                       disabled={tbl.page + 1 >= tbl.totalPages || busy}
                       onclick={() => handleTablePage(panel, tbl, tbl.page + 1)}
                     >
                       Next
-                    </button>
+                    </Button>
                   </div>
                 {/if}
               </footer>
@@ -768,14 +748,12 @@
                 <div class="panel-brush-bar" role="group" aria-label={`Cross-filter from ${result.title || panel.id}`}>
                   <span class="brush-hint">Brush <bdi dir="auto">{brushOpts.field}</bdi>:</span>
                   {#each brushOpts.values as opt (typedFilterKey(opt))}
-                    <button
-                      type="button"
-                      class="chip-btn sm-chip"
+                    <Button variant="plain" class="chip-btn sm-chip"
                       aria-pressed={isBrushed(panel.id, opt)}
                       onclick={() => handlePanelBrush(panel.id, brushOpts.field, opt)}
                     >
                       <bdi dir="auto">{typedFilterLabel(opt)}</bdi>
-                    </button>
+                    </Button>
                   {/each}
                 </div>
               {/if}
@@ -813,15 +791,13 @@
                         <tr class:brushed-row={rowBrushed}>
                           <td>
                             {#if canBrushRow && panelLinks && rowFilterVal}
-                              <button
-                                type="button"
-                                class="ghost cell-brush-btn"
+                              <Button variant="ghost" class="cell-brush-btn"
                                 aria-pressed={rowBrushed}
                                 title={`Cross-filter linked panels by ${panelLinks[0].field}`}
                                 onclick={() => handlePanelBrush(panel.id, panelLinks[0].field, rowFilterVal)}
                               >
                                 <bdi dir="auto">{groupText}</bdi>
-                              </button>
+                              </Button>
                             {:else}
                               <bdi dir="auto">{groupText}</bdi>
                             {/if}
@@ -986,7 +962,7 @@
     font-size: var(--fs-11);
     font-weight: 600;
   }
-  .clear-btn {
+  .dashboard-view :global(.clear-btn) {
     margin-inline-start: auto;
     min-block-size: 20px;
     padding: 0 6px;
@@ -998,7 +974,7 @@
     flex-wrap: wrap;
     gap: 5px;
   }
-  .chip-btn {
+  .dashboard-view :global(.chip-btn) {
     min-block-size: 26px;
     padding: 2px 9px;
     border-radius: var(--r-chip);
@@ -1010,16 +986,16 @@
     white-space: normal;
     text-align: start;
   }
-  .chip-btn:hover:not(:disabled) {
+  .dashboard-view :global(.chip-btn:hover:not(:disabled)) {
     background: var(--hover);
   }
-  .chip-btn[aria-pressed='true'] {
+  .dashboard-view :global(.chip-btn[aria-pressed='true']) {
     background: var(--selection);
     border-color: var(--accent);
     color: var(--accent);
     font-weight: 600;
   }
-  .chip-btn.sm-chip {
+  .dashboard-view :global(.chip-btn.sm-chip) {
     min-block-size: 22px;
     padding: 1px 7px;
     font-size: var(--fs-11);
@@ -1039,7 +1015,7 @@
     font-size: var(--fs-11);
     color: var(--muted);
   }
-  .field-pair input {
+  .field-pair :global(input) {
     min-block-size: 28px;
     padding: 3px 8px;
     border-color: var(--bezel);
@@ -1047,7 +1023,7 @@
     font-size: var(--fs-12);
     font-variant-numeric: tabular-nums;
   }
-  .field-pair input:focus-visible {
+  .field-pair :global(input:focus-visible) {
     border-color: var(--accent);
     background: var(--paper);
   }
@@ -1075,14 +1051,15 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 6px 2px 8px;
+    padding-block: 2px;
+    padding-inline: 8px 6px;
     border-radius: var(--r-chip);
     background: var(--paper);
     color: var(--ink);
     border: 1px solid var(--bezel);
     font-size: var(--fs-12);
   }
-  .brush-clear {
+  .dashboard-view :global(.brush-clear) {
     inline-size: 18px;
     min-block-size: 18px;
     padding: 0;
@@ -1304,13 +1281,13 @@
   .gauge-target { stroke: var(--ink); stroke-dasharray: 2 2; }
   .gauge-val-text {
     fill: var(--ink);
-    font-size: 18px;
+    font-size: var(--fs-18);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
   .gauge-bound-text {
     fill: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-variant-numeric: tabular-nums;
   }
   .gauge-footer {
@@ -1364,7 +1341,7 @@
   .dash-table tr.brushed-row {
     background: var(--selection);
   }
-  .sort-btn {
+  .dashboard-view :global(.sort-btn) {
     min-block-size: 22px;
     padding: 0 4px;
     font-size: var(--fs-12);
@@ -1372,19 +1349,19 @@
     color: inherit;
     justify-content: flex-start;
   }
-  .cell-brush-btn {
+  .dashboard-view :global(.cell-brush-btn) {
     min-block-size: 22px;
     padding: 0 5px;
     font-size: var(--fs-12);
     font-weight: 500;
     justify-content: flex-start;
   }
-  .cell-brush-btn[aria-pressed='true'] {
+  .dashboard-view :global(.cell-brush-btn[aria-pressed='true']) {
     background: var(--selection);
     color: var(--accent);
     font-weight: 600;
   }
-  .ref-btn {
+  .dashboard-view :global(.ref-btn) {
     min-block-size: 22px;
     padding: 0 6px;
     font-family: var(--mono-font);
@@ -1460,13 +1437,13 @@
   }
   .mini-bar-track {
     block-size: 7px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--surface);
     overflow: hidden;
   }
   .mini-bar-fill {
     block-size: 100%;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--accent-solid);
   }
   .mini-bar-val {
@@ -1508,7 +1485,7 @@
   }
 
   /* Focus styles: never ring shadows or outlines — surface tint / underline only */
-  button:focus-visible {
+  .dashboard-view :global(button:focus-visible) {
     text-decoration: underline;
   }
 </style>

@@ -30,7 +30,7 @@ internal class SheetTabs(context: Context, names: List<String>, private val chan
     HorizontalScrollView(context) {
     private val ui = StudioUi(context)
     private val strip = ui.row()
-    private val indicatorPaint = Paint().apply { color = context.getColor(R.color.solid) }
+    private val indicatorPaint = Paint().apply { color = ui.p.accentSolid }
     private val indicatorHeight = ui.dp(2).toFloat()
     var selectedTabPosition = -1
         private set
@@ -50,7 +50,7 @@ internal class SheetTabs(context: Context, names: List<String>, private val chan
                 text = name
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 minWidth = ui.dp(48)
                 setPadding(ui.dp(10), 0, ui.dp(10), 0)
                 setOnClickListener { select(index) }
@@ -564,7 +564,7 @@ internal class WorkbookGrid(
         view.contentDescription = "$address, $content"
         view.border = style?.optString("border").orEmpty()
         view.text = content
-        view.textSize = 13f * zoom
+        view.textSize = EdzetUi.FS_13 * zoom
         view.includeFontPadding = false
         view.fontFeatureSettings = "tnum"
         view.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -637,7 +637,7 @@ internal class WorkbookGrid(
         init {
             gravity = Gravity.CENTER
             includeFontPadding = false
-            textSize = 11f
+            textSize = EdzetUi.FS_11
         }
 
         override fun onDraw(canvas: Canvas) {

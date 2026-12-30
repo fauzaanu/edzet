@@ -15,7 +15,6 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -68,17 +67,13 @@ internal class CanvasReader(
     fun setCamera(cam: CanvasCamera, animated: Boolean = false) = canvasView.setCamera(cam, animated)
 
     init {
-        setBackgroundColor(canvasThemeColors(ui.p.dark).background)
+        setBackgroundColor(ui.p.canvas)
         addView(canvasView, LayoutParams(FULL, FULL))
         addView(emptyState, LayoutParams(WRAP, WRAP, Gravity.CENTER))
 
-        val pillFill = if (ui.p.dark) 0xe21f2228.toInt() else 0xeeffffff.toInt()
-        val pillBorder = if (ui.p.dark) 0x38e8eeff else 0x24101828
-        banner.background = GradientDrawable().apply {
-            setColor(pillFill)
-            cornerRadius = ui.dp(14).toFloat()
-            setStroke(ui.dp(1), pillBorder)
-        }
+        val pillFill = ColorUtils.setAlphaComponent(ui.p.paper, if (ui.p.dark) 226 else 238)
+        val pillBorder = ColorUtils.setAlphaComponent(ui.p.bezel, if (ui.p.dark) 56 else 36)
+        banner.background = ui.surface(pillFill, EdzetUi.RADIUS_MODAL, pillBorder)
         banner.elevation = ui.dp(4).toFloat()
         addView(banner, LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = ui.dp(10)
@@ -229,7 +224,7 @@ internal class CanvasReader(
         val panel = column().apply {
             inset(18, 16, 16)
             background = surface(p.elevated, 16, p.line)
-            addView(text("EXTERNAL LINK", TypeScale.LabelLarge, resolveCanvasCardAccent("url", "", p.dark), 1), FULL, WRAP)
+            addView(text("EXTERNAL LINK", TypeScale.LabelLarge, p.fileColor(ProjectFileType.WEB), 1), FULL, WRAP)
             space(4)
             addView(text(obj.primaryTitle(), TypeScale.TitleMedium, p.ink, 2), FULL, WRAP)
             space(4)
@@ -256,7 +251,7 @@ internal class CanvasReader(
     private fun showFileCardDialog(obj: CanvasObject, docId: String) = with(ui) {
         val info = obj.card
         val kind = obj.cardKind.ifBlank { info?.fileKind.orEmpty() }
-        val accent = resolveCanvasCardAccent(obj.cardKind, info?.fileKind.orEmpty(), p.dark)
+        val accent = resolveCanvasCardAccent(obj.cardKind, info?.fileKind.orEmpty(), p)
         val isChart = info?.isChart == true
         val badgeText = when {
             isChart && !info?.chartType.isNullOrBlank() -> "${info!!.chartType.uppercase()} CHART"
@@ -283,11 +278,7 @@ internal class CanvasReader(
             if (chartSvg != null) {
                 space(10)
                 val chartSurface = FrameLayout(ctx).apply {
-                    background = GradientDrawable().apply {
-                        setColor(Color.WHITE)
-                        cornerRadius = dp(10).toFloat()
-                        setStroke(dp(1), p.line)
-                    }
+                    background = surface(p.paper, 10, p.line)
                     setPadding(dp(6), dp(6), dp(6), dp(6))
                     clipToOutline = true
                     addView(ChartSvgView(ctx, chartSvg), FrameLayout.LayoutParams(FULL, WRAP))
@@ -379,21 +370,14 @@ internal class CanvasReader(
     private fun showNoteEditorDialog(existing: CanvasObject?) = with(ui) {
         var chosenColor = existing?.style?.noteColor?.lowercase()?.takeIf { it in CANVAS_NOTE_COLORS } ?: "yellow"
         val swatches = ArrayList<Pair<String, View>>()
-        val input = EditText(ctx).apply {
+        val input = studioInput("Write a note…", EdzetUi.FS_15).apply {
             setText(existing?.text.orEmpty())
             setSelection(text.length)
-            hint = "Write a note…"
-            setHintTextColor(p.quiet)
-            setTextColor(p.ink)
-            textSize = 15f
             minLines = 3
             maxLines = 8
             gravity = Gravity.TOP or Gravity.START
-            userText()
             background = surface(p.container, 10, p.line)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            isSaveEnabled = false
-            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         }
 
         fun refreshSwatches() {
@@ -513,7 +497,7 @@ internal class CanvasReader(
                         else -> R.drawable.sidebar_pencil_line
                     }
                     val tint = when (obj.type) {
-                        "card" -> resolveCanvasCardAccent(obj.cardKind, obj.card?.fileKind.orEmpty(), p.dark)
+                        "card" -> resolveCanvasCardAccent(obj.cardKind, obj.card?.fileKind.orEmpty(), p)
                         "note" -> resolveCanvasNoteSwatch(obj.style.noteColor, p.dark).border
                         else -> p.muted
                     }
@@ -572,7 +556,7 @@ internal class CanvasReader(
 
     private fun showSheetDialog(content: View, showKeyboard: Boolean = false) {
         activeDialog?.dismiss()
-        val dialog = AlertDialog.Builder(context).create()
+        val dialog = studioDialog(context).create()
         dialog.setOnShowListener {
             dialog.setContentView(content)
             dialog.window?.apply {
@@ -644,6 +628,9 @@ internal class CanvasReader(
             svg.setDocumentHeight(drawH)
             canvas.save()
             canvas.translate(dx, dy)
+            // These chart SVGs assume white paper, including in the dark reader.
+            canvas.clipRect(0f, 0f, drawW, drawH)
+            canvas.drawColor(Color.WHITE)
             svg.renderToCanvas(canvas)
             canvas.restore()
         }

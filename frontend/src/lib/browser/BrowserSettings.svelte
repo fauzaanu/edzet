@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, Select, Switch } from '../ui'
   import { onMount } from 'svelte'
   import {
     Bot,
@@ -99,14 +100,13 @@
             <span>Edzet Electron is your default browser</span>
           </span>
         {:else}
-          <button
-            type="button"
-            class="sm primary"
+          <Button
+            variant="primary" size="sm"
             disabled={store.defaultBrowserUpdating}
             onclick={() => void requestSetDefaultBrowser()}
           >
             <span>{store.defaultBrowserUpdating ? 'Setting…' : 'Set as Default Browser'}</span>
-          </button>
+          </Button>
         {/if}
       </div>
 
@@ -139,27 +139,24 @@
         <div class="inline-confirm" role="group" aria-label="Confirm clear browsing data">
           <span class="confirm-copy">Clear cookies, cache, and site storage?</span>
           <div class="confirm-buttons">
-            <button
-              type="button"
-              class="sm"
+            <Button
+              size="sm"
               disabled={clearingData}
               onclick={() => { confirmingClear = false }}
-            >Cancel</button>
-            <button
-              type="button"
-              class="sm danger solid"
+            >Cancel</Button>
+            <Button
+              variant="danger solid" size="sm"
               disabled={clearingData}
               onclick={() => void confirmClearBrowsingData()}
             >
               <Eraser size={13} strokeWidth={1.85} />
               <span>{clearingData ? 'Clearing…' : 'Clear data'}</span>
-            </button>
+            </Button>
           </div>
         </div>
       {:else}
-        <button
-          type="button"
-          class="sm"
+        <Button
+          size="sm"
           disabled={clearingData}
           onclick={() => {
             clearNotice = ''
@@ -168,7 +165,7 @@
         >
           <Eraser size={13} strokeWidth={1.75} />
           <span>Clear browsing data</span>
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -194,14 +191,10 @@
           {/if}.
         </p>
       </div>
-      <button
-        type="button"
-        class="switch"
-        role="switch"
-        aria-checked={settings.adBlockEnabled}
+      <Switch label="Block ads and trackers"
+        checked={settings.adBlockEnabled}
         aria-labelledby="browser-adblock-toggle-label"
-        onclick={() => void store.setAdBlockEnabled(!settings.adBlockEnabled)}
-      ></button>
+        onchange={enabled => void store.setAdBlockEnabled(enabled)} />
     </div>
 
     <div class="allowlist-block">
@@ -213,15 +206,14 @@
           {#each allowlist as host (host)}
             <li class="allowlist-row">
               <span class="allowlist-host" dir="ltr">{host}</span>
-              <button
-                type="button"
-                class="ghost sm"
+              <Button
+                variant="ghost" size="sm"
                 title={`Resume ad blocking on ${host}`}
                 onclick={() => void store.toggleAdBlockSite(host)}
               >
                 <X size={13} strokeWidth={1.9} />
                 <span>Resume</span>
-              </button>
+              </Button>
             </li>
           {/each}
         </ul>
@@ -240,14 +232,10 @@
           Display anchored note pins and quote highlights directly on visited pages. You can still toggle quiet view per session from the toolbar.
         </p>
       </div>
-      <button
-        type="button"
-        class="switch"
-        role="switch"
-        aria-checked={!settings.hideAnnotationPins}
+      <Switch label="Show pins on pages by default"
+        checked={!settings.hideAnnotationPins}
         aria-labelledby="browser-pins-toggle-label"
-        onclick={() => void store.toggleHidePins()}
-      ></button>
+        onchange={() => void store.toggleHidePins()} />
     </div>
   </section>
 
@@ -256,7 +244,7 @@
     <div class="form-grid">
       <label class="field-row">
         <span>Search engine</span>
-        <select
+        <Select
           value={settings.searchEngine}
           onchange={event => void store.updateSettings({ searchEngine: event.currentTarget.value as BrowserSearchEngine })}
         >
@@ -265,13 +253,13 @@
           <option value="bing">Bing</option>
           <option value="kagi">Kagi</option>
           <option value="custom">Custom</option>
-        </select>
+        </Select>
       </label>
 
       {#if settings.searchEngine === 'custom'}
         <label class="field-row">
           <span>Custom search URL</span>
-          <input
+          <Input
             type="url"
             dir="ltr"
             placeholder="https://example.com/search?q=&#123;query&#125;"
@@ -283,31 +271,31 @@
 
       <label class="field-row">
         <span>Default zoom</span>
-        <select
+        <Select
           value={String(settings.defaultZoom || 1)}
           onchange={event => void store.updateSettings({ defaultZoom: Number(event.currentTarget.value) })}
         >
           {#each zoomOptions as factor (factor)}
             <option value={String(factor)}>{Math.round(factor * 100)}%</option>
           {/each}
-        </select>
+        </Select>
       </label>
 
       <label class="field-row">
         <span>Default appearance</span>
-        <select
+        <Select
           value={settings.defaultAppearance}
           onchange={event => void store.updateSettings({ defaultAppearance: event.currentTarget.value as BrowserAppearance })}
         >
           <option value="system">System</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
-        </select>
+        </Select>
       </label>
 
       <label class="field-row">
         <span>Default viewport</span>
-        <select
+        <Select
           value={settings.defaultViewportPreset}
           onchange={event => void store.updateSettings({ defaultViewportPreset: event.currentTarget.value as BrowserViewportPreset })}
         >
@@ -315,7 +303,7 @@
           <option value="tablet">Tablet</option>
           <option value="mobile">Mobile</option>
           <option value="responsive">Responsive</option>
-        </select>
+        </Select>
       </label>
     </div>
   </section>
@@ -331,14 +319,10 @@
           Let AI runs inspect and navigate tabs in the embedded browser when you ask them to research or verify web pages.
         </p>
       </div>
-      <button
-        type="button"
-        class="switch"
-        role="switch"
-        aria-checked={settings.aiAccessEnabled}
+      <Switch label="Allow AI browser access"
+        checked={settings.aiAccessEnabled}
         aria-labelledby="browser-ai-toggle-label"
-        onclick={() => void store.updateSettings({ aiAccessEnabled: !settings.aiAccessEnabled })}
-      ></button>
+        onchange={aiAccessEnabled => void store.updateSettings({ aiAccessEnabled })} />
     </div>
 
     <div class="security-note">
@@ -378,7 +362,7 @@
   .helper {
     margin: 0;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5);
     line-height: 1.5;
   }
   .helper.tight {
@@ -420,7 +404,7 @@
     align-items: center;
     gap: 10px;
   }
-  .session-card > button,
+  .session-card > :global(button),
   .default-pill {
     flex: none;
   }
@@ -430,7 +414,7 @@
     block-size: 30px;
     display: grid;
     place-items: center;
-    border-radius: 7px;
+    border-radius: var(--r-small);
     background: var(--surface);
     color: var(--muted);
   }
@@ -455,7 +439,7 @@
     align-items: center;
     gap: 6px;
     padding: 5px 10px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     font-size: var(--fs-12);
     font-weight: 500;
     background: var(--success-tint);
@@ -508,7 +492,7 @@
     gap: 10px;
     padding: 7px 10px;
   }
-  .allowlist-row > button {
+  .allowlist-row > :global(button) {
     flex: none;
   }
   .allowlist-row + .allowlist-row {
@@ -540,8 +524,8 @@
     min-inline-size: 0;
     color: var(--ink);
   }
-  .field-row select,
-  .field-row input {
+  .field-row :global(select),
+  .field-row :global(input) {
     min-inline-size: 0;
     inline-size: min(240px, 55%);
   }
@@ -553,7 +537,7 @@
     justify-content: space-between;
     gap: 16px;
   }
-  .toggle-row > .switch {
+  .toggle-row > :global(.switch) {
     flex: none;
   }
   .toggle-copy {
@@ -588,9 +572,9 @@
   }
   .security-note code {
     font-family: var(--mono-font);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     padding: 1px 4px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--surface);
     color: var(--ink);
   }

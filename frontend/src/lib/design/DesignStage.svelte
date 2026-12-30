@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Textarea } from '../ui'
   import { tick, untrack } from 'svelte'
   import { Minus, Plus, Scan, RotateCw } from '@lucide/svelte'
   import type { DesignEditor } from './design.svelte'
@@ -327,6 +328,7 @@
     if (file) void d.upload(file)
   }}
 >
+  <!-- ui-ignore logical -- the canvas transform returns a physical screen X coordinate -->
   <div
     class="artboard"
     style:left={ox + 'px'}
@@ -339,60 +341,67 @@
       <div class="selection" class:following={d.readOnly} style={box(l)}>
         {#if !l.locked && !d.locked && d.selected.length === 1}
           {#each handles as handle}
-            <button
-              class="handle"
+            <Button
+              variant="plain" class="handle"
               data-handle={handle}
               aria-label={'Resize ' + handle}
-              style:cursor={handle + '-resize'}
+              style={`cursor: ${handle}-resize`}
               onpointerdown={(e) => down(e, handle, l)}
-            ></button>
+            ></Button>
           {/each}
-          <button
-            class="handle rotate"
+          <Button
+            variant="plain" class="handle rotate"
             aria-label="Rotate"
             title="Rotate · Shift snaps to 15°"
             onpointerdown={(e) => down(e, 'rotate', l)}
           >
             <RotateCw size={12} />
-          </button>
+          </Button>
         {/if}
       </div>
     {/each}
-    {#if vx !== undefined}<i class="vertical" style:left={vx * scale + 'px'}></i>{/if}
+    {#if vx !== undefined}
+      <!-- ui-ignore logical -- snap guides use the artboard X axis -->
+      <i class="vertical" style:left={vx * scale + 'px'}></i>
+    {/if}
     {#if hy !== undefined}<i class="horizontal" style:top={hy * scale + 'px'}></i>{/if}
     {#if editing}
       {@const style = editorType(editing, scale)}
-      <textarea
+      <Textarea
         aria-label="Edit layer text"
-        bind:this={textarea}
+        bind:ref={textarea}
         bind:value={text}
         dir={style.dir}
-        style={box(editing)}
-        style:font={style.font}
-        style:line-height={style.lineHeight}
-        style:color={editing.color}
-        style:text-align={editing.align || 'start'}
-        style:letter-spacing={style.spacing}
+        {@attach (node: HTMLTextAreaElement) => {
+          node.style.cssText = box(editing)
+          Object.assign(node.style, {
+            font: style.font,
+            lineHeight: style.lineHeight,
+            color: editing.color ?? '',
+            textAlign: editing.align || 'start',
+            letterSpacing: style.spacing,
+          })
+        }}
         onblur={() => finish()}
         onkeydown={(e) => {
           e.stopPropagation()
           if (e.isComposing) return
           if (e.key === 'Escape') finish(false)
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') finish()
-        }}></textarea>
+        }}></Textarea>
     {/if}
   </div>
   {#if missing}<span class="warning">Image unavailable · {missing}</span>{/if}
   <div class="zoom" role="group" aria-label="Zoom controls" onpointerdown={(e) => e.stopPropagation()}>
-    <button class="ghost" title="Zoom out" aria-label="Zoom out" onclick={() => zoom(0.8)}>
+    <Button variant="ghost" title="Zoom out" aria-label="Zoom out" onclick={() => zoom(0.8)}>
       <Minus size={14} />
-    </button>
-    <button class="ghost" title="Fit artboard" onclick={() => d.fit()}>
+    </Button>
+    <Button variant="ghost" title="Fit artboard" onclick={() => d.fit()}>
       <Scan size={14} />{Math.round(scale * 100)}%
-    </button>
-    <button class="ghost" title="Zoom in" aria-label="Zoom in" onclick={() => zoom(1.25)}>
+    </Button>
+    <Button variant="ghost" title="Zoom in" aria-label="Zoom in" onclick={() => zoom(1.25)}>
       <Plus size={14} />
-    </button>
+    </Button>
   </div>
 </div>
 
@@ -408,12 +417,12 @@
   }
   .artboard,
   .selection,
-  textarea {
+  .stage :global(textarea) {
     position: absolute;
     box-sizing: border-box;
   }
   .artboard {
-    box-shadow: 0 3px 16px #13191d20;
+    box-shadow: var(--paper-shadow);
   }
   canvas {
     width: 100%;
@@ -425,9 +434,9 @@
     outline: 1.5px solid var(--accent-solid);
   }
   .following {
-    box-shadow: 0 0 14px #23c78788;
+    box-shadow: var(--ui-ai-read-shadow);
   }
-  .selection .handle {
+  .selection :global(.handle) {
     pointer-events: auto;
     position: absolute;
     padding: 0;
@@ -436,35 +445,40 @@
     min-block-size: 0;
     width: 9px;
     height: 9px;
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     box-shadow: none;
     background: var(--paper);
     border: 1.5px solid var(--accent-solid);
+    /* ui-ignore logical -- resize handles follow the physical west and east edges of the artboard */
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
   }
-  .selection [data-handle*='w'] {
+  .selection :global([data-handle*='w']) {
+    /* ui-ignore logical -- resize handles follow the physical west and east edges of the artboard */
     left: 0;
   }
-  .selection [data-handle*='e'] {
+  .selection :global([data-handle*='e']) {
+    /* ui-ignore logical -- resize handles follow the physical west and east edges of the artboard */
     left: 100%;
   }
-  .selection [data-handle*='n'] {
+  .selection :global([data-handle*='n']) {
     top: 0;
   }
-  .selection [data-handle*='s'] {
+  .selection :global([data-handle*='s']) {
     top: 100%;
   }
-  .selection .rotate {
+  .selection :global(.rotate) {
+    display: grid;
+    place-items: center;
     top: -23px;
     width: 20px;
     height: 20px;
-    border-radius: 50%;
+    border-radius: var(--r-circle);
     color: var(--accent);
     cursor: grab;
   }
-  textarea {
+  .stage :global(textarea) {
     resize: none;
     padding: 0;
     background: transparent;
@@ -478,7 +492,7 @@
   .horizontal {
     position: absolute;
     pointer-events: none;
-    background: #d04c93;
+    background: var(--accent-solid);
   }
   .vertical {
     top: 0;
@@ -486,7 +500,7 @@
     width: 1px;
   }
   .horizontal {
-    left: 0;
+    inset-inline-start: 0;
     width: 100%;
     height: 1px;
   }
@@ -496,12 +510,12 @@
     bottom: 10px;
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--ui-popup-radius);
     padding: 2px;
     display: flex;
-    left: 50%;
+    inset-inline-start: 50%;
     transform: translateX(-50%);
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
   .warning {
     top: 8px;
@@ -509,8 +523,8 @@
     padding: 5px;
     overflow-wrap: anywhere;
   }
-  .zoom button {
-    font-size: 12px;
+  .zoom :global(button) {
+    font-size: var(--fs-12);
     gap: 5px;
     padding: 4px 7px;
     min-block-size: 25px;

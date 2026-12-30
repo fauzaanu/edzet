@@ -63,7 +63,7 @@ internal fun StudioUi.actionIcon(symbol: Int, label: String, size: Int, action: 
     }
 
 private fun StudioUi.countPill() = text("", TypeScale.LabelLarge, p.muted, 1).apply {
-    textSize = 11f
+    textSize = EdzetUi.FS_11
     typeface = Typeface.create(Typeface.DEFAULT, 600, false)
     gravity = Gravity.CENTER
     textAlignment = View.TEXT_ALIGNMENT_CENTER
@@ -113,7 +113,7 @@ private fun StudioUi.monogram(name: String): TextView {
     return text(initials, TypeScale.LabelLarge, lines = 1).apply {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         typeface = Typeface.create(Typeface.DEFAULT, 650, false)
         background = surface(ColorUtils.setAlphaComponent(p.ink, 23), 10)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -147,7 +147,7 @@ private fun StudioUi.projectCounts(project: Project): TextView {
     count(R.drawable.ic_pen_tool, project.files.count { it.kind == "design" }, "design")
     count(R.drawable.tree_message_square, project.chatCount, "chat", chats = true)
     return text("", TypeScale.BodySmall, p.muted).apply {
-        textSize = 11.5f
+        textSize = EdzetUi.FS_11_5
         fontFeatureSettings = "tnum"
         setPadding(0, dp(4), 0, 0)
         text = summary
@@ -178,7 +178,7 @@ private fun StudioUi.cardHeading(
     }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) })
     // ProjectCardActions extends both controls to 48dp without increasing the visible height.
     val add = text("Add", TypeScale.LabelLarge, lines = 1).apply {
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
         contentDescription = "New"
@@ -343,7 +343,7 @@ private class FileRows(
         private val type = ui.icon(R.drawable.tree_file_text, ui.p.muted, 16)
         private val title = ui.text("", lines = 1)
         private val detail = ui.text("", TypeScale.BodySmall, ui.p.muted, 1).apply {
-            textSize = 11.5f
+            textSize = EdzetUi.FS_11_5
             maxWidth = ui.dp(80)
         }
         private val count = ui.countPill()
@@ -394,7 +394,7 @@ private class FileRows(
             type.setImageResource(doc.fileSymbol)
             type.setColorFilter(fileColor(doc.fileType))
             title.text = doc.displayTitle
-            title.textSize = if (doc.displayTitle.any { it in '\u0780'..'\u07bf' }) 16f else 13.5f
+            title.textSize = if (doc.displayTitle.any { it in '\u0780'..'\u07bf' }) EdzetUi.FS_16 else EdzetUi.FS_CONTROL
             title.typeface = Typeface.create(Typeface.DEFAULT, if (current) 650 else 500, false)
             detail.text = when {
                 working -> "Working"

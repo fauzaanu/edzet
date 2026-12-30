@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input, Select } from '../ui'
   import {
     AlertTriangle,
     BookMarked,
@@ -512,7 +513,7 @@
     <header class="panel-header">
       <div class="style-row">
         <label class="sr-only" for="citation-style-select">Citation style</label>
-        <select
+        <Select
           id="citation-style-select"
           class="style-select"
           aria-label="Citation style"
@@ -523,42 +524,36 @@
           {#each STYLES as item (item.id)}
             <option value={item.id}>{item.label}</option>
           {/each}
-        </select>
+        </Select>
       </div>
 
       <div class="action-row">
-        <button type="button" class="sm" title="Add reference manually" onclick={openAddModal}>
+        <Button size="sm" title="Add reference manually" onclick={openAddModal}>
           <Plus size={14} strokeWidth={1.75} />Add
-        </button>
-        <button type="button" class="ghost sm" title="Import BibTeX, RIS, or CSL-JSON" onclick={openImportModal}>
+        </Button>
+        <Button variant="ghost" size="sm" title="Import BibTeX, RIS, or CSL-JSON" onclick={openImportModal}>
           <FileUp size={14} strokeWidth={1.75} />Import
-        </button>
-        <button
-          type="button"
-          class="ghost sm"
+        </Button>
+        <Button variant="ghost" size="sm"
           title="Insert bibliography block into document"
           disabled={saving}
           onclick={() => void handleInsertBibliography()}
         >
           <ListEnd size={14} strokeWidth={1.75} />Bibliography
-        </button>
+        </Button>
       </div>
 
       <div class="tab-bar" role="tablist" aria-label="Citations views">
-        <button
-          type="button"
+        <Button variant="plain" class="tab-btn"
           role="tab"
-          class="tab-btn"
           aria-selected={tab === 'references'}
           onclick={() => { tab = 'references' }}
         >
           <span>References</span>
           <span class="tab-count">{refs.length}</span>
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button variant="plain" class="tab-btn"
           role="tab"
-          class="tab-btn"
           aria-selected={tab === 'integrity'}
           onclick={() => { tab = 'integrity' }}
         >
@@ -566,7 +561,7 @@
           {#if audit && (audit.summary.errors + audit.summary.warnings) > 0}
             <span class="tab-count">{audit.summary.errors + audit.summary.warnings}</span>
           {/if}
-        </button>
+        </Button>
       </div>
     </header>
 
@@ -580,7 +575,7 @@
       <div class="search-bar">
         <div class="search-wrap">
           <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-          <input
+          <Input
             type="search"
             class="search-input"
             dir="auto"
@@ -603,8 +598,8 @@
             <p>{refs.length === 0 ? 'No references yet. Add a verified source or import BibTeX/RIS.' : 'No references match your search.'}</p>
             {#if refs.length === 0}
               <div class="empty-actions">
-                <button type="button" class="sm" onclick={openAddModal}><Plus size={14} strokeWidth={1.75} />Add</button>
-                <button type="button" class="ghost sm" onclick={openImportModal}><FileUp size={14} strokeWidth={1.75} />Import</button>
+                <Button size="sm" onclick={openAddModal}><Plus size={14} strokeWidth={1.75} />Add</Button>
+                <Button variant="ghost" size="sm" onclick={openImportModal}><FileUp size={14} strokeWidth={1.75} />Import</Button>
               </div>
             {/if}
           </div>
@@ -637,33 +632,27 @@
                   <div class="confirm-row">
                     <span>Cited {count}× — remove anyway?</span>
                     <div class="confirm-btns">
-                      <button type="button" class="ghost sm danger" onclick={() => void handleDelete(ref.id, true)}>Remove</button>
-                      <button type="button" class="ghost sm" onclick={() => { confirmDeleteKey = '' }}>Cancel</button>
+                      <Button variant="danger" size="sm" class="ghost" onclick={() => void handleDelete(ref.id, true)}>Remove</Button>
+                      <Button variant="ghost" size="sm" onclick={() => { confirmDeleteKey = '' }}>Cancel</Button>
                     </div>
                   </div>
                 {:else}
                   <div class="ref-actions">
-                    <button
-                      type="button"
-                      class="ghost sm"
+                    <Button variant="ghost" size="sm"
                       title={`Insert [@${ref.id}]`}
                       onclick={() => insertCiteKey(ref.id)}
                     >
                       <Quote size={13} strokeWidth={1.75} />Insert
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm icon"
-                      aria-label={`Edit ${ref.id}`}
+                    </Button>
+                    <IconButton size="sm"
+                      label={`Edit ${ref.id}`}
                       title="Edit reference"
                       onclick={() => openEditModal(ref)}
                     >
                       <Pencil size={13} strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm icon"
-                      aria-label={`Copy formatted ${ref.id}`}
+                    </IconButton>
+                    <IconButton size="sm"
+                      label={`Copy formatted ${ref.id}`}
                       title="Copy formatted reference"
                       onclick={() => void copyText(preview?.text ?? ref.title, `copy:${ref.id}`)}
                     >
@@ -672,16 +661,14 @@
                       {:else}
                         <Copy size={13} strokeWidth={1.75} />
                       {/if}
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm icon danger"
-                      aria-label={`Delete ${ref.id}`}
+                    </IconButton>
+                    <IconButton variant="danger" size="sm" class="ghost"
+                      label={`Delete ${ref.id}`}
                       title="Delete reference"
                       onclick={() => void handleDelete(ref.id, false)}
                     >
                       <Trash2 size={13} strokeWidth={1.75} />
-                    </button>
+                    </IconButton>
                   </div>
                 {/if}
               </article>
@@ -696,13 +683,13 @@
           <section class="integrity-card">
             <div class="section-head">
               <h3>Citation Audit</h3>
-              <button type="button" class="sm" disabled={auditing} onclick={() => void runAudit()}>
+              <Button size="sm" disabled={auditing} onclick={() => void runAudit()}>
                 {#if auditing}
                   <LoaderCircle size={13} class="spin" />Auditing…
                 {:else}
                   Run Audit
                 {/if}
-              </button>
+              </Button>
             </div>
 
             {#if audit}
@@ -741,12 +728,10 @@
                                 <span>{findingTitle(f)}</span>
                               </span>
                               {#if f.line}
-                                <button
-                                  type="button"
-                                  class="ghost sm line-jump"
+                                <Button variant="ghost" size="sm" class="line-jump"
                                   title={`Jump to line ${f.line}`}
                                   onclick={() => jumpToLine(f.line)}
-                                >Line {f.line}</button>
+                                >Line {f.line}</Button>
                               {:else if f.citeKey}
                                 <span class="citekey">@{f.citeKey}</span>
                               {/if}
@@ -781,16 +766,14 @@
             </div>
 
             <div class="overlap-actions">
-              <button type="button" class="sm" disabled={checkingOverlap} onclick={() => void runOverlapCheck()}>
+              <Button size="sm" disabled={checkingOverlap} onclick={() => void runOverlapCheck()}>
                 {#if checkingOverlap}
                   <LoaderCircle size={13} class="spin" />Checking…
                 {:else}
                   Check Overlap
                 {/if}
-              </button>
-              <button
-                type="button"
-                class="ghost sm"
+              </Button>
+              <Button variant="ghost" size="sm"
                 disabled={extractingPhrases}
                 title="Extract verbatim phrases for manual web verification"
                 onclick={() => void runExtractPhrases()}
@@ -800,7 +783,7 @@
                 {:else}
                   Web Check Phrases
                 {/if}
-              </button>
+              </Button>
             </div>
 
             {#if overlap}
@@ -823,12 +806,10 @@
                       <div class="finding-top">
                         <span class="status-tag" data-status={m.status}>{overlapLabel(m)}</span>
                         {#if m.line}
-                          <button
-                            type="button"
-                            class="ghost sm line-jump"
+                          <Button variant="ghost" size="sm" class="line-jump"
                             title={`Jump to line ${m.line}`}
                             onclick={() => jumpToLine(m.line)}
-                          >Line {m.line}</button>
+                          >Line {m.line}</Button>
                         {/if}
                       </div>
                       <blockquote class="matched-quote" dir="auto" data-selectable>{m.matchedText}</blockquote>
@@ -856,10 +837,8 @@
                           <code class="phrase-query" dir="auto" data-selectable>{item.query}</code>
                           <span class="phrase-meta">Line {item.line} · {item.wordCount} words</span>
                         </div>
-                        <button
-                          type="button"
-                          class="ghost sm icon"
-                          aria-label="Copy exact phrase query"
+                        <IconButton size="sm"
+                          label="Copy exact phrase query"
                           title="Copy search query"
                           onclick={() => void copyPhraseQuery(item.query, idx)}
                         >
@@ -868,7 +847,7 @@
                           {:else}
                             <Copy size={13} strokeWidth={1.75} />
                           {/if}
-                        </button>
+                        </IconButton>
                       </div>
                     {/each}
                   </div>
@@ -936,15 +915,15 @@
     display: flex;
     min-inline-size: 0;
   }
-  .style-select {
+  .style-row :global(.style-select) {
     inline-size: 100%;
     min-inline-size: 0;
     font-size: var(--fs-13);
     color: var(--ink);
     border-color: var(--line);
-    background: var(--paper);
+    background-color: var(--paper);
   }
-  .style-select:focus-visible { outline: none; border-color: var(--field-line); }
+  .style-row :global(.style-select:focus-visible) { outline: none; border-color: var(--field-line); }
 
   .action-row {
     display: flex;
@@ -958,7 +937,7 @@
     gap: 4px;
     margin-block-start: 2px;
   }
-  .tab-btn {
+  .tab-bar :global(.tab-btn) {
     flex: 1 1 0;
     min-inline-size: 0;
     display: inline-flex;
@@ -975,14 +954,14 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .tab-btn:is(:focus, :focus-visible) { outline: none; color: var(--ink); }
-  .tab-btn[aria-selected='true'] {
+  .tab-bar :global(.tab-btn:is(:focus, :focus-visible)) { outline: none; color: var(--ink); }
+  .tab-bar :global(.tab-btn[aria-selected='true']) {
     color: var(--ink);
     border-block-end-color: var(--accent);
   }
   .tab-count {
     padding: 0 5px;
-    border-radius: 99px;
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--muted);
     font-size: var(--fs-11);
@@ -1001,14 +980,14 @@
     color: var(--accent);
   }
   .notice.error {
-    background: color-mix(in srgb, var(--danger, #c43e3e) 10%, var(--paper));
-    color: var(--danger, #c43e3e);
+    background: color-mix(in srgb, var(--danger) 10%, var(--paper));
+    color: var(--danger);
   }
 
   .search-bar {
     flex: none;
     position: relative;
-    z-index: 1;
+    z-index: var(--z-sticky);
     padding: 10px 12px;
     border-block-end: 1px solid var(--line);
     background: var(--chrome);
@@ -1029,7 +1008,7 @@
     border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
   }
   .search-wrap :global(svg) { flex: none; }
-  .search-input {
+  .search-wrap :global(.search-input) {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -1040,7 +1019,7 @@
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .search-input:focus-visible { outline: none; border-color: transparent; }
+  .search-wrap :global(.search-input:focus-visible) { outline: none; border-color: transparent; }
 
   .panel-scroll {
     flex: 1 1 0;
@@ -1091,7 +1070,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--pill);
     color: var(--accent);
     font-family: var(--mono-font);
@@ -1109,7 +1088,7 @@
     align-items: center;
     gap: 4px;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--surface);
     color: var(--ink);
     font-size: var(--fs-11);
@@ -1136,7 +1115,7 @@
     padding-block-start: 4px;
     border-block-start: 1px solid var(--line);
   }
-  .ref-actions > :first-child { margin-inline-end: auto; }
+  .ref-actions > :global(:first-child) { margin-inline-end: auto; }
 
   .confirm-row {
     display: flex;
@@ -1145,7 +1124,7 @@
     padding-block-start: 6px;
     border-block-start: 1px solid var(--line);
     font-size: var(--fs-12);
-    color: var(--danger, #c43e3e);
+    color: var(--danger);
   }
   .confirm-btns { display: flex; gap: 6px; }
 
@@ -1191,15 +1170,15 @@
   }
   .metric {
     padding: 2px 7px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--surface);
     color: var(--muted);
     font-size: var(--fs-11);
     font-variant-numeric: tabular-nums;
   }
   .metric.has-issue {
-    background: color-mix(in srgb, var(--danger, #c43e3e) 12%, var(--paper));
-    color: var(--danger, #c43e3e);
+    background: color-mix(in srgb, var(--danger) 12%, var(--paper));
+    color: var(--danger);
     font-weight: 500;
   }
   .metric.has-warn {
@@ -1236,7 +1215,7 @@
     min-inline-size: 0;
   }
   .finding-item[data-severity='error'] {
-    border-inline-start: 3px solid var(--danger, #c43e3e);
+    border-inline-start: 3px solid var(--danger);
   }
   .finding-item[data-severity='warning'] {
     border-inline-start: 3px solid var(--accent);
@@ -1256,11 +1235,11 @@
     text-transform: capitalize;
     color: var(--ink);
   }
-  .finding-item[data-severity='error'] .finding-code { color: var(--danger, #c43e3e); }
+  .finding-item[data-severity='error'] .finding-code { color: var(--danger); }
   .finding-item[data-severity='warning'] .finding-code { color: var(--accent); }
   .finding-item[data-severity='info'] .finding-code { color: var(--muted); }
 
-  .line-jump {
+  .citations-panel :global(.line-jump) {
     flex: none;
     font-family: var(--mono-font);
     font-size: var(--fs-11);
@@ -1285,13 +1264,13 @@
     display: inline-flex;
     align-items: center;
     padding: 2px 7px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     font-size: var(--fs-11);
     font-weight: 600;
   }
   .status-tag[data-status='VERBATIM_UNCITED'] {
-    background: color-mix(in srgb, var(--danger, #c43e3e) 14%, var(--paper));
-    color: var(--danger, #c43e3e);
+    background: color-mix(in srgb, var(--danger) 14%, var(--paper));
+    color: var(--danger);
   }
   .status-tag[data-status='UNQUOTED_CITED'] {
     background: color-mix(in srgb, var(--accent) 14%, var(--paper));
@@ -1324,7 +1303,7 @@
   .source-chip {
     flex: none;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--pill);
     color: var(--ink);
   }

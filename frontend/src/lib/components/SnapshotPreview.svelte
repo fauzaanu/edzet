@@ -85,6 +85,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, SegmentedControl } from '../ui'
   import {
     ArrowRight, FileSpreadsheet, Info, Layers, LayoutGrid, Presentation, Sparkles, StickyNote, Wrench,
   } from '@lucide/svelte'
@@ -440,13 +441,11 @@
         </p>
       {/if}
       {#if compare}
-        <div class="segmented" role="tablist" aria-label="Snapshot view">
-          <button type="button" role="tab" id={id + '-preview'} aria-selected={view === 'preview'} aria-controls={id + '-panel'}
-            onclick={() => { view = 'preview' }}>Preview</button>
-          <button type="button" role="tab" id={id + '-changes'} aria-selected={view === 'changes'} aria-controls={id + '-panel'}
-            title={turn ? 'Compare before and after this AI turn' : 'Compare with ' + currentLabel.toLowerCase()}
-            onclick={() => { view = 'changes' }}>Changes</button>
-        </div>
+        <SegmentedControl label="Snapshot view" value={view} onchange={next => { view = next }}
+          options={[
+            { id: 'preview', label: 'Preview' },
+            { id: 'changes', label: 'Changes', title: turn ? 'Compare before and after this AI turn' : 'Compare with ' + currentLabel.toLowerCase() },
+          ]} />
       {/if}
     </div>
   {/if}
@@ -466,8 +465,8 @@
       class:mode-sheets={isSheets}
       class:mode-canvas={isCanvas}
       id={id + '-panel'}
-      role={compare ? 'tabpanel' : undefined}
-      aria-labelledby={compare ? id + (view === 'preview' ? '-preview' : '-changes') : undefined}
+      role={compare ? 'region' : undefined}
+      aria-label={compare ? (view === 'preview' ? 'Preview' : 'Changes') : undefined}
     >
       {#if view === 'preview' || !compare}
         <!-- ======================== PREVIEW TAB ======================== -->
@@ -544,11 +543,11 @@
               <div class="slide-strip" role="listbox" aria-label="Slides">
                 {#each activeDeck.slides as slide, idx (slide.id || idx)}
                   {@const label = deckSlideTitle(slide) || `Slide ${idx + 1}`}
-                  <button type="button" class="slide-tab" role="option" aria-selected={selectedSlide === idx}
+                  <Button class="slide-tab" role="option" aria-selected={selectedSlide === idx}
                     onclick={() => { selectedSlide = idx }}>
                     <span class="slide-tab-num">{idx + 1}</span>
                     <span class="slide-tab-title" dir="auto">{label}</span>
-                  </button>
+                  </Button>
                 {/each}
               </div>
             {/if}
@@ -588,11 +587,11 @@
             <div class="sheet-preview-bar">
               <div class="sheet-tabs" role="tablist" aria-label="Sheets">
                 {#each previewSheets as sheet, idx (sheet.name + idx)}
-                  <button type="button" role="tab" class="sheet-tab" aria-selected={selectedSheet === idx}
+                  <Button class="sheet-tab" role="tab" aria-selected={selectedSheet === idx}
                     onclick={() => { selectedSheet = idx }}>
                     <FileSpreadsheet size={12} strokeWidth={1.8} aria-hidden="true" />
                     <span dir="auto">{sheet.name}</span>
-                  </button>
+                  </Button>
                 {/each}
               </div>
               <span class="sheet-dims">{activePreviewSheet.rowCount} × {activePreviewSheet.colCount}</span>
@@ -908,7 +907,7 @@
     padding: 10px 12px;
     border-radius: var(--r-control);
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
   }
   .turn-banner-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--fs-12); }
   .turn-banner-actor { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
@@ -917,12 +916,12 @@
   .turn-banner-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; color: var(--muted); }
   .tool-tag {
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--elevated);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
     color: var(--muted);
     font-family: var(--mono-font);
-    font-size: 11px;
+    font-size: var(--fs-11);
   }
 
   .preview-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-block-size: 32px; }
@@ -945,7 +944,7 @@
     border-radius: var(--r-chip);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     line-height: 1.2;
   }
@@ -953,31 +952,12 @@
   .meta-pill.quiet { background: var(--surface); color: var(--quiet); }
   .meta-pill.warning { background: var(--warning-tint); color: var(--warning); }
   .meta-pill.mcp {
-    background: light-dark(rgb(114 81 165 / 11%), rgb(197 169 255 / 14%));
-    color: light-dark(#6741a8, #c5a9ff);
+    background: var(--accent-tint);
+    color: var(--accent);
   }
   .meta-changes { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 10px; }
 
-  .segmented {
-    display: inline-grid;
-    grid-auto-flow: column;
-    gap: 2px;
-    margin-inline-start: auto;
-    padding: 2px;
-    border-radius: var(--r-control);
-    background: var(--surface);
-  }
-  .segmented button {
-    min-block-size: 26px;
-    padding: 0 12px;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-13);
-  }
-  .segmented button:hover:not([aria-selected="true"]) { color: var(--ink); background: var(--hover); }
-  .segmented button[aria-selected="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
-  .segmented button:focus-visible { outline-offset: -2px; }
+  .preview-bar :global(.ui-choices) { margin-inline-start: auto; }
 
   /* Sheet of paper / viewport on the elevated dialog surface. */
   .snapshot-sheet {
@@ -988,7 +968,7 @@
     padding: 20px 24px 24px;
     border-radius: var(--r-paper);
     background: var(--paper);
-    box-shadow: var(--paper-shadow), 0 0 0 1px var(--line);
+    box-shadow: var(--paper-shadow);
   }
   .snapshot-sheet.mode-slides,
   .snapshot-sheet.mode-sheets,
@@ -1001,21 +981,21 @@
     margin: 0 0 10px;
     color: var(--ink);
     font-family: var(--writing-font);
-    font-size: 1.25rem;
+    font-size: calc(var(--fs-root) * 1.25);
     font-weight: 600;
     letter-spacing: -.01em;
   }
   .sheet-body {
     color: var(--ink);
     font-family: var(--writing-font);
-    font-size: 15px;
+    font-size: var(--fs-15);
     line-height: 1.65;
   }
   .sheet-body :global(.markdown-content > :first-child) { margin-block-start: 0; }
-  .sheet-body :global(h1) { font-size: 1.5em; }
-  .sheet-body :global(h2) { font-size: 1.25em; }
-  .sheet-body :global(h3) { font-size: 1.1em; }
-  .sheet-body :global(table) { font-size: .875em; }
+  .sheet-body :global(h1) { font-size: calc(var(--fs-normal) * 1.5); }
+  .sheet-body :global(h2) { font-size: calc(var(--fs-normal) * 1.25); }
+  .sheet-body :global(h3) { font-size: calc(var(--fs-normal) * 1.1); }
+  .sheet-body :global(table) { font-size: var(--fs-table); }
   .empty { margin: 0; color: var(--quiet); font-size: var(--fs-13); }
 
   /* ---------- Line diffs ---------- */
@@ -1037,13 +1017,13 @@
   .legend.warn { background: var(--warning-tint); color: var(--warning); }
   .legend.neutral { background: var(--pill); color: var(--muted); }
 
-  .diff { display: grid; margin-inline: -10px; font-family: var(--writing-font); font-size: 13.5px; line-height: 1.6; }
-  .diff.compact { margin-inline: 0; font-size: 12.5px; line-height: 1.5; }
+  .diff { display: grid; margin-inline: -10px; font-family: var(--writing-font); font-size: var(--fs-control); line-height: 1.6; }
+  .diff.compact { margin-inline: 0; font-size: var(--fs-12-5); line-height: 1.5; }
   .diff-line {
     display: grid;
     grid-template-columns: 18px minmax(0, 1fr);
-    padding: 1px 10px 1px 0;
-    border-radius: 4px;
+    padding-block: 1px; padding-inline: 0 10px;
+    border-radius: var(--r-paper);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     unicode-bidi: plaintext;
@@ -1053,7 +1033,7 @@
   .diff-line.del { background: var(--danger-tint); }
   .diff-line ins { color: var(--ink); text-decoration: none; }
   .diff-line del { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
-  .diff-mark { color: var(--quiet); text-align: center; font-family: var(--mono-font); font-size: 12px; user-select: none; }
+  .diff-mark { color: var(--quiet); text-align: center; font-family: var(--mono-font); font-size: var(--fs-12); user-select: none; }
   .diff-line.add .diff-mark { color: var(--success); }
   .diff-line.del .diff-mark { color: var(--danger); }
   .diff-skip {
@@ -1082,27 +1062,27 @@
     padding: 2px 8px;
     border-radius: var(--r-chip);
     background: var(--elevated);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
     color: var(--ink);
     font-weight: 500;
   }
   .deck-meta-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
   .slide-stage { display: flex; justify-content: center; inline-size: 100%; min-inline-size: 0; }
   .slide-frame {
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     overflow: hidden;
-    background: #fff;
-    box-shadow: var(--paper-shadow), 0 0 0 1px var(--bezel);
+    background: var(--control-white);
+    box-shadow: var(--paper-shadow);
   }
   .slide-notes {
     margin-block-start: 10px;
     padding: 8px 10px;
     border-radius: var(--r-control);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
   }
   .slide-notes p { margin: 4px 0 0; font-size: var(--fs-12); color: var(--muted); white-space: pre-wrap; }
-  .notes-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .notes-label { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-11); font-weight: 600; color: var(--muted); }
 
   .slide-strip {
     display: flex;
@@ -1111,7 +1091,7 @@
     padding-block: 2px;
     overflow-x: auto;
   }
-  .slide-tab {
+  .slide-strip :global(.slide-tab) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1122,22 +1102,22 @@
     padding: 0 9px;
     border-radius: var(--r-chip);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
     color: var(--muted);
     font-size: var(--fs-12);
   }
-  .slide-tab[aria-selected="true"] {
+  .slide-strip :global(.slide-tab[aria-selected="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
   .slide-tab-num {
     flex: none;
     font-family: var(--mono-font);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
     color: var(--quiet);
   }
-  .slide-tab[aria-selected="true"] .slide-tab-num { color: var(--accent); }
+  :global(.slide-tab[aria-selected="true"]) .slide-tab-num { color: var(--accent); }
   .slide-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .slide-fallback-list, .slide-diff-list { display: grid; align-content: start; grid-auto-rows: max-content; gap: 8px; }
@@ -1147,7 +1127,7 @@
     padding: 10px 12px;
     border-radius: var(--r-control);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
   }
   .slide-fallback-head, .slide-diff-head {
     display: flex;
@@ -1158,7 +1138,7 @@
   }
   .slide-fallback-text { margin: 0; font-size: var(--fs-13); color: var(--ink); white-space: pre-wrap; line-height: 1.5; }
   .slide-fallback-notes { margin: 0; font-size: var(--fs-12); color: var(--muted); }
-  .slide-diff-index { font-family: var(--mono-font); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .slide-diff-index { font-family: var(--mono-font); font-size: var(--fs-11); color: var(--muted); font-variant-numeric: tabular-nums; }
   .slide-diff-title { font-size: var(--fs-13); color: var(--ink); font-weight: 600; }
   .notes-diff {
     display: grid;
@@ -1173,7 +1153,7 @@
     align-items: center;
     padding: 1px 7px;
     border-radius: var(--r-chip);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -1192,7 +1172,7 @@
     margin-block-end: 8px;
   }
   .sheet-tabs { display: flex; gap: 4px; overflow-x: auto; min-inline-size: 0; }
-  .sheet-tab {
+  .sheet-tabs :global(.sheet-tab) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1201,11 +1181,11 @@
     padding: 0 9px;
     border-radius: var(--r-chip);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
     color: var(--muted);
     font-size: var(--fs-12);
   }
-  .sheet-tab[aria-selected="true"] {
+  .sheet-tabs :global(.sheet-tab[aria-selected="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
@@ -1227,12 +1207,12 @@
     max-block-size: 300px;
     border-radius: var(--r-chip);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
   }
   .sheet-preview-table {
     border-collapse: collapse;
     min-inline-size: 100%;
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-variant-numeric: tabular-nums;
   }
   .sheet-preview-table th, .sheet-preview-table td {
@@ -1246,7 +1226,7 @@
   .sheet-preview-table thead th {
     position: sticky;
     inset-block-start: 0;
-    z-index: 1;
+    z-index: var(--z-sticky);
     background: var(--chrome);
     color: var(--muted);
     font-weight: 600;
@@ -1256,7 +1236,7 @@
     background: var(--chrome);
     color: var(--quiet);
     font-family: var(--mono-font);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     text-align: end;
     inline-size: 36px;
@@ -1272,7 +1252,7 @@
   .cell-diff-table {
     border-collapse: collapse;
     inline-size: 100%;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5);
     font-variant-numeric: tabular-nums;
   }
   .cell-diff-table th, .cell-diff-table td {
@@ -1284,7 +1264,7 @@
   .cell-diff-table thead th {
     background: var(--chrome);
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     font-weight: 600;
   }
   .cell-diff-table tbody tr:last-child td { border-block-end: 0; }
@@ -1297,10 +1277,10 @@
     display: inline-flex;
     align-items: center;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
   .kind-pill.formula { background: var(--accent-tint); color: var(--accent); }
@@ -1336,7 +1316,7 @@
     padding: 7px 10px;
     border-radius: var(--r-control);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
     color: var(--ink);
     font-size: var(--fs-13);
     line-height: 1.45;
@@ -1351,7 +1331,7 @@
     padding: 7px 10px;
     border-radius: var(--r-control);
     background: var(--paper);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--ui-switch-shadow);
     font-size: var(--fs-13);
   }
   .canvas-diff-summary {

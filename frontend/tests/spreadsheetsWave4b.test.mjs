@@ -19,7 +19,7 @@ test('Grid uses capture-phase composedPath dismissal and resets filterMenu on sh
 
 test('Grid provides WKWebView field-sizing fallback, pointerId checks, blur/lostpointercapture cleanup, and narrow list-pick clamp', () => {
   const src = read('../src/lib/spreadsheets/Grid.svelte')
-  assert.match(src, /@supports not \(field-sizing: content\)\s*\{\s*\.cell-input\s*\{\s*overflow:\s*auto;\s*\}\s*\}/)
+  assert.match(src, /@supports not \(field-sizing: content\)\s*\{\s*\.editor-anchor :global\(\.cell-input\)\s*\{\s*overflow:\s*auto;\s*\}\s*\}/)
   assert.match(src, /CSS\.supports\('field-sizing', 'content'\)/)
   assert.match(src, /function sizeInput\(\)/)
   assert.match(src, /activePointerId/)
@@ -28,7 +28,7 @@ test('Grid provides WKWebView field-sizing fallback, pointerId checks, blur/lost
   assert.match(src, /<svelte:window onblur=\{clearPointerState\} \/>/)
   assert.match(src, /Math\.min\(22, box\.width\)/)
   assert.match(src, /box\.inline \+ Math\.max\(0, box\.width - pickWidth\)/)
-  assert.match(src, /style:inline-size=\{pickWidth \+ 'px'\}/)
+  assert.match(src, /<Select class="list-pick"\s+style="[^"]*inline-size: \{pickWidth\}px;/)
 })
 
 test('SheetTabs cancels invalid rename on blur, routes errors via ctl.notice, and guards IME on Enter/Escape', () => {

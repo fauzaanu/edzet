@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { Check, CircleAlert, LoaderCircle, PencilLine } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { browserStore } from '../stores/browser.svelte'
@@ -51,8 +52,8 @@
 {#if failed && ((browser && !currentBrowser) || ((sheet || isCanvas) && save.conflict))}
   <span class="save-status error" title={problem}><CircleAlert size={13} />{label}</span>
 {:else if failed}
-  <button type="button" class="save-failed" title={problem} aria-label={label + ' · ' + problem}
-    onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} /><span class="save-text">{label}</span></button>
+  <Button variant="plain" class="save-failed" style="display: inline-flex; align-items: center; justify-content: center" title={problem} aria-label={label + ' · ' + problem}
+    onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} /><span class="save-text">{label}</span></Button>
 {:else if fileId && !save.dirty && !save.saving}
   {#if savedAt && age}
     {@const stamp = new Date(savedAt).toLocaleString()}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { editor } from '../stores/editor.svelte'
   import { untrack } from 'svelte'
   import DesignToolbar from './DesignToolbar.svelte'
@@ -59,15 +60,15 @@
   style:margin-inline-end={inset + 'px'}
 >
   {#if d.error}<div class="error" role="alert">
-      {d.error}<button
-        class="ghost"
+      {d.error}<Button
+        variant="ghost"
         onclick={() => {
           d.error = ''
           void d.load()
         }}
       >
         Reload
-      </button>
+      </Button>
     </div>{/if}
   {#if d.scene}
     <DesignToolbar {d} a={d.scene.artboard} {onhistory} {oninspect} />
@@ -97,7 +98,7 @@
   .error {
     flex: none;
     padding: 8px 12px;
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
   .error {
     display: flex;

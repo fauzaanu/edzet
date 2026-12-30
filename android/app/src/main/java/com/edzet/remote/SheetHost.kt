@@ -17,7 +17,7 @@ internal class SheetHost(context: Context) : StudioUi(context) {
     fun create(content: View): AlertDialog = titled("", content)
 
     fun titled(title: String, content: View): AlertDialog {
-        val dialog = AlertDialog.Builder(ctx).create()
+        val dialog = studioDialog(ctx).create()
         val body = sheets.body(title, content, dialog::dismiss)
         if (title.isEmpty()) {
             // History and options own their title, close actions and content insets.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, ColorInput, Slider } from '../ui'
   import { ArrowLeftRight, RotateCcw, X } from '@lucide/svelte'
   import { onDestroy } from 'svelte'
   import type { DesignEditor } from './design.svelte'
@@ -45,8 +46,7 @@
   <div class="slider">
     <label>
       {label}
-      <input
-        type="range"
+      <Slider
         {min}
         {max}
         {step}
@@ -62,14 +62,14 @@
     </label>
     <span>{Number(shown.toFixed(2))}</span>
     {#if shown !== initial}
-      <button
-        class="ghost reset"
+      <Button
+        variant="ghost" class="reset"
         aria-label={'Reset ' + label}
         title={'Reset ' + label}
         onclick={() => update(patch(initial))}
       >
         <RotateCcw size={13} />
-      </button>
+      </Button>
     {/if}
   </div>
 {/snippet}
@@ -82,21 +82,20 @@
         [key]: v === initial ? undefined : v,
       }))}
     {/each}
-    <button
-      class="ghost"
+    <Button
+      variant="ghost"
       disabled={!modified}
       onclick={() => update(Object.fromEntries(controls.map(([k]) => [k, undefined])))}
     >
       Reset All
-    </button>
+    </Button>
   </fieldset>
 </details>
 <details>
   <summary>Duotone<small>{enabled ? 'On' : 'Off'}</small></summary>
   <fieldset {disabled}>
     <label class="toggle">
-      <input
-        type="checkbox"
+      <Checkbox
         role="switch"
         checked={enabled}
         onchange={() => update({ duotone: { ...duo, shadow, highlight, enabled: !enabled } })}
@@ -104,35 +103,33 @@
     </label>
     <div class="swatches">
       {#each duotones as [name, dark, light]}
-        <button
+        <Button variant="plain"
           title={name}
           aria-label={name}
           aria-pressed={enabled && dark === shadow && light === highlight}
-          style:background={'linear-gradient(125deg,' + dark + ' 48%,' + light + ' 52%)'}
+          style={`background: linear-gradient(125deg, ${dark} 48%, ${light} 52%)`}
           onclick={() => update({ duotone: { ...duo, enabled: true, shadow: dark, highlight: light } })}
-        ></button>
+        ></Button>
       {/each}
     </div>
     <div class="colors">
       <label>
-        Shadow<input
-          type="color"
+        Shadow<ColorInput
           value={pickerHex(shadow)}
           onchange={(e) =>
             update({ duotone: { ...duo, enabled: true, shadow: e.currentTarget.value, highlight } })}
         />
       </label>
-      <button
-        class="ghost"
+      <Button
+        variant="ghost"
         title="Swap colors"
         aria-label="Swap colors"
         onclick={() => update({ duotone: { ...duo, enabled: true, shadow: highlight, highlight: shadow } })}
       >
         <ArrowLeftRight size={15} />
-      </button>
+      </Button>
       <label>
-        Highlight<input
-          type="color"
+        Highlight<ColorInput
           value={pickerHex(highlight)}
           onchange={(e) =>
             update({ duotone: { ...duo, enabled: true, shadow, highlight: e.currentTarget.value } })}
@@ -153,7 +150,7 @@
   <fieldset {disabled}>
     <div class="presets">
       {#each grades as [preset, name, shadows, midtones, highlights]}
-        <button
+        <Button
           aria-pressed={preset === grade.preset}
           onclick={() =>
             update({
@@ -169,37 +166,36 @@
         >
           <span style:background={'linear-gradient(90deg,' + [shadows, midtones, highlights].join(',') + ')'}
           ></span>{name}
-        </button>
+        </Button>
       {/each}
     </div>
     {#each tones as [key, name]}
       {@const change = (value?: string) => update({ colorGrade: { ...grade, preset: undefined, [key]: value } })}
       <div class="tone">
         <label>
-          {name}<input
-            type="color"
+          {name}<ColorInput
+            class={{ empty: !grade[key] }}
             value={pickerHex(grade[key] || '#808080')}
-            class:empty={!grade[key]}
             onchange={(e) => change(e.currentTarget.value)}
           />
         </label>
-        <button
-          class="ghost reset"
+        <Button
+          variant="ghost" class="reset"
           disabled={!grade[key]}
           title={'Clear ' + name}
           aria-label={'Clear ' + name}
           onclick={() => change()}
         >
           <X size={14} />
-        </button>
+        </Button>
       </div>
     {/each}
     {@render slider('Intensity', 'grade', grade.intensity ?? 1, 0, 1, 0.01, 1, (intensity) => ({
       colorGrade: { ...grade, intensity },
     }))}
-    <button class="ghost" disabled={!effects.colorGrade} onclick={() => update({ colorGrade: undefined })}>
+    <Button variant="ghost" disabled={!effects.colorGrade} onclick={() => update({ colorGrade: undefined })}>
       Clear grade
-    </button>
+    </Button>
   </fieldset>
 </details>
 
@@ -213,10 +209,10 @@
     border: 0;
     gap: 7px;
   }
-  button,
+  fieldset :global(button),
   label,
   .slider {
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
   label,
   .slider,
@@ -245,14 +241,14 @@
     text-align: end;
     font-variant-numeric: tabular-nums;
   }
-  input[type='range'] {
+  fieldset :global(input[type='range']) {
     width: 100%;
     min-width: 0;
     margin: 0;
     padding: 0;
     accent-color: var(--accent-solid);
   }
-  .reset {
+  fieldset :global(.reset) {
     padding: 2px;
     min-inline-size: 22px;
     min-block-size: 22px;
@@ -264,7 +260,7 @@
     align-items: stretch;
     flex-direction: column;
   }
-  input[type='color'] {
+  fieldset :global(input[type='color']) {
     padding: 2px;
     width: 100%;
     min-width: 0;
@@ -273,10 +269,10 @@
   .tone label {
     justify-content: space-between;
   }
-  .tone input {
+  .tone :global(input[type='color']) {
     width: 43%;
   }
-  .empty {
+  fieldset :global(.empty) {
     opacity: 0.45;
   }
   .swatches,
@@ -285,30 +281,31 @@
     gap: 5px;
     grid-template-columns: repeat(7, minmax(0, 1fr));
   }
-  .swatches button {
+  .swatches :global(button) {
+    border-radius: var(--r-control);
     min-width: 0;
     padding: 0;
     height: 28px;
   }
-  .swatches button:is([aria-pressed='true'], :focus-visible) {
+  .swatches :global(button:is([aria-pressed='true'], :focus-visible)) {
     border-bottom: 4px solid var(--accent);
   }
   .presets {
     grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   }
-  .presets button {
+  .presets :global(button) {
     display: block;
     padding: 5px;
-    font-size: 11px;
+    font-size: var(--fs-11);
     white-space: normal;
   }
   .presets span {
     display: block;
     height: 10px;
-    border-radius: 3px;
+    border-radius: var(--r-link);
     margin-bottom: 4px;
   }
-  .presets [aria-pressed='true'] {
+  .presets :global([aria-pressed='true']) {
     background: var(--selection);
     color: var(--accent);
   }

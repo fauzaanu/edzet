@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, Select, Switch } from '../ui'
   import { tick, untrack } from 'svelte'
   import { Compass, Library, Paperclip, Plus, RefreshCw, Search } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -96,13 +97,13 @@
 <div class="skills-studio" hidden={!active} lang="en" dir="ltr">
   <div class="bar">
     <div class="tabs" role="group" aria-label="Skills">
-      <button aria-pressed={!discover} onclick={() => { discover = false; onscrolltop() }}><Library size={15} />Installed Skills</button>
-      <button aria-pressed={discover} title="Discover Skills" onclick={() => void reveal()}><Compass size={15} />Discover</button>
+      <Button aria-pressed={!discover} onclick={() => { discover = false; onscrolltop() }}><Library size={15} />Installed Skills</Button>
+      <Button aria-pressed={discover} title="Discover Skills" onclick={() => void reveal()}><Compass size={15} />Discover</Button>
     </div>
     {#if !discover && detail === undefined}
       <div class="actions">
-        <button class="ghost sm" disabled={busy || loading} onclick={() => void load(true)}><RefreshCw size={14} />Reload</button>
-        <button class="primary sm" disabled={busy} onclick={() => select(null)}><Plus size={15} />New Skill</button>
+        <Button variant="ghost" size="sm" disabled={busy || loading} onclick={() => void load(true)}><RefreshCw size={14} />Reload</Button>
+        <Button variant="primary" size="sm" disabled={busy} onclick={() => select(null)}><Plus size={15} />New Skill</Button>
       </div>
     {/if}
   </div>
@@ -127,15 +128,15 @@
     <div class="controls">
       <label class="search">
         <Search size={15} />
-        <input type="search" aria-label="Search installed skills" placeholder="Search skills, owners or document kinds" dir="auto" bind:value={query} />
+        <Input type="search" aria-label="Search installed skills" placeholder="Search skills, owners or document kinds" dir="auto" bind:value={query} />
       </label>
-      <select aria-label="Skill status" bind:value={status}>
+      <Select aria-label="Skill status" bind:value={status}>
         <option value="">All statuses</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option>
-      </select>
+      </Select>
     </div>
     <div class="filters" role="group" aria-label="Filter by source">
       {#each Object.entries(sources) as [id, label]}
-        <button class="sm" aria-pressed={source === id} onclick={() => { source = id }}>{label}</button>
+        <Button size="sm" aria-pressed={source === id} onclick={() => { source = id }}>{label}</Button>
       {/each}
     </div>
     {#if !shown.length}
@@ -144,7 +145,7 @@
       <ul aria-label="Agent Skills">
         {#each shown as skill (skill.name)}
           <li>
-            <button class="skill-open" disabled={busy} aria-label={(skill.editable ? 'Edit ' : 'View ') + skill.name} onclick={() => void open(skill.name)}>
+            <Button variant="plain" class="skill-open" disabled={busy} aria-label={(skill.editable ? 'Edit ' : 'View ') + skill.name} onclick={() => void open(skill.name)}>
               <span class="title">
                 <strong dir="auto">{skill.name}</strong>
                 <span class="pill" class:accent={skill.editable} dir="auto">{skillSourceLabel(skill)}</span>
@@ -154,9 +155,9 @@
               {#if skill.defaultFor?.length}
                 <span class="defaults">Default for {#each skill.defaultFor as kind}<span class="pill" dir="auto">{kind}</span>{/each}</span>
               {/if}
-            </button>
-            <button class="switch" role="switch" aria-checked={skill.enabled} disabled={busy}
-              aria-label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name} onclick={() => void toggle(skill)}></button>
+            </Button>
+            <Switch bind:checked={() => skill.enabled, () => void toggle(skill)} disabled={busy}
+              label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name} />
           </li>
         {/each}
       </ul>
@@ -169,23 +170,23 @@
   .bar, .actions, .tabs, .controls, .filters, .search, .title, .files, .defaults, h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .bar { justify-content: space-between; margin-block-end: 20px; }
   .tabs { gap: 2px; padding: 3px; background: var(--paper); border-radius: var(--r-card); box-shadow: var(--raise-1); }
-  .tabs button { padding-inline: 12px; }
-  .tabs button:not([aria-pressed="true"]), .filters button:not([aria-pressed="true"]) { background: transparent; color: var(--muted); }
-  .tabs button:hover, .filters button:hover { background: var(--hover); }
+  .tabs :global(button) { padding-inline: 12px; }
+  .tabs :global(button:not([aria-pressed="true"])), .filters :global(button:not([aria-pressed="true"])) { background: transparent; color: var(--muted); }
+  .tabs :global(button:hover), .filters :global(button:hover) { background: var(--hover); }
   .intro { margin-block-end: 16px; }
-  h2 { font-size: 22px; letter-spacing: -.025em; gap: 12px; }
+  h2 { font-size: var(--fs-22); letter-spacing: -.025em; gap: 12px; }
   h2 span, p, .files, .defaults { color: var(--muted); font-weight: 400; font-size: var(--fs-13); letter-spacing: normal; }
-  .search, select { background-color: var(--paper); box-shadow: var(--raise-1); }
+  .search, .controls :global(select) { background-color: var(--paper); box-shadow: var(--raise-1); }
   .search { flex: 1 1 14rem; flex-wrap: nowrap; gap: 0; padding-inline-start: 12px; color: var(--muted); border-radius: var(--r-control); }
-  .controls input[type="search"] { flex: 1; background: transparent; }
+  .controls :global(input[type="search"]) { flex: 1; background: transparent; }
   .filters { margin-block: 12px; gap: 4px; }
-  .filters button { border-radius: 20px; padding-inline: 11px; }
+  .filters :global(button) { border-radius: var(--r-full); padding-inline: 11px; }
   ul { list-style: none; padding: 0 16px; margin: 0; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
   li { flex: none; display: flex; align-items: center; gap: 12px; padding-block: 4px; }
   li + li { border-block-start: 1px solid var(--line); }
-  .skill-open { display: block; flex: 1; min-inline-size: 0; background: transparent; text-align: start; white-space: normal; margin-inline-start: -8px; padding: 10px 8px; font-weight: 400; }
-  .skill-open:hover:not(:disabled) { background: var(--hover); }
-  strong { font-size: 14px; font-weight: 600; }
+  li :global(.skill-open) { display: block; flex: 1; min-inline-size: 0; background: transparent; text-align: start; white-space: normal; margin-inline-start: -8px; padding: 10px 8px; font-weight: 400; }
+  li :global(.skill-open:hover:not(:disabled)) { background: var(--hover); }
+  strong { font-size: var(--fs-14); font-weight: 600; }
   .pill { white-space: normal; block-size: auto; min-block-size: 20px; line-height: 1.4; }
   .files, .defaults { gap: 4px; font-size: var(--fs-12); }
   .description { margin-block-start: 4px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--muted); font-size: var(--fs-13); line-height: 1.55; }

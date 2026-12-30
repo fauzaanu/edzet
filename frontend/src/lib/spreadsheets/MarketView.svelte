@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Slider } from '../ui'
   import { reasons, type ChartData } from './chart'
   import type { MarketPlot } from './chartMarket'
   import { chartCellRef } from './chartSource'
@@ -91,12 +92,12 @@
   <p>{market.candles ? 'Hollow if up, filled if down' : opening ? 'Open left, close right' : 'Close right'} · {profile.count} complete · {profile.missing} {profile.missing === 1 ? 'gap' : 'gaps'}</p>
   {#if tiedTicks}<p>Low {profile.min} · High {profile.max}</p>{/if}
   {#if count > 40}
-    <button type="button" aria-pressed={zoom} onclick={() => magnified = !magnified}>
+    <Button variant="plain" aria-pressed={zoom} onclick={() => magnified = !magnified}>
       {zoom ? 'Show all observations' : 'Zoom to 20 observations'}
-    </button>
+    </Button>
   {/if}
   {#if count > 1}
-    <input type="range" aria-label="Market observation" aria-valuetext={index+1 + ' · ' + data.labels[index]}
+    <Slider aria-label="Market observation" aria-valuetext={index+1 + ' · ' + data.labels[index]}
       min="0" max={count-1} value={index} oninput={e => requested = e.currentTarget.valueAsNumber} />
   {/if}
   <div data-selectable>
@@ -119,7 +120,7 @@
   <div>
     <span>{role}</span>
     {#if ondrill}
-      <button type="button" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</button>
+      <Button variant="plain" aria-label={'Go to ' + ref} onclick={() => ondrill?.(ref)}>{ref}</Button>
     {:else}
       {ref}
     {/if}
@@ -129,12 +130,12 @@
 
 <style>
   .market { font-size: var(--fs-12); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  svg { display: block; width: 100%; font: 10px var(--ui-font); fill: currentColor; }
+  svg { display: block; width: 100%; font: var(--fs-10) var(--ui-font); fill: currentColor; }
   p { color: var(--muted); margin: 4px 0; }
-  input { display: block; padding: 0; margin: 6px 0; width: 100%; accent-color: var(--accent); }
+  .market :global(input) { display: block; padding: 0; margin: 6px 0; width: 100%; accent-color: var(--accent); }
   .values { margin-block-start: 4px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 3px 8px; }
   span { color: var(--muted); text-transform: capitalize; }
-  button { font: inherit; color: var(--accent); padding: 0 2px; min-block-size: 0; }
-  button:hover, button:focus-visible { text-decoration: underline; }
-  @media print { input { display: none; } }
+  .market :global(button) { font: inherit; color: var(--accent); padding: 0 2px; min-block-size: 0; }
+  .market :global(button:hover), .market :global(button:focus-visible) { text-decoration: underline; }
+  @media print { .market :global(input) { display: none; } }
 </style>

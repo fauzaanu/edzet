@@ -61,8 +61,8 @@ test('user titles, messages and tasks take their own direction', () => {
   autoDirection('SubagentInspector', 'entry.text')
   autoDirection('SubagentInspector', 'task.error')
   for (const field of ['bind:value={query}', 'bind:value={renameText}']) {
-    const input = markup('ChatHistory').split('<input').find(part => part.includes(field))
-    assert.match(input?.split('/>')[0] ?? '', /\bdir="auto"/, field)
+    const input = markup('ChatHistory').match(/<Input\b[^]*?\/>/g)?.find(tag => tag.includes(field))
+    assert.match(input ?? '', /\bdir="auto"/, field)
   }
 })
 

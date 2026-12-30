@@ -24,7 +24,7 @@ private fun StudioUi.statusBadge(task: AgentTask) = row().apply {
     background = surface(ColorUtils.setAlphaComponent(color, if (p.dark) 34 else 23), 12)
     addView(if (mark == 0) chatSpinner() else icon(mark, color, 13))
     addView(text(word, TypeScale.LabelLarge, color, 1).apply {
-        textSize = 11.5f
+        textSize = EdzetUi.FS_11_5
         setPadding(dp(4), 0, 0, 0)
     })
 }
@@ -85,8 +85,8 @@ internal class SubagentGroupView(
                 })
                 fill(column().apply {
                     inset(8)
-                    label(task.title.ifBlank { "Sub-agent" }, TypeScale.TitleMedium, p.ink, 1).textSize = 13.5f
-                    label(task.roleLabel, TypeScale.BodySmall, p.muted, 1).textSize = 11.5f
+                    label(task.title.ifBlank { "Sub-agent" }, TypeScale.TitleMedium, p.ink, 1).textSize = EdzetUi.FS_CONTROL
+                    label(task.roleLabel, TypeScale.BodySmall, p.muted, 1).textSize = EdzetUi.FS_11_5
                 })
                 addView(elapsedLabel(task), LayoutParams(WRAP, WRAP).apply { rightMargin = dp(8) })
                 addView(statusBadge(task))
@@ -201,7 +201,7 @@ internal class SubagentInspectorView(
                     fill(column().apply {
                         inset(8)
                         label("Parent chat", TypeScale.BodySmall, p.muted)
-                        label(parentTitle.ifBlank { "New chat" }, TypeScale.TitleMedium, p.accent, 1).textSize = 13.5f
+                        label(parentTitle.ifBlank { "New chat" }, TypeScale.TitleMedium, p.accent, 1).textSize = EdzetUi.FS_CONTROL
                         foreground = feedback()
                         isFocusable = true
                         setOnClickListener { onBack() }
@@ -220,7 +220,7 @@ internal class SubagentInspectorView(
                     val model = listOf(provider.label, task.model).filter { it.isNotBlank() }
                         .distinct().joinToString(" · ")
                     fill(text(model, TypeScale.BodyMedium, p.ink, 2).apply {
-                        textSize = 13.5f
+                        textSize = EdzetUi.FS_CONTROL
                         setPadding(dp(8), 0, dp(8), 0)
                     })
                     addView(icon(R.drawable.project_card_clock, p.quiet, 14))

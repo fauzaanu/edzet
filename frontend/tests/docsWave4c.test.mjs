@@ -7,7 +7,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 test('ThaanaEditor clamps diagnostic popover in viewport coordinates, handles Escape, and matches narrow-desk margin-note', () => {
   const src = read('../src/lib/editor/ThaanaEditor.svelte')
   // Narrow-desk .margin-note rule matches .margin-mark in LTR and RTL.
-  assert.match(src, /@container desk \(max-width: 520px\) \{\s*\.margin-note \{ right: -18px; inline-size: 18px; \}\s*\.writing-body\[dir='rtl'\] \.margin-note \{ right: auto; left: -18px; \}\s*\}/)
+  assert.match(src, /@container desk \(max-width: 520px\) \{\s*\.writing-body :global\(\.margin-note\) \{ inset-inline-end: -18px; inline-size: 18px; \}\s*\}/)
   // .diagnostic is a top-layer fixed popover with ResizeObserver + scroll repositioning.
   assert.match(src, /class="diagnostic"[^>]*popover="manual"[^>]*use:showInTopLayer[^>]*bind:this=\{diagnosticEl\}/)
   assert.match(src, /\.diagnostic \{[^}]*position:\s*fixed;[^}]*overflow-y:\s*auto;/)

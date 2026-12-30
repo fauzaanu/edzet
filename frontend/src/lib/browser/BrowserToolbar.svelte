@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { IconButton, Input } from '../ui'
   import {
     ArrowLeft,
     ArrowRight,
@@ -25,7 +26,7 @@
     compact?: boolean
   } = $props()
 
-  let addressEl: HTMLInputElement | undefined
+  let addressEl = $state<HTMLInputElement>()
   let editingAddress = $state(false)
   let addressDraft = $state('')
 
@@ -130,60 +131,55 @@
 
 <div class="browser-toolbar-wrap" class:compact>
   <div class="browser-toolbar" role="toolbar" aria-label="Browser navigation">
-    <button
-      type="button"
-      class="ghost sm icon sidebar-toggle"
+    <IconButton
+      size="sm" class="sidebar-toggle"
       aria-expanded={sidebarOpen}
-      aria-label="Browser sidebar"
+      label="Browser sidebar"
       title={sidebarOpen ? 'Collapse pages' : 'Show pages and browser tools'}
       onclick={ontoggle}
     >
       <PanelLeft size={16} strokeWidth={1.75} />
-    </button>
+    </IconButton>
     <div class="nav-group">
-      <button
-        type="button"
-        class="ghost sm icon nav-btn"
+      <IconButton
+        size="sm" class="nav-btn"
         disabled={!activeTab?.canGoBack}
-        aria-label="Back"
+        label="Back"
         title="Back (Cmd/Ctrl+[)"
         onclick={() => void store.goBack()}
       >
         <ArrowLeft size={14} strokeWidth={1.75} />
-      </button>
+      </IconButton>
 
-      <button
-        type="button"
-        class="ghost sm icon nav-btn"
+      <IconButton
+        size="sm" class="nav-btn"
         disabled={!activeTab?.canGoForward}
-        aria-label="Forward"
+        label="Forward"
         title="Forward (Cmd/Ctrl+])"
         onclick={() => void store.goForward()}
       >
         <ArrowRight size={14} strokeWidth={1.75} />
-      </button>
+      </IconButton>
 
       {#if activeTab?.loading}
-        <button
-          type="button"
-          class="ghost sm icon nav-btn"
-          aria-label="Stop loading"
+        <IconButton
+          size="sm" class="nav-btn"
+          label="Stop loading"
           title="Stop loading (Escape)"
           onclick={() => void store.stopLoading()}
         >
           <X size={14} strokeWidth={1.75} />
-        </button>
+        </IconButton>
       {:else}
-        <button
-          type="button"
-          class="ghost sm icon nav-btn"
+        <IconButton
+          size="sm" class="nav-btn"
           disabled={!activeTab}
-          aria-label="Reload"
+          label="Reload"
           title="Reload (Cmd/Ctrl+R)"
           onclick={event => void store.reload(event.shiftKey)}
         >
           <RotateCw size={14} strokeWidth={1.75} />
-        </button>
+        </IconButton>
       {/if}
     </div>
 
@@ -195,8 +191,8 @@
           <Globe size={12} strokeWidth={1.85} />
         {/if}
       </span>
-      <input
-        bind:this={addressEl}
+      <Input
+        bind:ref={addressEl}
         type="text"
         dir="auto"
         class="address-input"
@@ -221,34 +217,31 @@
     </form>
 
     {#if activeUrl && activeUrl !== 'about:blank'}
-      <button
-        type="button"
-        class="ghost sm icon clip-btn"
-        class:active={store.clipModeActive}
+      <IconButton
+        size="sm" class={['clip-btn', { active: store.clipModeActive }]}
         disabled={store.clippingElement || !activeTab}
         aria-pressed={store.clipModeActive}
-        aria-label={store.clipModeActive ? 'Cancel element clip' : 'Clip element to Canvas'}
+        label={store.clipModeActive ? 'Cancel element clip' : 'Clip element to Canvas'}
         title={store.clipModeActive ? 'Cancel element clip (Esc)' : 'Clip an element to Canvas…'}
         onclick={() => void store.startClipElementMode()}
       >
         <Crop size={14} strokeWidth={1.75} />
-      </button>
-      <button
-        type="button"
-        class="ghost sm icon"
+      </IconButton>
+      <IconButton
+        size="sm"
         disabled={sendingToCanvas}
-        aria-label="Add current tab to Canvas"
+        label="Add current tab to Canvas"
         title="Capture page to Canvas…"
         onclick={() => void addCurrentTabToCanvas()}
       >
         <VectorSquare size={14} strokeWidth={1.75} />
-      </button>
+      </IconButton>
     {/if}
 
     {#if store.pinModeActive && !store.clipModeActive && !sidebarOpen}
-      <button class="ghost sm icon" title="Cancel pin mode (Esc)" aria-label="Cancel pin mode" onclick={() => void store.cancelPinMode()}>
+      <IconButton size="sm" title="Cancel pin mode (Esc)" label="Cancel pin mode" onclick={() => void store.cancelPinMode()}>
         <X size={14} />
-      </button>
+      </IconButton>
     {/if}
   </div>
 </div>
@@ -280,14 +273,14 @@
     padding: 6px 8px;
   }
   .nav-group,
-  .browser-toolbar > button,
-  .nav-group > button {
+  .browser-toolbar > :global(button),
+  .nav-group > :global(button) {
     flex: none;
   }
-  .sidebar-toggle {
+  .browser-toolbar :global(.sidebar-toggle) {
     margin-inline-end: 4px;
   }
-  .sidebar-toggle[aria-expanded='true'] {
+  .browser-toolbar :global(.sidebar-toggle[aria-expanded='true']) {
     color: var(--accent);
     background: var(--selection);
   }
@@ -325,7 +318,7 @@
     color: var(--success);
   }
 
-  .address-form .address-input {
+  .address-form :global(.address-input) {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -337,15 +330,15 @@
     font-size: var(--fs-13);
     color: var(--ink);
   }
-  .compact .address-input {
+  .compact :global(.address-input) {
     font-size: var(--fs-12);
   }
-  .address-form .address-input:focus-visible,
-  .address-form .address-input:hover:not(:disabled) {
+  .address-form :global(.address-input:focus-visible),
+  .address-form :global(.address-input:hover:not(:disabled)) {
     border-color: transparent;
   }
 
-  .clip-btn.active {
+  .browser-toolbar :global(.clip-btn.active) {
     color: var(--accent);
     background: var(--selection);
   }
@@ -354,7 +347,7 @@
     .browser-toolbar {
       padding: 4px;
     }
-    .browser-toolbar button.sm {
+    .browser-toolbar :global(button.sm) {
       inline-size: 26px;
       padding-inline: 0;
     }

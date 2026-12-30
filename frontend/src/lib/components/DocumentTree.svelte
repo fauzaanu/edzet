@@ -129,6 +129,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, FileInput, IconButton, Input, Select } from '../ui'
   import { t } from '../i18n.svelte'
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
@@ -1422,7 +1423,7 @@
 </script>
 
 {#snippet inlineRename(value: string)}
-  <input class="ft-rename" bind:this={renameInput} {value} dir="auto" aria-label={renameLabel}
+  <Input class="ft-rename" bind:ref={renameInput} {value} dir="auto" aria-label={renameLabel}
     onblur={event => finishRename(event.currentTarget.value)}
     onkeydown={event => {
       if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
@@ -1437,8 +1438,8 @@
 {#snippet marked(text: string)}{#each highlight(text, needle) as part, index (index)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{/snippet}
 
 {#snippet moreButton(label: string, onclick: (event: MouseEvent) => void)}
-  <button class="ft-action" type="button" disabled={busy} title="More actions" aria-label={'More actions · ' + label}
-    aria-haspopup="menu" {onclick}><Ellipsis size={15} strokeWidth={1.75} /></button>
+  <Button variant="plain" class="ft-action" disabled={busy} title="More actions" aria-label={'More actions · ' + label}
+    aria-haspopup="menu" {onclick}><Ellipsis size={15} strokeWidth={1.75} /></Button>
 {/snippet}
 
 {#snippet badges(list: { key: string; text?: string; icon?: string; title?: string }[])}
@@ -1466,7 +1467,7 @@
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
     {:else}
-      <button class="ft-item" type="button" data-document={document.id} draggable="true"
+      <Button variant="plain" class="ft-item" data-document={document.id} draggable="true"
         ondragstart={event => {
           if (!event.dataTransfer) return
           event.dataTransfer.setData('application/x-edzet-document', JSON.stringify({ id: document.id, kind: document.kind, title }))
@@ -1491,7 +1492,7 @@
         {#if pages !== null}
           <span class="tab-count" title={pages === 1 ? '1 tab' : pages + ' tabs'}>{pages}</span>
         {/if}
-      </button>
+      </Button>
     {/if}
     {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
     {#if working}
@@ -1512,13 +1513,13 @@
         {#if fileRename?.path === file.path}
           {@render inlineRename(stem(file))}
         {:else}
-          <button class="ft-item" type="button" title={file.path + ' · ' + (spec?.label ?? file.formatId) + ' · ' + file.pluginId}
+          <Button variant="plain" class="ft-item" title={file.path + ' · ' + (spec?.label ?? file.formatId) + ' · ' + file.pluginId}
             aria-current={active ? 'page' : undefined} onclick={() => void pickFile(file)}
             ondblclick={() => { if (entry?.writable) void renameFile(file) }}>
             <span class="type-icon"><Icon size={15} strokeWidth={1.75} aria-hidden="true" /></span>
             <bdi class="ft-label" dir="auto">{@render marked(stem(file))}</bdi>
             <span class="file-ext">{file.extension}</span>
-          </button>
+          </Button>
         {/if}
       </li>
     {/if}
@@ -1541,8 +1542,8 @@
         <SourceIcon size={16} aria-hidden="true" />
       {/if}
       <span class="source-name"><bdi class="ft-label" dir="auto">{stem}</bdi>{#if ext}<span>{ext}</span>{/if}</span>
-      <button class="import-action" type="button" aria-label={'Import ' + source.name} disabled={busy || !!importing || studio.switching}
-        onclick={() => void importSource(source)}>{importing === source.key ? 'Importing…' : 'Import'}</button>
+      <Button variant="plain" class="import-action" aria-label={'Import ' + source.name} disabled={busy || !!importing || studio.switching}
+        onclick={() => void importSource(source)}>{importing === source.key ? 'Importing…' : 'Import'}</Button>
     </li>
   {/each}
 {/snippet}
@@ -1557,7 +1558,7 @@
         {@const displayName = fileStem(asset.name, asset.ext)}
         <li class="ft-row file-card asset-row" class:menu-open={menuTarget === 'asset:' + asset.path}
           oncontextmenu={event => assetMenu(event, asset)}>
-          <button class="ft-item" type="button"
+          <Button variant="plain" class="ft-item"
             title={asset.path + ' · ' + extChip + ' · ' + sizeLabel}
             aria-haspopup="menu"
             onclick={event => assetMenu(event, asset)}
@@ -1572,7 +1573,7 @@
               <span class="ext-chip">{extChip}</span>
               <span class="asset-size">{sizeLabel}</span>
             </span>
-          </button>
+          </Button>
         </li>
       {/each}
     </ul>
@@ -1593,7 +1594,7 @@
     {@const displayName = fileStem(entry.name, entry.ext)}
     <li class="ft-row file-card external-row" class:menu-open={menuTarget === 'ext:' + entry.path}
       oncontextmenu={event => externalFileMenu(event, entry)}>
-      <button class="ft-item" type="button"
+      <Button variant="plain" class="ft-item"
         title={(entry.dir ? entry.dir + ' / ' : '') + entry.name + ' · Not opened in Edzet — click or right-click to reveal or open externally'}
         aria-haspopup="menu"
         onclick={event => externalFileMenu(event, entry)}>
@@ -1604,7 +1605,7 @@
           {#if search}{@render marked(displayName)}{:else}{displayName}{/if}
         </bdi>
         <span class="ext-chip">{extChip}</span>
-      </button>
+      </Button>
     </li>
   {/each}
 {/snippet}
@@ -1620,7 +1621,7 @@
     {#if managingFolders && studio.folders.length}
       <li class="folder-tools">
         Folders
-        <button class="ft-action" type="button" aria-label="Close folders" onclick={() => { managingFolders = false }}><X size={14} /></button>
+        <Button variant="plain" class="ft-action" aria-label="Close folders" onclick={() => { managingFolders = false }}><X size={14} /></Button>
       </li>
       {#each studio.folders as folder (folder.id)}
         <li data-import-folder={folder.id}>
@@ -1629,16 +1630,16 @@
             {#if renaming?.row.id === folder.id}
               {@render inlineRename(folder.name)}
             {:else}
-              <button class="ft-item" type="button" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
+              <Button variant="plain" class="ft-item" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
                 onclick={event => folderMenu(event, folder)}
                 ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
                 <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
                 <bdi class="ft-label" dir="auto">{folder.name}</bdi>
                 {@render badges(folderBadges(folder))}
-              </button>
+              </Button>
               <span class="ft-actions">
-                <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-                  onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+                <Button variant="plain" class="ft-action" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
+                  onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></Button>
                 {@render moreButton(folder.name, event => folderMenu(event, folder))}
               </span>
             {/if}
@@ -1656,9 +1657,9 @@
     {#if focused}
       {@render documents(currentFiles)}
       {@render customRows(true)}
-      <li><button class="show-all" type="button" onclick={() => { view.focus = false; saveFileView(view) }}>
+      <li><Button variant="plain" class="show-all" onclick={() => { view.focus = false; saveFileView(view) }}>
         <ChevronDown size={14} />Show all files
-      </button></li>
+      </Button></li>
     {:else}
       {@render documents(files.remaining)}
       {@render customRows()}
@@ -1734,8 +1735,8 @@
                       {:else if starterLoadError}
                         <div class="ft-menu">
                           <p class="error" role="alert">{starterLoadError}</p>
-                          <button class="ft-menu-row" type="button" onclick={loadStarterDeckPopover}>Retry</button>
-                          <button class="ft-menu-row" type="button" onclick={() => { starterCardId = null }}>Back</button>
+                          <Button variant="plain" class="ft-menu-row" onclick={loadStarterDeckPopover}>Retry</Button>
+                          <Button variant="plain" class="ft-menu-row" onclick={() => { starterCardId = null }}>Back</Button>
                         </div>
                       {:else}
                         <div class="ft-menu">
@@ -1744,63 +1745,63 @@
                       {/if}
                     {:else}
                       <div class="ft-menu">
-                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
+                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
                           <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
-                        </button>
+                        </Button>
                         {#if ontemplates}
-                          <button class="ft-menu-row subtype" type="button" title="Start a new document from a template"
+                          <Button variant="plain" class="ft-menu-row subtype" title="Start a new document from a template"
                             onclick={() => { close(); void inCard(card, () => { ontemplates() }) }}>
                             <LayoutTemplate size={14} strokeWidth={1.75} /><span>From template</span>
-                          </button>
+                          </Button>
                         {/if}
                         <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
                         {#each subtypes as subtype (subtype.spec.id)}
                           {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
-                          <button class="ft-menu-row subtype" type="button" title={'New document: ' + subtype.spec.label}
+                          <Button variant="plain" class="ft-menu-row subtype" title={'New document: ' + subtype.spec.label}
                             onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
                             <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
-                          </button>
+                          </Button>
                         {/each}
-                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
+                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
                           <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
-                        </button>
-                        <button class="ft-menu-row subtype" type="button" title="Choose a starter deck for the new presentation"
+                        </Button>
+                        <Button variant="plain" class="ft-menu-row subtype" title="Choose a starter deck for the new presentation"
                           onclick={() => { starterCardId = card.path }}>
                           <Presentation size={14} strokeWidth={1.75} /><span>From starter</span>
-                        </button>
-                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
+                        </Button>
+                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
                           <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
-                        </button>
-                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
+                        </Button>
+                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
                           <VectorSquare size={15} strokeWidth={1.75} /><span>Canvas</span>
-                        </button>
-                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('design')) }}>
+                        </Button>
+                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('design')) }}>
                           <PenTool size={15} strokeWidth={1.75} /><span>Design</span>
-                        </button>
+                        </Button>
                         {#each writableFormats as entry (entry.key)}
                           {@const FormatIcon = resolvePluginIcon(entry.spec.icon, 'File')}
-                          <button class="ft-menu-row" type="button" title={entry.spec.label + ' · ' + entry.spec.extensions.join(', ')}
+                          <Button variant="plain" class="ft-menu-row" title={entry.spec.label + ' · ' + entry.spec.extensions.join(', ')}
                             onclick={() => { close(); void inCard(card, () => createFile(entry)) }}>
                             <FormatIcon size={15} strokeWidth={1.75} /><span class="ft-label" dir="auto">{entry.spec.label}</span>
-                          </button>
+                          </Button>
                         {/each}
                         {#if browserFeature.enabled}
-                          <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
+                          <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
                             <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
-                          </button>
+                          </Button>
                         {/if}
-                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
+                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
                           <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
-                        </button>
+                        </Button>
                         <hr />
-                        <button class="ft-menu-row" type="button" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
+                        <Button variant="plain" class="ft-menu-row" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
                           <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
-                        </button>
+                        </Button>
                         {#each plugins.importers as importer (importer.key)}
-                          <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
+                          <Button variant="plain" class="ft-menu-row" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
                             onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
                             <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
-                          </button>
+                          </Button>
                         {/each}
                       </div>
                     {/if}
@@ -1809,7 +1810,7 @@
               </div>
             </div>
           {:else}
-            <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description + activity}
+            <Button variant="plain" class="ft-item card-title" title={switchLabel + card.path + ' · ' + description + activity}
               aria-label={switchLabel + name + ' · ' + description + activity}
               disabled={card.missing} aria-disabled={studio.switching || card.missing}
               onclick={() => switchTo(card)}>
@@ -1820,7 +1821,7 @@
               {:else if view.summary && !card.missing}
                 <span class="tab-count" title={countLabel(count)}>{count}</span>
               {/if}
-            </button>
+            </Button>
           {/if}
         </div>
         {#if card.active && studio.project}
@@ -1832,11 +1833,8 @@
           <div class="folder-tabs" role="tablist" aria-label={name + ' view'}>
             {#each folderTabItems as tab (tab.id)}
               {@const selected = activeFolderMode === tab.id}
-              <button
-                type="button"
+              <Button variant="plain" class={['folder-tab', { active: selected }]}
                 role="tab"
-                class="folder-tab"
-                class:active={selected}
                 data-mode={tab.id}
                 aria-selected={selected}
                 tabindex={selected ? 0 : -1}
@@ -1848,7 +1846,7 @@
                 {#if tab.count > 0}
                   <span class="folder-tab-count">{tab.count}</span>
                 {/if}
-              </button>
+              </Button>
             {/each}
           </div>
           <FileListPane label={name + (activeFolderMode === 'assets' ? ' assets' : activeFolderMode === 'all' ? ' all files' : ' files')}>
@@ -1907,13 +1905,13 @@
 {/snippet}
 
 <div class="document-tree" class:compact={view.compact}>
-  <input class="importer-input" type="file" multiple hidden bind:this={importerInput}
+  <FileInput class="importer-input" multiple hidden bind:ref={importerInput}
     onchange={event => void importPicked(event.currentTarget.files)} />
   <div class="ft-header">
     <div class="ft-toolbar">
       <label class="ft-search">
         <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder={settled ? 'Search settled projects' : 'Search files'} aria-label={settled ? 'Search settled projects' : 'Search file names and text'}
+        <Input bind:ref={filterInput} bind:value={query} type="search" dir="auto" placeholder={settled ? 'Search settled projects' : 'Search files'} aria-label={settled ? 'Search settled projects' : 'Search file names and text'}
           autocomplete="off" spellcheck="false"
           onkeydown={event => {
             if (event.isComposing) return
@@ -1922,7 +1920,7 @@
             if (event.key === 'Enter' && needle) { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item:not(:disabled)')?.click() }
           }} />
         {#if query}
-          <button class="ft-clear" type="button" aria-label="Clear search" title="Clear search" onclick={() => clearSearch()}><X size={13} strokeWidth={2} /></button>
+          <Button variant="plain" class="ft-clear" aria-label="Clear search" title="Clear search" onclick={() => clearSearch()}><X size={13} strokeWidth={2} /></Button>
         {/if}
       </label>
       <Popover label="Files view" triggerClass="ghost sm icon view-options" width="12rem">
@@ -1931,17 +1929,17 @@
           <div class="ft-menu">
             {#each tabs as tab (tab.id)}
               {@const TabIcon = resolvePluginIcon(tab.icon)}
-              <button class="ft-menu-row" type="button" title={tab.title} onclick={() => { close(); onmode(tab.id) }}>
+              <Button variant="plain" class="ft-menu-row" title={tab.title} onclick={() => { close(); onmode(tab.id) }}>
                 <span dir="auto">{tab.label}</span><TabIcon size={15} />
-              </button>
+              </Button>
             {/each}
             {#if tabs.length}<hr />{/if}
             {#each options as option (option)}
-              <button class="ft-menu-row" type="button" aria-pressed={view[option]}
+              <Button variant="plain" class="ft-menu-row" aria-pressed={view[option]}
                 onclick={() => { view[option] = !view[option]; saveFileView(view) }}>
                 <span>{fileViewOptions[option]}</span>
                 {#if view[option]}<Check size={15} strokeWidth={2} aria-hidden="true" />{/if}
-              </button>
+              </Button>
             {/each}
           </div>
         {/snippet}
@@ -1976,9 +1974,9 @@
     {/if}
   </div>
   {#if settled || groups.settled.length}
-    <button type="button" class="settled" aria-pressed={settled} onclick={toggleSettled}>
+    <Button variant="plain" class="settled" aria-pressed={settled} onclick={toggleSettled}>
       {#if settled}<ArchiveRestore size={15} />Back to projects{:else}<Archive size={15} />Settled <span>{groups.settled.length}</span><ChevronRight size={14} />{/if}
-    </button>
+    </Button>
   {/if}
   <SidebarUsage />
 </div>
@@ -1994,10 +1992,10 @@
     <p><bdi dir="auto">{asset.name}</bdi> · {t('confirmDelete')}</p>
     <p class="asset-delete-path" dir="ltr">{asset.path}</p>
     <div class="toolbar">
-      <button type="button" disabled={deletingAsset} onclick={() => { deleteAssetTarget = undefined }}>{t('cancel')}</button>
-      <button type="button" class="danger" disabled={deletingAsset} onclick={() => void confirmDeleteAsset()}>
+      <Button disabled={deletingAsset} onclick={() => { deleteAssetTarget = undefined }}>{t('cancel')}</Button>
+      <Button variant="danger" disabled={deletingAsset} onclick={() => void confirmDeleteAsset()}>
         <Trash2 size={15} strokeWidth={1.75} /> {t('delete')}
-      </button>
+      </Button>
     </div>
     {#if error}<p role="alert" class="error">{error}</p>{/if}
   </Modal>
@@ -2009,23 +2007,23 @@
     <p class="manage-target"><bdi>{file.path.slice(0, -file.extension.length)}</bdi>{file.extension}</p>
     {#if fileDialog.action === 'Move'}
       <label>{t('destinationFolder')}
-        <select dir="auto" bind:value={destination}>
+        <Select dir="auto" bind:value={destination}>
           <option value="">{t('workspaceRoot')}</option>
           {#each fileFolders as folder (folder)}
             <option value={folder + '/'}>{folder}</option>
           {/each}
-        </select>
+        </Select>
       </label>
     {:else}
       <p>{t('confirmDelete')}</p>
     {/if}
     <div class="toolbar">
-      <button disabled={busy} onclick={() => { fileDialog = undefined }}>{t('cancel')}</button>
+      <Button disabled={busy} onclick={() => { fileDialog = undefined }}>{t('cancel')}</Button>
       {#if fileDialog.action === 'Move'}
-        <button class="primary" disabled={busy || destination === parentPath(file)}
-          onclick={() => void changeFile(file, destination + file.name)}>{t('move')}</button>
+        <Button variant="primary" disabled={busy || destination === parentPath(file)}
+          onclick={() => void changeFile(file, destination + file.name)}>{t('move')}</Button>
       {:else}
-        <button class="danger" disabled={busy} onclick={() => void changeFile(file)}>{t('delete')}</button>
+        <Button variant="danger" disabled={busy} onclick={() => void changeFile(file)}>{t('delete')}</Button>
       {/if}
     </div>
     {#if error}<p role="alert" class="error">{error}</p>{/if}
@@ -2040,36 +2038,36 @@
       <p class="manage-target" dir="auto">{targetName}</p>
       {#if item.type === 'document'}
         <label>{t('destinationFolder')}
-          <select dir="auto" bind:value={destination}>
+          <Select dir="auto" bind:value={destination}>
             <option value="">{t('workspaceRoot')}</option>
             {#each studio.folders as folder (folder.id)}
               <option value={folder.id}>{folder.name}</option>
             {/each}
-          </select>
+          </Select>
         </label>
       {/if}
       <div class="toolbar">
         {#if item.type === 'document'}
-          <button class="primary" disabled={busy || (destination || null) === item.row.folderId}
-            onclick={() => void move()}>{t('move')}</button>
+          <Button variant="primary" disabled={busy || (destination || null) === item.row.folderId}
+            onclick={() => void move()}>{t('move')}</Button>
         {/if}
-        <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
-        <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
+        <IconButton variant="secondary" title={t('moveUp')} label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></IconButton>
+        <IconButton variant="secondary" title={t('moveDown')} label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></IconButton>
       </div>
     {:else if action === 'template' && target}
       <form class="form" onsubmit={event => void saveTemplate(event)}>
-        <label>{t('name')} <input dir="auto" required bind:value={templateName} /></label>
+        <label>{t('name')} <Input dir="auto" required bind:value={templateName} /></label>
         <p class="setting-hint">Use saved templates from Add → From template or Document tools.</p>
         <div class="toolbar">
-          <button type="button" disabled={busy} onclick={() => { action = null }}>{t('cancel')}</button>
-          <button class="primary" disabled={busy || !templateName.trim()}><LayoutTemplate size={15} strokeWidth={1.75} /> {t('save')}</button>
+          <Button disabled={busy} onclick={() => { action = null }}>{t('cancel')}</Button>
+          <Button variant="primary" type="submit" disabled={busy || !templateName.trim()}><LayoutTemplate size={15} strokeWidth={1.75} /> {t('save')}</Button>
         </div>
       </form>
     {:else if action === 'delete'}
       <p><bdi>{targetName}</bdi>{target?.type !== 'document' ? ' ' + t('andContents') : ''} · {t('confirmDelete')}</p>
       <div class="toolbar">
-        <button disabled={busy} onclick={() => { action = null }}>{t('cancel')}</button>
-        <button class="danger" disabled={busy} onclick={() => void remove()}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
+        <Button disabled={busy} onclick={() => { action = null }}>{t('cancel')}</Button>
+        <Button variant="danger" disabled={busy} onclick={() => void remove()}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</Button>
       </div>
     {/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}
@@ -2093,18 +2091,18 @@
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.view-options) { color: var(--muted); }
   .ft-toolbar :global(.view-options[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
-  .ft-toolbar .ft-menu-row { justify-content: space-between; }
-  .ft-toolbar .ft-menu-row :global(svg) { color: var(--accent); }
+  .ft-toolbar .ft-menu :global(.ft-menu-row) { justify-content: space-between; }
+  .ft-toolbar .ft-menu :global(.ft-menu-row svg) { color: var(--accent); }
   .card-head :global(.card-new) {
     min-block-size: 26px;
     gap: 3px;
     border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
     font-weight: 550;
     padding: 0 7px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--file-surface);
     color: var(--ink);
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   .card-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) {
     background: var(--pressed);
@@ -2118,7 +2116,7 @@
     block-size: var(--h-compact);
     padding-inline: 8px 3px;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--hover);
     color: var(--quiet);
     cursor: text;
@@ -2129,7 +2127,7 @@
   @media (prefers-reduced-motion: reduce) {
     .ft-search { transition: none; }
   }
-  .ft-search input {
+  .ft-search :global(input) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: 0;
@@ -2140,10 +2138,11 @@
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .ft-search input::placeholder { color: var(--muted); font-weight: 400; }
-  .ft-search input::-webkit-search-cancel-button { appearance: none; }
-  .ft-search input:is(:focus-visible, :hover) { outline: none; box-shadow: none; border-color: transparent; }
-  .ft-clear {
+  .ft-search :global(input::placeholder) { color: var(--muted); font-weight: 400; }
+  .ft-search :global(input::-webkit-search-cancel-button) { appearance: none; }
+  .ft-search :global(input:is(:focus-visible, :hover)) { outline: none; box-shadow: none; border-color: transparent; }
+  .ft-search :global(.ft-clear), .document-tree :global(.ft-action) { display: grid; place-items: center; }
+  .ft-search :global(.ft-clear) {
     flex: none;
     inline-size: 22px;
     min-block-size: 22px;
@@ -2152,7 +2151,7 @@
     background: transparent;
     color: var(--quiet);
   }
-  .ft-clear:hover:not(:disabled) { color: var(--ink); }
+  .ft-search :global(.ft-clear:hover:not(:disabled)) { color: var(--ink); }
 
   /* Popovers from this header sit on the elevated surface. */
   .ft-header :global([popover]), .card-head :global([popover]) {
@@ -2165,8 +2164,9 @@
   }
   .ft-menu { display: grid; gap: 0; }
   .ft-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
-  .ft-menu-row {
+  .ft-menu :global(.ft-menu-row) {
     display: flex;
+    align-items: center;
     justify-content: start;
     gap: 8px;
     inline-size: 100%;
@@ -2179,9 +2179,9 @@
     font-size: var(--fs-13);
     font-weight: 400;
   }
-  .ft-menu-row :global(svg) { color: var(--muted); }
-  .ft-menu-row.subtype { padding-inline-start: 26px; color: var(--muted); }
-  .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
+  .ft-menu :global(.ft-menu-row svg) { color: var(--muted); }
+  .ft-menu :global(.ft-menu-row.subtype) { padding-inline-start: 26px; color: var(--muted); }
+  .ft-menu :global(.ft-menu-row:is(:hover, :focus-visible):not(:disabled)) { outline: none; background: var(--hover); }
 
   /* Keep file tools accessible on short windows. */
   .tree-scroll {
@@ -2204,16 +2204,16 @@
     --project-bg: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
     background: var(--project-bg);
     border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-    border-radius: 17px;
+    border-radius: calc(var(--r-modal) + 3px);
     margin-block-end: 11px;
   }
   .card.working {
     border-color: transparent;
     background: linear-gradient(var(--project-bg), var(--project-bg)) padding-box, var(--ai-rim) border-box;
   }
-  .working-label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; font-weight: 500; }
-  .card.active { --project-bg: light-dark(#e7f0ff, #233752); }
-  .card.custom .card-title {
+  .working-label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
+  .card.active { --project-bg: var(--active-project); }
+  .card.custom :global(.card-title) {
     --ink: var(--project-ink);
     --muted: var(--project-ink);
     --paper: var(--project-bg);
@@ -2261,15 +2261,15 @@
     gap: 2px;
     margin: 0 8px 6px;
     padding: 2px;
-    border-radius: 9px;
+    border-radius: var(--r-title);
     background: light-dark(
       color-mix(in srgb, var(--ink) 6%, var(--project-bg)),
-      color-mix(in srgb, #000 22%, var(--project-bg))
+      color-mix(in srgb, var(--shade) 22%, var(--project-bg))
     );
     border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
     container-type: inline-size;
   }
-  .folder-tab {
+  .folder-tabs :global(.folder-tab) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2279,36 +2279,34 @@
     min-block-size: 24px;
     padding: 0 6px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-small);
     background: transparent;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
-  .folder-tab:hover:not(.active) {
+  .folder-tabs :global(.folder-tab:hover:not(.active)) {
     color: var(--ink);
     background: color-mix(in srgb, var(--ink) 5%, transparent);
   }
-  .folder-tab:focus-visible {
+  .folder-tabs :global(.folder-tab:focus-visible) {
     outline: none;
     box-shadow: none;
     color: var(--accent);
     background: var(--selection);
   }
-  .folder-tab.active {
+  .folder-tabs :global(.folder-tab.active) {
     background: light-dark(
       var(--paper),
       color-mix(in srgb, var(--ink) 14%, var(--project-bg))
     );
     color: var(--ink);
     font-weight: 600;
-    box-shadow:
-      0 1px 2px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 35%)),
-      inset 0 1px 0 light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 9%));
+    box-shadow: var(--ui-choice-shadow);
   }
   .folder-tab-label {
     min-inline-size: 0;
@@ -2317,18 +2315,18 @@
   }
   .folder-tab-count {
     flex: none;
-    font-size: 10.5px;
+    font-size: var(--fs-badge);
     font-weight: 500;
     color: var(--quiet);
     font-variant-numeric: tabular-nums;
   }
-  .folder-tab.active .folder-tab-count { color: var(--muted); }
+  .folder-tabs :global(.folder-tab.active .folder-tab-count) { color: var(--muted); }
   @container (max-width: 215px) {
-    .folder-tab { padding: 0 4px; font-size: 11.5px; }
+    .folder-tabs :global(.folder-tab) { padding: 0 4px; font-size: var(--fs-11-5); }
     .folder-tab-count { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .folder-tab { transition: none; }
+    .folder-tabs :global(.folder-tab) { transition: none; }
   }
 
   /* Assets & external folder rows */
@@ -2342,7 +2340,7 @@
     white-space: nowrap;
   }
   .asset-size {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--quiet);
     font-variant-numeric: tabular-nums;
     font-weight: 450;
@@ -2350,22 +2348,22 @@
   .ext-chip {
     flex: none;
     padding: 1px 5px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: color-mix(in srgb, var(--ink) 7%, transparent);
     color: var(--muted);
-    font-size: 10px;
+    font-size: var(--fs-10);
     font-weight: 600;
     line-height: 15px;
     letter-spacing: 0.02em;
     text-transform: uppercase;
   }
-  .external-row .ft-item {
+  .external-row :global(.ft-item) {
     color: var(--muted);
     font-weight: 450;
   }
   .external-row .external-icon { color: var(--quiet); }
   .external-row .ext-chip { margin-inline-start: auto; }
-  .external-row:hover .ft-item { color: var(--ink); }
+  .external-row:hover :global(.ft-item) { color: var(--ink); }
   .all-section-divider {
     block-size: 1px;
     margin: 7px 6px;
@@ -2389,10 +2387,10 @@
   @container (max-width: 215px) {
     .asset-meta .ext-chip { display: none; }
   }
-  .card:has(button.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
+  .card:has(:global(button.card-title:hover)), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
   .card-head {
     background: var(--project-bg);
-    border-radius: 16px;
+    border-radius: calc(var(--r-modal) + 2px);
     padding: 13px 14px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -2400,8 +2398,10 @@
     gap: 9px;
     min-block-size: 75px;
   }
-  .card-head .card-title {
+  .card-head :global(.card-title) {
     display: grid;
+    background: transparent;
+    text-align: start;
     align-items: center;
     flex: 1;
     min-inline-size: 0;
@@ -2409,30 +2409,30 @@
     gap: 13px;
     padding: 0;
     color: var(--ink);
-    border-radius: 7px;
+    border-radius: var(--r-small);
   }
-  .card-head .card-title > span { min-inline-size: 0; }
-  .card-head .card-title:focus-visible { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .card-head :global(.card-title > span) { min-inline-size: 0; }
+  .card-head :global(.card-title:focus-visible) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .monogram {
     display: grid;
     place-items: center;
     inline-size: 100%;
     aspect-ratio: 1;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     background: color-mix(in srgb, var(--ink) 9%, transparent);
     font-weight: 650;
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   .card-name {
     display: block;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    font-size: 18px;
+    font-size: var(--fs-18);
     line-height: 25px;
     font-weight: 610;
     letter-spacing: -.45px;
-    text-align: left;
+    text-align: start;
   }
   .card-name:dir(rtl) { letter-spacing: normal; }
   .project-summary {
@@ -2442,37 +2442,37 @@
     gap: 3px 14px;
     margin-top: 6px;
     color: color-mix(in srgb, var(--ink) 72%, var(--paper));
-    font-size: 13px;
+    font-size: var(--fs-13);
     line-height: 18px;
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
   .project-summary > span { display: inline-flex; align-items: center; gap: 4px; }
   .project-summary > span + .chats {
-    border-left: 1px solid color-mix(in srgb, var(--ink) 13%, transparent);
-    padding-left: 12px;
+    border-inline-start: 1px solid color-mix(in srgb, var(--ink) 13%, transparent);
+    padding-inline-start: 12px;
   }
   .card-side { display: grid; justify-items: end; gap: 4px; }
   .card-actions { display: flex; align-items: center; gap: 5px; }
   @container (max-width: 392px) {
     .card-head { padding: 12px 11px; gap: 5px; min-block-size: 71px; }
-    .card-head .card-title { grid-template-columns: 36px minmax(0, 1fr); gap: 9px; }
-    .card-name { font-size: 15px; }
+    .card-head :global(.card-title) { grid-template-columns: 36px minmax(0, 1fr); gap: 9px; }
+    .card-name { font-size: var(--fs-15); }
     .project-summary { column-gap: 9px; line-height: 16px; }
-    .project-summary > span + .chats { padding-left: 8px; }
+    .project-summary > span + .chats { padding-inline-start: 8px; }
     .card-actions { gap: 2px; }
   }
   @container (max-width: 330px) {
-    .project-summary { column-gap: 5px; font-size: 11px; }
+    .project-summary { column-gap: 5px; font-size: var(--fs-11); }
     .project-summary > span { gap: 2px; }
     .project-summary :global(svg) { width: 13px; }
-    .project-summary > span + .chats { padding-left: 4px; }
+    .project-summary > span + .chats { padding-inline-start: 4px; }
   }
   @container (max-width: 270px) {
     .card-head { padding-inline: 7px; }
-    .card-head .card-title { grid-template-columns: 32px minmax(0, 1fr); gap: 6px; }
-    .monogram { font-size: 12px; }
-    .project-summary { column-gap: 3px; font-size: 10px; }
+    .card-head :global(.card-title) { grid-template-columns: 32px minmax(0, 1fr); gap: 6px; }
+    .monogram { font-size: var(--fs-12); }
+    .project-summary { column-gap: 3px; font-size: var(--fs-10); }
     .project-summary > span { gap: 1px; }
     .project-summary :global(svg) { width: 11px; }
   }
@@ -2481,7 +2481,7 @@
     min-block-size: 0;
     padding: 0;
   }
-  .card:not(.active) .card-title {
+  .card:not(.active) :global(.card-title) {
     grid-template-columns: 16px minmax(0, 1fr) auto;
     inline-size: 100%;
     min-block-size: 46px;
@@ -2489,8 +2489,8 @@
     gap: 10px;
     border-radius: inherit;
   }
-  .card:not(.active) .card-name { font-size: 14px; letter-spacing: normal; }
-  .card:not(.active) .card-title :global(svg) { opacity: .75; }
+  .card:not(.active) .card-name { font-size: var(--fs-14); letter-spacing: normal; }
+  .card:not(.active) :global(.card-title svg) { opacity: .75; }
   .card.active .ft-row { margin-inline: 0; }
   .card.active .ft-empty { padding-inline: 8px; }
 
@@ -2501,14 +2501,17 @@
     align-items: center;
     min-block-size: var(--file-height);
     margin: 0 6px;
-    border-radius: 9px;
+    border-radius: var(--r-title);
     color: var(--ink);
     background: var(--row-bg);
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
-  .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--line); }
-  .ft-row:has(.ft-item:focus-visible) { --row-bg: var(--selection); color: var(--accent); }
-  .ft-item {
+  .ft-row.menu-open { box-shadow: var(--ui-switch-shadow); }
+  .ft-row:has(:global(.ft-item:focus-visible)) { --row-bg: var(--selection); color: var(--accent); }
+  .ft-row :global(.ft-item) {
+    display: inline-flex;
+    white-space: nowrap;
+    align-items: center;
     flex: 1;
     min-inline-size: 0;
     min-block-size: var(--file-height);
@@ -2524,17 +2527,16 @@
     font-weight: 400;
     text-align: start;
   }
-  .ft-item:hover:not(:disabled) { background: transparent; }
-  .ft-item:focus-visible { outline: none; }
+  .document-tree :global(.ft-item:focus-visible) { outline: none; }
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .folder-tools { display: flex; align-items: center; justify-content: space-between; padding-inline: 10px 3px; color: var(--muted); font-size: var(--fs-12); }
-  .ft-row.folder:is(:hover, :focus-within, .menu-open) .ft-item { padding-inline-end: 48px; }
-  .ft-row.folder .ft-item { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
-  .current .ft-item { font-weight: 600; }
+  .ft-row.folder:is(:hover, :focus-within, .menu-open) :global(.ft-item) { padding-inline-end: 48px; }
+  .ft-row.folder :global(.ft-item) { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
+  .current :global(.ft-item) { font-weight: 600; }
 
   /* Hover actions fade in over the label end, on the row's own tint. */
   .ft-actions { display: flex; align-items: center; gap: 0; padding-inline-end: 3px; }
-  .ft-action {
+  .document-tree :global(.ft-action) {
     flex: none;
     inline-size: 22px;
     min-block-size: 22px;
@@ -2543,7 +2545,7 @@
     background: transparent;
     color: var(--quiet);
   }
-  .ft-action:hover:not(:disabled) { background: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 9%)); color: var(--ink); }
+  .document-tree :global(.ft-action:hover:not(:disabled)) { background: var(--tree-active); color: var(--ink); }
   @media (hover: hover) {
     .ft-actions {
       position: absolute;
@@ -2560,14 +2562,16 @@
 
   }
 
-  .pin-label, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
-  .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
-  .show-all:hover { background: var(--hover); color: var(--ink); }
+  .pin-label, .document-tree :global(.settled) { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
+  .document-tree :global(.show-all), .document-tree :global(.settled) { display: inline-flex; align-items: center; border-radius: var(--r-control); }
+  .document-tree :global(.show-all) { min-block-size: var(--h-control); background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
+  .document-tree :global(.show-all:hover) { background: var(--hover); color: var(--ink); }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
   .group-gap { block-size: 7px; }
-  .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
-  .settled span { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
-  .settled:hover { background: var(--hover); color: var(--ink); }
+  .document-tree :global(.settled) { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
+  .document-tree :global(.settled span) { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
+  .document-tree :global(.settled[aria-pressed="true"]) { background: var(--selection); color: var(--accent); }
+  .document-tree :global(.settled:hover) { background: var(--hover); color: var(--ink); }
   .ft-row.file-card {
     isolation: isolate;
     flex-wrap: wrap;
@@ -2576,17 +2580,17 @@
   .file-card + .file-card { margin-block-start: 8px; }
   .ft-row.file-card.current { --row-bg: color-mix(in srgb, var(--ink) 11%, var(--paper)); }
   .type-icon { display: flex; }
-  .file-card .ft-item { gap: 9px; font-weight: 500; }
-  .file-card.current .ft-item { font-weight: 650; }
+  .file-card :global(.ft-item) { gap: 9px; font-weight: 500; }
+  .file-card.current :global(.ft-item) { font-weight: 650; }
   .file-card :global(svg) { flex: none; }
-  .file-card [lang="dv"] { font-size: 16px; }
+  .file-card [lang="dv"] { font-size: var(--fs-16); }
   .tab-count {
     margin-inline-start: auto;
     padding: 0 5px;
     min-inline-size: 22px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: color-mix(in srgb, var(--ink) 10%, transparent);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
     line-height: 18px;
     font-variant-numeric: tabular-nums;
@@ -2602,7 +2606,7 @@
     color: var(--muted);
   }
   .ft-row.source {
-    --source-color: light-dark(#235db1, #92bfff);
+    --source-color: var(--accent);
     background: color-mix(in srgb, var(--source-color) 6%, transparent);
     padding-inline: 10px 7px;
     gap: 8px;
@@ -2612,27 +2616,27 @@
   .source :global(svg) { color: var(--source-color); }
   .source-name { display: flex; min-inline-size: 0; flex: 1; }
   .source-name span { flex: none; white-space: nowrap; color: var(--muted); }
-  .import-action {
+  .document-tree :global(.import-action) {
     flex: none;
     white-space: nowrap;
     color: var(--source-color);
     background: color-mix(in srgb, currentColor 12%, transparent);
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-weight: 600;
     padding: 0 9px;
     min-block-size: 23px;
-    border-radius: 7px;
+    border-radius: var(--r-small);
   }
-  .import-action:hover:enabled { background: color-mix(in srgb, currentColor 22%, transparent); }
+  .document-tree :global(.import-action:hover:enabled) { background: color-mix(in srgb, currentColor 22%, transparent); }
 
-  .ft-rename {
+  .document-tree :global(.ft-rename) {
     flex: 1;
     min-inline-size: 0;
     min-block-size: var(--file-height);
     margin-inline-start: 5px;
     padding: 0 8px;
     border: 1px solid var(--field-line);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--paper);
     font-size: var(--fs-13);
   }
@@ -2655,7 +2659,7 @@
   }
   mark {
     padding: 0 1px;
-    border-radius: 3px;
+    border-radius: var(--r-link);
     background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
     color: var(--ink);
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import { renderRichDocument, type RichContext } from '../markdown'
   import { RenderedCanvas } from './renderedCanvas'
   import { tick, untrack } from 'svelte'
@@ -82,19 +83,19 @@
 <div class="table-editor" bind:this={root}>
   <div class="tools" role="toolbar" aria-label="Table" dir="ltr" lang="en">
     <div class="group">
-      <button type="button" class="ghost sm" {disabled} title="Add a row below" aria-label="Add row" onclick={() => change(addRow(model, at.r))}><Rows3 size={14} />Row</button>
-      <button type="button" class="ghost sm" {disabled} title="Add a column after" aria-label="Add column after" onclick={() => change(addColumn(model, at.c))}><Columns3 size={14} />Column</button>
+      <Button variant="ghost" size="sm" {disabled} title="Add a row below" aria-label="Add row" onclick={() => change(addRow(model, at.r))}><Rows3 size={14} />Row</Button>
+      <Button variant="ghost" size="sm" {disabled} title="Add a column after" aria-label="Add column after" onclick={() => change(addColumn(model, at.c))}><Columns3 size={14} />Column</Button>
     </div>
     <div class="group">
-      <button type="button" class="ghost sm icon previous" disabled={disabled || !at.c} aria-label="Merge with previous cell" title="Merge with previous cell"
-        onclick={() => change(merge(model, at.r, at.c, '<'))}><ArrowLeftToLine size={14} /></button>
-      <button type="button" class="ghost sm icon" disabled={disabled || !at.r} aria-label="Merge with cell above" title="Merge with cell above"
-        onclick={() => change(merge(model, at.r, at.c, '^'))}><ArrowUpToLine size={14} /></button>
-      <button type="button" class="ghost sm icon" disabled={disabled || !['<', '^'].includes(model.rows[at.r]?.[at.c] ?? '')} aria-label="Split cell" title="Split cell"
-        onclick={() => change(split(model, at.r, at.c))}><SquareSplitHorizontal size={14} /></button>
+      <Button variant="ghost" size="sm" class="icon previous" disabled={disabled || !at.c} aria-label="Merge with previous cell" title="Merge with previous cell"
+        onclick={() => change(merge(model, at.r, at.c, '<'))}><ArrowLeftToLine size={14} /></Button>
+      <Button variant="ghost" size="sm" class="icon" disabled={disabled || !at.r} aria-label="Merge with cell above" title="Merge with cell above"
+        onclick={() => change(merge(model, at.r, at.c, '^'))}><ArrowUpToLine size={14} /></Button>
+      <Button variant="ghost" size="sm" class="icon" disabled={disabled || !['<', '^'].includes(model.rows[at.r]?.[at.c] ?? '')} aria-label="Split cell" title="Split cell"
+        onclick={() => change(split(model, at.r, at.c))}><SquareSplitHorizontal size={14} /></Button>
     </div>
     <label class="width">Width
-      <input type="number" min="5" max="95" step="5" aria-label="Column width in percent" {disabled} value={sizes[at.c]}
+      <Input type="number" min="5" max="95" step="5" aria-label="Column width in percent" {disabled} value={sizes[at.c]}
         onchange={event => {
           const raw = event.currentTarget.value.trim()
           const parsed = raw === '' ? Number.NaN : Number(raw)
@@ -106,10 +107,10 @@
         }} />%
     </label>
     <div class="group remove">
-      <button type="button" class="ghost sm" disabled={disabled || !at.r} aria-label="Delete row" title="Delete this row" onclick={() => change(removeRow(model, at.r))}><Trash2 size={14} />Row</button>
-      <button type="button" class="ghost sm" disabled={disabled || model.align.length === 1} aria-label="Delete column" title="Delete this column" onclick={() => change(removeColumn(model, at.c))}><Trash2 size={14} />Column</button>
+      <Button variant="ghost" size="sm" disabled={disabled || !at.r} aria-label="Delete row" title="Delete this row" onclick={() => change(removeRow(model, at.r))}><Trash2 size={14} />Row</Button>
+      <Button variant="ghost" size="sm" disabled={disabled || model.align.length === 1} aria-label="Delete column" title="Delete this column" onclick={() => change(removeColumn(model, at.c))}><Trash2 size={14} />Column</Button>
     </div>
-    <button type="button" class="ghost sm done" title="Finish editing the table (Escape)" onclick={onexit}><Check size={14} />Done</button>
+    <Button variant="ghost" size="sm" class="done" title="Finish editing the table (Escape)" onclick={onexit}><Check size={14} />Done</Button>
   </div>
   <div class="cells">
     <table style:min-inline-size="{model.align.length * 72}px">
@@ -138,20 +139,20 @@
   .tools {
     display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px;
     margin-block-end: 6px; padding: 4px; border-radius: var(--r-control);
-    background: var(--chrome); box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--chrome); box-shadow: var(--ui-switch-shadow);
     font: var(--fs-12)/1.35 var(--ui-font); color: var(--muted); user-select: none;
   }
   .group { display: inline-flex; align-items: center; gap: 1px; }
   .group + .group, .remove { padding-inline-start: 4px; border-inline-start: 1px solid var(--line); }
-  .tools button.sm { padding-inline: 4px; gap: 3px; font-size: var(--fs-12); }
-  .tools button.icon { inline-size: 24px; padding: 0; }
-  .tools button:hover:enabled { color: var(--ink); }
-  .tools button:disabled { opacity: .55; }
-  .tools .remove button:hover:enabled { color: var(--danger); background: var(--danger-tint); }
-  .tools .done { margin-inline-start: auto; color: var(--accent); background: var(--accent-tint); }
-  .table-editor:dir(rtl) .previous :global(svg) { transform: scaleX(-1); }
+  .tools :global(button.sm) { padding-inline: 4px; gap: 3px; font-size: var(--fs-12); }
+  .tools :global(button.icon) { inline-size: 24px; padding: 0; }
+  .tools :global(button:hover:enabled) { color: var(--ink); }
+  .tools :global(button:disabled) { opacity: .55; }
+  .tools .remove :global(button:hover:enabled) { color: var(--danger); background: var(--danger-tint); }
+  .tools :global(.done) { margin-inline-start: auto; color: var(--accent); background: var(--accent-tint); }
+  .table-editor:dir(rtl) :global(.previous svg) { transform: scaleX(-1); }
   .width { display: inline-flex; align-items: center; gap: 3px; padding-inline: 0; color: var(--muted); }
-  .width input {
+  .width :global(input) {
     inline-size: 56px; min-block-size: var(--h-compact); padding: 2px 5px;
     border-radius: var(--r-chip); font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
   }
@@ -169,7 +170,7 @@
   td { border: 1px solid var(--field-line); padding: 0; }
   tr:first-child td { background: var(--hover); font-weight: 600; border-block-end-color: color-mix(in srgb, currentColor 28%, transparent); }
   td:hover { background: var(--hover); }
-  tr td:focus-within { background: var(--accent-tint); box-shadow: inset 0 -2px var(--accent-solid); }
+  tr td:focus-within { background: var(--accent-tint); background-image: linear-gradient(var(--accent-solid), var(--accent-solid)); background-repeat: no-repeat; background-position: bottom; background-size: 100% 2px; }
   td [data-cell] :global(p) { margin: 0; font: inherit; }
   td [data-cell] {
     overflow-wrap: anywhere; min-block-size: 1.8em; white-space: pre-wrap;

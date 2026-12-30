@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, ColorInput, Input, Select, Textarea } from '../ui'
   import { onMount, untrack } from 'svelte'
   import { ScanLine, Plus, X } from '@lucide/svelte'
   import FontPicker from '../components/FontPicker.svelte'
@@ -74,7 +75,7 @@
   max = 100000,
 )}
   <label>
-    {label}<input
+    {label}<Input
       type="number"
       value={Number(value.toFixed(3))}
       {step}
@@ -89,9 +90,9 @@
 {/snippet}
 {#snippet choice(label: string, value: string, values: string[], update: (value: string) => void)}
   <label>
-    {label}<select {value} onchange={(e) => update(e.currentTarget.value)}>
+    {label}<Select {value} onchange={(e) => update(e.currentTarget.value)}>
       {#each values as v}<option value={v}>{v}</option>{/each}
-    </select>
+    </Select>
   </label>
 {/snippet}
 {#snippet optionalColor(
@@ -102,15 +103,13 @@
 )}
   <div class="swatch opt-swatch">
     <label class="toggle">
-      <input
-        type="checkbox"
+      <Checkbox
         checked={!!value}
         onchange={(e) => update(e.currentTarget.checked ? fallback : '')}
       />{label}
     </label>
     {#if value}
-      <input
-        type="color"
+      <ColorInput
         aria-label={label}
         value={value.slice(0, 7)}
         onchange={(e) => update(e.currentTarget.value)}
@@ -120,8 +119,7 @@
 {/snippet}
 {#snippet color(label: string, value: string | undefined, update: (value: string) => void)}
   <label class="swatch">
-    {label}<input
-      type="color"
+    {label}<ColorInput
       value={value?.slice(0, 7) || '#000000'}
       onchange={(e) => update(e.currentTarget.value)}
     />
@@ -163,21 +161,21 @@
           {@render gradient(a.backgroundGradient, a.backgroundColor, (v) => d.art({ backgroundGradient: v }))}
         </div>
         <label>
-          Caption<textarea
-            rows="2"
+          Caption<Textarea
+            rows={2}
             dir="auto"
             value={a.caption || ''}
-            onchange={(e) => void d.art({ caption: e.currentTarget.value })}></textarea>
+            onchange={(e) => void d.art({ caption: e.currentTarget.value })}></Textarea>
         </label>
         <label>
-          Alt text<textarea
-            rows="2"
+          Alt text<Textarea
+            rows={2}
             dir="auto"
             value={a.altText || ''}
-            onchange={(e) => void d.art({ altText: e.currentTarget.value })}></textarea>
+            onchange={(e) => void d.art({ altText: e.currentTarget.value })}></Textarea>
         </label>
         <label>
-          Context documents<select
+          Context documents<Select
             aria-label="Add context document"
             onchange={(e) => {
               const id = e.currentTarget.value
@@ -189,23 +187,23 @@
             {#each docs.filter((v) => !ids.includes(v.id)) as doc}<option dir="auto" value={doc.id}>
                 {doc.title}
               </option>{/each}
-          </select>
+          </Select>
         </label>
         {#each ids as id}
-          <button
-            class="chip ghost"
+          <Button
+            variant="ghost" class="chip"
             title="Remove context"
             onclick={() => void d.context(ids.filter((s) => s !== id))}
           >
             <bdi dir="auto">{docs.find((v) => v.id === id)?.title || 'Missing reference'}</bdi><X size={13} />
-          </button>
+          </Button>
         {/each}
       </fieldset>
-      <button class="lint" onclick={() => void d.lint()}><ScanLine size={14} />Check design</button>
+      <Button class="lint" onclick={() => void d.lint()}><ScanLine size={14} />Check design</Button>
       {#if d.findings}{#each d.findings as f}
-          <button class="finding ghost" onclick={() => d.focusLayer(f.layerId)}>
+          <Button variant="ghost" class="finding" onclick={() => d.focusLayer(f.layerId)}>
             <bdi dir="auto">{d.scene?.layers.find((v) => v.id === f.layerId)?.name || 'Layer'}</bdi>{f.message}
-          </button>
+          </Button>
         {:else}<p>No issues found.</p>{/each}{/if}
     </details>
     {#if l}
@@ -264,12 +262,12 @@
             </div>
             {#if l.kind === 'text'}
               <h4>Typography</h4>
-              <textarea
+              <Textarea
                 aria-label="Text content"
                 dir="auto"
-                rows="3"
+                rows={3}
                 value={l.content || ''}
-                onchange={(e) => patch('content', e.currentTarget.value)}></textarea>
+                onchange={(e) => patch('content', e.currentTarget.value)}></Textarea>
               <FontPicker
                 label="Font"
                 value={l.fontFamily || ''}
@@ -299,15 +297,14 @@
                 {@render optionalColor('Outline color', l.outlineColor, '#ffffff', (v) => patch('outlineColor', v))}
               </div>
               <label class="toggle">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={l.autoFit}
                   onchange={(e) => patch('autoFit', e.currentTarget.checked)}
                 />Auto fit
               </label>
-              <button onclick={() => void d.run([{ op: 'apply_smart_scrim', id: l.id }])}>
+              <Button onclick={() => void d.run([{ op: 'apply_smart_scrim', id: l.id }])}>
                 <Plus size={14} />Contrast scrim
-              </button>
+              </Button>
             {/if}
           </fieldset>
         </details>
@@ -359,8 +356,7 @@
               {/if}
 
               <label class="toggle">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={!!sh}
                   onchange={(e) => setShadow(e.currentTarget.checked ? { ...shadow } : null)}
                 />Drop shadow
@@ -387,11 +383,11 @@
     flex: 1;
     overflow: auto;
     padding: 2px 14px 24px;
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   .inspector :global(summary),
   h4 {
-    font-size: 13px;
+    font-size: var(--fs-13);
     font-weight: 600;
     cursor: pointer;
     margin: 0;
@@ -416,7 +412,7 @@
   }
   .inspector :global(small),
   p {
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-weight: 400;
     color: var(--muted);
   }
@@ -449,23 +445,27 @@
     flex-direction: column;
     gap: 4px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-12);
     min-width: 0;
   }
-  input:not([type='checkbox']),
-  select,
-  textarea {
+  label :global(input:not([type='checkbox'])),
+  label :global(select),
+  fieldset > :global(textarea),
+  label :global(textarea) {
     min-inline-size: 0;
     width: 100%;
     box-sizing: border-box;
-    font-size: 13px;
+    font-size: var(--fs-13);
     padding: 5px 8px;
   }
-  input[type='color'] {
+  .opt-swatch :global(input[type='color']),
+  label :global(input[type='color']) {
+    width: 100%;
     height: 30px;
     padding: 2px 4px;
   }
-  textarea {
+  fieldset > :global(textarea),
+  label :global(textarea) {
     resize: vertical;
     min-height: 52px;
   }
@@ -474,13 +474,13 @@
     padding-bottom: 0;
   }
   .toggle,
-  .chip {
+  .inspector :global(.chip) {
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 7px;
   }
-  .chip {
+  .inspector :global(.chip) {
     align-self: flex-start;
     justify-content: flex-start;
     max-width: 100%;
@@ -491,14 +491,15 @@
     gap: 4px;
     min-width: 0;
   }
-  .lint {
+  .inspector :global(.lint) {
     margin-top: 14px;
   }
-  button {
+  fieldset > :global(button),
+  details > :global(button) {
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
-  .finding {
+  .inspector :global(.finding) {
     display: flex;
     align-items: flex-start;
     flex-direction: column;
@@ -507,7 +508,7 @@
     width: 100%;
     margin-top: 6px;
   }
-  .finding bdi {
+  .inspector :global(.finding bdi) {
     font-weight: 600;
     max-width: 100%;
   }

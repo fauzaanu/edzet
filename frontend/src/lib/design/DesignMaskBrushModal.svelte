@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Slider } from '../ui'
   import Modal from '../components/Modal.svelte'
   import { onMount } from 'svelte'
   import { errorMessage } from '../api/errors'
@@ -199,8 +200,7 @@
   <div class="body">
     <fieldset aria-label="Brush" disabled={!ready || busy || painting}>
       <div class="modes" role="group" aria-label="Brush mode">
-        <button
-          type="button"
+        <Button
           class="quiet"
           aria-pressed={mode === 'reveal'}
           onclick={() => {
@@ -208,9 +208,8 @@
           }}
         >
           Keep
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           class="quiet"
           aria-pressed={mode === 'erase'}
           onclick={() => {
@@ -218,15 +217,15 @@
           }}
         >
           Erase
-        </button>
+        </Button>
       </div>
       <label>
         Brush size <output>{size} px</output>
-        <input type="range" min="1" max={maxSize} bind:value={size} />
+        <Slider min="1" max={maxSize} bind:value={size} />
       </label>
       <label>
         Hardness <output>{hardness}%</output>
-        <input type="range" min="0" max="100" bind:value={hardness} />
+        <Slider min="0" max="100" bind:value={hardness} />
       </label>
     </fieldset>
     {#if !ready && !error}<p role="status">Loading mask…</p>{/if}
@@ -245,10 +244,10 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
   {#snippet footer()}
-    <button type="button" class="ghost" disabled={busy} onclick={onclose}>Cancel</button>
-    <button onclick={apply} class="primary" disabled={!count || busy || painting}>
+    <Button variant="ghost" disabled={busy} onclick={onclose}>Cancel</Button>
+    <Button onclick={apply} variant="primary" disabled={!count || busy || painting}>
       {busy ? 'Applying…' : 'Apply'}
-    </button>
+    </Button>
   {/snippet}
 </Modal>
 
@@ -257,7 +256,7 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--fs-13);
   }
   p {
     margin: 0;
@@ -277,7 +276,7 @@
     display: flex;
     gap: 6px;
   }
-  .modes button[aria-pressed='true'] {
+  .modes :global(button[aria-pressed='true']) {
     color: var(--accent);
     border-color: var(--accent);
     background: var(--pill);
@@ -287,7 +286,7 @@
     display: grid;
     grid-template-columns: 1fr auto;
   }
-  label input {
+  label :global(input) {
     grid-column: 1 / -1;
     inline-size: 100%;
   }
@@ -299,7 +298,7 @@
     text-align: center;
     padding: 4px;
     background: var(--surface);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
   }
   canvas {
     max-inline-size: 100%;

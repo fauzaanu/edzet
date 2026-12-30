@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { Archive, ArchiveRestore, Clock3, Check, FileText, Folder, Globe, Layers, MessageSquarePlus, Pencil, Presentation, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
   import { chat, type Thread } from '../api/chat'
@@ -213,26 +214,26 @@
 
 <Modal title="Chat history" {onclose}>
   {#snippet actions()}
-    <button type="button" class="ghost sm new-chat" title={projectId ? 'Start a new chat in this folder' : 'Start a new unlinked chat'}
+    <Button variant="ghost" size="sm" class="history-new-chat" title={projectId ? 'Start a new chat in this folder' : 'Start a new unlinked chat'}
       onclick={projectId ? onnew : (onnewunlinked ?? onnew)}>
       <MessageSquarePlus size={14} strokeWidth={1.9} aria-hidden="true" /> New chat
-    </button>
+    </Button>
   {/snippet}
 
   <div class="history" lang="en" dir="ltr">
     <div class="filters">
       <label class="search">
         <Search size={14} strokeWidth={1.9} aria-hidden="true" />
-        <input type="search" bind:value={query} dir="auto" placeholder={listingUnlinked ? 'Search unlinked chats' : 'Search chats'} aria-label="Search chats" autocomplete="off" spellcheck="false" />
+        <Input type="search" bind:value={query} dir="auto" placeholder={listingUnlinked ? 'Search unlinked chats' : 'Search chats'} aria-label="Search chats" autocomplete="off" spellcheck="false" />
       </label>
       {#if projectId}
-        <button type="button" class="ghost sm" aria-pressed={showUnlinked} title="Show standalone chats not linked to a folder" onclick={() => { showUnlinked = !showUnlinked }}>
+        <Button variant="ghost" size="sm" aria-pressed={showUnlinked} title="Show standalone chats not linked to a folder" onclick={() => { showUnlinked = !showUnlinked }}>
           <Layers size={13} strokeWidth={1.9} aria-hidden="true" /> Unlinked
-        </button>
+        </Button>
       {/if}
-      <button type="button" class="ghost sm" aria-pressed={archived} title="Also list archived chats" onclick={() => { archived = !archived }}>
+      <Button variant="ghost" size="sm" aria-pressed={archived} title="Also list archived chats" onclick={() => { archived = !archived }}>
         <Archive size={13} strokeWidth={1.9} aria-hidden="true" /> Show archived
-      </button>
+      </Button>
     </div>
 
     {#if error}<p class="error" role="alert" dir="auto">{error}</p>{/if}
@@ -245,15 +246,15 @@
           <li class="thread" class:current class:dim={!!thread.archivedAt}>
             {#if renaming === thread.id}
               <form class="rename" onsubmit={event => { event.preventDefault(); void saveRename(thread) }}>
-                <input bind:this={renameField} bind:value={renameText} dir="auto" maxlength="200" aria-label="Chat title"
+                <Input bind:ref={renameField} bind:value={renameText} dir="auto" maxlength={200} aria-label="Chat title"
                   onkeydown={event => renameKey(event, thread)} />
-                <button type="submit" class="ghost sm icon" title="Save title" aria-label="Save title"><Check size={14} strokeWidth={2} /></button>
-                <button type="button" class="ghost sm icon" title="Cancel rename" aria-label="Cancel rename" onclick={() => { renaming = '' }}>
+                <IconButton type="submit" size="sm" title="Save title" label="Save title"><Check size={14} strokeWidth={2} /></IconButton>
+                <IconButton size="sm" title="Cancel rename" label="Cancel rename" onclick={() => { renaming = '' }}>
                   <X size={14} strokeWidth={2} />
-                </button>
+                </IconButton>
               </form>
             {:else}
-              <button type="button" class="open" aria-current={current ? 'true' : undefined} title="Open this chat" onclick={() => onopen(thread)}>
+              <Button variant="plain" class="open" aria-current={current ? 'true' : undefined} title="Open this chat" onclick={() => onopen(thread)}>
                 <span class="title" dir="auto">{thread.title.trim() || 'New chat'}</span>
                 <span class="meta">
                   {#if thread.harness}
@@ -283,30 +284,30 @@
                   {#if running}<span class="flag">Working</span>{/if}
                   {#if thread.archivedAt}<span class="flag">Archived</span>{/if}
                 </span>
-              </button>
+              </Button>
               <div class="row-actions">
-                <button type="button" class="ghost sm icon" title="Rename chat" aria-label={'Rename ' + (thread.title || 'chat')}
-                  disabled={busy === thread.id} onclick={() => void startRename(thread)}><Pencil size={14} strokeWidth={1.9} /></button>
+                <IconButton size="sm" title="Rename chat" label={'Rename ' + (thread.title || 'chat')}
+                  disabled={busy === thread.id} onclick={() => void startRename(thread)}><Pencil size={14} strokeWidth={1.9} /></IconButton>
                 {#if thread.archivedAt}
-                  <button type="button" class="ghost sm icon" title="Unarchive chat" aria-label={'Unarchive ' + (thread.title || 'chat')}
+                  <IconButton size="sm" title="Unarchive chat" label={'Unarchive ' + (thread.title || 'chat')}
                     disabled={busy === thread.id} onclick={() => void act(thread, () => chatThreads.archive(thread.id, false))}>
                     <ArchiveRestore size={14} strokeWidth={1.9} />
-                  </button>
+                  </IconButton>
                 {:else}
-                  <button type="button" class="ghost sm icon" title={running ? 'This chat is working' : 'Archive chat'}
-                    aria-label={'Archive ' + (thread.title || 'chat')} disabled={busy === thread.id || running}
-                    onclick={() => void act(thread, () => chatThreads.archive(thread.id, true))}><Archive size={14} strokeWidth={1.9} /></button>
+                  <IconButton size="sm" title={running ? 'This chat is working' : 'Archive chat'}
+                    label={'Archive ' + (thread.title || 'chat')} disabled={busy === thread.id || running}
+                    onclick={() => void act(thread, () => chatThreads.archive(thread.id, true))}><Archive size={14} strokeWidth={1.9} /></IconButton>
                 {/if}
-                <button type="button" class="ghost sm icon danger" title={running ? 'This chat is working' : 'Delete chat'}
-                  aria-label={'Delete ' + (thread.title || 'chat')} disabled={busy === thread.id || running}
-                  onclick={event => void askDelete(thread, deleteAnchor(event, event.currentTarget))}><Trash2 size={14} strokeWidth={1.9} /></button>
+                <IconButton variant="danger" size="sm" title={running ? 'This chat is working' : 'Delete chat'}
+                  label={'Delete ' + (thread.title || 'chat')} disabled={busy === thread.id || running}
+                  onclick={event => void askDelete(thread, deleteAnchor(event, event.currentTarget))}><Trash2 size={14} strokeWidth={1.9} /></IconButton>
               </div>
             {/if}
           </li>
         {/each}
       </ul>
       {#if nextCursor}
-        <button type="button" class="ghost sm more" disabled={loadingMore} onclick={() => void more()}>Load more</button>
+        <Button variant="ghost" size="sm" class="more" disabled={loadingMore} onclick={() => void more()}>Load more</Button>
       {/if}
     {:else if loading}
       <p class="note">Loading chats…</p>
@@ -317,11 +318,11 @@
     {#if onnewunlinked}
       <div class="unlinked-foot">
         <span class="unlinked-hint">{listingUnlinked ? 'Standalone chats can work across folders. Folder-linked chats are recommended.' : 'Need a cross-folder chat?'}</span>
-        <button type="button" class="ghost sm unlinked-new"
+        <Button variant="ghost" size="sm" class="unlinked-new"
           title="Start a standalone chat that can work across folders (folder-linked chats are recommended)"
           onclick={onnewunlinked}>
           <Layers size={13} strokeWidth={1.9} aria-hidden="true" /> New unlinked chat
-        </button>
+        </Button>
       </div>
     {/if}
   </div>
@@ -338,8 +339,8 @@
       </p>
     </div>
     {#snippet footer()}
-      <button type="button" disabled={deleting} onclick={() => { pendingDelete = null }}>Cancel</button>
-      <button type="button" class="danger solid" disabled={deleting || target.subagents === null} onclick={() => void confirmDelete()}>Delete chat</button>
+      <Button disabled={deleting} onclick={() => { pendingDelete = null }}>Cancel</Button>
+      <Button variant="danger solid" disabled={deleting || target.subagents === null} onclick={() => void confirmDelete()}>Delete chat</Button>
     {/snippet}
   </Modal>
 {/if}
@@ -362,7 +363,7 @@
     color: var(--muted);
   }
   .search:focus-within { border-color: var(--field-line); background: var(--paper); box-shadow: var(--sheen); }
-  .search input[type="search"] {
+  .search :global(input[type="search"]) {
     min-block-size: 0;
     block-size: 100%;
     color: var(--ink);
@@ -373,33 +374,35 @@
     background: transparent;
     font-size: var(--fs-13);
   }
-  .search input:focus-visible { outline: none; }
-  .filters button { gap: 5px; font-size: var(--fs-12); white-space: nowrap; }
-  .new-chat { gap: 5px; color: var(--accent); }
-  .filters button.sm { padding-inline: 7px; }
+  .search :global(input:focus-visible) { outline: none; }
+  .filters :global(button) { gap: 5px; font-size: var(--fs-12); white-space: nowrap; }
+  :global(button.ui-button.history-new-chat) { gap: 5px; color: var(--accent); }
+  .filters :global(button.sm) { padding-inline: 7px; }
   @media (max-width: 560px) {
     .search { flex-basis: 100%; }
   }
 
   .threads { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 4px; border-radius: var(--r-card); box-shadow: var(--raise-1); background: var(--paper); list-style: none; }
-  .thread { display: flex; flex: none; align-items: center; gap: 4px; min-inline-size: 0; border-radius: 8px; }
+  .thread { display: flex; flex: none; align-items: center; gap: 4px; min-inline-size: 0; border-radius: var(--r-control); }
   .thread:hover, .thread:focus-within { background: var(--hover); }
   .thread.current { background: var(--selection); }
   .thread.dim .title { color: var(--muted); }
-  .open {
+  .thread :global(.open) {
     flex: 1 1 auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
+    line-height: 1.35;
+    white-space: nowrap;
     gap: 2px;
     min-inline-size: 0;
     block-size: auto;
     padding: 7px 10px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: transparent;
     text-align: start;
   }
-  .open:hover:not(:disabled) { background: transparent; }
+  .thread :global(.open:hover:not(:disabled)) { background: transparent; }
   .title {
     max-inline-size: 100%;
     overflow: hidden;
@@ -434,12 +437,12 @@
   .where bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .flag { color: var(--accent); font-weight: 500; }
   .row-actions { display: flex; flex: none; gap: 0; padding-inline-end: 4px; }
-  .row-actions button { color: var(--muted); }
-  .row-actions button:hover:not(:disabled) { color: var(--ink); }
-  .row-actions button.danger:hover:not(:disabled) { color: var(--danger); }
-  .rename { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-inline-size: 0; padding: 4px 4px 4px 8px; }
-  .rename input { flex: 1 1 auto; background: var(--elevated); border-color: var(--field-line); min-inline-size: 0; font-size: var(--fs-13); }
-  .more { justify-self: center; color: var(--muted); }
+  .row-actions :global(button) { color: var(--muted); }
+  .row-actions :global(button:hover:not(:disabled)) { color: var(--ink); }
+  .row-actions :global(button.danger:hover:not(:disabled)) { color: var(--danger); }
+  .rename { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-inline-size: 0; padding-block: 4px; padding-inline: 8px 4px; }
+  .rename :global(input) { flex: 1 1 auto; background: var(--elevated); border-color: var(--field-line); min-inline-size: 0; font-size: var(--fs-13); }
+  .history :global(.more) { justify-self: center; color: var(--muted); }
   .unlinked-foot {
     display: flex;
     align-items: center;
@@ -454,13 +457,13 @@
     font-size: var(--fs-12);
     line-height: 1.4;
   }
-  .unlinked-new {
+  .history :global(.unlinked-new) {
     gap: 5px;
     color: var(--muted);
     font-size: var(--fs-12);
     white-space: nowrap;
   }
-  .unlinked-new:hover:not(:disabled) { color: var(--ink); }
+  .history :global(.unlinked-new:hover:not(:disabled)) { color: var(--ink); }
   .note { margin: 0; color: var(--muted); font-size: var(--fs-13); }
   .error { margin: 0; font-size: var(--fs-13); }
   .confirm { display: grid; gap: 8px; padding-block-start: 8px; }

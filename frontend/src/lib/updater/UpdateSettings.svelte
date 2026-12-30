@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Switch } from '../ui'
   import { Download, ExternalLink, RefreshCw, RotateCw } from '@lucide/svelte'
   import ReleaseDetails from './ReleaseDetails.svelte'
   import StatusLine from './StatusLine.svelte'
@@ -26,9 +27,9 @@
   <div>
     <dt id="update-auto-check">Auto-check</dt>
     <dd>
-      <button type="button" class="switch" role="switch" aria-checked={autoCheck} aria-labelledby="update-auto-check"
+      <Switch label="Auto-check" aria-labelledby="update-auto-check"
         title="Check for a new version shortly after Edzet starts" disabled={saving}
-        onclick={() => ontoggle(!autoCheck)}></button>
+        bind:checked={() => autoCheck, ontoggle} />
     </dd>
   </div>
 </dl>
@@ -39,28 +40,28 @@
 </div>
 
 <div class="actions">
-  <button type="button" class="sm" disabled={updates.busy || installing(status) || phase === 'ready_to_restart'}
-    onclick={() => void updates.check()}><RefreshCw size={14} strokeWidth={1.75} />Check now</button>
+  <Button size="sm" disabled={updates.busy || installing(status) || phase === 'ready_to_restart'}
+    onclick={() => void updates.check()}><RefreshCw size={14} strokeWidth={1.75} />Check now</Button>
   {#if status?.lastCheck?.updateAvailable}
-    <button type="button" class="ghost sm" title="Open the release on GitHub" onclick={() => updates.viewRelease()}>
+    <Button variant="ghost" size="sm" title="Open the release on GitHub" onclick={() => updates.viewRelease()}>
       <ExternalLink size={14} strokeWidth={1.75} />View release
-    </button>
+    </Button>
   {/if}
   {#if phase === 'downloading' || phase === 'verifying'}
-    <button type="button" class="sm" onclick={() => void updates.cancel()}>Cancel</button>
+    <Button size="sm" onclick={() => void updates.cancel()}>Cancel</Button>
   {:else if phase === 'ready_to_restart'}
-    <button type="button" class="sm primary" onclick={() => void updates.restart()}>
+    <Button variant="primary" size="sm" onclick={() => void updates.restart()}>
       <RotateCw size={14} strokeWidth={1.75} />Restart now
-    </button>
+    </Button>
   {:else if canInstall(status)}
-    <button type="button" class="sm primary" onclick={() => void updates.install()}>
+    <Button variant="primary" size="sm" onclick={() => void updates.install()}>
       <Download size={14} strokeWidth={1.75} />Install update
-    </button>
+    </Button>
   {/if}
 </div>
 
 <style>
-  .helper { margin-block: 4px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .helper { margin-block: 4px 12px; color: var(--muted); font-size: var(--fs-12-5); line-height: 1.5; }
   .facts { display: grid; margin: 0; }
   .facts > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-block-size: 40px; }
   .facts > div + div { border-block-start: 1px solid var(--line); }

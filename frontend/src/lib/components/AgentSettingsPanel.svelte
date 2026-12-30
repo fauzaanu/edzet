@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input, Switch } from '../ui'
   import { RotateCcw } from '@lucide/svelte'
   import { settings } from '../stores/settings.svelte'
   import {
@@ -110,10 +111,6 @@
     if (changed) void persist(patch)
   }
 
-  function toggleSkillDiscovery() {
-    void persist({ aiAllowSkillDiscovery: !current.aiAllowSkillDiscovery })
-  }
-
   function resetAll() {
     notes = {}
     drafts = {}
@@ -135,10 +132,7 @@
 
 <section class="agent-settings" aria-label="Agents & Chat">
   <SettingsHeading title="Agents & Chat">
-    <button
-      type="button"
-      class="sm reset-btn"
-      class:modified={modifiedCount > 0}
+    <Button size="sm" class={['reset-btn', { modified: modifiedCount > 0 }]}
       title="Reset all Agent & Chat settings to defaults"
       aria-label="Reset to defaults"
       disabled={saving || modifiedCount === 0}
@@ -149,7 +143,7 @@
       {#if modifiedCount > 0}
         <span class="pill count">{modifiedCount}</span>
       {/if}
-    </button>
+    </Button>
   </SettingsHeading>
 
   <p class="helper">
@@ -172,16 +166,9 @@
           </p>
         </div>
         <div class="control">
-          <button
-            type="button"
-            class="switch"
-            role="switch"
-            aria-checked={current.aiAllowSkillDiscovery}
-            aria-labelledby={uid + '-skill-discovery'}
-            title="Allow agents to discover and install skills"
-            disabled={saving}
-            onclick={toggleSkillDiscovery}
-          ></button>
+          <Switch label="Allow agents to discover and install skills" aria-labelledby={uid + '-skill-discovery'}
+            title="Allow agents to discover and install skills" disabled={saving}
+            bind:checked={() => current.aiAllowSkillDiscovery, value => void persist({ aiAllowSkillDiscovery: value })} />
         </div>
       </div>
     </div>
@@ -211,7 +198,7 @@
             </div>
             <div class="control numeric-control">
               <div class="input-wrap">
-                <input
+                <Input
                   id={fieldId}
                   type="number"
                   inputmode="numeric"
@@ -228,16 +215,14 @@
                 />
                 <span class="unit">{spec.unit}</span>
               </div>
-              <button
-                type="button"
-                class="ghost icon sm"
-                aria-label={'Reset ' + spec.label}
+              <IconButton size="sm"
+                label={'Reset ' + spec.label}
                 title={'Reset to default (' + spec.defaultValue + ' ' + spec.unit + ')'}
                 disabled={saving || !fieldChanged}
                 onclick={() => resetField(spec)}
               >
                 <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              </IconButton>
             </div>
           </div>
         {/each}
@@ -263,20 +248,20 @@
     font-size: var(--fs-13);
     line-height: 1.5;
   }
-  .reset-btn {
+  .agent-settings :global(.reset-btn) {
     background: var(--paper);
     color: var(--muted);
     box-shadow: var(--raise-1);
     gap: 6px;
   }
-  .reset-btn.modified:not(:disabled) {
+  .agent-settings :global(.reset-btn.modified:not(:disabled)) {
     color: var(--accent);
     background: var(--selection);
   }
-  .reset-btn.modified:hover:not(:disabled) {
+  .agent-settings :global(.reset-btn.modified:hover:not(:disabled)) {
     filter: brightness(.97);
   }
-  .reset-btn .count {
+  .agent-settings :global(.reset-btn .count) {
     min-inline-size: 18px;
     justify-content: center;
     padding-inline: 5px;
@@ -369,7 +354,7 @@
     align-items: center;
     gap: 6px;
   }
-  input[type="number"] {
+  .input-wrap :global(input[type="number"]) {
     inline-size: 76px;
     min-block-size: var(--h-compact);
     padding-inline: 6px;
@@ -382,7 +367,7 @@
     outline: none;
     box-shadow: none;
   }
-  input[type="number"]:focus-visible {
+  .input-wrap :global(input[type="number"]:focus-visible) {
     border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
     background: var(--paper);
     box-shadow: none;

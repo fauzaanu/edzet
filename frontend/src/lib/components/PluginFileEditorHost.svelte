@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../ui/Button.svelte'
   import { FileQuestion, Puzzle, Save, X } from '@lucide/svelte'
   import { onDestroy, untrack } from 'svelte'
   import { fileEditors, type VaultFileEditor } from '../plugins/fileEditors.svelte'
@@ -37,24 +38,24 @@
     <div class="recovery" role="status">
       <span class:problem={!!session.error} dir="auto">{session.error || (session.saving ? 'Saving…' : session.savedNotice ? 'Saved · Unsaved changes' : 'Unsaved changes')}</span>
       {#if binding && session.dirty}
-        <button class="ghost sm" disabled={busy} onclick={() => void retry()}>
+        <Button variant="ghost" size="sm" disabled={busy} onclick={() => void retry()}>
           <Save size={14} />{session.error ? 'Retry' : 'Save'}
-        </button>
+        </Button>
         {#if session.conflict}
-          <button class="ghost sm" disabled={busy} onclick={() => { confirm = 'overwrite' }}>Overwrite</button>
+          <Button variant="ghost" size="sm" disabled={busy} onclick={() => { confirm = 'overwrite' }}>Overwrite</Button>
         {/if}
       {/if}
       {#if binding && session.error && !session.unavailable}
-        <button class="ghost sm" disabled={busy} onclick={() => {
+        <Button variant="ghost" size="sm" disabled={busy} onclick={() => {
           if (session.dirty) confirm = 'reload'
           else void session.reload()
-        }}>Reload from disk</button>
+        }}>Reload from disk</Button>
       {/if}
       {#if session.dirty && session.error}
-        <button class="ghost sm" disabled={busy} onclick={() => void copy()}>Save copy</button>
+        <Button variant="ghost" size="sm" disabled={busy} onclick={() => void copy()}>Save copy</Button>
       {/if}
       {#if !binding && !session.unavailable}
-        <button class="ghost sm" onclick={onplugins}>Open Plugins</button>
+        <Button variant="ghost" size="sm" onclick={onplugins}>Open Plugins</Button>
       {/if}
     </div>
   {/if}
@@ -69,9 +70,9 @@
           <p>The <bdi>{format?.label ?? file.formatId}</bdi> editor from <bdi>{plugin?.name ?? file.pluginId}</bdi> is unavailable.</p>
           <p class="metadata" data-selectable><bdi>{file.relativePath.slice(0, -file.extension.length)}</bdi>{file.extension} · {file.size.toLocaleString()} bytes</p>
           <div class="actions">
-            <button class="primary" onclick={onplugins}><Puzzle size={15} />Open Plugins</button>
-            {#if binding && !session.dirty}<button onclick={() => void retry()}>Retry</button>{/if}
-            {#if !session.dirty}<button class="ghost" onclick={() => void editor.open(null)}><X size={14} />Close</button>{/if}
+            <Button variant="primary" onclick={onplugins}><Puzzle size={15} />Open Plugins</Button>
+            {#if binding && !session.dirty}<Button onclick={() => void retry()}>Retry</Button>{/if}
+            {#if !session.dirty}<Button variant="ghost" onclick={() => void editor.open(null)}><X size={14} />Close</Button>{/if}
           </div>
         {/if}
       </section>
@@ -85,12 +86,12 @@
   <Modal title={confirm === 'reload' ? 'Reload from disk?' : 'Overwrite file?'} onclose={() => { confirm = null }}>
     <p>{confirm === 'reload' ? 'Discard unsaved changes to' : 'Replace the current contents of'} <bdi>{file.name.slice(0, -file.extension.length)}</bdi>{file.extension}?</p>
     <div class="toolbar">
-      <button onclick={() => { confirm = null }}>Cancel</button>
-      <button class="danger" onclick={() => {
+      <Button onclick={() => { confirm = null }}>Cancel</Button>
+      <Button variant="danger" onclick={() => {
         if (confirm === 'reload') void session.reload()
         else void retry(true)
         confirm = null
-      }}>{confirm === 'reload' ? 'Discard and reload' : 'Overwrite'}</button>
+      }}>{confirm === 'reload' ? 'Discard and reload' : 'Overwrite'}</Button>
     </div>
   </Modal>
 {/if}
@@ -103,7 +104,7 @@
   section { margin: auto; max-inline-size: 26rem; min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
   section > :global(svg) { color: var(--muted); }
   h2 { font-size: var(--fs-17); margin: 14px 0 8px; }
-  p { margin: 6px 0; font-size: 1rem; line-height: 1.5; }
+  p { margin: 6px 0; font-size: var(--fs-root); line-height: 1.5; }
   .metadata { color: var(--muted); font-size: var(--fs-12); }
   .actions, .recovery { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .actions { justify-content: center; margin-block-start: 20px; }

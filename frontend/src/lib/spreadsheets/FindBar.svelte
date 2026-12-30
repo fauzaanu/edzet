@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, IconButton, Input } from '../ui'
   import { ChevronLeft, ChevronRight, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { focusUnlessInChat } from '../ai/chatFocus'
@@ -73,23 +74,23 @@
 
 <div class="find-bar" role="search" aria-label="Find and replace">
   <div class="find-row">
-    <input bind:this={field} type="search" dir="auto" placeholder="Find" aria-label="Find" bind:value={query}
+    <Input bind:ref={field} type="search" dir="auto" placeholder="Find" aria-label="Find" bind:value={query}
       oninput={() => { index = 0; message = '' }}
       onkeydown={event => { if (event.isComposing) return; if (event.key === 'Enter') { event.preventDefault(); go(event.shiftKey ? -1 : 1) } else if (event.key === 'Escape') { event.preventDefault(); onclose() } }} />
     <span class="count" role="status">{query ? (matches.length ? `${Math.min(index + 1, matches.length)} of ${matches.length}` : 'No matches') : ''}</span>
-    <button type="button" class="icon ghost" aria-label="Previous match" title="Previous (⇧Enter)" disabled={!matches.length} onclick={() => go(-1)}><ChevronLeft size={15} /></button>
-    <button type="button" class="icon ghost" aria-label="Next match" title="Next (Enter)" disabled={!matches.length} onclick={() => go(1)}><ChevronRight size={15} /></button>
-    <button type="button" class="icon ghost close" aria-label="Close find" title="Close (Escape)" onclick={onclose}><X size={15} /></button>
+    <IconButton label="Previous match" title="Previous (⇧Enter)" disabled={!matches.length} onclick={() => go(-1)}><ChevronLeft size={15} /></IconButton>
+    <IconButton label="Next match" title="Next (Enter)" disabled={!matches.length} onclick={() => go(1)}><ChevronRight size={15} /></IconButton>
+    <IconButton class="close" label="Close find" title="Close (Escape)" onclick={onclose}><X size={15} /></IconButton>
   </div>
   <div class="find-row">
-    <input type="text" dir="auto" placeholder="Replace with" aria-label="Replace with" bind:value={replacement}
+    <Input type="text" dir="auto" placeholder="Replace with" aria-label="Replace with" bind:value={replacement}
       onkeydown={event => { if (!event.isComposing && event.key === 'Escape') { event.preventDefault(); onclose() } }} />
-    <button type="button" class="ghost" disabled={!matches.length || ctl.locked} onclick={replaceOne}>Replace</button>
-    <button type="button" class="ghost" disabled={!matches.length || ctl.locked} onclick={replaceEvery}>Replace all</button>
+    <Button variant="ghost" disabled={!matches.length || ctl.locked} onclick={replaceOne}>Replace</Button>
+    <Button variant="ghost" disabled={!matches.length || ctl.locked} onclick={replaceEvery}>Replace all</Button>
   </div>
   <div class="options">
-    <label><input type="checkbox" bind:checked={matchCase} /> Match case</label>
-    <label><input type="checkbox" bind:checked={allSheets} /> All sheets</label>
+    <label><Checkbox bind:checked={matchCase} /> Match case</label>
+    <label><Checkbox bind:checked={allSheets} /> All sheets</label>
   </div>
   {#if message}<span class="message" role="status">{message}</span>{/if}
 </div>
@@ -97,7 +98,7 @@
 <style>
   .find-bar {
     position: absolute;
-    z-index: 4;
+    z-index: var(--z-chat);
     inset-block-end: 12px;
     inset-inline-end: 12px;
     inline-size: min(27rem, 100% - 24px);
@@ -110,11 +111,11 @@
     font-size: var(--fs-13);
   }
   .find-row, .options { display: flex; align-items: center; gap: 3px; min-inline-size: 0; }
-  .find-row input { flex: 1; inline-size: 0; min-block-size: var(--h-compact); padding: 4px 8px; border-color: var(--bezel); border-radius: 6px; }
-  .find-row input:focus { background: var(--paper); }
-  .find-bar button { flex: none; min-block-size: var(--h-compact); padding: 0 7px; border-radius: 6px; }
-  .find-bar button.icon { inline-size: var(--h-compact); padding: 0; }
-  .find-bar .close { margin-inline-start: 3px; }
+  .find-row :global(input) { flex: 1; inline-size: 0; min-block-size: var(--h-compact); padding: 4px 8px; border-color: var(--bezel); border-radius: var(--r-small); }
+  .find-row :global(input:focus) { background: var(--paper); }
+  .find-bar :global(button) { flex: none; min-block-size: var(--h-compact); padding: 0 7px; border-radius: var(--r-small); }
+  .find-bar :global(button.icon) { inline-size: var(--h-compact); padding: 0; }
+  .find-bar :global(.close) { margin-inline-start: 3px; }
   .options { gap: 14px; padding-block-start: 6px; border-block-start: 1px solid var(--line); }
   .find-bar label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); }
   .count, .message { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }

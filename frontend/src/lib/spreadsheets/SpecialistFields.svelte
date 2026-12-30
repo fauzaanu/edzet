@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Checkbox, IconButton, Input, Select } from '../ui'
   import type { Snippet } from 'svelte'
   import { X } from '@lucide/svelte'
   import type { AnalysisSpec } from './analysis'
@@ -119,6 +120,7 @@
     }
   }
 
+  // Capture changes on add-only choices so Select records the reset value.
   function addValue(select: HTMLSelectElement, maxLen: number) {
     if (select.value && (values?.length ?? 0) < maxLen) {
       values = [...(values ?? []), select.value]
@@ -176,59 +178,59 @@
   {#if method === 'multivariate'}
     <label>
       Multivariate task
-      <select aria-label="Multivariate task" value={mvTask} onchange={e => changeMvTask(e.currentTarget.value as MultivariateTask)}>
+      <Select aria-label="Multivariate task" value={mvTask} onchange={e => changeMvTask(e.currentTarget.value as MultivariateTask)}>
         {#each MULTIVARIATE_TASK_LIST as item (item.id)}
           <option value={item.id}>{item.label}</option>
         {/each}
-      </select>
+      </Select>
     </label>
     <p class="desc">{mvMeta.description}</p>
 
     {#if mvTask === 'classify'}
       <label>
         Binary outcome
-        <select aria-label="Binary outcome" value={classifyOutcome} onchange={e => setOutcomeThenPredictors(e.currentTarget.value)}>
+        <Select aria-label="Binary outcome" value={classifyOutcome} onchange={e => setOutcomeThenPredictors(e.currentTarget.value)}>
           <option value="" disabled>Choose outcome column…</option>
           {@render options(classifyOutcome)}
-        </select>
+        </Select>
       </label>
 
       <div class="role">
         <label>
           Predictors (1–{CLASSIFY_MAX_P})
-          <select
+          <Select
             aria-label="Predictors"
             disabled={!classifyOutcome || classifyPredictors.length >= CLASSIFY_MAX_P}
-            onchange={e => addPredictor(e.currentTarget, CLASSIFY_MAX_P)}
+            onchangecapture={e => addPredictor(e.currentTarget, CLASSIFY_MAX_P)}
           >
             <option value="">{fields.every(f => assigned.includes(f)) ? 'No unused fields' : 'Add predictor…'}</option>
             {@render options()}
-          </select>
+          </Select>
         </label>
         {#each classifyPredictors as field, i (field)}
           <div class="chosen">
             <span dir="auto">{label(field)}</span>
-            <button type="button" class="icon ghost" title={'Remove ' + field} aria-label={'Remove ' + field + ' from predictors'} onclick={() => removePredictor(i)}>
+            <IconButton title={'Remove ' + field} label={'Remove ' + field + ' from predictors'} onclick={() => removePredictor(i)}>
               <X size={13} strokeWidth={1.75} />
-            </button>
+            </IconButton>
           </div>
         {/each}
       </div>
 
       <label>
         Group-fold column (optional)
-        <select aria-label="Group-fold column" value={multivariate.groupFold ?? ''} onchange={e => { multivariate.groupFold = e.currentTarget.value }}>
+        <Select aria-label="Group-fold column" value={multivariate.groupFold ?? ''} onchange={e => { multivariate.groupFold = e.currentTarget.value }}>
           <option value="">None (stratified K-fold)</option>
           {@render options(multivariate.groupFold ?? '')}
-        </select>
+        </Select>
       </label>
 
       <label>
         Positive class label (optional)
-        <input
+        <Input
           dir="auto"
           type="text"
-          maxlength="256"
+          maxlength={256}
           placeholder="Auto (e.g. 1 / true)"
           aria-label="Positive class label"
           value={multivariate.positiveLabel ?? ''}
@@ -239,7 +241,7 @@
       <div class="pair">
         <label>
           CV folds ({CLASSIFY_MIN_FOLDS}–{CLASSIFY_MAX_FOLDS})
-          <input
+          <Input
             dir="ltr"
             type="number"
             min={CLASSIFY_MIN_FOLDS}
@@ -252,7 +254,7 @@
         </label>
         <label>
           Seed
-          <input
+          <Input
             dir="ltr"
             type="number"
             min="1"
@@ -267,21 +269,21 @@
       <div class="role">
         <label>
           Numeric features ({mvTask === 'pca' ? '2' : '1'}–{mvMaxFeatures})
-          <select
+          <Select
             aria-label="Numeric features"
             disabled={(values?.length ?? 0) >= mvMaxFeatures}
-            onchange={e => addValue(e.currentTarget, mvMaxFeatures)}
+            onchangecapture={e => addValue(e.currentTarget, mvMaxFeatures)}
           >
             <option value="">{fields.every(f => assigned.includes(f)) ? 'No unused fields' : 'Add feature…'}</option>
             {@render options()}
-          </select>
+          </Select>
         </label>
         {#each values ?? [] as field, i (field)}
           <div class="chosen">
             <span dir="auto">{label(field)}</span>
-            <button type="button" class="icon ghost" title={'Remove ' + field} aria-label={'Remove ' + field + ' from features'} onclick={() => removeValue(i)}>
+            <IconButton title={'Remove ' + field} label={'Remove ' + field + ' from features'} onclick={() => removeValue(i)}>
               <X size={13} strokeWidth={1.75} />
-            </button>
+            </IconButton>
           </div>
         {/each}
       </div>
@@ -289,7 +291,7 @@
       {#if mvTask === 'pca'}
         <label>
           Components (blank = all)
-          <input
+          <Input
             dir="ltr"
             type="number"
             min="1"
@@ -305,7 +307,7 @@
         <div class="pair">
           <label>
             Clusters (k)
-            <input
+            <Input
               dir="ltr"
               type="number"
               min={KMEANS_MIN_K}
@@ -318,7 +320,7 @@
           </label>
           <label>
             Restarts ({KMEANS_MIN_RESTARTS}–{KMEANS_MAX_RESTARTS})
-            <input
+            <Input
               dir="ltr"
               type="number"
               min={KMEANS_MIN_RESTARTS}
@@ -332,7 +334,7 @@
         </div>
         <label>
           Seed
-          <input
+          <Input
             dir="ltr"
             type="number"
             min="1"
@@ -346,7 +348,7 @@
         <div class="pair">
           <label>
             Clusters (k)
-            <input
+            <Input
               dir="ltr"
               type="number"
               min={KMEANS_MIN_K}
@@ -359,7 +361,7 @@
           </label>
           <label>
             Linkage
-            <select
+            <Select
               aria-label="Linkage"
               value={multivariate.linkage || 'average'}
               onchange={e => changeLinkage(e.currentTarget.value as ClusterLinkage)}
@@ -367,12 +369,12 @@
               {#each Object.entries(clusterLinkages) as [key, name] (key)}
                 <option value={key}>{name}</option>
               {/each}
-            </select>
+            </Select>
           </label>
         </div>
         <label>
           Distance metric
-          <select
+          <Select
             aria-label="Distance metric"
             value={multivariate.distance || 'euclidean'}
             disabled={multivariate.linkage === 'ward'}
@@ -381,7 +383,7 @@
             {#each Object.entries(clusterDistances) as [key, name] (key)}
               <option value={key}>{name}</option>
             {/each}
-          </select>
+          </Select>
         </label>
         <p class="hint">Agglomerative clustering supports up to {HCLUST_MAX_N.toLocaleString('en-US')} complete rows. Ward.D2 requires Euclidean distance.</p>
       {/if}
@@ -389,16 +391,14 @@
 
     <div class="checks">
       <label class="choice">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={multivariate.center ?? true}
           onchange={e => { multivariate.center = e.currentTarget.checked }}
         />
         Center features{mvTask === 'classify' ? ' (inside each fold)' : ''}
       </label>
       <label class="choice">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={!!multivariate.scale}
           onchange={e => { multivariate.scale = e.currentTarget.checked }}
         />
@@ -409,64 +409,64 @@
   {:else if method === 'survival'}
     <label>
       Survival model
-      <select aria-label="Survival model" value={survTask} onchange={e => changeSurvTask(e.currentTarget.value as SurvivalTask)}>
+      <Select aria-label="Survival model" value={survTask} onchange={e => changeSurvTask(e.currentTarget.value as SurvivalTask)}>
         {#each SURVIVAL_TASK_LIST as item (item.id)}
           <option value={item.id}>{item.label}</option>
         {/each}
-      </select>
+      </Select>
     </label>
     <p class="desc">{survMeta.description}</p>
 
     <label>
       Time column (t ≥ 0)
-      <select aria-label="Time column" value={survival.time || ''} onchange={e => { survival.time = e.currentTarget.value }}>
+      <Select aria-label="Time column" value={survival.time || ''} onchange={e => { survival.time = e.currentTarget.value }}>
         <option value="" disabled>Choose time column…</option>
         {@render options(survival.time || '')}
-      </select>
+      </Select>
     </label>
 
     <label>
       Event indicator (0 = censored, 1 = event)
-      <select aria-label="Event column" value={survival.event || ''} onchange={e => { survival.event = e.currentTarget.value }}>
+      <Select aria-label="Event column" value={survival.event || ''} onchange={e => { survival.event = e.currentTarget.value }}>
         <option value="" disabled>Choose event column…</option>
         {@render options(survival.event || '')}
-      </select>
+      </Select>
     </label>
 
     {#if survTask === 'kaplan_meier'}
       <label>
         Stratum / group (optional)
-        <select aria-label="Stratum column" value={kmStratum} onchange={e => setKmStratum(e.currentTarget.value)}>
+        <Select aria-label="Stratum column" value={kmStratum} onchange={e => setKmStratum(e.currentTarget.value)}>
           <option value="">None (single cohort)</option>
           {@render options(kmStratum)}
-        </select>
+        </Select>
       </label>
     {:else}
       <div class="role">
         <label>
           Covariates (1–{COX_MAX_P})
-          <select
+          <Select
             aria-label="Covariates"
             disabled={(values?.length ?? 0) >= COX_MAX_P}
-            onchange={e => addValue(e.currentTarget, COX_MAX_P)}
+            onchangecapture={e => addValue(e.currentTarget, COX_MAX_P)}
           >
             <option value="">{fields.every(f => assigned.includes(f)) ? 'No unused fields' : 'Add covariate…'}</option>
             {@render options()}
-          </select>
+          </Select>
         </label>
         {#each values ?? [] as field, i (field)}
           <div class="chosen">
             <span dir="auto">{label(field)}</span>
-            <button type="button" class="icon ghost" title={'Remove ' + field} aria-label={'Remove ' + field + ' from covariates'} onclick={() => removeValue(i)}>
+            <IconButton title={'Remove ' + field} label={'Remove ' + field + ' from covariates'} onclick={() => removeValue(i)}>
               <X size={13} strokeWidth={1.75} />
-            </button>
+            </IconButton>
           </div>
         {/each}
       </div>
 
       <label>
         Tie handling
-        <select
+        <Select
           aria-label="Tie handling"
           value={survival.ties || 'efron'}
           onchange={e => { survival.ties = e.currentTarget.value as SurvivalTies }}
@@ -474,16 +474,16 @@
           {#each Object.entries(survivalTies) as [key, name] (key)}
             <option value={key}>{name}</option>
           {/each}
-        </select>
+        </Select>
       </label>
     {/if}
 
     <label>
       Time origin (optional)
-      <input
+      <Input
         dir="auto"
         type="text"
-        maxlength="256"
+        maxlength={256}
         placeholder="e.g. Days since enrollment"
         aria-label="Time origin"
         value={survival.timeOrigin ?? ''}
@@ -492,7 +492,7 @@
     </label>
     <label>
       Alpha (α)
-      <input
+      <Input
         dir="ltr"
         type="number"
         min="0.0001"
@@ -509,38 +509,38 @@
 
     <label>
       Outcome (y)
-      <select aria-label="Outcome" value={mixedOutcome} onchange={e => setOutcomeThenPredictors(e.currentTarget.value)}>
+      <Select aria-label="Outcome" value={mixedOutcome} onchange={e => setOutcomeThenPredictors(e.currentTarget.value)}>
         <option value="" disabled>Choose outcome column…</option>
         {@render options(mixedOutcome)}
-      </select>
+      </Select>
     </label>
 
     <label>
       Clustering group (random intercept)
-      <select aria-label="Clustering group" value={mixedGroup} onchange={e => setMixedGroup(e.currentTarget.value)}>
+      <Select aria-label="Clustering group" value={mixedGroup} onchange={e => setMixedGroup(e.currentTarget.value)}>
         <option value="" disabled>Choose group column…</option>
         {@render options(mixedGroup)}
-      </select>
+      </Select>
     </label>
 
     <div class="role">
       <label>
         Fixed predictors (0–{MIXED_MAX_PREDICTORS}, optional)
-        <select
+        <Select
           aria-label="Fixed predictors"
           disabled={!mixedOutcome || mixedPredictors.length >= MIXED_MAX_PREDICTORS}
-          onchange={e => addPredictor(e.currentTarget, MIXED_MAX_PREDICTORS)}
+          onchangecapture={e => addPredictor(e.currentTarget, MIXED_MAX_PREDICTORS)}
         >
           <option value="">{fields.every(f => assigned.includes(f)) ? 'No unused fields' : 'Add predictor…'}</option>
           {@render options()}
-        </select>
+        </Select>
       </label>
       {#each mixedPredictors as field, i (field)}
         <div class="chosen">
           <span dir="auto">{label(field)}</span>
-          <button type="button" class="icon ghost" title={'Remove ' + field} aria-label={'Remove ' + field + ' from fixed predictors'} onclick={() => removePredictor(i)}>
+          <IconButton title={'Remove ' + field} label={'Remove ' + field + ' from fixed predictors'} onclick={() => removePredictor(i)}>
             <X size={13} strokeWidth={1.75} />
-          </button>
+          </IconButton>
         </div>
       {/each}
     </div>
@@ -548,7 +548,7 @@
     <div class="pair-wide">
       <label>
         Estimator
-        <select
+        <Select
           aria-label="Estimator"
           value={mixed.estimator || 'reml'}
           onchange={e => { mixed.estimator = e.currentTarget.value as MixedEstimator }}
@@ -556,11 +556,11 @@
           {#each Object.entries(mixedEstimators) as [key, name] (key)}
             <option value={key}>{name}</option>
           {/each}
-        </select>
+        </Select>
       </label>
       <label>
         Alpha (α)
-        <input
+        <Input
           dir="ltr"
           type="number"
           min="0.0001"
@@ -582,13 +582,13 @@
   p { margin: 0; line-height: 1.45; }
   .desc { color: var(--ink); }
   .hint { font-size: var(--fs-11); color: var(--muted); }
-  input:not([type="checkbox"]), select { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
+  label :global(input:not([type="checkbox"])), label :global(select) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: end; }
   .pair-wide { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 6px; align-items: end; }
   .chosen { display: flex; gap: 6px; align-items: center; padding-inline: 7px 2px; min-inline-size: 0; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-12); color: var(--ink); }
   .chosen span { flex: 1; overflow-wrap: anywhere; }
   .checks { display: grid; gap: 6px; }
   .choice { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: var(--fs-12); }
-  .choice input { inline-size: auto; min-block-size: 0; }
-  button:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
+  .choice :global(input) { inline-size: auto; min-block-size: 0; }
+  .specialist-fields :global(button:focus-visible) { background: var(--selection); color: var(--accent); text-decoration: underline; }
 </style>

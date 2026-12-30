@@ -24,7 +24,7 @@ private class TranscriptBubble(context: Context) : TextView(context) {
 }
 
 internal fun TextView.transcriptTypography(height: Float = 1.6f) {
-    textSize = 15f
+    textSize = EdzetUi.FS_15
     includeFontPadding = true
     setLineHeight((textSize * height).toInt())
     textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -118,7 +118,7 @@ internal fun StudioUi.transcriptIdentity(
     val label = text(name, TypeScale.LabelLarge, p.ink, 1).apply {
         typeface = Typeface.create(Typeface.DEFAULT, 500, false)
         letterSpacing = .024f
-        textSize = 12.5f
+        textSize = EdzetUi.FS_12_5
     }
     // Shrink the model first while keeping the timestamp adjacent on short labels.
     addView(label, LinearLayout.LayoutParams(WRAP, WRAP, 1f))
@@ -134,7 +134,7 @@ internal fun StudioUi.transcriptIdentity(
 
 internal fun StudioUi.transcriptEarlier(load: () -> Unit) =
     button("Load earlier", 0, ButtonKind.Quiet, load).apply {
-        textSize = 12f
+        textSize = EdzetUi.FS_12
         setTextColor(p.muted)
         layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL }
     }
@@ -211,13 +211,13 @@ private fun StudioUi.codeBlockView(literal: String, language: String): View = co
         setPadding(dp(12), dp(6), dp(8), dp(4))
         fill(text(language.ifBlank { "code" }, TypeScale.BodySmall, p.quiet, 1).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 11f
+            textSize = EdzetUi.FS_11
         })
         addView(copyBtn, WRAP, WRAP)
     }, FULL, WRAP)
     addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
     addView(text(literal).apply {
-        textSize = 12.5f
+        textSize = EdzetUi.FS_12_5
         typeface = Typeface.MONOSPACE
         textDirection = View.TEXT_DIRECTION_LTR
         setPadding(dp(14), dp(8), dp(14), dp(10))
@@ -242,7 +242,7 @@ private fun StudioUi.chatTable(part: String): View? {
         for ((c, cell) in row.children.withIndex()) {
             val label = text("").apply {
                 transcriptTypography()
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 if (r == 0) typeface = Typeface.DEFAULT_BOLD
                 setBackgroundColor(if (r == 0) p.container else p.canvas)
                 setPadding(dp(8), dp(6), dp(8), dp(6))

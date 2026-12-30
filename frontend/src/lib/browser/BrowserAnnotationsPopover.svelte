@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import {
     Eye,
     EyeOff,
@@ -99,50 +100,45 @@
     <span class="ann-heading">Notes</span>
     <div class="ann-top-actions">
       {#if store.activeTab && store.activeFile}
-        <button
-          type="button"
-          class={pinActive ? 'primary sm top-btn' : 'ghost sm top-btn'}
+        <Button
+          size="sm" class="top-btn" variant={pinActive ? 'primary' : 'ghost'}
           aria-pressed={pinActive}
           title={pinActive ? 'Click any element on the live page to pin (Esc to cancel)' : 'Pin a note to any element on the live page'}
           onclick={() => void handleStartPin()}
         >
           <MessageSquarePlus size={13} strokeWidth={1.85} />
           <span>{pinActive ? 'Cancel pin' : 'Pin note'}</span>
-        </button>
+        </Button>
       {/if}
       {#if onclose}
-        <button
-          type="button"
-          class="ghost sm icon close-btn"
-          aria-label="Close notes panel"
+        <IconButton
+          size="sm" class="close-btn"
+          label="Close notes panel"
           title="Close notes panel"
           onclick={onclose}
         >
           <X size={13} strokeWidth={1.85} />
-        </button>
+        </IconButton>
       {/if}
     </div>
   </div>
 
   <div class="ann-header">
     <div class="scope-switch" role="group" aria-label="Annotation scope">
-      <button
-        type="button"
-        class="ghost sm scope-btn"
+      <Button
+        variant="ghost" size="sm" class="scope-btn"
         aria-pressed={scope === 'page'}
         onclick={() => { scope = 'page' }}
-      >This page</button>
-      <button
-        type="button"
-        class="ghost sm scope-btn"
+      >This page</Button>
+      <Button
+        variant="ghost" size="sm" class="scope-btn"
         aria-pressed={scope === 'trail'}
         onclick={() => { scope = 'trail' }}
-      >Whole trail</button>
+      >Whole trail</Button>
     </div>
 
-    <button
-      type="button"
-      class="ghost sm quiet-btn"
+    <Button
+      variant="ghost" size="sm" class="quiet-btn"
       aria-pressed={!pinsVisible}
       title={pinsVisible ? 'Hide pin markers on pages' : 'Show pin markers on pages'}
       onclick={() => void store.toggleHidePins()}
@@ -154,7 +150,7 @@
         <Eye size={13} strokeWidth={1.75} />
         <span>Show pins</span>
       {/if}
-    </button>
+    </Button>
   </div>
 
   <div class="ann-scroll">
@@ -181,33 +177,30 @@
                 <p class="ann-body" dir="auto" data-selectable>{ann.body}</p>
               {/if}
               <div class="unanchored-actions">
-                <button
-                  type="button"
-                  class="primary sm action-chip"
+                <Button
+                  variant="primary" size="sm" class="action-chip"
                   title="Pick a new element on the live page for this note"
                   onclick={() => void handleRepin(ann.id)}
                 >
                   <MapPin size={12} strokeWidth={1.9} />
                   <span>Re-pin</span>
-                </button>
-                <button
-                  type="button"
-                  class="sm action-chip"
+                </Button>
+                <Button
+                  size="sm" class="action-chip"
                   title="Keep this note attached to the page without an element pin"
                   onclick={() => void store.keepAsPageNote(ann.id)}
                 >
                   <StickyNote size={12} strokeWidth={1.75} />
                   <span>Keep as page note</span>
-                </button>
-                <button
-                  type="button"
-                  class="ghost sm danger action-chip"
+                </Button>
+                <Button
+                  variant="danger" size="sm" class="action-chip"
                   title="Delete note"
                   onclick={() => void store.deleteAnnotation(ann.id)}
                 >
                   <Trash2 size={12} strokeWidth={1.75} />
                   <span>Delete</span>
-                </button>
+                </Button>
               </div>
             </li>
           {/each}
@@ -226,9 +219,8 @@
             {@const pageTitle = nodeTitles.get(ann.node)}
             <li class="ann-card" style:--note-color={colorCss(ann.color)}>
               <div class="ann-card-row">
-                <button
-                  type="button"
-                  class="ghost ann-jump"
+                <Button
+                  variant="ghost" class="ann-jump"
                   title={ann.pageLevel ? 'Open page note' : 'Scroll live page to pinned element'}
                   onclick={() => void handleFocus(ann.id)}
                 >
@@ -244,26 +236,24 @@
                       <bdi class="ann-page-inline" dir="auto">{pageTitle}</bdi>
                     {/if}
                   </span>
-                </button>
+                </Button>
 
-                <button
-                  type="button"
-                  class="ghost icon ann-delete"
+                <IconButton
+                  class="ann-delete"
                   title="Send note to Canvas"
-                  aria-label="Send note to Canvas"
+                  label="Send note to Canvas"
                   onclick={() => sendAnnotationToCanvas(ann)}
                 >
                   <VectorSquare size={12} strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  class="ghost icon ann-delete"
+                </IconButton>
+                <IconButton
+                  class="ann-delete"
                   title="Delete note"
-                  aria-label="Delete note"
+                  label="Delete note"
                   onclick={() => void store.deleteAnnotation(ann.id)}
                 >
                   <Trash2 size={12} strokeWidth={1.75} />
-                </button>
+                </IconButton>
               </div>
               {#if quote && !(ann.elementLabel && !ann.quote)}
                 <blockquote class="ann-quote" dir="auto" data-selectable>{quote}</blockquote>
@@ -285,14 +275,13 @@
             : 'No notes saved in this browser trail yet.'}
         </p>
         {#if store.activeTab && store.activeFile}
-          <button
-            type="button"
-            class="primary sm"
+          <Button
+            variant="primary" size="sm"
             onclick={() => void handleStartPin()}
           >
             <MessageSquarePlus size={13} strokeWidth={1.9} />
             <span>Pin note</span>
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}
@@ -318,7 +307,7 @@
     flex-wrap: wrap;
     gap: 4px 6px;
     min-inline-size: 0;
-    padding: 7px 8px 6px 10px;
+    padding-block: 7px 6px; padding-inline: 10px 8px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
@@ -339,14 +328,14 @@
     gap: 4px;
   }
 
-  .top-btn {
+  .ann-panel :global(.top-btn) {
     min-block-size: 24px;
     padding: 2px 8px;
     font-size: var(--fs-12);
     gap: 4px;
   }
 
-  .close-btn {
+  .ann-panel :global(.close-btn) {
     flex: none;
     inline-size: 24px;
     min-block-size: 24px;
@@ -377,21 +366,21 @@
     background: var(--surface);
   }
 
-  .scope-btn {
+  .ann-panel :global(.scope-btn) {
     flex: none;
     min-block-size: 24px;
     padding: 2px 8px;
     font-size: var(--fs-12);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     color: var(--muted);
   }
-  .scope-btn[aria-pressed='true'] {
+  .ann-panel :global(.scope-btn[aria-pressed='true']) {
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
 
-  .quiet-btn {
+  .ann-panel :global(.quiet-btn) {
     flex: none;
     margin-inline-start: auto;
     min-block-size: 26px;
@@ -489,7 +478,7 @@
     min-inline-size: 0;
   }
 
-  .ann-jump {
+  .ann-panel :global(.ann-jump) {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -502,12 +491,12 @@
     text-align: start;
     white-space: normal;
     background: transparent;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
   }
-  .ann-jump:hover:not(:disabled) {
+  .ann-panel :global(.ann-jump:hover:not(:disabled)) {
     background: transparent;
   }
-  .ann-jump:hover:not(:disabled) .ann-kind {
+  .ann-panel :global(.ann-jump:hover:not(:disabled) .ann-kind) {
     color: var(--ink);
   }
 
@@ -548,7 +537,7 @@
   .ann-quote {
     margin: 0;
     padding: 4px 7px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--surface);
     color: var(--muted);
     font-size: var(--fs-12);
@@ -573,14 +562,14 @@
     padding-block-start: 2px;
   }
 
-  .action-chip {
+  .ann-panel :global(.action-chip) {
     min-block-size: 24px;
     padding: 2px 8px;
     font-size: var(--fs-11);
     gap: 4px;
   }
 
-  .ann-delete {
+  .ann-panel :global(.ann-delete) {
     flex: none;
     inline-size: 24px;
     min-block-size: 24px;
@@ -588,7 +577,7 @@
     border-radius: var(--r-chip);
     color: var(--quiet);
   }
-  .ann-delete:hover:not(:disabled) {
+  .ann-panel :global(.ann-delete:hover:not(:disabled)) {
     color: var(--danger);
     background: var(--danger-tint);
   }

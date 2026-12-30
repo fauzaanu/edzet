@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, ColorInput, IconButton } from '../ui'
   import { Check, Pipette, RotateCcw } from '@lucide/svelte'
   import { accentPalette, accentPresets, defaultAccent } from '../accent'
   import { settings } from '../stores/settings.svelte'
@@ -25,12 +26,12 @@
 
 <div class="accents" role="group" aria-label={label}>
   {#each presets as [name, hex]}
-    <button type="button" class="swatch" aria-label={name} title={name} aria-pressed={current === hex}
+    <Button variant="plain" class="swatch" aria-label={name} title={name} aria-pressed={current === hex}
       aria-disabled={settings.saving} onclick={() => choose(hex)}>
-      <span class="sample" style:background={hex} style:color={card ? '#111' : 'white'}>
+      <span class="sample" style:background={hex} style:color={card ? 'var(--shade)' : 'var(--control-white)'}>
         {#if current === hex}<Check size={13} strokeWidth={3} />{/if}
       </span>
-    </button>
+    </Button>
   {/each}
   <label class="custom" class:selected={custom} style:--custom-ink={accentPalette(current).ink} title={current ? 'Custom color · ' + current : 'Custom color'}>
     {#if custom}
@@ -38,18 +39,18 @@
     {:else}
       <Pipette size={15} />
     {/if}
-    <input type="color" value={current || '#ffffff'} aria-label={'Custom ' + label.toLowerCase() + (card ? ' color' : '')} disabled={settings.saving}
+    <ColorInput value={current || '#ffffff'} aria-label={'Custom ' + label.toLowerCase() + (card ? ' color' : '')} disabled={settings.saving}
       onchange={event => choose(event.currentTarget.value)} />
   </label>
-  <button type="button" class="ghost icon sm" title={reset} aria-label={reset}
+  <IconButton size="sm" title={reset} label={reset}
     disabled={settings.saving || current === fallback} onclick={() => choose(fallback)}>
     <RotateCcw size={14} />
-  </button>
+  </IconButton>
 </div>
 
 <style>
   .accents { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; }
-  .swatch, .custom {
+  .accents :global(.swatch), .custom {
     display: grid;
     place-items: center;
     position: relative;
@@ -59,21 +60,21 @@
     background: transparent;
     border-radius: var(--r-chip);
   }
-  .swatch[aria-pressed="true"] { background: transparent; }
+  .accents :global(.swatch[aria-pressed="true"]) { background: transparent; }
   .sample {
     display: grid;
     place-items: center;
     inline-size: 19px;
     block-size: 19px;
-    border-radius: 50%;
-    color: white;
-    box-shadow: inset 0 0 0 1px var(--line);
+    border-radius: var(--r-circle);
+    color: var(--control-white);
+    box-shadow: var(--ui-switch-shadow);
   }
-  .swatch[aria-pressed="true"] .sample, .custom.selected .sample { transform: scale(1.12); }
+  .accents :global(.swatch[aria-pressed="true"] .sample), .custom.selected .sample { transform: scale(1.12); }
   .custom { color: var(--muted); }
   .custom:hover { background: var(--hover); }
   .custom.selected .sample { color: var(--custom-ink); }
-  .custom:focus-within, .swatch:focus-visible { background: var(--selection); }
-  .custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; }
-  .ghost { color: var(--muted); }
+  .custom:focus-within, .accents :global(.swatch:focus-visible) { background: var(--selection); }
+  .custom :global(input) { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; }
+  .accents :global(.ghost) { color: var(--muted); }
 </style>

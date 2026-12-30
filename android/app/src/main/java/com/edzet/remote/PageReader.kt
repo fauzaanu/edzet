@@ -18,6 +18,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
+import androidx.core.graphics.ColorUtils
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
@@ -87,7 +88,7 @@ internal class PageReader private constructor(
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.muted
         textSize = android.util.TypedValue.applyDimension(
-            android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics
+            android.util.TypedValue.COMPLEX_UNIT_SP, EdzetUi.FS_12, resources.displayMetrics
         )
         typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 500, false)
         textAlign = Paint.Align.CENTER
@@ -105,7 +106,7 @@ internal class PageReader private constructor(
         color = if (palette.dark) palette.container else palette.canvas
     }
     private val pillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (palette.dark) 0xd81f2228.toInt() else 0xe6ffffff.toInt()
+        color = palette.paper
     }
     private val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -115,7 +116,7 @@ internal class PageReader private constructor(
     private val pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.ink
         textSize = android.util.TypedValue.applyDimension(
-            android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics
+            android.util.TypedValue.COMPLEX_UNIT_SP, EdzetUi.FS_12, resources.displayMetrics
         )
         typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 600, false)
         textAlign = Paint.Align.CENTER
@@ -127,15 +128,15 @@ internal class PageReader private constructor(
         color = palette.bezel
     }
     private val pageShadow = Paint().apply {
-        color = if (palette.dark) 0x44000000 else 0x18101828
+        color = if (palette.dark) ColorUtils.setAlphaComponent(context.getColor(R.color.overlay), 68) else palette.line
     }
-    private val pageFill = Paint().apply { color = Color.WHITE }
+    private val pageFill = Paint().apply { color = palette.paper }
     private val pageBorder = Paint().apply {
         style = Paint.Style.STROKE
-        color = 0x24101828
+        color = palette.bezel
     }
     private val skeletonBar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xffe8eaef.toInt()
+        color = palette.pill
     }
 
     private var firstRender = true
@@ -338,7 +339,7 @@ internal class PageReader private constructor(
             setText((currentViewportPage() + 1).toString())
             selectAll()
         }
-        androidx.appcompat.app.AlertDialog.Builder(context).setTitle("Go to page")
+        studioDialog(context).setTitle("Go to page")
             .setView(StudioUi(context).fieldPanel(field)).setNegativeButton("Cancel", null)
             .setPositiveButton("Go") { _, _ ->
                 val page = (field.text.toString().toIntOrNull() ?: return@setPositiveButton).coerceIn(1, pages.size)

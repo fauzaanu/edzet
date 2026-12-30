@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import {
     chordRibbonGeometry,
     chordSectorGeometry,
@@ -338,15 +339,13 @@
       </p>
       <div class="imbalance-list">
         {#each imbalancedNodes as node (node.id)}
-          <button
-            type="button"
-            class="imbalance-chip"
+          <Button variant="plain" class="imbalance-chip"
             aria-pressed={selected?.kind === 'node' && selected.id === node.id}
             onclick={() => toggleSelection({ kind: 'node', id: node.id })}
           >
             <bdi>{node.display}</bdi>
             <span dir="ltr">Δ {graphSignedNumber(node.difference ?? 0)}</span>
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -677,14 +676,14 @@
       <div class="status-actions">
         {#if selectedNode.ref}
           {#if ondrill && !externalNodeSheet}
-            <button type="button" class="ref-btn" aria-label={'Go to ' + selectedNode.ref} onclick={() => ondrill?.(selectedNode.ref)}>
+            <Button variant="plain" class="ref-btn" aria-label={'Go to ' + selectedNode.ref} onclick={() => ondrill?.(selectedNode.ref)}>
               Ref {selectedNode.ref}
-            </button>
+            </Button>
           {:else}
             <span class="ref-label" dir="ltr">{externalNodeSheet ? externalNodeSheet + '!' : ''}{selectedNode.ref}</span>
           {/if}
         {/if}
-        <button type="button" class="ghost sm" onclick={() => { selected = null }}>Clear</button>
+        <Button variant="ghost" size="sm" onclick={() => { selected = null }}>Clear</Button>
       </div>
     {:else if selectedLink}
       <div class="status-main">
@@ -698,14 +697,14 @@
       <div class="status-actions">
         {#if selectedLink.ref}
           {#if ondrill}
-            <button type="button" class="ref-btn" aria-label={'Go to ' + selectedLink.ref} onclick={() => ondrill?.(selectedLink.ref)}>
+            <Button variant="plain" class="ref-btn" aria-label={'Go to ' + selectedLink.ref} onclick={() => ondrill?.(selectedLink.ref)}>
               Ref {selectedLink.ref}
-            </button>
+            </Button>
           {:else}
             <span class="ref-label" dir="ltr">{selectedLink.ref}</span>
           {/if}
         {/if}
-        <button type="button" class="ghost sm" onclick={() => { selected = null }}>Clear</button>
+        <Button variant="ghost" size="sm" onclick={() => { selected = null }}>Clear</Button>
       </div>
     {:else}
       <span class="status-caption">{defaultCaption} · Select a node or link to trace connections.</span>
@@ -716,24 +715,20 @@
     <summary>Nodes &amp; links ({nodeRows.length} nodes · {linkRows.length} links)</summary>
     <div class="table-controls">
       <div class="tabs" role="group" aria-label="Graph table view">
-        <button
-          type="button"
-          class="ghost sm"
+        <Button variant="ghost" size="sm"
           aria-pressed={tableTab === 'nodes'}
           onclick={() => { tableTab = 'nodes'; tablePage = 0 }}
-        >Nodes ({nodeRows.length})</button>
-        <button
-          type="button"
-          class="ghost sm"
+        >Nodes ({nodeRows.length})</Button>
+        <Button variant="ghost" size="sm"
           aria-pressed={tableTab === 'links'}
           onclick={() => { tableTab = 'links'; tablePage = 0 }}
-        >Links ({linkRows.length})</button>
+        >Links ({linkRows.length})</Button>
       </div>
       {#if tablePages > 1}
         <div class="pager">
-          <button type="button" class="ghost sm" disabled={safeTablePage === 0} onclick={() => { tablePage = safeTablePage - 1 }}>Previous</button>
+          <Button variant="ghost" size="sm" disabled={safeTablePage === 0} onclick={() => { tablePage = safeTablePage - 1 }}>Previous</Button>
           <span dir="ltr">{safeTablePage + 1} / {tablePages}</span>
-          <button type="button" class="ghost sm" disabled={safeTablePage >= tablePages - 1} onclick={() => { tablePage = safeTablePage + 1 }}>Next</button>
+          <Button variant="ghost" size="sm" disabled={safeTablePage >= tablePages - 1} onclick={() => { tablePage = safeTablePage + 1 }}>Next</Button>
         </div>
       {/if}
     </div>
@@ -760,11 +755,9 @@
             {#each visibleNodeRows as row (row.id)}
               <tr class:active-row={selected?.kind === 'node' && selected.id === row.id} class:imbalanced-row={row.imbalanced}>
                 <td>
-                  <button
-                    type="button"
-                    class="row-select"
+                  <Button variant="plain" class="row-select"
                     onclick={() => toggleSelection({ kind: 'node', id: row.id })}
-                  ><bdi>{row.display}</bdi></button>
+                  ><bdi>{row.display}</bdi></Button>
                 </td>
                 {#if scene.kind === 'sankey' || scene.kind === 'alluvial'}
                   <td><bdi>{stageLabel(row.stage)}</bdi></td>
@@ -780,7 +773,7 @@
                 <td dir="ltr">
                   {#if row.ref}
                     {#if ondrill && !externalNodeSheet}
-                      <button type="button" class="ref-btn" aria-label={'Go to ' + row.ref} onclick={() => ondrill?.(row.ref)}>{row.ref}</button>
+                      <Button variant="plain" class="ref-btn" aria-label={'Go to ' + row.ref} onclick={() => ondrill?.(row.ref)}>{row.ref}</Button>
                     {:else}
                       {externalNodeSheet ? externalNodeSheet + '!' : ''}{row.ref}
                     {/if}
@@ -806,18 +799,16 @@
             {#each visibleLinkRows as row (row.id)}
               <tr class:active-row={selected?.kind === 'edge' && selected.id === row.id}>
                 <td>
-                  <button
-                    type="button"
-                    class="row-select"
+                  <Button variant="plain" class="row-select"
                     onclick={() => toggleSelection({ kind: 'edge', id: row.id })}
-                  ><bdi>{row.sourceDisplay}</bdi></button>
+                  ><bdi>{row.sourceDisplay}</bdi></Button>
                 </td>
                 <td><bdi>{row.targetDisplay}</bdi></td>
                 <td dir="ltr">{graphNumber(row.weight)}</td>
                 <td dir="ltr">
                   {#if row.ref}
                     {#if ondrill}
-                      <button type="button" class="ref-btn" aria-label={'Go to ' + row.ref} onclick={() => ondrill?.(row.ref)}>{row.ref}</button>
+                      <Button variant="plain" class="ref-btn" aria-label={'Go to ' + row.ref} onclick={() => ondrill?.(row.ref)}>{row.ref}</Button>
                     {:else}
                       {row.ref}
                     {/if}
@@ -845,26 +836,26 @@
   .imbalance-title { margin: 0; line-height: 1.4; color: var(--ink); }
   .imbalance-title strong { color: var(--warning); }
   .imbalance-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .imbalance-chip {
+  .graph-view :global(.imbalance-chip) {
     display: inline-flex; align-items: center; gap: 5px;
     min-block-size: 24px; padding: 2px 8px;
     border: 1px solid var(--warning); border-radius: var(--r-control);
     background: var(--paper); color: var(--ink); font: inherit;
   }
-  .imbalance-chip span { color: var(--warning); font-weight: 600; }
-  .imbalance-chip[aria-pressed='true'] { background: var(--selection); }
-  .imbalance-chip:hover, .imbalance-chip:focus-visible { text-decoration: underline; }
+  .graph-view :global(.imbalance-chip span) { color: var(--warning); font-weight: 600; }
+  .graph-view :global(.imbalance-chip[aria-pressed='true']) { background: var(--selection); }
+  .graph-view :global(.imbalance-chip:hover), .graph-view :global(.imbalance-chip:focus-visible) { text-decoration: underline; }
 
   .graph-svg { display: block; inline-size: 100%; block-size: auto; font-family: var(--ui-font); user-select: none; }
   .net-frame { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
-  .stage-head { fill: var(--muted); font-size: 11px; font-weight: 600; }
-  .node-label { fill: var(--ink); font-size: 10.5px; }
+  .stage-head { fill: var(--muted); font-size: var(--fs-11); font-weight: 600; }
+  .node-label { fill: var(--ink); font-size: var(--fs-badge); }
   .net-label { paint-order: stroke; stroke: var(--surface); stroke-width: 3; stroke-linejoin: round; }
   .flow-label {
-    fill: var(--ink); font-size: 10.5px;
+    fill: var(--ink); font-size: var(--fs-badge);
     paint-order: stroke; stroke: var(--paper); stroke-width: 3; stroke-linejoin: round;
   }
-  .imbalance-tag { fill: var(--warning); font-size: 9.5px; font-weight: 700; pointer-events: none; }
+  .imbalance-tag { fill: var(--warning); font-size: calc(var(--fs-10) - 0.5px); font-weight: 700; pointer-events: none; }
 
   .node-mark, .edge-mark { cursor: pointer; outline: none; transition: opacity 0.12s ease; }
   .node-mark.dimmed, .edge-mark.dimmed { opacity: 0.2; }
@@ -883,37 +874,46 @@
   .status-metric b { color: var(--ink); font-weight: 600; }
   .status-metric.warn, .status-metric.warn b, .warn { color: var(--warning); font-weight: 600; }
   .status-actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-  .ref-btn {
+  .graph-view :global(.ref-btn) {
     padding: 1px 4px; min-block-size: 0; border: 0; background: transparent;
     color: var(--accent); font: inherit; font-family: var(--mono-font);
     text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px;
   }
-  .ref-btn:hover, .ref-btn:focus-visible { background: var(--selection); text-decoration-color: currentColor; }
+  .graph-view :global(.ref-btn:hover), .graph-view :global(.ref-btn:focus-visible) { background: var(--selection); text-decoration-color: currentColor; }
   .ref-label { font-family: var(--mono-font); color: var(--muted); }
 
   .data-table { min-inline-size: 0; }
   .data-table summary { cursor: pointer; color: var(--accent); }
-  .data-table summary:focus-visible, button:focus-visible { text-decoration: underline; }
+  .data-table summary:focus-visible, .graph-view :global(button:focus-visible) { text-decoration: underline; }
   .table-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-block-start: 6px; }
   .tabs, .pager { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-  .tabs button[aria-pressed='true'] { background: var(--surface); color: var(--accent); font-weight: 600; }
+  .tabs :global(button[aria-pressed='true']) { background: var(--surface); color: var(--accent); font-weight: 600; }
   .scroll { max-block-size: 14rem; overflow: auto; margin-block-start: 6px; }
   table { border-spacing: 0; inline-size: 100%; text-align: start; font-variant-numeric: tabular-nums; }
   th, td { text-align: start; padding: 5px 6px; border-block-end: 1px solid var(--line); }
-  th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--surface); white-space: nowrap; color: var(--muted); font-weight: 600; }
+  th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background: var(--surface); white-space: nowrap; color: var(--muted); font-weight: 600; }
   tr.active-row td { background: var(--selection); }
   tr.imbalanced-row td { background: color-mix(in srgb, var(--warning-tint) 60%, transparent); }
-  .row-select {
+  .graph-view :global(.row-select) {
     padding: 0; min-block-size: 0; border: 0; background: transparent;
     color: var(--ink); font: inherit; text-align: start;
   }
-  .row-select:hover, .row-select:focus-visible { color: var(--accent); text-decoration: underline; }
+  .graph-view :global(.row-select:hover), .graph-view :global(.row-select:focus-visible) { color: var(--accent); text-decoration: underline; }
 
   @media (prefers-reduced-motion: reduce) {
     .node-mark, .edge-mark { transition: none; }
   }
   @media print {
     .loading-banner, .status-actions, .data-table { display: none; }
-    .graph-view { color: black; --ink: black; --paper: white; --surface: #f8fafc; --muted: #333; --line: #ccc; --warning: #8f2b1e; --warning-tint: #fff4e6; print-color-adjust: exact; }
+    .graph-view {
+      color-scheme: light;
+      --ink: var(--shade);
+      --paper: var(--control-white);
+      --muted: color-mix(in srgb, var(--ink) 80%, var(--paper));
+      --line: color-mix(in srgb, var(--ink) 20%, var(--paper));
+      background: var(--paper);
+      color: var(--ink);
+      print-color-adjust: exact;
+    }
   }
 </style>

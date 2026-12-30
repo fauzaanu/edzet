@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import {
     Eye,
     EyeOff,
@@ -107,46 +108,46 @@
   <div class="scroll">
     <header><strong>Layers</strong><span>{layers.length}</span></header>
     <div class="bar">
-      {#each align as [name, Icon]}<button
-          class="ghost"
+      {#each align as [name, Icon]}<Button
+          variant="ghost"
           title={'Align ' + name}
           aria-label={'Align ' + name}
           disabled={d.locked || d.movable().length < 2}
           onclick={() => void d.run([{ op: 'align_layers', ids: d.movable().map((l) => l.id), align: name }])}
         >
           <Icon size={14} />
-        </button>{/each}
+        </Button>{/each}
     </div>
     <div class="bar lower">
-      <button
-        class="ghost"
+      <Button
+        variant="ghost"
         title="Distribute horizontally"
         aria-label="Distribute horizontally"
         disabled={d.locked || d.movable().length < 3}
         onclick={() => void d.run([{ op: 'distribute_layers', axis: 'x', ids: d.movable().map((l) => l.id) }])}
       >
         <AlignHorizontalDistributeCenter size={14} />
-      </button>
-      <button
-        class="ghost"
+      </Button>
+      <Button
+        variant="ghost"
         title="Distribute vertically"
         aria-label="Distribute vertically"
         disabled={d.locked || d.movable().length < 3}
         onclick={() => void d.run([{ op: 'distribute_layers', axis: 'y', ids: d.movable().map((l) => l.id) }])}
       >
         <AlignVerticalDistributeCenter size={14} />
-      </button>
-      <button
-        class="ghost"
+      </Button>
+      <Button
+        variant="ghost"
         title="Group or ungroup"
         aria-label="Group or ungroup"
         disabled={d.locked || (d.movable().length < 2 && d.current?.kind !== 'group')}
         onclick={() => void d.group()}
       >
         {#if d.current?.kind === 'group'}<Ungroup size={14} />{:else}<Group size={14} />{/if}
-      </button>
-      <button
-        class="ghost"
+      </Button>
+      <Button
+        variant="ghost"
         title="Duplicate"
         aria-label="Duplicate"
         disabled={d.locked || !d.current}
@@ -156,16 +157,16 @@
         }}
       >
         <Copy size={14} />
-      </button>
-      <button
-        class="ghost"
+      </Button>
+      <Button
+        variant="ghost"
         title="Delete"
         aria-label="Delete"
         disabled={d.locked || !d.movable().length}
         onclick={() => void d.delete()}
       >
         <Trash2 size={14} />
-      </button>
+      </Button>
     </div>
     {#each ordered as l (l.id)}
       <div
@@ -184,11 +185,11 @@
       >
         <GripVertical size={12} />
         {#if renaming === l.id}
-          <input
+          <Input
             aria-label="Layer name"
             dir="auto"
             value={l.name || l.kind}
-            use:selectName
+            {@attach selectName}
             onblur={(e) => {
               const next = e.currentTarget.value.trim()
               if (renaming && next && next !== (l.name || l.kind)) void d.patch({
@@ -204,8 +205,8 @@
             }}
           />
         {:else}
-          <button
-            class="name ghost"
+          <Button
+            variant="ghost" class="name"
             title={(l.name || l.kind) + ' · Double-click to rename'}
             onclick={(e) => d.select(l.id, e.shiftKey || e.metaKey || e.ctrlKey)}
             ondblclick={() => {
@@ -213,24 +214,24 @@
             }}
           >
             {#if l.kind === 'group'}<Group size={13} />{/if}<bdi dir="auto">{l.name || l.content || l.kind}</bdi>
-          </button>
+          </Button>
         {/if}
-        <button
-          class="ghost"
+        <Button
+          variant="ghost"
           aria-label={l.visible ? 'Hide layer' : 'Show layer'}
           disabled={d.locked}
           onclick={() => void d.patch({ visible: !l.visible }, l.id)}
         >
           {#if l.visible}<Eye size={13} />{:else}<EyeOff size={13} />{/if}
-        </button>
-        <button
-          class="ghost"
+        </Button>
+        <Button
+          variant="ghost"
           aria-label={l.locked ? 'Unlock layer' : 'Lock layer'}
           disabled={d.locked}
           onclick={() => void d.patch({ locked: !l.locked }, l.id)}
         >
           {#if l.locked}<Lock size={13} />{:else}<LockOpen size={13} />{/if}
-        </button>
+        </Button>
       </div>
     {:else}<p>Add text, images or shapes to start.</p>{/each}
   </div>
@@ -252,7 +253,7 @@
     min-height: 0;
     background: var(--surface);
     border-inline-end: 1px solid var(--line);
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
   header,
   .row,
@@ -280,7 +281,7 @@
   }
   .row {
     margin-block: 3px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     padding: 2px;
   }
   .row.selected {
@@ -296,15 +297,15 @@
     margin-bottom: 6px;
     justify-content: flex-start;
   }
-  .row button,
-  .bar button {
+  .row :global(button),
+  .bar :global(button) {
     padding: 4px;
     min-inline-size: 22px;
     min-block-size: 24px;
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
-  .name,
-  input {
+  .row :global(.name),
+  .row :global(input) {
     flex: 1;
     min-inline-size: 0 !important;
     text-align: start;
@@ -324,7 +325,7 @@
   }
   .resize {
     position: absolute;
-    z-index: 2;
+    z-index: var(--z-dock);
     inset-block: 0;
     inset-inline-end: -4px;
     width: 8px;
@@ -343,8 +344,8 @@
   }
   aside.floating {
     position: absolute;
-    z-index: 5;
+    z-index: var(--z-rail);
     inset: 0 auto 0 0;
-    box-shadow: 4px 0 12px #0001;
+    box-shadow: var(--raise-popover);
   }
 </style>

@@ -46,10 +46,10 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
         if (line != 0) setStroke(dp(1), line)
     }
 
-    fun caption(value: String, size: Int, color: Int = secondary, bold: Boolean = false) =
+    fun caption(value: String, size: Float, color: Int = secondary, bold: Boolean = false) =
         TextView(ctx).apply {
             text = value
-            textSize = size.toFloat()
+            textSize = size
             setTextColor(color)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -115,7 +115,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
         val counts = project.files.groupingBy { it.fileType }.eachCount()
         ProjectFileType.entries.forEach { addCount(it.symbol, counts[it] ?: 0, it.label.lowercase()) }
         addCount(R.drawable.tree_message_square, project.chatCount, "chat")
-        return caption("", if (tiny) 11 else 13, color).apply {
+        return caption("", if (tiny) EdzetUi.FS_11 else EdzetUi.FS_13, color).apply {
             maxLines = 6
             setLineHeight(dp(if (narrow) 19 else 21))
             text = spans
@@ -151,7 +151,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                 }, size, size)
                 gap(if (narrow) 9 else 13)
                 fill(column().apply {
-                    addView(caption(project.name, if (narrow) 17 else 18, p.ink).apply {
+                    addView(caption(project.name, if (narrow) EdzetUi.FS_17 else EdzetUi.FS_18, p.ink).apply {
                         minimumHeight = dp(25)
                         typeface = Typeface.create(Typeface.DEFAULT, 610, false)
                         if (!java.text.Bidi.requiresBidi(project.name.toCharArray(), 0, project.name.length))
@@ -174,7 +174,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                 background = android.graphics.drawable.InsetDrawable(box(fileSurface, 8, border), 0, dp(7), 0, dp(7))
                 contentDescription = "New"
                 tooltipText = "New file in ${project.name}"
-                addView(caption("Add", 13, p.ink, true))
+                addView(caption("Add", EdzetUi.FS_13, p.ink, true))
                 foreground = feedback()
                 setOnClickListener { create(it) }
             }
@@ -183,7 +183,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             actions = if (pinned) listOf(pin, menu, newFile) else listOf(menu, newFile)
         }
 
-    private fun monogram(name: String) = caption("", 13, p.ink).apply {
+    private fun monogram(name: String) = caption("", EdzetUi.FS_13, p.ink).apply {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
         background = box(ColorUtils.setAlphaComponent(p.ink, 23), 10)
@@ -210,8 +210,8 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
     }
 
     inner class FileRow {
-        private val title = caption("", 18, p.ink, true)
-        private val linked = caption("", 12)
+        private val title = caption("", EdzetUi.FS_18, p.ink, true)
+        private val linked = caption("", EdzetUi.FS_12)
         private val chats = row().apply {
             addView(icon(R.drawable.tree_message_square, secondary, 14))
             gap(5)
@@ -224,13 +224,13 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             setPadding(dp(10), dp(12), dp(10), dp(12))
         }
         private val type = icon(R.drawable.tree_file_text, secondary, 16)
-        private val metric = caption("", 12).apply { maxWidth = dp(if (tiny) 80 else 112) }
-        private val language = caption("", 10, secondary, true).apply {
+        private val metric = caption("", EdzetUi.FS_12).apply { maxWidth = dp(if (tiny) 80 else 112) }
+        private val language = caption("", EdzetUi.FS_10, secondary, true).apply {
             background = box(Color.TRANSPARENT, 5, ColorUtils.blendARGB(p.paper, p.ink, .14f))
             setPadding(dp(5), dp(2), dp(5), dp(2))
             letterSpacing = .055f
         }
-        private val folder = caption("", 11, p.muted, true).apply {
+        private val folder = caption("", EdzetUi.FS_11, p.muted, true).apply {
             compoundDrawablePadding = dp(3)
             val image = ctx.getDrawable(R.drawable.project_card_folder)!!.mutate()
             image.setTint(p.muted)
@@ -239,13 +239,13 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             background = box(p.hover, 5)
             setPadding(dp(5), dp(2), dp(5), dp(2))
         }
-        private val age = caption("", 12)
-        private val snippet = caption("", 12, p.muted).apply {
+        private val age = caption("", EdzetUi.FS_12)
+        private val snippet = caption("", EdzetUi.FS_12, p.muted).apply {
             maxLines = 2
             setLineSpacing(0f, 1.2f)
             textAlignment = View.TEXT_ALIGNMENT_TEXT_START
         }
-        private val indicator = caption("", 12, p.accent, true).apply {
+        private val indicator = caption("", EdzetUi.FS_12, p.accent, true).apply {
             setPadding(dp(6), 0, 0, 0)
         }
         private val icons = row()
@@ -328,7 +328,10 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             }
             heading.minimumHeight = dp(if (compact) 40 else 44)
             val thaana = doc.displayTitle.any { it in '\u0780'..'\u07bf' }
-            title.textSize = (if (compact) 14f else 15f) + if (thaana) 2f else 0f
+            title.textSize = when {
+                thaana -> if (compact) EdzetUi.FS_16 else EdzetUi.FS_17
+                else -> if (compact) EdzetUi.FS_14 else EdzetUi.FS_15
+            }
             title.letterSpacing = if (thaana) 0f else -.35f * ctx.resources.displayMetrics.density / title.textSize
             title.typeface = if (current) activeTitleTypeface else idleTitleTypeface
             title.text = if (item.snippet.isNullOrEmpty()) highlight(doc.displayTitle, query) else doc.displayTitle
@@ -338,7 +341,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             val checks = state?.checks ?: 0
             indicator.visibility = if (working || checks > 0) View.VISIBLE else View.GONE
             indicator.text = checks.toString()
-            indicator.setTextColor(if (!working) secondary else if (p.dark) 0xff83f5cb.toInt() else 0xff006849.toInt())
+            indicator.setTextColor(if (working) p.success else secondary)
             indicator.compoundDrawablePadding = dp(5)
             indicator.setCompoundDrawables(if (working) null else checksGlyph,
                 null, null, null)

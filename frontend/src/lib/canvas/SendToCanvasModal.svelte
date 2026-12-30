@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, Radio } from '../ui'
   import { untrack } from 'svelte'
   import { Check, ExternalLink, Loader, Plus, VectorSquare, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -88,37 +89,27 @@
       {#if canvases.length > 0}
         <div class="board-list" role="radiogroup" aria-label="Target canvas board">
           {#each canvases as board (board.id)}
-            <button
-              type="button"
-              role="radio"
-              class="board-row"
-              aria-checked={!createNew && selectedCanvasId === board.id}
-              onclick={() => { createNew = false; selectedCanvasId = board.id }}
-            >
+            <label class="board-row" class:selected={!createNew && selectedCanvasId === board.id}>
+              <Radio name="target-board" checked={!createNew && selectedCanvasId === board.id} onchange={() => { createNew = false; selectedCanvasId = board.id }} />
               <VectorSquare size={15} strokeWidth={1.75} />
               <span class="board-name" dir="auto">{board.title || 'Untitled canvas'}</span>
               {#if !createNew && selectedCanvasId === board.id}
                 <Check size={14} strokeWidth={2} />
               {/if}
-            </button>
+            </label>
           {/each}
-          <button
-            type="button"
-            role="radio"
-            class="board-row create-row"
-            aria-checked={createNew}
-            onclick={() => { createNew = true }}
-          >
+          <label class="board-row create-row" class:selected={createNew}>
+            <Radio name="target-board" checked={createNew} onchange={() => { createNew = true }} />
             <Plus size={15} strokeWidth={1.85} />
             <span class="board-name">New canvas board…</span>
-          </button>
+          </label>
         </div>
       {/if}
 
       {#if createNew || canvases.length === 0}
         <label class="new-board-field">
           <span>New board title</span>
-          <input
+          <Input
             type="text"
             dir="auto"
             bind:value={newBoardTitle}
@@ -134,15 +125,15 @@
     </div>
 
     {#snippet footer()}
-      <button type="button" class="secondary" onclick={() => sendToCanvas.close()} disabled={busy}>Cancel</button>
-      <button type="button" class="primary" onclick={() => void confirmSend()} disabled={busy}>
+      <Button onclick={() => sendToCanvas.close()} disabled={busy}>Cancel</Button>
+      <Button variant="primary" onclick={() => void confirmSend()} disabled={busy}>
         {#if busy}
           <Loader size={14} strokeWidth={1.75} class="spin" />
           <span>Adding…</span>
         {:else}
           <span>Add to Canvas</span>
         {/if}
-      </button>
+      </Button>
     {/snippet}
   </Modal>
 {/if}
@@ -154,9 +145,8 @@
     <span class="toast-msg">
       Added {t.count === 1 ? 'card' : `${t.count} cards`} to <strong dir="auto">{t.canvasTitle}</strong>
     </span>
-    <button
-      type="button"
-      class="toast-open-btn"
+    <Button
+      variant="plain" class="toast-open-btn"
       onclick={() => {
         const cid = t.canvasId
         const oid = t.firstObjectId
@@ -166,15 +156,14 @@
     >
       <ExternalLink size={12} strokeWidth={1.85} />
       <span>Open canvas</span>
-    </button>
-    <button
-      type="button"
-      class="toast-close-btn"
+    </Button>
+    <Button
+      variant="plain" class="toast-close-btn"
       aria-label="Dismiss"
       onclick={() => sendToCanvas.dismissToast()}
     >
       <X size={13} strokeWidth={1.75} />
-    </button>
+    </Button>
   </div>
 {/if}
 
@@ -226,11 +215,22 @@
     white-space: nowrap;
   }
 
+  .board-row :global(.ui-radio) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+
+  .board-row:focus-within .board-name {
+    text-decoration: underline;
+  }
+
   .board-row:hover {
     background: var(--hover);
   }
 
-  .board-row[aria-checked="true"] {
+  .board-row.selected {
     background: var(--selection);
     color: var(--accent);
     font-weight: 500;
@@ -251,7 +251,7 @@
     color: var(--muted);
   }
 
-  .new-board-field input {
+  .new-board-field :global(input) {
     inline-size: 100%;
     padding: 6px 10px;
     border: 1px solid var(--line);
@@ -270,11 +270,12 @@
     position: fixed;
     inset-block-end: 42px;
     inset-inline-end: 18px;
-    z-index: 60;
+    z-index: var(--ui-popup-layer);
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 10px 7px 12px;
+    padding-block: 7px;
+    padding-inline: 12px 10px;
     border: 1px solid var(--bezel);
     border-radius: var(--r-card);
     background: var(--elevated);
@@ -290,7 +291,7 @@
     white-space: nowrap;
   }
 
-  .toast-open-btn {
+  .canvas-toast :global(.toast-open-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -307,11 +308,11 @@
     white-space: nowrap;
   }
 
-  .toast-open-btn:hover {
+  .canvas-toast :global(.toast-open-btn:hover) {
     background: var(--selection);
   }
 
-  .toast-close-btn {
+  .canvas-toast :global(.toast-close-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -326,7 +327,7 @@
     color: var(--muted);
   }
 
-  .toast-close-btn:hover {
+  .canvas-toast :global(.toast-close-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }

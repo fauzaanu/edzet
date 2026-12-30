@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import { ChevronRight, Sparkles } from '@lucide/svelte'
 
   let { text, live = false, duration, onmeasure }: {
@@ -31,14 +32,14 @@
 </script>
 
 <div class="thinking" class:open class:live>
-  <button type="button" class="disclosure" aria-expanded={expandable ? open : undefined}
+  <Button class="disclosure" aria-expanded={expandable ? open : undefined}
     aria-controls={expandable ? id : undefined} disabled={!expandable}
     title={expandable ? (open ? 'Hide reasoning' : 'Show reasoning') : undefined}
     onclick={() => { if (expandable) open = !open }}>
     <Sparkles size={13} strokeWidth={1.9} aria-hidden="true" />
     <span class="label">{label}</span>
     {#if expandable}<span class="chevron" aria-hidden="true"><ChevronRight size={12} strokeWidth={2} /></span>{/if}
-  </button>
+  </Button>
   {#if expandable && open}
     <p {id} dir="auto">{text}</p>
   {/if}
@@ -46,23 +47,23 @@
 
 <style>
   .thinking { display: contents; }
-  .disclosure {
+  .thinking :global(.disclosure) {
     min-block-size: 24px;
     gap: 6px;
-    padding: 2px 6px 2px 2px;
+    padding-block: 2px; padding-inline: 2px 6px;
     margin-inline-start: -2px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--quiet);
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-weight: 500;
   }
-  .disclosure:hover:not(:disabled) { background: transparent; color: var(--muted); }
-  .disclosure:disabled { color: var(--quiet); }
-  .disclosure:disabled :global(svg) { opacity: 1; }
+  .thinking :global(.disclosure:hover:not(:disabled)) { background: transparent; color: var(--muted); }
+  .thinking :global(.disclosure:disabled) { color: var(--quiet); }
+  .thinking :global(.disclosure:disabled) :global(svg) { opacity: 1; }
   .chevron { display: inline-flex; transition: transform 160ms var(--ease); }
   .open .chevron { transform: rotate(90deg); }
-  .live .disclosure { color: var(--muted); }
+  .live :global(.disclosure) { color: var(--muted); }
   .live .label {
     background: linear-gradient(90deg, var(--quiet) 0%, var(--quiet) 35%, var(--ink) 50%, var(--quiet) 65%, var(--quiet) 100%);
     background-size: 220% 100%;
@@ -81,7 +82,7 @@
     border-inline-start: 2px solid var(--line);
     color: var(--muted);
     font-family: var(--writing-font);
-    font-size: 13px;
+    font-size: var(--fs-13);
     font-style: italic;
     line-height: 1.55;
     white-space: pre-wrap;

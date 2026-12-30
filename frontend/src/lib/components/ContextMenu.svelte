@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+  import { Button } from '../ui'
   import { deleteAnchor } from './deleteAnchor'
   import { ChevronRight } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
@@ -351,10 +352,9 @@
 
 {#snippet item(entry: MenuAction, index: number, sub: boolean, showIconColumn: boolean)}
   {@const nested = !sub && isSub(entry)}
-  <button type="button" role="menuitem" class:danger={entry.danger} class:no-icon={!showIconColumn} disabled={entry.disabled}
+  <Button variant="plain" class={{ danger: entry.danger, 'no-icon': !showIconColumn, open: nested && openSub === index }} role="menuitem" disabled={entry.disabled}
     data-index={sub ? undefined : index} data-submenu={nested ? '' : undefined}
     aria-haspopup={nested ? 'menu' : undefined} aria-expanded={nested ? openSub === index : undefined}
-    class:open={nested && openSub === index}
     onpointerenter={() => {
       if (sub) {
         clearSubTimers()
@@ -375,12 +375,13 @@
     {:else if entry.shortcut}
       <kbd>{entry.shortcut}</kbd>
     {/if}
-  </button>
+  </Button>
 {/snippet}
 
 {#if contextMenu.current}
   {@const entries = contextMenu.current.entries as MenuItem[]}
   {@const mainIcons = hasIcons(entries)}
+  <!-- ui-ignore logical -- The menu uses the pointer’s physical viewport x-coordinate. -->
   <div class="context-menu" bind:this={surface} popover="manual" role="menu" tabindex="-1" aria-label="Context menu"
     style:left={left + 'px'} style:top={top + 'px'} oncontextmenu={event => event.preventDefault()}>
     {#each entries as entry, index (index)}
@@ -390,6 +391,7 @@
         {@render item(entry, index, false, mainIcons)}
         {#if isSub(entry) && openSub === index}
           {@const subIcons = hasIcons(entry.submenu)}
+          <!-- ui-ignore logical -- The submenu is clamped to physical viewport edges using the item’s bounding rect. -->
           <div class="submenu" class:flip={subFlip} bind:this={subSurface} popover="manual" role="menu" tabindex="-1" aria-label={entry.label}
             style:left={subLeft + 'px'} style:top={subTop + 'px'}
             onpointerenter={clearSubTimers}
@@ -425,9 +427,9 @@
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--ui-popup-radius);
     box-shadow: var(--raise-popover);
-    font-size: var(--fs-13, 13px);
+    font-size: var(--fs-13);
   }
   .context-menu, .submenu {
     position: fixed;
@@ -438,7 +440,7 @@
     inline-size: max-content;
     min-inline-size: 11rem;
   }
-  button {
+  .context-menu :global(button) {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr) auto;
     align-items: center;
@@ -450,34 +452,34 @@
     border-radius: var(--r-chip);
     background: transparent;
     color: var(--ink);
-    font-size: var(--fs-13, 13px);
+    font-size: var(--fs-13);
     font-weight: 400;
     text-align: start;
     justify-content: stretch;
   }
-  button.no-icon {
+  .context-menu :global(button.no-icon) {
     grid-template-columns: minmax(0, 1fr) auto;
     padding-inline: 10px 8px;
   }
-  button:is(:hover, :focus-visible, .open):not(:disabled) {
+  .context-menu :global(button:is(:hover, :focus-visible, .open):not(:disabled)) {
     outline: none;
     background: var(--hover);
   }
-  button.open:enabled, button:focus-visible:enabled { background: var(--selection); color: var(--accent); }
-  button:active:enabled { background: var(--pressed); }
-  button:disabled { color: var(--quiet); }
-  button.danger:enabled { color: var(--danger); }
-  button.danger:is(:hover, :focus-visible):not(:disabled) { background: var(--danger-tint); }
-  button:is(.danger, .open, :focus-visible, :disabled) .menu-icon { color: inherit; }
+  .context-menu :global(button.open:enabled), .context-menu :global(button:focus-visible:enabled) { background: var(--selection); color: var(--accent); }
+  .context-menu :global(button:active:enabled) { background: var(--pressed); }
+  .context-menu :global(button:disabled) { color: var(--quiet); }
+  .context-menu :global(button.danger:enabled) { color: var(--danger); }
+  .context-menu :global(button.danger:is(:hover, :focus-visible):not(:disabled)) { background: var(--danger-tint); }
+  .context-menu :global(button:is(.danger, .open, :focus-visible, :disabled) .menu-icon) { color: inherit; }
   .menu-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
   .menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  button :global(.menu-chevron) { color: var(--quiet); margin-inline-end: -2px; }
+  .context-menu :global(button .menu-chevron) { color: var(--quiet); margin-inline-end: -2px; }
   kbd {
     margin-inline-start: 6px;
     padding-inline: 5px;
     min-inline-size: 24px;
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--surface);
     color: var(--muted);
     font: inherit;
@@ -487,6 +489,6 @@
     letter-spacing: .02em;
     text-align: center;
   }
-  button:disabled kbd { color: inherit; }
+  .context-menu :global(button:disabled kbd) { color: inherit; }
   hr { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
 </style>

@@ -137,7 +137,7 @@ internal class ChatTopHeaderView(
             addView(row().apply {
                 setPadding(dp(16), 0, dp(6), 0)
                 fill(text(title.ifBlank { "Chat" }, TypeScale.TitleMedium, p.ink, 1).apply {
-                    textSize = 15f
+                    textSize = EdzetUi.FS_15
                     typeface = Typeface.create(Typeface.DEFAULT, 600, false)
                     isAccessibilityHeading = true
                     setPadding(0, 0, dp(8), 0)
@@ -571,7 +571,7 @@ internal class ScheduledFollowupView(
                 addView(icon(R.drawable.project_card_clock, p.accent, 18))
                 fill(column().apply {
                     inset(8)
-                    label("Scheduled follow-up", TypeScale.TitleMedium).textSize = 13.5f
+                    label("Scheduled follow-up", TypeScale.TitleMedium).textSize = EdzetUi.FS_CONTROL
                     label(if (followUp.paused) "Paused · $whenDue" else whenDue, TypeScale.BodySmall, p.muted)
                 })
                 addView(chatAction("Cancel", p.muted, p.surface, p.line) { onCancel(followUp) }.apply {
@@ -613,7 +613,7 @@ internal class FollowToastView(
             val name = title.trim().ifBlank { "Untitled" }
             val action = if (created) "created" else "updated"
             fill(text("AI $action \u2068$name\u2069", TypeScale.BodyMedium, p.ink, 1).apply {
-                textSize = 13.5f
+                textSize = EdzetUi.FS_CONTROL
                 setPadding(dp(8), 0, dp(8), 0)
             })
             addView(chatAction("Open", p.onAccent, p.accentSolid, action = onOpen))

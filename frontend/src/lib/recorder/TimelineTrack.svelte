@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Select, Slider } from '../ui'
   import { Flag, Scissors, WandSparkles, RotateCcw } from '@lucide/svelte'
   import { clock } from './PreviewStage.svelte'
   import type { CutSegment, Marker } from './types'
@@ -73,20 +74,20 @@
 </script>
 
 <svelte:window onkeydown={shortcut} />
-<div class="timeline">
+<div class="timeline" dir="ltr">
   <div class="tools">
-    <button class="sm" onclick={() => trim(preset)}><WandSparkles size={14}/>Auto-Trim</button>
-    <select aria-label="Trim preset" bind:value={preset}>
+    <Button size="sm" onclick={() => trim(preset)}><WandSparkles size={14}/>Auto-Trim</Button>
+    <Select aria-label="Trim preset" bind:value={preset}>
       <option value="balanced">Balanced</option><option value="tight">Tight</option><option value="gentle">Gentle</option>
-    </select>
-    <button class="sm ghost" onclick={() => edit([{ id:'s1', srcStartMs:0, srcEndMs:duration, action:'keep', speed:1 }])}>
+    </Select>
+    <Button variant="ghost" size="sm" onclick={() => edit([{ id:'s1', srcStartMs:0, srcEndMs:duration, action:'keep', speed:1 }])}>
       <RotateCcw size={13}/>Reset Cuts
-    </button>
-    <button class="sm ghost" title="Split at playhead (S)" disabled={!canSplit} onclick={split}><Scissors size={14}/>Split</button>
-    <select aria-label="Segment action" disabled={!selected} value={selected ? action(selected) : 1}
+    </Button>
+    <Button variant="ghost" size="sm" title="Split at playhead (S)" disabled={!canSplit} onclick={split}><Scissors size={14}/>Split</Button>
+    <Select aria-label="Segment action" disabled={!selected} value={selected ? action(selected) : 1}
       onchange={e => setAction(Number(e.currentTarget.value))}>
       {#each actions as speed}<option value={speed}>{label(speed)}</option>{/each}
-    </select>
+    </Select>
   </div>
   <div class="rail" bind:this={rail} role="group" tabindex="-1" aria-label="Recording timeline"
     onpointerdown={e => {
@@ -103,27 +104,27 @@
       {#each events as {marker, end}}
         {@const title = [marker.label, marker.type.replaceAll('_', ' '), marker.tool, marker.zone,
           clock(marker.tMs) + (end > marker.tMs ? ' – ' + clock(end) : '')].filter(Boolean).join(' · ')}
-        <button class={marker.type} style:left={percent(marker.tMs)} style:width={percent(end - marker.tMs)}
+        <Button variant="plain" class={marker.type} style="inset-inline-start: {percent(marker.tMs)}; width: {percent(end - marker.tMs)}"
           {title} aria-label={title} onclick={() => seek(marker.tMs)}>
           {#if marker.type === 'manual_marker'}<Flag size={12} fill="currentColor"/>{/if}
-        </button>
+        </Button>
       {/each}
     </div>
     <div class="clips">
       {#each segments as segment, i}
         {@const name = label(action(segment))}
-        <button class={segment.action} class:current={index === i} aria-current={index === i ? 'true' : undefined}
-          style:left={percent(segment.srcStartMs)} style:width={percent(segment.srcEndMs - segment.srcStartMs)}
+        <Button variant="plain" class={[segment.action, { current: index === i }]} aria-current={index === i ? 'true' : undefined}
+          style="inset-inline-start: {percent(segment.srcStartMs)}; width: {percent(segment.srcEndMs - segment.srcStartMs)}"
           title={name + ' · ' + clock(segment.srcStartMs) + ' – ' + clock(segment.srcEndMs)}
           aria-label={name + ' segment ' + (i + 1)}
           onclick={e => { if (!e.detail) seek(segment.srcStartMs) }}>
           {#if segment.action !== 'keep'}<span>{name}</span>{/if}
-        </button>
+        </Button>
       {/each}
     </div>
-    <div class="head" style:left={percent(time)}></div>
+    <div class="head" style:inset-inline-start={percent(time)}></div>
   </div>
-  <input type="range" aria-label="Playhead" aria-valuetext={clock(time) + ' of ' + clock(duration)}
+  <Slider aria-label="Playhead" aria-valuetext={clock(time) + ' of ' + clock(duration)}
     onkeydown={e => {
       const direction = ['ArrowRight', 'ArrowUp'].includes(e.key) ? 1 : ['ArrowLeft', 'ArrowDown'].includes(e.key) ? -1 : 0
       if (!direction || e.isComposing) return
@@ -136,29 +137,29 @@
   .timeline { border-top:1px solid var(--line); padding:12px 16px; background:var(--surface); container-type:inline-size }
   .tools, .ruler { display:flex; align-items:center }
   .tools { gap:5px; flex-wrap:wrap; margin-bottom:14px }
-  .tools select { min-height:28px; font-size:12px; padding:2px 5px }
-  .tools button { padding-inline:7px }
-  .tools select:last-child { margin-left:auto }
+  .tools :global(select) { min-height:28px; font-size:var(--fs-12); padding:2px 5px }
+  .tools :global(button) { padding-inline:7px }
+  .tools :global(select:last-child) { margin-inline-start:auto }
   .rail { position:relative; touch-action:none; cursor:crosshair }
-  .ruler { justify-content:space-between; font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted) }
+  .ruler { justify-content:space-between; font-size:var(--fs-11); font-variant-numeric:tabular-nums; color:var(--muted) }
   .markers, .clips { position:relative }
   .markers { height:26px }
-  .markers button:focus-visible { z-index:1; background:var(--ink); color:var(--surface) }
-  .markers button { padding:0; min-height:0; border:0; position:absolute; top:6px; height:4px; min-width:3px; border-radius:2px; background:var(--accent) }
-  .markers .ai_thinking_start { top:12px; background:#9581ce }
-  .markers .tool_start { top:18px; background:#c58a43 }
-  .markers .click { top:11px; min-width:5px; height:5px; border-radius:50%; background:var(--muted) }
-  .markers .view_switch { height:15px; min-width:2px; background:var(--ink) }
-  .markers .manual_marker { background:none; color:var(--accent); height:14px; min-width:12px; margin-left:-2px }
+  .markers :global(button:focus-visible) { z-index:var(--z-sticky); background:var(--ink); color:var(--surface) }
+  .markers :global(button) { padding:0; min-height:0; border:0; position:absolute; top:6px; height:4px; min-width:3px; border-radius:var(--r-mark); background:var(--accent) }
+  .markers :global(.ai_thinking_start) { top:12px; background:var(--ai-teal) }
+  .markers :global(.tool_start) { top:18px; background:var(--warning) }
+  .markers :global(.click) { top:11px; min-width:5px; height:5px; border-radius:var(--r-circle); background:var(--muted) }
+  .markers :global(.view_switch) { height:15px; min-width:2px; background:var(--ink) }
+  .markers :global(.manual_marker) { background:none; color:var(--accent); height:14px; min-width:12px; margin-inline-start:-2px }
   .clips { height:40px }
-  .clips button { position:absolute; padding:0; min-width:0; height:100%; border:1px solid var(--surface); border-radius:5px;
+  .clips :global(button) { display:inline-flex; align-items:center; justify-content:center; position:absolute; padding:0; min-width:0; height:100%; border:1px solid var(--surface); border-radius:var(--r-option);
     background:color-mix(in srgb,var(--accent) 22%,var(--surface)); cursor:crosshair; container-type:inline-size }
-  .clips .speed { background:color-mix(in srgb,#9180cf 38%,var(--surface)) }
-  .clips .cut { background:repeating-linear-gradient(120deg,var(--pill) 0 4px,var(--line) 4px 6px); color:var(--muted) }
-  .clips .current { border-color:var(--accent) }
-  .clips span { background:var(--surface); padding:2px 5px; border-radius:5px; font-size:11px }
+  .clips :global(.speed) { background:color-mix(in srgb,var(--ai-teal) 38%,var(--surface)) }
+  .clips :global(.cut) { background:repeating-linear-gradient(120deg,var(--pill) 0 4px,var(--line) 4px 6px); color:var(--muted) }
+  .clips :global(.current) { border-color:var(--accent) }
+  .clips span { background:var(--surface); padding:2px 5px; border-radius:var(--r-option); font-size:var(--fs-11) }
   @container (max-width:34px) { .clips span { display:none } }
-  .head { position:absolute; top:18px; bottom:-4px; width:2px; margin-left:-1px; background:var(--ink); pointer-events:none }
-  .head::before { content:''; position:absolute; left:-4px; width:10px; height:10px; background:inherit; clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%) }
-  input { display:block; width:100%; margin:8px 0 0 }
+  .head { position:absolute; top:18px; bottom:-4px; width:2px; margin-inline-start:-1px; background:var(--ink); pointer-events:none }
+  .head::before { content:''; position:absolute; inset-inline-start:-4px; width:10px; height:10px; background:inherit; clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%) }
+  .timeline :global(input) { display:block; width:100%; margin:8px 0 0 }
 </style>

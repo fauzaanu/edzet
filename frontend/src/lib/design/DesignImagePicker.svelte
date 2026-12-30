@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import { Search, Upload, Image as Picture } from '@lucide/svelte'
   import type { MediaItem } from '../api/workspace'
   import { encodeMediaPath, localMarkdownMedia } from '../media'
@@ -30,7 +31,7 @@
   <div class="picker-head">
     <div class="search-box">
       <Search size={13} />
-      <input
+      <Input
         type="search"
         placeholder="Search images…"
         aria-label="Search images"
@@ -38,9 +39,9 @@
       />
     </div>
     {#if onupload}
-      <button type="button" class="upload-btn" onclick={onupload} title="Upload image">
+      <Button class="upload-btn" onclick={onupload} title="Upload image">
         <Upload size={13} /><span>Upload</span>
-      </button>
+      </Button>
     {/if}
   </div>
 
@@ -48,10 +49,8 @@
     <div class="grid-scroll">
       <div class="thumb-grid">
         {#each filtered as item (item.path)}
-          <button
-            type="button"
-            class="thumb-tile ghost"
-            class:selected={selected === item.path}
+          <Button
+            variant="plain" class={['thumb-tile', { selected: selected === item.path }]}
             title={item.name}
             aria-label={item.name}
             onclick={() => onselect(item)}
@@ -62,7 +61,7 @@
               </span>
               <span class="thumb-name"><bdi dir="auto">{item.name}</bdi></span>
             </span>
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -99,28 +98,28 @@
     min-inline-size: 0;
     padding: 0 8px;
     border: 1px solid var(--line);
-    border-radius: 7px;
+    border-radius: var(--r-small);
     background: var(--paper);
     color: var(--muted);
   }
-  .search-box input {
+  .search-box :global(input) {
     flex: 1;
     min-inline-size: 0;
     border: 0;
     background: transparent;
     padding: 5px 0;
-    font-size: 12px;
+    font-size: var(--fs-12);
     outline: none;
     box-shadow: none;
   }
-  .upload-btn {
+  .picker :global(.upload-btn) {
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
     gap: 5px;
     padding: 5px 9px;
     min-block-size: 28px;
-    font-size: 12px;
+    font-size: var(--fs-12);
     white-space: nowrap;
   }
   .grid-scroll {
@@ -142,11 +141,11 @@
   .picker.compact .thumb-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .thumb-tile {
+  .picker :global(.thumb-tile) {
     display: block;
     width: 100%;
     padding: 4px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     border: 1px solid transparent;
     background: transparent;
     min-inline-size: 0;
@@ -160,11 +159,11 @@
     gap: 4px;
     min-inline-size: 0;
   }
-  .thumb-tile:hover {
+  .picker :global(.thumb-tile:hover) {
     background: var(--hover);
     border-color: var(--line);
   }
-  .thumb-tile.selected {
+  .picker :global(.thumb-tile.selected) {
     background: var(--selection);
     border-color: var(--accent-solid);
     color: var(--accent);
@@ -173,7 +172,7 @@
     display: block;
     width: 100%;
     height: 76px;
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     overflow: hidden;
     background: var(--bezel);
     border: 1px solid var(--line);
@@ -189,14 +188,14 @@
   }
   .thumb-name {
     display: block;
-    font-size: 11px;
+    font-size: var(--fs-11);
     line-height: 1.25;
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .thumb-tile.selected .thumb-name {
+  .picker :global(.thumb-tile.selected .thumb-name) {
     color: var(--accent);
   }
   .empty {
@@ -206,7 +205,7 @@
     justify-content: center;
     gap: 6px;
     padding: 20px 10px;
-    font-size: 12px;
+    font-size: var(--fs-12);
     color: var(--muted);
   }
 </style>

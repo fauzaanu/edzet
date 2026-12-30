@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import DesignCard from '../design/DesignCard.svelte'
   import { PenTool } from '@lucide/svelte'
   import {
@@ -624,6 +625,7 @@
           liveTab?.faviconUrl,
         )
       : ''}
+    {@const cardLayer = isPopoverOpen && zIndexMap ? zIndexMap.size + 1 : zIndexMap?.get(card.id)}
     <div
       class="canvas-card"
       class:card-image-only={isPureImage}
@@ -634,8 +636,8 @@
       data-object-id={card.id}
       style:width={`${card.width}px`}
       style:height={`${card.height}px`}
-      style:z-index={isPopoverOpen ? 100000 : zIndexMap?.get(card.id)}
-      style:border-radius={`${card.style?.cornerRadius ?? 12}px`}
+      style:z-index={cardLayer}
+      style:--r-canvas-card={`${card.style?.cornerRadius ?? 12}px`}
       style:transform={`translate(${screenX}px, ${screenY}px) scale(${camera.zoom})${card.rotation ? ` rotate(${card.rotation}deg)` : ''}`}
       role="group"
       aria-label={`${card.cardKind} card: ${title}`}
@@ -700,43 +702,39 @@
 
         {#if card.cardKind === 'presentation' && preview?.presentation?.slides && preview.presentation.slides.length > 0 && !readOnly && onupdatetarget}
           <div class="card-slide-nav" class:always-show={selected || isPopoverOpen}>
-            <button
-              type="button"
-              class="card-hdr-btn"
+            <Button
+              variant="plain" class="card-hdr-btn"
               aria-label="Previous slide"
               title="Previous slide"
               onpointerdown={(e) => e.stopPropagation()}
               onclick={(e) => { e.stopPropagation(); stepSlide(card, preview, -1) }}
             >
               <ChevronLeft size={13} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              class="card-badge-btn card-pop-trigger"
+            </Button>
+            <Button
+              variant="plain" class="card-badge-btn card-pop-trigger"
               aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'slide'}
               title="Choose slide"
               onpointerdown={(e) => e.stopPropagation()}
               onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'slide') }}
             >
               {badge || `${(preview.presentation.slideIndex ?? 0) + 1} / ${preview.presentation.slideCount}`}
-            </button>
-            <button
-              type="button"
-              class="card-hdr-btn"
+            </Button>
+            <Button
+              variant="plain" class="card-hdr-btn"
               aria-label="Next slide"
               title="Next slide"
               onpointerdown={(e) => e.stopPropagation()}
               onclick={(e) => { e.stopPropagation(); stepSlide(card, preview, 1) }}
             >
               <ChevronRight size={13} strokeWidth={2} />
-            </button>
+            </Button>
           </div>
         {:else if card.cardKind === 'spreadsheet' && preview?.spreadsheet && ((preview.spreadsheet.sheetNames?.length ?? 0) > 1 || (preview.spreadsheet.charts?.length ?? 0) > 0) && !readOnly && onupdatetarget}
           <div class="card-quick-controls" class:always-show={selected || isPopoverOpen}>
             {#if (preview.spreadsheet.charts?.length ?? 0) > 0}
-              <button
-                type="button"
-                class="card-hdr-pill"
+              <Button
+                variant="plain" class="card-hdr-pill"
                 title={preview.spreadsheet.chart ? 'Switch to table view' : 'Switch to chart view'}
                 onpointerdown={(e) => e.stopPropagation()}
                 onclick={(e) => { e.stopPropagation(); toggleSpreadsheetMode(card, preview) }}
@@ -748,23 +746,21 @@
                   <ChartColumn size={11} strokeWidth={1.85} />
                   <span>Chart</span>
                 {/if}
-              </button>
+              </Button>
             {/if}
-            <button
-              type="button"
-              class="card-badge-btn card-pop-trigger"
+            <Button
+              variant="plain" class="card-badge-btn card-pop-trigger"
               aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'sheet'}
               title="Switch sheet or chart"
               onpointerdown={(e) => e.stopPropagation()}
               onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'sheet') }}
             >
               {preview.spreadsheet.sheetName || 'Sheet'}
-            </button>
+            </Button>
           </div>
         {:else if card.cardKind === 'document' && (preview?.document?.headings?.length ?? 0) > 0 && !readOnly && onupdatetarget}
-          <button
-            type="button"
-            class="card-badge-btn card-pop-trigger"
+          <Button
+            variant="plain" class="card-badge-btn card-pop-trigger"
             aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'heading'}
             title="Switch document section"
             onpointerdown={(e) => e.stopPropagation()}
@@ -772,7 +768,7 @@
           >
             <Hash size={11} strokeWidth={1.85} />
             <span>{badge || 'Start'}</span>
-          </button>
+          </Button>
         {:else if (card.cardKind === 'url' || card.cardKind === 'browser')}
           <div class="card-web-meta">
             {#if liveTab}
@@ -798,17 +794,15 @@
         >
           {#each preview.presentation.slides as slide (slide.id)}
             {@const isCurrent = (preview.presentation.resolvedSlideId || card.target?.slideId) === slide.id}
-            <button
-              type="button"
-              class="card-pop-item"
-              class:active={isCurrent}
+            <Button
+              variant="plain" class={['card-pop-item', { active: isCurrent }]}
               onclick={(e) => { e.stopPropagation(); pickSlide(card, slide) }}
             >
               <span class="pop-num">{slide.index + 1}.</span>
               <span class="pop-label" dir="auto" lang={isThaanaText(slide.title) ? 'dv' : undefined}>
                 {slide.title || `Slide ${slide.index + 1}`}
               </span>
-            </button>
+            </Button>
           {/each}
         </div>
       {:else if openPopover?.cardId === card.id && openPopover.kind === 'sheet' && preview?.spreadsheet}
@@ -822,24 +816,20 @@
           {#if preview.spreadsheet.sheetNames && preview.spreadsheet.sheetNames.length > 0}
             <div class="pop-group-label">Sheets</div>
             {#each preview.spreadsheet.sheetNames as sName (sName)}
-              <button
-                type="button"
-                class="card-pop-item"
-                class:active={!preview.spreadsheet.chart && preview.spreadsheet.sheetName === sName}
+              <Button
+                variant="plain" class={['card-pop-item', { active: !preview.spreadsheet.chart && preview.spreadsheet.sheetName === sName }]}
                 onclick={(e) => { e.stopPropagation(); pickSheet(card, sName) }}
               >
                 <Table2 size={12} strokeWidth={1.75} />
                 <span class="pop-label" dir="auto">{sName}</span>
-              </button>
+              </Button>
             {/each}
           {/if}
           {#if preview.spreadsheet.charts && preview.spreadsheet.charts.length > 0}
             <div class="pop-group-label">Charts</div>
             {#each preview.spreadsheet.charts as ch (ch.id)}
-              <button
-                type="button"
-                class="card-pop-item"
-                class:active={preview.spreadsheet.chart?.chartId === ch.id}
+              <Button
+                variant="plain" class={['card-pop-item', { active: preview.spreadsheet.chart?.chartId === ch.id }]}
                 onclick={(e) => { e.stopPropagation(); pickChart(card, ch) }}
               >
                 <ChartColumn size={12} strokeWidth={1.75} />
@@ -847,7 +837,7 @@
                   {ch.title || `${ch.type.toUpperCase()} (${ch.range})`}
                 </span>
                 <span class="pop-sub">{ch.sheetName}</span>
-              </button>
+              </Button>
             {/each}
           {/if}
         </div>
@@ -859,26 +849,22 @@
           aria-label="Choose heading"
           onpointerdown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            class="card-pop-item"
-            class:active={!card.target?.headingSlug}
+          <Button
+            variant="plain" class={['card-pop-item', { active: !card.target?.headingSlug }]}
             onclick={(e) => { e.stopPropagation(); pickHeading(card, null) }}
           >
             <span class="pop-label">Document start</span>
-          </button>
+          </Button>
           {#each preview.document.headings as h (h.slug + ':' + h.line)}
-            <button
-              type="button"
-              class="card-pop-item"
-              class:active={card.target?.headingSlug === h.slug}
-              style:padding-inline-start={`${8 + Math.min(3, Math.max(0, h.level - 1)) * 10}px`}
+            <Button
+              variant="plain" class={['card-pop-item', { active: card.target?.headingSlug === h.slug }]}
+              style={`padding-inline-start: ${8 + Math.min(3, Math.max(0, h.level - 1)) * 10}px`}
               onclick={(e) => { e.stopPropagation(); pickHeading(card, h) }}
             >
               <span class="pop-label" dir="auto" lang={isThaanaText(h.text) ? 'dv' : undefined}>
                 {h.text}
               </span>
-            </button>
+            </Button>
           {/each}
         </div>
       {/if}
@@ -891,34 +877,31 @@
               <span>Linked source not found</span>
             </div>
             <div class="broken-actions">
-              <button
-                type="button"
-                class="card-action-btn"
+              <Button
+                variant="plain" class="card-action-btn"
                 onpointerdown={(e) => e.stopPropagation()}
                 onclick={(e) => { e.stopPropagation(); retryCard(card) }}
               >
                 <RefreshCw size={12} strokeWidth={1.75} />
                 <span>Retry</span>
-              </button>
+              </Button>
               {#if !readOnly}
-                <button
-                  type="button"
-                  class="card-action-btn"
+                <Button
+                  variant="plain" class="card-action-btn"
                   onpointerdown={(e) => e.stopPropagation()}
                   onclick={(e) => { e.stopPropagation(); onrelink(card) }}
                 >
                   <Link2 size={12} strokeWidth={1.75} />
                   <span>Relink</span>
-                </button>
-                <button
-                  type="button"
-                  class="card-action-btn danger"
+                </Button>
+                <Button
+                  variant="plain" class="card-action-btn danger"
                   onpointerdown={(e) => e.stopPropagation()}
                   onclick={(e) => { e.stopPropagation(); onremove(card) }}
                 >
                   <Trash size={12} strokeWidth={1.75} />
                   <span>Remove</span>
-                </button>
+                </Button>
               {/if}
             </div>
           </div>
@@ -929,43 +912,39 @@
               <span>{preview?.errorMessage || 'Linked target not found'}</span>
             </div>
             <div class="broken-actions">
-              <button
-                type="button"
-                class="card-action-btn"
+              <Button
+                variant="plain" class="card-action-btn"
                 onpointerdown={(e) => e.stopPropagation()}
                 onclick={(e) => { e.stopPropagation(); onopenparent(card) }}
               >
                 <ExternalLink size={12} strokeWidth={1.75} />
                 <span>Open parent</span>
-              </button>
+              </Button>
               {#if !readOnly}
                 {#if card.cardKind === 'presentation' && (preview?.presentation?.slides?.length ?? 0) > 0 && onupdatetarget}
-                  <button
-                    type="button"
-                    class="card-action-btn card-pop-trigger"
+                  <Button
+                    variant="plain" class="card-action-btn card-pop-trigger"
                     onpointerdown={(e) => e.stopPropagation()}
                     onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'slide') }}
                   >
                     <span>Pick slide</span>
-                  </button>
+                  </Button>
                 {:else if card.cardKind === 'spreadsheet' && ((preview?.spreadsheet?.charts?.length ?? 0) > 0 || (preview?.spreadsheet?.sheetNames?.length ?? 0) > 0) && onupdatetarget}
-                  <button
-                    type="button"
-                    class="card-action-btn card-pop-trigger"
+                  <Button
+                    variant="plain" class="card-action-btn card-pop-trigger"
                     onpointerdown={(e) => e.stopPropagation()}
                     onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'sheet') }}
                   >
                     <span>Pick target</span>
-                  </button>
+                  </Button>
                 {:else}
-                  <button
-                    type="button"
-                    class="card-action-btn"
+                  <Button
+                    variant="plain" class="card-action-btn"
                     onpointerdown={(e) => e.stopPropagation()}
                     onclick={(e) => { e.stopPropagation(); oninspect(card, preview) }}
                   >
                     <span>Choose target</span>
-                  </button>
+                  </Button>
                 {/if}
               {/if}
             </div>
@@ -1094,15 +1073,14 @@
             </div>
           {:else if mk === 'audio'}
             <div class="audio-card-body">
-              <button
-                type="button"
-                class="audio-play-btn"
+              <Button
+                variant="plain" class="audio-play-btn"
                 aria-label={`Open audio viewer for ${title}`}
                 onpointerdown={(e) => e.stopPropagation()}
                 onclick={(e) => { e.stopPropagation(); onactivate(card, preview) }}
               >
                 <Play size={16} strokeWidth={1.75} />
-              </button>
+              </Button>
               <svg class="waveform-svg" viewBox="0 0 256 44" aria-hidden="true">
                 {#each WAVE_BARS as h, idx}
                   <rect
@@ -1125,15 +1103,14 @@
                   draggable="false"
                 />
               {/if}
-              <button
-                type="button"
-                class="video-play-pill"
+              <Button
+                variant="plain" class="video-play-pill"
                 aria-label={`Open video viewer for ${title}`}
                 onpointerdown={(e) => e.stopPropagation()}
                 onclick={(e) => { e.stopPropagation(); onactivate(card, preview) }}
               >
                 <Play size={18} strokeWidth={1.75} />
-              </button>
+              </Button>
             </div>
           {/if}
         {:else if card.cardKind === 'url' || card.cardKind === 'browser'}
@@ -1190,21 +1167,19 @@
 
             <div class="web-card-actions" class:always-show={selected}>
               {#if onopenbrowser}
-                <button
-                  type="button"
-                  class="card-action-btn"
+                <Button
+                  variant="plain" class="card-action-btn"
                   title="Open in Browser"
                   onpointerdown={(e) => e.stopPropagation()}
                   onclick={(e) => { e.stopPropagation(); onopenbrowser(card, preview) }}
                 >
                   <ExternalLink size={11} strokeWidth={1.85} />
                   <span>{annotationId ? 'Focus Note' : 'Open'}</span>
-                </button>
+                </Button>
               {/if}
               {#if liveTab && onrefreshsnapshot && !readOnly}
-                <button
-                  type="button"
-                  class="card-action-btn"
+                <Button
+                  variant="plain" class="card-action-btn"
                   disabled={refreshingCardId === card.id}
                   title="Refresh page snapshot from open Browser tab"
                   onpointerdown={(e) => e.stopPropagation()}
@@ -1212,7 +1187,7 @@
                 >
                   <Camera size={11} strokeWidth={1.85} />
                   <span>{refreshingCardId === card.id ? 'Saving…' : 'Snapshot'}</span>
-                </button>
+                </Button>
               {/if}
               {#if annotationId && !onopenbrowser}
                 <span class="annotation-pill">
@@ -1241,7 +1216,7 @@
     inset: 0;
     overflow: hidden;
     pointer-events: none;
-    z-index: 2;
+    z-index: var(--z-dock);
   }
 
   .card-overlay-layer.shared-stack {
@@ -1259,7 +1234,8 @@
     flex-direction: column;
     background: var(--paper);
     border: 1px solid var(--bezel);
-    box-shadow: 0 4px 14px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 32%));
+    border-radius: var(--r-canvas-card);
+    box-shadow: var(--paper-shadow);
     overflow: hidden;
     user-select: none;
     cursor: default;
@@ -1267,7 +1243,7 @@
 
   .canvas-card.popover-open {
     overflow: visible;
-    z-index: 15;
+    z-index: var(--ui-popup-layer);
   }
 
   .card-overlay-layer.pass-through .canvas-card {
@@ -1276,37 +1252,21 @@
 
   .canvas-card.selected {
     border-color: var(--accent-solid);
-    box-shadow:
-      0 0 0 2px var(--accent-solid),
-      0 0 0 5px var(--accent-tint),
-      0 4px 14px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 36%));
+    outline: 2px solid var(--accent-solid);
   }
 
   .canvas-card.focused {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-tint);
+    outline: 2px solid var(--accent-tint);
   }
 
   .canvas-card.card-image-only {
     border: 0;
     background: var(--surface);
-    box-shadow:
-      0 0 0 1px light-dark(rgb(16 24 40 / 10%), rgb(255 255 255 / 12%)),
-      0 6px 18px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 36%));
-  }
-
-  .canvas-card.card-image-only.selected {
-    box-shadow:
-      0 0 0 2px var(--accent-solid),
-      0 0 0 5px var(--accent-tint),
-      0 6px 18px light-dark(rgb(16 24 40 / 12%), rgb(0 0 0 / 40%));
   }
 
   .canvas-card.card-image-only.focused {
-    box-shadow:
-      0 0 0 2px var(--accent),
-      0 0 0 4px var(--accent-tint),
-      0 6px 18px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 36%));
+    outline-color: var(--accent);
   }
 
   .canvas-card.card-image-only .card-body {
@@ -1336,14 +1296,14 @@
   .card-favicon {
     inline-size: 14px;
     block-size: 14px;
-    border-radius: 3px;
+    border-radius: var(--r-link);
     object-fit: contain;
   }
 
   .card-title {
     flex: 1 1 auto;
     min-inline-size: 0;
-    font-size: 13px;
+    font-size: var(--fs-13);
     font-weight: 600;
     color: var(--ink);
     overflow: hidden;
@@ -1354,7 +1314,7 @@
   .card-badge {
     flex: none;
     max-inline-size: 46%;
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     color: var(--quiet);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1375,7 +1335,7 @@
     border-radius: var(--r-chip);
     background: var(--accent-tint);
     color: var(--accent);
-    font-size: 10px;
+    font-size: var(--fs-10);
     font-weight: 600;
     line-height: 1.3;
     letter-spacing: 0.01em;
@@ -1389,17 +1349,17 @@
     gap: 2px;
   }
 
-  .card-slide-nav .card-hdr-btn {
+  .card-slide-nav :global(.card-hdr-btn) {
     opacity: 0;
     transition: opacity 0.12s ease;
   }
 
-  .canvas-card:hover .card-slide-nav .card-hdr-btn,
-  .card-slide-nav.always-show .card-hdr-btn {
+  .canvas-card:hover .card-slide-nav :global(.card-hdr-btn),
+  .card-slide-nav.always-show :global(.card-hdr-btn) {
     opacity: 1;
   }
 
-  .card-hdr-btn {
+  .canvas-card :global(.card-hdr-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1415,13 +1375,13 @@
     white-space: nowrap;
   }
 
-  .card-hdr-btn:hover {
+  .canvas-card :global(.card-hdr-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .card-hdr-pill,
-  .card-badge-btn {
+  .canvas-card :global(.card-hdr-pill),
+  .canvas-card :global(.card-badge-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1435,22 +1395,22 @@
     border-radius: var(--r-chip);
     background: transparent;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .card-hdr-pill {
+  .canvas-card :global(.card-hdr-pill) {
     border-color: var(--line);
     background: var(--surface);
     color: var(--ink);
   }
 
-  .card-hdr-pill:hover,
-  .card-badge-btn:hover,
-  .card-badge-btn[aria-expanded='true'] {
+  .canvas-card :global(.card-hdr-pill:hover),
+  .canvas-card :global(.card-badge-btn:hover),
+  .canvas-card :global(.card-badge-btn[aria-expanded='true']) {
     background: var(--hover);
     color: var(--ink);
     border-color: var(--bezel);
@@ -1469,7 +1429,7 @@
     border-radius: var(--r-control);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
-    z-index: 30;
+    z-index: var(--ui-popup-layer);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -1478,14 +1438,14 @@
   .pop-group-label {
     flex: none;
     padding: 4px 8px 2px;
-    font-size: 10px;
+    font-size: var(--fs-10);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--quiet);
   }
 
-  .card-pop-item {
+  .canvas-card :global(.card-pop-item) {
     flex: none;
     display: flex;
     align-items: center;
@@ -1498,16 +1458,16 @@
     border-radius: var(--r-chip);
     background: transparent;
     color: var(--ink);
-    font-size: 12px;
+    font-size: var(--fs-12);
     text-align: start;
     white-space: nowrap;
   }
 
-  .card-pop-item:hover {
+  .canvas-card :global(.card-pop-item:hover) {
     background: var(--hover);
   }
 
-  .card-pop-item.active {
+  .canvas-card :global(.card-pop-item.active) {
     background: var(--selection);
     color: var(--accent);
     font-weight: 600;
@@ -1528,7 +1488,7 @@
 
   .pop-sub {
     flex: none;
-    font-size: 10.5px;
+    font-size: var(--fs-badge);
     color: var(--quiet);
   }
 
@@ -1568,7 +1528,7 @@
 
   .doc-card-heading {
     font-family: var(--writing-font, Georgia, serif);
-    font-size: 16px;
+    font-size: var(--fs-16);
     font-weight: 700;
     line-height: 1.3;
     color: var(--ink);
@@ -1576,7 +1536,7 @@
 
   .doc-card-markdown {
     font-family: var(--writing-font, Georgia, serif);
-    font-size: 13px;
+    font-size: var(--fs-13);
     line-height: 1.55;
     color: var(--ink);
   }
@@ -1585,7 +1545,7 @@
   .doc-card-markdown :global(h2),
   .doc-card-markdown :global(h3) {
     margin: 0 0 6px;
-    font-size: 14.5px;
+    font-size: calc(var(--fs-14) + .5px);
     font-weight: 700;
     line-height: 1.3;
     color: var(--ink);
@@ -1616,9 +1576,9 @@
 
   .doc-card-markdown :global(code) {
     font-family: var(--mono-font);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     padding: 1px 4px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--surface);
     color: var(--ink);
   }
@@ -1630,14 +1590,14 @@
     background: var(--surface);
     overflow-x: auto;
     font-family: var(--mono-font);
-    font-size: 11px;
+    font-size: var(--fs-11);
     direction: ltr;
   }
 
   .doc-card-markdown :global(table) {
     border-collapse: collapse;
     inline-size: 100%;
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     margin-block: 4px;
   }
 
@@ -1649,7 +1609,7 @@
 
   .doc-card-empty {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5);
     color: var(--quiet);
   }
 
@@ -1700,7 +1660,7 @@
   .card-sheet {
     border-collapse: collapse;
     inline-size: 100%;
-    font-size: 12px;
+    font-size: var(--fs-12);
     line-height: 1.35;
   }
 
@@ -1719,7 +1679,7 @@
     background: var(--chrome);
     color: var(--quiet);
     font-weight: 500;
-    font-size: 11px;
+    font-size: var(--fs-11);
     text-align: center;
   }
 
@@ -1784,7 +1744,7 @@
     background: var(--paper);
   }
 
-  .audio-play-btn {
+  .canvas-card :global(.audio-play-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1794,13 +1754,13 @@
     min-block-size: 32px;
     padding: 0;
     border: 1px solid var(--bezel);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--surface);
     color: var(--ink);
     white-space: nowrap;
   }
 
-  .audio-play-btn:hover {
+  .canvas-card :global(.audio-play-btn:hover) {
     background: var(--selection);
     color: var(--accent);
     border-color: var(--accent-solid);
@@ -1832,9 +1792,9 @@
     object-fit: cover;
   }
 
-  .video-play-pill {
+  .canvas-card :global(.video-play-pill) {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-sticky);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1843,7 +1803,7 @@
     min-block-size: 42px;
     padding: 0;
     border: 1px solid var(--bezel);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--elevated);
     color: var(--ink);
     box-shadow: var(--raise-2);
@@ -1893,7 +1853,7 @@
 
   .web-excerpt {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5);
     line-height: 1.45;
     color: var(--ink);
     overflow: hidden;
@@ -1918,7 +1878,7 @@
   }
 
   .url-card-host {
-    font-size: 13px;
+    font-size: var(--fs-13);
     font-weight: 600;
     color: var(--ink);
     overflow: hidden;
@@ -1928,7 +1888,7 @@
 
   .url-card-href {
     font-family: var(--mono-font);
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--quiet);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1936,7 +1896,7 @@
   }
 
   .web-trail-meta {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--quiet);
   }
 
@@ -1964,7 +1924,7 @@
     border-radius: var(--r-chip);
     background: var(--elevated);
     border: 1px solid var(--bezel);
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--muted);
   }
 
@@ -1982,7 +1942,7 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5);
     font-weight: 500;
     color: var(--ink);
   }
@@ -1998,7 +1958,7 @@
     gap: 6px;
   }
 
-  .card-action-btn {
+  .canvas-card :global(.card-action-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -2011,22 +1971,22 @@
     border-radius: var(--r-chip);
     background: var(--elevated);
     color: var(--ink);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
     white-space: nowrap;
     box-shadow: var(--raise-1);
   }
 
-  .card-action-btn:hover:not(:disabled) {
+  .canvas-card :global(.card-action-btn:hover:not(:disabled)) {
     background: var(--hover);
     border-color: var(--accent-solid);
   }
 
-  .card-action-btn.danger {
+  .canvas-card :global(.card-action-btn.danger) {
     color: var(--danger);
   }
 
-  .card-action-btn.danger:hover:not(:disabled) {
+  .canvas-card :global(.card-action-btn.danger:hover:not(:disabled)) {
     background: var(--danger-tint);
     border-color: var(--danger);
   }
@@ -2042,7 +2002,7 @@
   .skel {
     display: block;
     block-size: 9px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--line);
   }
 </style>

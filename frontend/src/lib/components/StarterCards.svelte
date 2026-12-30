@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input, Textarea } from '../ui'
   import { FilePlus, Pencil, Trash2 } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
@@ -138,11 +139,11 @@
     {#snippet actions(item)}
       {@const template = item.template}
       {#if template && !isReadOnlyTemplate(template)}
-        <button type="button" disabled={busy} title="Edit template"
-          aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
+        <IconButton variant="secondary" disabled={busy} title="Edit template"
+          label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></IconButton>
         {#if layout === 'grid'}
-          <button class="tile-delete" type="button" disabled={busy} title="Delete template"
-            aria-label={'Delete template · ' + template.name} onclick={event => askDelete(template, deleteAnchor(event, event.currentTarget))}><Trash2 size={13} strokeWidth={1.75} /></button>
+          <IconButton variant="secondary" class="tile-delete" disabled={busy} title="Delete template"
+            label={'Delete template · ' + template.name} onclick={event => askDelete(template, deleteAnchor(event, event.currentTarget))}><Trash2 size={13} strokeWidth={1.75} /></IconButton>
         {/if}
       {/if}
     {/snippet}
@@ -153,15 +154,15 @@
 {#if editing}
   <Modal title="Edit template" onclose={() => { if (!busy) editing = null }}>
     <form class="form" onsubmit={save}>
-      <label>{t('name')} <input dir="auto" required bind:value={name} /></label>
-      <label>Starting text <textarea rows="8" dir="auto" bind:value={body}></textarea></label>
+      <label>{t('name')} <Input dir="auto" required bind:value={name} /></label>
+      <label>Starting text <Textarea rows={8} dir="auto" bind:value={body} /></label>
       <div class="toolbar">
-        <button class="ghost danger-text" type="button" disabled={busy} onclick={event => { if (editing) askDelete(editing, deleteAnchor(event, event.currentTarget)) }}>
+        <Button variant="ghost" class="danger-text" disabled={busy} onclick={event => { if (editing) askDelete(editing, deleteAnchor(event, event.currentTarget)) }}>
           <Trash2 size={14} strokeWidth={1.75} /> {t('delete')}
-        </button>
+        </Button>
         <span class="toolbar-gap"></span>
-        <button type="button" disabled={busy} onclick={() => { editing = null }}>{t('cancel')}</button>
-        <button class="primary" disabled={busy || !name.trim()}>{t('save')}</button>
+        <Button disabled={busy} onclick={() => { editing = null }}>{t('cancel')}</Button>
+        <Button variant="primary" type="submit" disabled={busy || !name.trim()}>{t('save')}</Button>
       </div>
     </form>
     {#if editError && !pending}<p class="error" role="alert">{editError}</p>{/if}
@@ -174,8 +175,8 @@
     <p class="setting-hint">Documents made from this template are kept.</p>
     {#if editError}<p class="error" role="alert">{editError}</p>{/if}
     {#snippet footer()}
-      <button type="button" disabled={busy} onclick={() => { pending = null }}>{t('cancel')}</button>
-      <button class="danger" type="button" disabled={busy} onclick={remove}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
+      <Button disabled={busy} onclick={() => { pending = null }}>{t('cancel')}</Button>
+      <Button variant="danger" disabled={busy} onclick={remove}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</Button>
     {/snippet}
   </Modal>
 {/if}
@@ -183,5 +184,5 @@
 <style>
   .templates-empty { margin: 0; color: var(--muted); font-size: var(--fs-13); }
   .toolbar-gap { flex: 1; }
-  .danger-text { color: var(--danger); }
+  .toolbar :global(.danger-text) { color: var(--danger); }
 </style>

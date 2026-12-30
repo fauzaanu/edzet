@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, useModal } from '../ui'
   import { LayoutTemplate } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
@@ -6,7 +7,6 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import StarterCards from '../components/StarterCards.svelte'
-  import { useModal } from '../components/Modal.svelte'
 
   let { oncreated }: { oncreated: () => void } = $props()
 
@@ -89,19 +89,19 @@
 </script>
 
 {#snippet headerActions()}
-  <button class="secondary sm" type="button" disabled={saving || busy || editor.locked}
+  <Button size="sm" disabled={saving || busy || editor.locked}
     title="Save the open document as a template" onclick={startSave}>
     <LayoutTemplate size={14} strokeWidth={1.75} /> Save current
-  </button>
+  </Button>
 {/snippet}
 
 <div class="templates">
   {#if saving && source}
     <form class="save-row" onsubmit={event => void save(event)}>
       <label class="save-label" for="template-name">Template name</label>
-      <input id="template-name" dir="auto" required bind:this={nameInput} bind:value={name} disabled={busy} />
-      <button type="button" class="sm" disabled={busy} onclick={() => { saving = false }}>{t('cancel')}</button>
-      <button class="primary sm" disabled={busy || !name.trim()}>{t('save')}</button>
+      <Input id="template-name" dir="auto" required bind:ref={nameInput} bind:value={name} disabled={busy} />
+      <Button size="sm" disabled={busy} onclick={() => { saving = false }}>{t('cancel')}</Button>
+      <Button variant="primary" size="sm" type="submit" disabled={busy || !name.trim()}>{t('save')}</Button>
     </form>
   {/if}
   {#if saved}<p class="saved" role="status"><bdi>{saved}</bdi> saved as a template.</p>{/if}
@@ -130,23 +130,23 @@
     box-shadow: var(--raise-1);
   }
   .save-label { color: var(--ink); font-size: var(--fs-13); font-weight: 600; white-space: nowrap; }
-  .save-row input { min-block-size: var(--h-control); background: var(--paper); border-color: var(--bezel); }
-  .save-row input:focus-visible { border-color: var(--field-line); }
-  .save-row button.sm { min-block-size: var(--h-control); }
+  .save-row :global(input) { min-block-size: var(--h-control); background: var(--paper); border-color: var(--bezel); }
+  .save-row :global(input):focus-visible { border-color: var(--field-line); }
+  .save-row :global(button.sm) { min-block-size: var(--h-control); }
   .saved { overflow-wrap: anywhere; color: var(--success); font-size: var(--fs-13); }
   .template-cards {
     container-type: inline-size;
     padding: 16px;
     background: var(--chrome);
     border-radius: var(--r-card);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
   }
   .template-cards :global(.tile) { container-type: inline-size; }
   .template-cards :global(.paper-thumbnail) { block-size: calc(100cqi * 170 / 132); }
   .template-cards :global(.tile-name) { white-space: normal; overflow-wrap: anywhere; }
   @media (max-width: 520px) {
     .save-row { grid-template-columns: minmax(0, 1fr) auto auto; }
-    .save-label, .save-row input { grid-column: 1 / -1; }
-    .save-row button[type="button"] { grid-column: 2; }
+    .save-label, .save-row :global(input) { grid-column: 1 / -1; }
+    .save-row :global(button[type="button"]) { grid-column: 2; }
   }
 </style>

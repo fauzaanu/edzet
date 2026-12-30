@@ -367,7 +367,7 @@ test('a settings page mounts with the plugin\'s own settings and secrets and cle
   await assert.rejects(refused.setSecret('k', 'value'), /needs the "storage" permission/)
 })
 
-test('a settings schema is laid out in sections and groups, with conditional fields', async () => {
+test('a settings schema is laid out in sections and groups, with conditional fields', async t => {
   const { settingsLayout, settingVisible } = runtime
   const schema = [
     { key: 'sync', label: 'Sync', type: 'boolean', section: 'Sync', group: 'Account' },
@@ -403,6 +403,10 @@ test('a settings schema is laid out in sections and groups, with conditional fie
   assert.deepEqual(settingsLayout(null, {}), [])
 
   // The host draws them: headings and fieldsets, no disclosure chevrons, user text with dir="auto".
+  // The fake plugin DOM would make Bits UI detect a browser during server rendering.
+  const pluginDocument = globalThis.document
+  delete globalThis.document
+  t.after(() => { globalThis.document = pluginDocument })
   const Host = (await h.load('/src/lib/components/PluginSettingsHost.svelte')).default
   const { body } = render(Host, { props: { plugin: manifest('kanban', { name: 'Kanban', settingsSchema: schema }) } })
   assert.match(body, /<h4 class="section-title[^"]*" dir="auto">Sync<\/h4>/)

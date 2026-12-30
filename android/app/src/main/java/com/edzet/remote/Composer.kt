@@ -91,10 +91,7 @@ internal class ComposerAction(context: Context) : StudioButton(context, ButtonKi
     }
 }
 
-internal fun StudioUi.composerField() = field("Ask about this project…").apply {
-    background = null
-    textSize = 16f
-    setHintTextColor(p.quiet)
+internal fun StudioUi.composerField() = studioInput("Ask about this project…", EdzetUi.FS_16).apply {
     setPadding(dp(2), dp(4), dp(2), dp(6))
     gravity = Gravity.TOP or Gravity.START
     textAlignment = View.TEXT_ALIGNMENT_TEXT_START

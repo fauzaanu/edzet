@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { BookmarkPlus, Image as ImageIcon, LayoutTemplate, Palette, PaintBucket, Search, SlidersHorizontal } from '@lucide/svelte'
+  import { Button, ColorInput, Input, SearchInput, SegmentedControl, Select, Slider } from '../ui'
+  import { BookmarkPlus, Image as ImageIcon, LayoutTemplate, Palette, PaintBucket, SlidersHorizontal } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { errorMessage } from '../api/errors'
   import {
@@ -129,7 +130,7 @@
     return [
       ...base,
       ...extraKeys.map(k => ({ id: k, label: k.charAt(0).toUpperCase() + k.slice(1) })),
-    ]
+    ].map(option => ({ ...option, title: `Apply ${option.label} variant to this slide` }))
   })
 
   const activeVariant = $derived.by(() => {
@@ -281,20 +282,17 @@
     {#snippet children(close)}
       <div class="gallery-pop">
         <div class="gallery-head">
-          <div class="search-box">
-            <Search size={13} strokeWidth={1.75} />
-            <input type="search" placeholder="Filter themes" aria-label="Filter themes" dir="auto" bind:value={themeSearch} />
-          </div>
-          <button type="button" class="secondary sm" title="Save current theme as a reusable pack" onclick={() => { close(); openSaveTheme() }}>
+          <SearchInput class="search-box" label="Filter themes" dir="auto" bind:value={themeSearch} />
+          <Button size="sm" title="Save current theme as a reusable pack" onclick={() => { close(); openSaveTheme() }}>
             <BookmarkPlus size={14} strokeWidth={1.75} />Save theme
-          </button>
+          </Button>
         </div>
         <div class="theme-scroll">
           <div class="theme-grid">
             {#each filteredThemes as entry (entry.id)}
               {@const p = themePreview(entry.theme)}
               {@const active = deck.settings.theme.name === entry.name}
-              <button type="button" class="theme-card" aria-pressed={active} title={entry.description || entry.name}
+              <Button variant="plain" class="theme-card" aria-pressed={active} title={entry.description || entry.name}
                 onclick={() => applyThemeEntry(entry, close)}>
                 <span class="theme-card-inner">
                   <span class="thumb" style:background={p.surface} style:color={p.onSurface}>
@@ -315,7 +313,7 @@
                     <span class="card-source">{sourceWord(entry.source)}</span>
                   </span>
                 </span>
-              </button>
+              </Button>
             {:else}
               <p class="no-themes" role="status">No matching themes</p>
             {/each}
@@ -325,22 +323,15 @@
     {/snippet}
   </Popover>
 
-  <button type="button" class="ghost labelled" aria-label="Customize" title="Edit theme colours, fonts, slide size and default transition" {disabled} onclick={onopentheme}>
+  <Button variant="ghost" class="labelled" aria-label="Customize" title="Edit theme colours, fonts, slide size and default transition" {disabled} onclick={onopentheme}>
     <SlidersHorizontal size={15} strokeWidth={1.75} /><span class="tt-label">Customize</span>
-  </button>
+  </Button>
 
   {#if slide && !editor.master}
     <span class="tt-sep" aria-hidden="true"></span>
 
-    <div class="variant-seg" role="radiogroup" aria-label="Slide variant">
-      {#each variantOptions as opt (opt.id)}
-        <button type="button" class="ghost" role="radio" aria-checked={activeVariant === opt.id}
-          title={`Apply ${opt.label} variant to this slide`} {disabled}
-          onclick={() => editor.setSlideVariant(opt.id === 'default' ? undefined : opt.id)}>
-          <bdi dir="auto">{opt.label}</bdi>
-        </button>
-      {/each}
-    </div>
+    <SegmentedControl label="Slide variant" options={variantOptions} value={activeVariant} {disabled}
+      onchange={id => editor.setSlideVariant(id === 'default' ? undefined : id)} />
 
     <Popover label="Background" title="Slide background: solid, gradient or image" triggerClass="ghost labelled" {disabled} width="19rem"
       onopen={() => { if (bgMode === 'image') void loadBgMedia() }}>
@@ -348,87 +339,87 @@
       {#snippet children()}
         <div class="bg-pop">
           <h3>Slide background</h3>
-          <div class="bg-modes" role="radiogroup" aria-label="Background type">
-            {#each [['theme', 'Theme'], ['solid', 'Solid'], ['gradient', 'Gradient'], ['image', 'Image']] as const as [id, label] (id)}
-              <button type="button" class="ghost" role="radio" aria-checked={bgMode === id} onclick={() => setBgMode(id)}>{label}</button>
-            {/each}
-          </div>
+          <SegmentedControl label="Background type" value={bgMode} onchange={setBgMode}
+            options={[
+              { id: 'theme', label: 'Theme' }, { id: 'solid', label: 'Solid' },
+              { id: 'gradient', label: 'Gradient' }, { id: 'image', label: 'Image' },
+            ]} />
 
           {#if bgMode === 'solid'}
             <div class="role-row">
               {#each roleChoices as role (role)}
-                <button type="button" class="role-chip" class:active={activeBg?.color === role}
+                <Button variant="plain" class={['role-chip', activeBg?.color === role && 'active']}
                   onclick={() => updateBg({ type: 'solid', color: role })}>
                   <span class="chip-swatch" style:background={resolved.roles[role]}></span>{role}
-                </button>
+                </Button>
               {/each}
             </div>
             <label class="field-row">
               <span>Custom hex</span>
-              <input type="color" value={activeBg?.color?.startsWith('#') ? activeBg.color : resolved.roles.surface}
+              <ColorInput value={activeBg?.color?.startsWith('#') ? activeBg.color : resolved.roles.surface}
                 onchange={e => updateBg({ type: 'solid', color: e.currentTarget.value })} />
             </label>
           {:else if bgMode === 'gradient'}
             <label class="field-row">
               <span>Angle ({activeBg?.angle ?? 135}°)</span>
-              <input type="range" min="0" max="360" step="15" value={activeBg?.angle ?? 135}
+              <Slider min="0" max="360" step="15" value={activeBg?.angle ?? 135}
                 oninput={e => updateBg({ type: 'gradient', angle: Number(e.currentTarget.value) })} />
             </label>
             <div class="stops">
               {#each (activeBg?.stops ?? [resolved.roles.surface, resolved.roles.surfaceAlt]) as stop, i (i)}
                 <label class="field-row">
                   <span>Stop {i + 1}</span>
-                  <input type="color" value={stop.startsWith('#') ? stop : resolved.roles.surface}
+                  <ColorInput value={stop.startsWith('#') ? stop : resolved.roles.surface}
                     onchange={e => updateStop(i, e.currentTarget.value)} />
                 </label>
               {/each}
             </div>
-            <button type="button" class="ghost sm" onclick={toggleThirdStop}>
+            <Button variant="ghost" size="sm" onclick={toggleThirdStop}>
               {(activeBg?.stops?.length ?? 2) >= 3 ? 'Remove third stop' : 'Add third stop'}
-            </button>
+            </Button>
           {:else if bgMode === 'image'}
             <div class="row-actions">
-              <button type="button" class="secondary sm" onclick={() => void pickBgImage()}>
+              <Button size="sm" onclick={() => void pickBgImage()}>
                 <ImageIcon size={13} strokeWidth={1.75} />Choose image
-              </button>
-              <button type="button" class="ghost sm" onclick={() => void loadBgMedia()}>Vault images</button>
+              </Button>
+              <Button variant="ghost" size="sm" onclick={() => void loadBgMedia()}>Vault images</Button>
             </div>
             {#if bgMediaLoading}<p class="muted">Loading</p>{/if}
             {#if bgMedia.length > 0}
               <div class="media-list">
                 {#each bgMedia as item (item.path)}
-                  <button type="button" class="ghost sm wide" title={item.path}
+                  <Button variant="ghost" size="sm" class="wide" title={item.path}
                     onclick={() => updateBg({ type: 'image', src: encodeMediaPath(item.path) })}>
                     <bdi dir="auto">{item.name}</bdi>
-                  </button>
+                  </Button>
                 {/each}
               </div>
             {/if}
             <label class="field-row">
               <span>Fit</span>
-              <select value={activeBg?.fit ?? 'cover'} onchange={e => updateBg({ type: 'image', fit: e.currentTarget.value })}>
+              <Select value={activeBg?.fit ?? 'cover'} onchange={e => updateBg({ type: 'image', fit: e.currentTarget.value })}>
                 <option value="cover">Cover</option>
                 <option value="contain">Contain</option>
-              </select>
+              </Select>
             </label>
             <label class="field-row">
               <span>Focus</span>
-              <select value={activeBg?.focus ?? 'center'} onchange={e => updateBg({ type: 'image', focus: e.currentTarget.value })}>
+              <Select value={activeBg?.focus ?? 'center'} onchange={e => updateBg({ type: 'image', focus: e.currentTarget.value })}>
                 <option value="center">Center</option>
                 <option value="top">Top</option>
                 <option value="bottom">Bottom</option>
                 <option value="left">Left</option>
                 <option value="right">Right</option>
-              </select>
+              </Select>
             </label>
             <label class="field-row">
               <span>Scrim colour</span>
-              <input type="color" value={activeBg?.scrim?.color ?? '#000000'}
+              <ColorInput value={activeBg?.scrim?.color ?? '#000000'}
                 onchange={e => updateBg({ type: 'image', scrim: { color: e.currentTarget.value, opacity: activeBg?.scrim?.opacity ?? 0.35 } })} />
             </label>
             <label class="field-row">
               <span>Scrim ({Math.round((activeBg?.scrim?.opacity ?? 0.35) * 100)}%)</span>
-              <input type="range" min="0" max="0.85" step="0.05" value={activeBg?.scrim?.opacity ?? 0.35}
+              <Slider min="0" max="0.85" step="0.05" value={activeBg?.scrim?.opacity ?? 0.35}
                 oninput={e => updateBg({ type: 'image', scrim: { color: activeBg?.scrim?.color ?? '#000000', opacity: Number(e.currentTarget.value) } })} />
             </label>
           {/if}
@@ -446,7 +437,7 @@
                 {#if opt.group !== layoutOptions[i - 1]?.group}
                   <h3>{opt.group === 'Declarative' ? 'Archetypes' : opt.group}</h3>
                 {/if}
-                <button type="button" class="layout-card" aria-pressed={slide.layout === opt.id} title={opt.description}
+                <Button variant="plain" class="layout-card" aria-pressed={slide.layout === opt.id} title={opt.description}
                   onclick={() => { onlayout(opt.id, opt.def); close() }}>
                   <span class="layout-card-inner">
                     <span class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
@@ -569,7 +560,7 @@
                     </span>
                     <span class="layout-name" dir="auto">{opt.name}</span>
                   </span>
-                </button>
+                </Button>
               {/each}
             </div>
           </div>
@@ -584,7 +575,7 @@
     <form id="save-theme-form" class="save-form" onsubmit={submitSaveTheme}>
       <label>
         Theme name
-        <input type="text" dir="auto" required maxlength="80" placeholder="e.g. Coral Editorial" bind:value={saveName} />
+        <Input type="text" dir="auto" required maxlength={80} placeholder="e.g. Coral Editorial" bind:value={saveName} />
       </label>
       <p class="muted">Saves the current deck's colours, typography and motif to your reusable theme gallery.</p>
     </form>
@@ -592,36 +583,28 @@
 {/if}
 
 {#snippet saveFooter()}
-  <button type="button" onclick={() => { saveOpen = false }}>Cancel</button>
-  <button type="submit" form="save-theme-form" class="primary" disabled={saveBusy || !saveName.trim()}>Save theme</button>
+  <Button onclick={() => { saveOpen = false }}>Cancel</Button>
+  <Button variant="primary" type="submit" form="save-theme-form" disabled={saveBusy || !saveName.trim()}>Save theme</Button>
 {/snippet}
 
 <style>
   .design-controls { display: inline-flex; align-items: center; gap: 2px; }
   .design-controls :global(button.ghost.labelled:hover) { background: var(--pill); color: var(--ink); }
   .design-controls :global(button.ghost.labelled[aria-expanded='true']) { background: var(--selection); color: var(--accent); }
-  .variant-seg, .bg-modes {
-    display: inline-flex; padding: 2px; gap: 2px;
-    border-radius: var(--r-control); background: var(--pill);
+  .design-controls, .bg-pop { --ui-choice-bg: var(--pill); --ui-choice-selected: var(--paper); }
+  .design-controls > :global(.ui-choices), .bg-pop > :global(.ui-choices) { gap: 2px; }
+  .design-controls > :global(.ui-choices) { flex-wrap: nowrap; }
+  .bg-pop > :global(.ui-choices) { inline-size: 100%; }
+  .design-controls :global(.ui-choices > button), .bg-pop :global(.ui-choices > button) {
+    padding-inline: 6px; font-size: var(--fs-12);
   }
-  .design-controls :is(.variant-seg, .bg-modes) button.ghost[role="radio"] {
-    min-block-size: 24px; padding: 0 6px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted);
-  }
-  .design-controls :is(.variant-seg, .bg-modes) button.ghost[aria-checked="true"] {
-    background: var(--paper); color: var(--ink); box-shadow: var(--raise-1);
-  }
-  .bg-modes button { flex: 1; }
   .gallery-pop, .bg-pop, .layout-pop { display: flex; flex-direction: column; gap: 10px; padding: 6px; min-inline-size: 0; }
   h3 { margin: 0; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
   .gallery-head { display: flex; align-items: center; gap: 8px; padding-block-end: 10px; border-block-end: 1px solid var(--line); }
   .no-themes { grid-column: 1 / -1; text-align: center; color: var(--muted); font-size: var(--fs-13); }
-  .search-box {
-    flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: 6px; padding: 0 8px;
-    border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--muted);
-  }
-  .search-box:focus-within { border-color: var(--field-line); background: var(--paper); }
-  .gallery-head .search-box input[type="search"] { flex: 1; min-block-size: 26px; min-inline-size: 0; border: 0; background: transparent; padding: 5px 0; font-size: var(--fs-13); }
-  .search-box input:focus, .search-box input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
+  .gallery-head :global(.search-box) { flex: 1; gap: 6px; border: 1px solid var(--line); }
+  .gallery-head :global(.search-box:focus-within) { border-color: var(--field-line); background: var(--paper); }
+  .gallery-head :global(.search-box input[type="search"]) { min-block-size: 26px; padding-block: 5px; font-size: var(--fs-13); }
 
   .theme-scroll, .layout-scroll { max-block-size: min(30rem, 60vh); overflow-y: auto; overscroll-behavior: contain; }
   .theme-grid, .layout-grid {
@@ -631,54 +614,54 @@
   .layout-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .layout-grid h3 { grid-column: 1 / -1; }
   .layout-grid h3:not(:first-child) { margin-block-start: 4px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
-  .theme-card, .layout-card {
+  .theme-grid :global(.theme-card), .layout-grid :global(.layout-card) {
     display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 0; block-size: auto;
     padding: 6px; border: 1px solid var(--line); border-radius: var(--r-control);
     background: var(--paper); text-align: start; white-space: normal; cursor: pointer;
   }
-  :is(.theme-card, .layout-card):hover:not(:disabled) { border-color: var(--field-line); background: var(--surface); }
-  :is(.theme-card, .layout-card)[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
+  :is(.theme-grid, .layout-grid) :global(:is(.theme-card, .layout-card):hover:not(:disabled)) { border-color: var(--field-line); background: var(--surface); }
+  :is(.theme-grid, .layout-grid) :global(:is(.theme-card, .layout-card)[aria-pressed="true"]) { background: var(--selection); color: var(--accent); }
   .theme-card-inner, .layout-card-inner { display: flex; flex-direction: column; gap: 6px; inline-size: 100%; }
   .thumb {
     inline-size: 100%; block-size: 86px; flex: none;
     display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
-    padding: 8px; border-radius: 4px; box-shadow: var(--raise-1);
+    padding: 8px; border-radius: var(--r-paper); box-shadow: var(--raise-1);
   }
-  .thumb-bar { display: block; inline-size: 40%; block-size: 4px; border-radius: 2px; }
+  .thumb-bar { display: block; inline-size: 40%; block-size: 4px; border-radius: var(--r-mark); }
   .thumb-lines { display: flex; flex-direction: column; gap: 4px; }
-  .thumb-line { display: block; border-radius: 2px; }
+  .thumb-line { display: block; border-radius: var(--r-mark); }
   .thumb-line.heading { inline-size: 72%; block-size: 4px; opacity: 0.8; }
   .thumb-line.body { inline-size: 52%; block-size: 3px; opacity: 0.55; }
   .thumb-swatches { display: flex; gap: 4px; }
-  .thumb-swatches span { inline-size: 12px; block-size: 12px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); }
+  .thumb-swatches span { inline-size: 12px; block-size: 12px; border-radius: var(--r-link); border: 1px solid var(--field-line); }
   .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; inline-size: 100%; min-inline-size: 0; flex: none; line-height: 1.3; font-size: var(--fs-12); }
   .card-name, .layout-name { color: var(--ink); font-size: var(--fs-12); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
-  .card-source { color: var(--muted); flex: none; font-size: var(--fs-11); background: var(--surface); border-radius: 4px; padding: 1px 4px; }
+  .card-source { color: var(--muted); flex: none; font-size: var(--fs-11); background: var(--surface); border-radius: var(--r-paper); padding: 1px 4px; }
 
   .role-row { display: flex; flex-wrap: wrap; gap: 4px; }
-  .role-chip {
+  .role-row :global(.role-chip) {
     display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px;
     min-block-size: 26px; padding: 3px 8px; font-size: var(--fs-12);
     border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); color: var(--ink); cursor: pointer;
   }
-  .role-chip.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); }
-  .chip-swatch { inline-size: 10px; block-size: 10px; border-radius: 2px; border: 1px solid rgba(128, 128, 128, 0.3); }
+  .role-row :global(.role-chip.active) { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); }
+  .chip-swatch { inline-size: 10px; block-size: 10px; border-radius: var(--r-mark); border: 1px solid var(--field-line); }
   .field-row { font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
-  .field-row input[type="range"] { accent-color: var(--accent-solid); }
-  .field-row input[type="color"] {
+  .field-row :global(input[type="range"]) { accent-color: var(--accent-solid); }
+  .field-row :global(input[type="color"]) {
     inline-size: 44px; block-size: 24px; padding: 3px;
     border: 1px solid var(--bezel); border-radius: var(--r-chip); background: var(--paper); cursor: pointer;
   }
-  .field-row input::-webkit-color-swatch-wrapper { padding: 0; }
-  .field-row input::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 3px; }
+  .field-row :global(input::-webkit-color-swatch-wrapper) { padding: 0; }
+  .field-row :global(input::-webkit-color-swatch) { border: 1px solid var(--line); border-radius: var(--r-link); }
   .stops { display: flex; flex-direction: column; gap: 6px; }
   .row-actions { display: flex; gap: 6px; }
   .media-list { display: flex; flex-direction: column; gap: 2px; max-block-size: 8rem; overflow-y: auto; }
-  .wide { flex: none; white-space: normal; overflow-wrap: anywhere; inline-size: 100%; justify-content: flex-start; text-align: start; }
+  .media-list :global(.wide) { flex: none; white-space: normal; overflow-wrap: anywhere; inline-size: 100%; justify-content: flex-start; text-align: start; }
 
   .layout-mini {
     display: block; inline-size: 100%; block-size: 62px; flex: none;
-    border-radius: 3px; box-shadow: var(--raise-1); overflow: hidden;
+    border-radius: var(--r-link); box-shadow: var(--raise-1); overflow: hidden;
   }
   .layout-mini svg { display: block; inline-size: 100%; block-size: 100%; }
 

@@ -191,7 +191,7 @@
   bind:this={list}
   bind:offsetWidth={width}
   bind:offsetHeight={height}
-  style:left={inline ? undefined : left + 'px'}
+  style:inset-inline-start={inline ? undefined : left + 'px'}
   style:top={inline ? undefined : top + 'px'}
 >
   <div class="suggester-head">
@@ -284,7 +284,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--pill);
     color: var(--ink);
     font-family: var(--mono-font);
@@ -307,7 +307,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 6px 8px;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     cursor: pointer;
   }
   .option:is(:focus, :focus-visible) { outline: none; }
@@ -324,7 +324,7 @@
   .citekey {
     flex: none;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-option);
     background: var(--pill);
     color: var(--accent);
     font-family: var(--mono-font);
@@ -337,7 +337,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    text-align: right;
+    text-align: end;
     color: var(--muted);
     font-size: var(--fs-12);
   }

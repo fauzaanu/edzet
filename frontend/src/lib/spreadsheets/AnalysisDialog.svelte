@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Select } from '../ui'
   import { onDestroy, tick, untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { RunAnalysis, GetAnalysis, ReadAnalysisVisual } from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
@@ -373,13 +374,13 @@
 <div class="analysis">
   <div class="editor">
     <label><span>Recipe on <bdi>{sheet.name}</bdi></span>
-      <select aria-label="Recipe" value={initial?.id ?? ''} onchange={e => reset(recipes.find(s => s.id === e.currentTarget.value))}>
+      <Select aria-label="Recipe" value={initial?.id ?? ''} onchange={e => reset(recipes.find(s => s.id === e.currentTarget.value))}>
         <option value="">New analysis</option>
         {#each recipes as item, i}
           {@const fieldList = item.values?.length ? item.values.join(', ') : [item.survival?.time, item.survival?.event].filter(Boolean).join(', ')}
           <option value={item.id}>{i + 1} · {supported(item) ? methods[item.method as keyof typeof methods] : 'Unsupported'} · {item.range} · {fieldList}</option>
         {/each}
-      </select>
+      </Select>
     </label>
     {#if readonly}
       <p role="alert">This recipe requires a newer version of Edzet. It is read-only.</p>
@@ -396,7 +397,7 @@
       <p data-selectable>{initial?.method} · {initial?.range}</p>
     {:else if busy}
       <p role="status">Calculating on this device…</p>
-      <button class="ghost sm" type="button" onclick={cancel}>Stop</button>
+      <Button variant="ghost" size="sm" onclick={cancel}>Stop</Button>
     {:else if current}
       <AnalysisResults result={current.data} page={current.page} {ctl}
         visual={activeVisual} onvisualgroup={selectVisualGroup} onvisualstop={stopVisual} onvisualretry={retryVisual}
@@ -410,14 +411,14 @@
   </div>
 </div>
 <div class="toolbar">
-  {#if initial && !readonly}<button class="ghost danger" type="button" disabled={stale || busy} onclick={() => apply(true)}>Delete recipe</button>{/if}
+  {#if initial && !readonly}<Button variant="danger" class="ghost" disabled={stale || busy} onclick={() => apply(true)}>Delete recipe</Button>{/if}
   {#if !readonly}
     {#if !stale && !busy && (problem || (errorKey === key && error) || atLimit)}
       <span role="alert">{problem || (errorKey === key && error) || 'This sheet has 64 recipes. Edit or delete one to save another.'}</span>
     {/if}
-    <button class="ghost" type="button" onclick={() => reset(initial)}>Reset</button>
-    <button type="button" class:primary={!current} disabled={!!problem || stale || busy} onclick={() => preview()}>{pristine ? 'Rerun' : 'Preview'}</button>
-    <button type="button" class:primary={!!current} disabled={!current || busy || atLimit || !!problem} onclick={() => apply()}>{initial ? 'Save changes' : 'Save recipe'}</button>
+    <Button variant="ghost" onclick={() => reset(initial)}>Reset</Button>
+    <Button variant={current ? 'secondary' : 'primary'} disabled={!!problem || stale || busy} onclick={() => preview()}>{pristine ? 'Rerun' : 'Preview'}</Button>
+    <Button variant={current ? 'primary' : 'secondary'} disabled={!current || busy || atLimit || !!problem} onclick={() => apply()}>{initial ? 'Save changes' : 'Save recipe'}</Button>
   {/if}
 </div>
 
@@ -425,7 +426,7 @@
   .analysis { display: grid; grid-template-columns: minmax(0, 273px) minmax(0, 1fr); gap: 20px; align-items: start; padding-block-end: 18px; }
   .editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   label { color: var(--muted); font-size: var(--fs-12); overflow-wrap: anywhere; }
-  select { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); margin-block-start: 5px; }
+  label :global(select) { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); margin-block-start: 5px; }
   .results { padding: 14px; border-radius: var(--r-card); background: var(--paper); border: 1px solid var(--line); overflow-wrap: anywhere; min-inline-size: 0; }
   h3 { margin: 0; font-size: var(--fs-14); }
   p { margin: 6px 0; font-size: var(--fs-13); color: var(--muted); line-height: 1.5; }
@@ -433,7 +434,7 @@
   .toolbar span { flex: 1 1 12rem; overflow-wrap: anywhere; max-block-size: 5rem; overflow: auto; }
   @media (min-width: 821px) { .results { position: sticky; inset-block-start: 0; } }
   .toolbar:empty { display: none; }
-  .danger { margin-inline-end: auto; }
-  button:focus-visible { text-decoration: underline; }
+  .toolbar :global(.danger) { margin-inline-end: auto; }
+  .results :global(button:focus-visible), .toolbar :global(button:focus-visible) { text-decoration: underline; }
   @media (max-width: 820px) { .analysis { grid-template-columns: minmax(0, 1fr); } }
 </style>

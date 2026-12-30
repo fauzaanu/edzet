@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input, Select } from '../ui'
   import { tick } from 'svelte'
   import { Plus, Trash2 } from '@lucide/svelte'
   import { sameLayout } from '../editor/history'
@@ -78,7 +79,7 @@
 <section class="profiles" aria-label="Document style profile">
   <div class="row">
     <label>Style profile
-      <select aria-label="Style profile" value={mode === 'switch' ? pending : selected} onchange={e => choose(e.currentTarget.value)}>
+      <Select label="Style profile" value={mode === 'switch' ? pending : selected} onchange={e => choose(e.currentTarget.value)}>
         <option value="">Automatic{!value ? ' · ' + profile.name : ''}</option>
         {#each builtins as item}
           <option value={item.id}>{item.name}</option>
@@ -87,37 +88,37 @@
         {#each library as item}
           <option value={item.id} dir="auto">{item.name}</option>
         {/each}
-      </select>
+      </Select>
     </label>
     {#if !mode}
-      <button class="sm" type="button" onclick={create}><Plus size={14} />Save as</button>
+      <Button size="sm" onclick={create}><Plus size={14} />Save as</Button>
       {#if saved && !embedded}
-        <button class="sm" type="button" disabled={!edited} onclick={() => save(saved)}>Update profile</button>
-        <button class="sm icon ghost" type="button" title="Remove from library" aria-label="Remove from library"
-          onclick={() => { mode = 'remove' }}><Trash2 size={14} /></button>
+        <Button size="sm" disabled={!edited} onclick={() => save(saved)}>Update profile</Button>
+        <IconButton size="sm" label="Remove from library"
+          onclick={() => { mode = 'remove' }}><Trash2 size={14} /></IconButton>
       {/if}
     {/if}
   </div>
   {#if mode === 'new'}
     <form class="row" onsubmit={event => { event.preventDefault(); save() }}>
-      <input bind:this={nameField} type="text" placeholder="Profile name" aria-label="Profile name" dir="auto"
-        maxlength="64" bind:value={name} aria-invalid={duplicate} />
-      <button class="ghost sm" type="button" onclick={cancel}>Cancel</button>
-      <button class="primary sm" disabled={!name.trim() || duplicate}>Save profile</button>
+      <Input bind:ref={nameField} type="text" placeholder="Profile name" label="Profile name" dir="auto"
+        maxlength={64} bind:value={name} aria-invalid={duplicate} />
+      <Button variant="ghost" size="sm" onclick={cancel}>Cancel</Button>
+      <Button variant="primary" size="sm" type="submit" disabled={!name.trim() || duplicate}>Save profile</Button>
     </form>
     <p>{duplicate ? 'Choose a different profile name.' : 'Save the current type and styles for use in other documents on this device.'}</p>
   {:else if mode === 'remove'}
     <p>Remove <bdi>{profile.name}</bdi> from this device? Documents keep their copies.</p>
     <div class="row">
-      <button class="ghost sm" type="button" onclick={cancel}>Cancel</button>
-      <button class="danger sm" type="button" onclick={() => persist(library.filter(item => item.id !== profile.id))}>Remove profile</button>
+      <Button variant="ghost" size="sm" onclick={cancel}>Cancel</Button>
+      <Button variant="danger" size="sm" onclick={() => persist(library.filter(item => item.id !== profile.id))}>Remove profile</Button>
     </div>
   {:else if mode === 'switch'}
     <p>Keep this document’s type and style changes? Block formatting stays in place either way.</p>
     <div class="row">
-      <button class="ghost sm" type="button" onclick={cancel}>Cancel</button>
-      <button class="sm" type="button" onclick={() => apply(true)}>Replace styles</button>
-      <button class="primary sm" type="button" onclick={() => apply(false)}>Keep overrides</button>
+      <Button variant="ghost" size="sm" onclick={cancel}>Cancel</Button>
+      <Button size="sm" onclick={() => apply(true)}>Replace styles</Button>
+      <Button variant="primary" size="sm" onclick={() => apply(false)}>Keep overrides</Button>
     </div>
   {:else}
     <p>Edit Type and Styles here. Save a profile to reuse them across documents.</p>
@@ -129,7 +130,7 @@
   .profiles { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
   .row, label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   label { font-weight: 600; color: var(--ink); font-size: var(--fs-13); flex: 1 1 240px; min-inline-size: 0; }
-  select, input { flex: 1 1 140px; min-inline-size: 0; max-inline-size: 100%; font-weight: 400; }
+  .row :global(select), .row :global(input) { flex: 1 1 140px; min-inline-size: 0; max-inline-size: 100%; font-weight: 400; }
   p { color: var(--muted); margin: 0; font-size: var(--fs-12); overflow-wrap: anywhere; }
   .error { color: var(--danger); }
 </style>

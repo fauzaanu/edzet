@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, SegmentedControl } from '../ui'
   import { BookOpen, Check, Search } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
   import { browserFeature } from '../browser/feature.svelte'
@@ -192,7 +193,7 @@
     const rows = sheet?.querySelectorAll<HTMLButtonElement>('[data-skill-row]')
     if (auto || !rows?.length) {
       if (auto) {
-        sheet?.querySelector<HTMLElement>('[data-mode][aria-checked="true"]')?.focus()
+        sheet?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
         return
       }
       sheet?.querySelector<HTMLElement>('input, button')?.focus()
@@ -231,24 +232,10 @@
     if (auto) return
     onchange(toggleSkill(selection ?? [], name, available))
   }
-
-  function modeKey(event: KeyboardEvent, index: number) {
-    let next = -1
-    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') next = (index + 1) % modes.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = modes.length - 1
-    if (next < 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    onmodechange(modes[next].id)
-    void tick().then(() => sheet?.querySelectorAll<HTMLButtonElement>('[data-mode]')[next]?.focus())
-  }
 </script>
 
-<button
-  bind:this={trigger}
-  class="skills-trigger"
-  type="button"
+<Button variant="plain" class="skills-trigger"
+  bind:ref={trigger}
   {disabled}
   title={triggerTitle}
   aria-label={triggerTitle}
@@ -259,35 +246,29 @@
 >
   <BookOpen size={14} strokeWidth={2} aria-hidden="true" />
   <span>{label}</span>
-</button>
+</Button>
 
 {#if open}
   <div bind:this={sheet} id={popoverId} popover="manual" class="skills-sheet" role="dialog" aria-label="Chat skills" tabindex="-1">
     <header>
       <h2>Chat Skills</h2>
-      <div class="modes" role="radiogroup" aria-label="Skills mode">
-        {#each modes as option, index (option.id)}
-          <button type="button" class="mode" data-mode role="radio" aria-checked={mode === option.id}
-            tabindex={mode === option.id ? 0 : -1} title={option.title}
-            onclick={() => onmodechange(option.id)} onkeydown={event => modeKey(event, index)}>{option.label}</button>
-        {/each}
-      </div>
+      <SegmentedControl label="Skills mode" options={modes} value={mode} onchange={onmodechange} />
     </header>
     <div class="subhead">
       <p class="hint">{auto ? 'AI reads enabled skills on demand.' : 'Only checked skills are sent. AI cannot read other skills.'}</p>
       {#if !auto}
       <div class="quick">
-        <button type="button" class="ghost sm" title="Load every skill for this chat"
-          disabled={!available.length} onclick={() => onchange(allSkills())}>All</button>
-        <button type="button" class="ghost sm" title="Load no skills for this chat"
-          disabled={!available.length} onclick={() => onchange(noSkills())}>None</button>
+        <Button variant="ghost" size="sm" title="Load every skill for this chat"
+          disabled={!available.length} onclick={() => onchange(allSkills())}>All</Button>
+        <Button variant="ghost" size="sm" title="Load no skills for this chat"
+          disabled={!available.length} onclick={() => onchange(noSkills())}>None</Button>
       </div>
       {/if}
     </div>
     {#if available.length > 5}
       <label class="search">
         <Search size={14} strokeWidth={2} aria-hidden="true" />
-        <input type="search" placeholder="Filter skills" aria-label="Filter skills" bind:value={query}
+        <Input type="search" placeholder="Filter skills" aria-label="Filter skills" bind:value={query}
           oninput={() => { active = 0 }} />
       </label>
     {/if}
@@ -317,8 +298,7 @@
           {@const on = loaded.has(skill.name)}
           {@const defaultNote = defaultForLabel(skill.defaultFor)}
           <li>
-            <button type="button" class="row" data-skill-row role="option" aria-selected={on}
-              class:off={!on} tabindex={index === active ? 0 : -1}
+            <Button variant="plain" class={['row', { off: !on }]} data-skill-row role="option" aria-selected={on} tabindex={index === active ? 0 : -1}
               title={rowTitle(skill, on)}
               onfocus={() => { active = index }} onclick={() => flip(skill.name)}>
               <span class="check" aria-hidden="true">{#if on}<Check size={13} strokeWidth={2.6} />{/if}</span>
@@ -330,18 +310,18 @@
                 {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
                 {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
               </span>
-            </button>
+            </Button>
           </li>
         {/each}
       </ul>
     {/if}
-    <button type="button" class="ghost manage" onclick={() => { close(false); void openSkills() }}>Manage &amp; Discover Skills</button>
+    <Button variant="ghost" class="manage" onclick={() => { close(false); void openSkills() }}>Manage &amp; Discover Skills</Button>
   </div>
 {/if}
 
 <style>
-  button.manage { flex: none; color: var(--accent); margin: 3px 6px 6px; }
-  .skills-trigger {
+  .skills-sheet :global(button.manage) { flex: none; color: var(--accent); margin: 3px 6px 6px; }
+  :global(button.skills-trigger) {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
@@ -349,16 +329,16 @@
     block-size: 28px;
     padding: 0 9px;
     border: 1px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--surface);
     color: var(--ink);
     font-size: var(--fs-13);
     font-weight: 500;
     white-space: nowrap;
   }
-  .skills-trigger:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
-  .skills-trigger[aria-expanded="true"] { background: var(--selection); }
-  .skills-trigger:disabled { color: var(--quiet); }
+  :global(button.skills-trigger:hover:not(:disabled)) { background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
+  :global(button.skills-trigger[aria-expanded="true"]) { background: var(--selection); }
+  :global(button.skills-trigger:disabled) { color: var(--quiet); }
 
   .skills-sheet {
     position: fixed;
@@ -384,7 +364,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 10px 6px 14px;
+    padding-block: 10px 6px;
+    padding-inline: 14px 10px;
   }
   h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; }
   .quick { display: flex; gap: 2px; flex: none; }
@@ -394,29 +375,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 0 10px 6px 14px;
+    padding-block: 0 6px;
+    padding-inline: 14px 10px;
   }
   .hint { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.35; }
-  .modes {
-    display: inline-flex;
-    padding: 2px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--surface);
-  }
-  .mode {
-    block-size: 22px;
-    min-block-size: 0;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    font-weight: 500;
-  }
-  .mode:hover { color: var(--ink); }
-  .mode[aria-checked="true"] { background: var(--selection); color: var(--ink); }
+  header :global(.ui-choices) { --ui-choice-selected: var(--selection); --ui-choice-shadow: none; border: 1px solid var(--line); border-radius: var(--r-full); }
+  header :global(.ui-choices > button) { border-radius: var(--r-full); font-size: var(--fs-12); }
   .readonly .static { color: var(--muted); }
   .readonly .static .name { color: var(--muted); }
   .search {
@@ -431,7 +395,7 @@
     color: var(--quiet);
   }
   .search:focus-within { border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
-  .search input {
+  .search :global(input) {
     flex: 1;
     min-inline-size: 0;
     block-size: 28px;
@@ -452,7 +416,7 @@
     overscroll-behavior: contain;
   }
   li { flex: none; }
-  .row {
+  .row, li :global(.row) {
     display: flex;
     flex: none;
     align-items: flex-start;
@@ -470,8 +434,8 @@
     white-space: normal;
     box-sizing: border-box;
   }
-  .row:hover, .row:focus-visible { background: var(--hover); outline: none; }
-  .row.off .name, .row.off .description { color: var(--muted); }
+  li :global(.row:hover), li :global(.row:focus-visible) { background: var(--hover); outline: none; }
+  :global(.row.off) .name, :global(.row.off) .description { color: var(--muted); }
   .check {
     display: inline-flex;
     align-items: center;
@@ -481,7 +445,7 @@
     block-size: 16px;
     margin-block-start: 1px;
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     color: var(--accent);
   }
   .text { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-inline-size: 0; }
@@ -502,7 +466,7 @@
   }
   .empty { flex: none; margin: 0; padding: 8px 14px 14px; color: var(--muted); font-size: var(--fs-12); }
   .default-for {
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--muted);
     line-height: 1.3;
     white-space: normal;

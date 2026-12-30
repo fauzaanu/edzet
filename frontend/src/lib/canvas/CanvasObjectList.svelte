@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import {
     ArrowUpRight,
     AudioLines,
@@ -153,20 +154,19 @@
       <span>Objects</span>
       <span class="count-pill">{objects.length}</span>
     </div>
-    <button
-      type="button"
-      class="panel-icon-btn"
+    <Button
+      variant="plain" class="panel-icon-btn"
       aria-label="Close object list"
       title="Close (O)"
       onclick={onclose}
     >
       <X size={15} strokeWidth={1.75} />
-    </button>
+    </Button>
   </header>
 
   <div class="search-wrap">
     <Search size={14} strokeWidth={1.75} class="search-icon" />
-    <input
+    <Input
       type="search"
       class="search-input"
       placeholder="Filter objects…"
@@ -187,11 +187,8 @@
           {@const selected = selectedIds.has(obj.id)}
           {@const focused = focusedId === obj.id}
           <li class="obj-item" role="option" aria-selected={selected}>
-            <button
-              type="button"
-              class="obj-row-btn"
-              class:selected
-              class:focused={focused && !selected}
+            <Button
+              variant="plain" class={['obj-row-btn', { selected, focused: focused && !selected }]}
               onclick={() => onselect(obj.id, true)}
               title={`${objectTypeLabel(obj)}: ${label}`}
             >
@@ -240,12 +237,10 @@
                 {label}
               </span>
               <span class="obj-kind">{objectTypeLabel(obj)}</span>
-            </button>
+            </Button>
             {#if ontogglelock && !readOnly}
-              <button
-                type="button"
-                class="lock-btn"
-                class:locked={Boolean(obj.locked)}
+              <Button
+                variant="plain" class={['lock-btn', { locked: Boolean(obj.locked) }]}
                 aria-label={obj.locked ? `Unlock ${label}` : `Lock ${label}`}
                 title={obj.locked ? 'Unlock' : 'Lock'}
                 onclick={(e) => {
@@ -258,7 +253,7 @@
                 {:else}
                   <LockOpen size={13} strokeWidth={1.75} />
                 {/if}
-              </button>
+              </Button>
             {:else if obj.locked}
               <span class="lock-indicator" title="Locked" aria-label="Locked">
                 <Lock size={13} strokeWidth={1.75} />
@@ -284,7 +279,7 @@
     border-radius: var(--r-card);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
-    z-index: 25;
+    z-index: var(--z-canvas-list);
     overflow: hidden;
   }
 
@@ -294,7 +289,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 10px 8px 14px;
+    padding-block: 10px 8px;
+    padding-inline: 14px 10px;
     border-block-end: 1px solid var(--line);
   }
 
@@ -316,7 +312,7 @@
     color: var(--muted);
   }
 
-  .panel-icon-btn {
+  .object-list-panel :global(.panel-icon-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -332,7 +328,7 @@
     white-space: nowrap;
   }
 
-  .panel-icon-btn:hover {
+  .object-list-panel :global(.panel-icon-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -353,7 +349,7 @@
     pointer-events: none;
   }
 
-  .search-input {
+  .object-list-panel :global(.search-input) {
     inline-size: 100%;
     padding-block: 5px;
     padding-inline: 28px 10px;
@@ -395,7 +391,7 @@
     gap: 4px;
   }
 
-  .obj-row-btn {
+  .object-list-panel :global(.obj-row-btn) {
     flex: 1 1 auto;
     min-inline-size: 0;
     display: flex;
@@ -413,16 +409,16 @@
     white-space: nowrap;
   }
 
-  .obj-row-btn:hover {
+  .object-list-panel :global(.obj-row-btn:hover) {
     background: var(--hover);
   }
 
-  .obj-row-btn.selected {
+  .object-list-panel :global(.obj-row-btn.selected) {
     background: var(--selection);
     color: var(--accent);
   }
 
-  .obj-row-btn.focused {
+  .object-list-panel :global(.obj-row-btn.focused) {
     background: var(--accent-tint);
   }
 
@@ -433,7 +429,7 @@
     color: var(--muted);
   }
 
-  .obj-row-btn.selected .obj-icon {
+  .object-list-panel :global(.obj-row-btn.selected .obj-icon) {
     color: var(--accent);
   }
 
@@ -451,7 +447,7 @@
     color: var(--quiet);
   }
 
-  .lock-btn,
+  .object-list-panel :global(.lock-btn),
   .lock-indicator {
     flex: none;
     display: inline-flex;
@@ -468,12 +464,12 @@
     white-space: nowrap;
   }
 
-  .lock-btn:hover {
+  .object-list-panel :global(.lock-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .lock-btn.locked,
+  .object-list-panel :global(.lock-btn.locked),
   .lock-indicator {
     background: var(--surface);
     color: var(--ink);

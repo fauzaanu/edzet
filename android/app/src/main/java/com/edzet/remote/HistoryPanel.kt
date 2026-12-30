@@ -48,7 +48,7 @@ internal class HistoryPanel(
         inset(4, 4, 4)
     }
     private val note = text("", color = p.muted).apply {
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val more = link("Load more", 0, p.muted) { load() }
@@ -69,7 +69,7 @@ internal class HistoryPanel(
             setPadding(dp(20), 0, dp(8), 0)
             fill(text("Chat history", lines = 1).apply {
                 typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                textSize = 15f
+                textSize = EdzetUi.FS_15
                 isAccessibilityHeading = true
             })
             addView(fresh)
@@ -121,14 +121,14 @@ internal class HistoryPanel(
     private fun input(label: String) = field(label).apply {
         setSingleLine()
         minHeight = dp(48)
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         setPadding(dp(10), 0, dp(10), 0)
         contentDescription = label
     }
 
     private fun link(label: String, symbol: Int, color: Int, click: () -> Unit) =
         text(label, color = color).apply {
-            textSize = if (label == "Show archived") 12f else 13f
+            textSize = if (label == "Show archived") EdzetUi.FS_12 else EdzetUi.FS_13
             minHeight = dp(48)
             gravity = Gravity.CENTER
             setPadding(dp(7), 0, dp(7), 0)
@@ -211,7 +211,7 @@ internal class HistoryPanel(
             setOnClickListener { if (!busy) open(chat) }
             isEnabled = !busy && !entry.archived
             addView(text(chat.label, color = if (entry.archived) p.muted else p.ink, lines = 1).apply {
-                textSize = 13f
+                textSize = EdzetUi.FS_13
                 typeface = Typeface.create(Typeface.DEFAULT, 500, false)
             }, WRAP, WRAP)
             val meta = SpannableStringBuilder(listOf(model(chat), entry.metadata).filter { it.isNotBlank() }.joinToString("  "))

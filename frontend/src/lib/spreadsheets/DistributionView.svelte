@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from '../ui'
   import type { ChartData } from './chart'
   import type { DistributionPlot } from './chartDistribution'
   import { chartCellRef } from './chartSource'
@@ -62,10 +63,10 @@
       {#each [0, 25, 50, 75, 100] as tick}
         <text x={right+5} y={base-height*tick/100+3}>{tick}%</text>
       {/each}
-      <polyline {points} stroke="white" stroke-width="4" fill="none" />
+      <polyline {points} stroke="var(--control-white)" stroke-width="4" fill="none" />
       <polyline {points} stroke={color(1)} stroke-width="2" fill="none" />
       {#each bins as bin, i}
-        <circle cx={center(i)} cy={base-height*bin.cumulative} r={Math.min(3, band/3)} fill={color(1)} stroke="white">
+        <circle cx={center(i)} cy={base-height*bin.cumulative} r={Math.min(3, band/3)} fill={color(1)} stroke="var(--control-white)">
           <title>{percent(bin.cumulative)} cumulative</title>
         </circle>
       {/each}
@@ -114,7 +115,7 @@
         {#each dist.refs as refs, i}
           {@const b = boxes[i]}
           <tr>
-            <th scope="row"><button type="button" aria-pressed={selected === i} onclick={() => { selected = i; offset = 0 }}><bdi>{name(i)}</bdi></button></th>
+            <th scope="row"><Button aria-pressed={selected === i} onclick={() => { selected = i; offset = 0 }}><bdi>{name(i)}</bdi></Button></th>
             <td>{refs.length}</td>
             {#if b}
               <td>{b.missing}</td>
@@ -131,24 +132,24 @@
   <div class="members">
     {#each members.slice(offset,offset+20) as row}
       {@const ref = chartCellRef(data,series.column,row)}
-      {#if ondrill}<button type="button" onclick={() => ondrill?.(ref)}>{ref}</button>{:else}<span>{ref}</span>{/if}
+      {#if ondrill}<Button onclick={() => ondrill?.(ref)}>{ref}</Button>{:else}<span>{ref}</span>{/if}
     {/each}
   </div>
   {#if members.length > 20}
-    <button type="button" disabled={!offset} onclick={() => offset -= 20}>Previous cells</button>
-    <button type="button" disabled={offset + 20 >= members.length} onclick={() => offset += 20}>Next cells</button>
+    <Button disabled={!offset} onclick={() => offset -= 20}>Previous cells</Button>
+    <Button disabled={offset + 20 >= members.length} onclick={() => offset += 20}>Next cells</Button>
   {/if}
 </details>
 
 <style>
-  svg { width: 100%; display: block; font: 10px system-ui, sans-serif; fill: currentColor; }
-  p, details { font-size: 12px; margin: 5px 0; }
+  svg { width: 100%; display: block; font: var(--fs-10) var(--ui-font); fill: currentColor; }
+  p, details { font-size: var(--fs-12); margin: 5px 0; }
   summary { cursor: pointer; }
   .scroll { overflow: auto; max-height: 13rem; }
   table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  td, th { padding: 3px 7px; text-align: end; border-bottom: 1px solid var(--border); }
-  button { color: var(--accent); padding: 3px 5px; font: inherit; }
-  button[aria-pressed="true"] { font-weight: 650; text-decoration: underline; }
+  td, th { padding: 3px 7px; text-align: end; border-block-end: 1px solid var(--line); }
+  details :global(button) { color: var(--accent); padding: 3px 5px; font: inherit; }
+  details :global(button[aria-pressed="true"]) { font-weight: 650; text-decoration: underline; }
   .members { display: flex; flex-wrap: wrap; gap: 3px; margin-block: 4px; }
   @media print { details { display: none; } }
 </style>

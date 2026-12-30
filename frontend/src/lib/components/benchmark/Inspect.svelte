@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Select } from '../../ui'
   import { Eye, EyeOff } from '@lucide/svelte'
   import type { Item, ItemResult, Target } from '../../api/benchmark'
   import type { HarnessId } from '../../ai/providers'
@@ -56,19 +57,19 @@
     {#if tasks.length}
     <div class="chips" role="group" aria-label="Task">
       {#each tasks as option (option.id)}
-        <button type="button" class="ghost sm" aria-pressed={task === option.id} onclick={() => { task = option.id }}>{option.label}</button>
+        <Button variant="ghost" size="sm" aria-pressed={task === option.id} onclick={() => { task = option.id }}>{option.label}</Button>
       {/each}
     </div>
     {/if}
-    <select aria-label="Model" bind:value={target}>
+    <Select label="Model" bind:value={target}>
       <option value="">All models</option>
       {#each targets as t (keyOf(t))}<option value={keyOf(t)}>{t.harnessLabel} · {targetDisplay(t).name}{targetDisplay(t).level ? ' · ' + targetDisplay(t).level : ''}</option>{/each}
-    </select>
+    </Select>
     {#if blind}
-      <button type="button" class="ghost sm" aria-pressed={reveal} title="Writing answers stay anonymous until every blind pair is voted"
+      <Button variant="ghost" size="sm" aria-pressed={reveal} title="Writing answers stay anonymous until every blind pair is voted"
         onclick={() => { reveal = !reveal }}>
         {#if reveal}<EyeOff size={14} strokeWidth={1.75} />Hide writers{:else}<Eye size={14} strokeWidth={1.75} />Reveal writers{/if}
-      </button>
+      </Button>
     {/if}
   </div>
   <p class="count">{shown.length < total ? `Showing ${shown.length} of ${total}` : `${total} answers`}</p>
@@ -119,7 +120,7 @@
   .inspect { display: grid; gap: 10px; }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 2px; }
-  select { block-size: var(--h-compact); max-inline-size: 320px; font-size: var(--fs-13); }
+  .filters :global(select) { block-size: var(--h-compact); max-inline-size: 320px; font-size: var(--fs-13); }
   .count, .quiet, .empty { color: var(--muted); font-size: var(--fs-12); }
   .result { display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); min-inline-size: 0; }
   .result.failed { opacity: .85; }
@@ -134,7 +135,7 @@
   .cap { color: var(--quiet); font-size: var(--fs-11); }
   .dv { font-family: var(--writing-font); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 240px; overflow: auto; }
   .error { font-size: var(--fs-12); }
-  .ocr-image { display: flex; justify-content: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; }
-  .ocr-image img { display: block; max-inline-size: 100%; max-block-size: 360px; object-fit: contain; background: #fff; }
+  .ocr-image { display: flex; justify-content: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--control-white); }
+  .ocr-image img { display: block; max-inline-size: 100%; max-block-size: 360px; object-fit: contain; background: var(--control-white); }
   .metrics { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--fs-12); }
 </style>

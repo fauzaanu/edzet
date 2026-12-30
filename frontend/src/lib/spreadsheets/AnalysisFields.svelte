@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Button, Checkbox, IconButton, Input, Select } from '../ui'
+  import { tick } from 'svelte'
   import ModelFields from './ModelFields.svelte'
   import { lazy } from '../lazy.svelte'
   import { X } from '@lucide/svelte'
@@ -56,9 +58,13 @@
     draft.method === 'survival' ? draft.survival?.event : '',
     draft.method === 'mixed' ? draft.mixed?.group : '',
   ].filter((f): f is string => !!f))
-  function add(role: Role, select: HTMLSelectElement) {
-    if (select.value) draft[role] = [...(draft[role] ?? []), select.value]
-    select.value = ''
+  const pending = $state<Record<Role, string>>({ values: '', groups: '', columns: '' })
+  async function add(role: Role, field: string) {
+    if (!field) return
+    draft[role] = [...(draft[role] ?? []), field]
+    // Restore the prompt after Select has reconciled the remaining options.
+    await tick()
+    pending[role] = ''
   }
   function changeMethod(method: string) {
     draft.method = method
@@ -116,23 +122,24 @@
 {#snippet roles(role: Role, title: string)}
   <div class="role">
     <label>{title}
-      <select aria-label={title} disabled={(draft[role]?.length ?? 0) >= (role === 'values' ? 16 : 4)} onchange={e => add(role, e.currentTarget)}>
+      <Select aria-label={title} bind:value={pending[role]}
+        disabled={(draft[role]?.length ?? 0) >= (role === 'values' ? 16 : 4)} onchange={e => add(role, e.currentTarget.value)}>
         <option value="">{fields.every(f => assigned.includes(f)) ? 'No unused fields' : 'Add field…'}</option>
         {@render options()}
-      </select>
+      </Select>
     </label>
     {#each draft[role] ?? [] as field, i}
       <div class="chosen">
         <span dir="auto">{label(field)}</span>
         {#if pivot && role !== 'values'}
-          <select aria-label={'Date grouping for ' + field} value={draft.dateBins?.[field] ?? ''}
+          <Select aria-label={'Date grouping for ' + field} value={draft.dateBins?.[field] ?? ''}
             onchange={e => draft.dateBins = { ...draft.dateBins, [field]: e.currentTarget.value }}>
             <option value="">Exact</option><option value="year">Year</option><option value="quarter">Quarter</option><option value="month">Month</option>
             <option value="week">Week</option><option value="day">Day</option>
-          </select>
+          </Select>
         {/if}
-        <button type="button" class="icon ghost" title={'Remove ' + field} aria-label={'Remove ' + field + ' from ' + title}
-          onclick={() => draft[role] = draft[role]?.filter((_, index) => index !== i) ?? []}><X size={13} strokeWidth={1.75} /></button>
+        <IconButton title={'Remove ' + field} label={'Remove ' + field + ' from ' + title}
+          onclick={() => draft[role] = draft[role]?.filter((_, index) => index !== i) ?? []}><X size={13} strokeWidth={1.75} /></IconButton>
       </div>
     {/each}
   </div>
@@ -140,20 +147,20 @@
 
 <div class="fields">
   <label>Method
-    <select aria-label="Method" value={draft.method} onchange={e => changeMethod(e.currentTarget.value)}>
+    <Select aria-label="Method" value={draft.method} onchange={e => changeMethod(e.currentTarget.value)}>
       {#each Object.entries(methods) as [method, label]}<option value={method}>{label}</option>{/each}
-    </select>
+    </Select>
   </label>
   <div class="pair">
-    <label>Range <input dir="ltr" bind:value={draft.range} /></label>
-    <button type="button" class="ghost sm" onclick={usedRange}>Use all data</button>
+    <label>Range <Input dir="ltr" bind:value={draft.range} /></label>
+    <Button variant="ghost" size="sm" onclick={usedRange}>Use all data</Button>
   </div>
   <label>Headers
-    <select aria-label="Headers" bind:value={draft.headers}>
+    <Select aria-label="Headers" bind:value={draft.headers}>
       <option value="auto">Detect automatically</option><option value="first">First row</option><option value="none">None</option>
-    </select>
+    </Select>
   </label>
-  {#if wide}<label>Show up to 128 fields starting at<input maxlength="3" placeholder={columnName(range!.start.col)} bind:value={from} /></label>{/if}
+  {#if wide}<label>Show up to 128 fields starting at<Input maxlength={3} placeholder={columnName(range!.start.col)} bind:value={from} /></label>{/if}
   {#if model && draft.model}
     <ModelFields bind:values={draft.values} bind:model={draft.model} {label} {options} />
   {:else if forecast && draft.forecast}
@@ -192,14 +199,14 @@
     {#each crosstab ? ['Row category', 'Column category'] : ['Predictor X', 'Outcome Y'] as role, i}
       {@const field = draft.values?.[i] ?? ''}
       <label>{role}
-        <select aria-label={role} value={field} disabled={i === 1 && !draft.values?.[0]}
+        <Select aria-label={role} value={field} disabled={i === 1 && !draft.values?.[0]}
           onchange={e => draft.values = i === 0 ? [e.currentTarget.value, ...(draft.values ?? []).slice(1)] : [draft.values![0], e.currentTarget.value]}>
           <option value="" disabled>Choose a field…</option>{@render options(field)}
-        </select>
+        </Select>
       </label>
     {/each}
     {#if draft.values?.length === 2}
-      <button class="ghost sm" type="button" onclick={() => draft.values = draft.values!.slice().reverse()}>{crosstab ? 'Swap categories' : 'Swap X/Y'}</button>
+      <Button variant="ghost" size="sm" onclick={() => draft.values = draft.values!.slice().reverse()}>{crosstab ? 'Swap categories' : 'Swap X/Y'}</Button>
     {/if}
   {:else}
     {@render roles('values', 'Values')}
@@ -208,9 +215,9 @@
   {#if weighted}
     <div class:pair={summary}>
       <label>Frequency weight
-        <select aria-label="Frequency weight" bind:value={draft.weight}><option value="">None</option>{@render options(draft.weight)}</select>
+        <Select aria-label="Frequency weight" bind:value={draft.weight}><option value="">None</option>{@render options(draft.weight)}</Select>
       </label>
-      {#if summary}<label>Quantile <input type="number" step="any" min="0" max="1" bind:value={draft.quantile} /></label>{/if}
+      {#if summary}<label>Quantile <Input type="number" step="any" min="0" max="1" bind:value={draft.quantile} /></label>{/if}
     </div>
     {#if summary}<p>Type 7 quantiles. Median absolute deviation uses a factor of 1.4826.</p>{/if}
     {#if draft.weight}<p>Weights must be nonnegative whole numbers. {summary ? 'Zero weights are reported separately.' : 'Zero weights are excluded.'} Counts refer to included rows.</p>{/if}
@@ -223,41 +230,41 @@
     {@render roles('columns', 'Columns')}
     <fieldset><legend>Measures</legend>
       {#each Object.entries(measures) as [value, name]}
-        <label class="choice"><input type="checkbox" checked={draft.measures?.includes(value)}
+        <label class="choice"><Checkbox checked={draft.measures?.includes(value)}
           onchange={e => draft.measures = e.currentTarget.checked ? [...(draft.measures ?? []), value] : draft.measures?.filter(m => m !== value)} />{name}</label>
       {/each}
     </fieldset>
     <label>Show as
-      <select aria-label="Show as" bind:value={draft.showAs}>
+      <Select aria-label="Show as" bind:value={draft.showAs}>
         <option value="value">Value</option><option value="percent">Percent of grand total</option><option value="running">Running total</option>
-      </select>
+      </Select>
     </label>
     <div class="pair">
       <label>Sort
-        <select aria-label="Sort" bind:value={draft.sort}>
+        <Select aria-label="Sort" bind:value={draft.sort}>
           <option value="source">Source order</option><option value="ascending">Ascending</option><option value="descending">Descending</option>
-        </select>
+        </Select>
       </label>
-      <label>Top groups<input type="number" min="1" max="1023" placeholder="All" bind:value={draft.top} /></label>
+      <label>Top groups<Input type="number" min="1" max="1023" placeholder="All" bind:value={draft.top} /></label>
     </div>
     {#if draft.top || draft.sort !== 'source'}<p>Rank by {draft.measures?.[0]} of {draft.values?.[0]} across columns.{draft.top ? ' Remaining groups appear under Other.' : ''}</p>{/if}
-    <label class="choice"><input type="checkbox" bind:checked={draft.totals} />Subtotals and grand totals</label>
+    <label class="choice"><Checkbox checked={!!draft.totals} onchange={e => draft.totals = e.currentTarget.checked} />Subtotals and grand totals</label>
     <details open={!!draft.calculations?.length}>
       <summary>Calculated fields</summary>
       <p>Combine two fields before aggregation.</p>
       {#each draft.calculations ?? [] as calc, i}
         <div class="pair">
-          <label>Name <input dir="auto" aria-label={'Calculation ' + (i + 1)} bind:value={calc.name} /></label>
-          <button class="ghost sm" type="button" onclick={() => draft.calculations = draft.calculations?.filter((_, j) => j !== i)}>Remove</button>
+          <label>Name <Input dir="auto" aria-label={'Calculation ' + (i + 1)} bind:value={calc.name} /></label>
+          <Button variant="ghost" size="sm" onclick={() => draft.calculations = draft.calculations?.filter((_, j) => j !== i)}>Remove</Button>
         </div>
         <div class="expression">
-          <select aria-label={'Left field ' + (i + 1)} bind:value={calc.left}>{@render options(calc.left, false)}</select>
-          <select aria-label={'Operator ' + (i + 1)} bind:value={calc.op}>{#each ['+', '-', '*', '/'] as op}<option>{op}</option>{/each}</select>
-          <select aria-label={'Right field ' + (i + 1)} bind:value={calc.right}>{@render options(calc.right, false)}</select>
+          <Select aria-label={'Left field ' + (i + 1)} bind:value={calc.left}>{@render options(calc.left, false)}</Select>
+          <Select aria-label={'Operator ' + (i + 1)} bind:value={calc.op}>{#each ['+', '-', '*', '/'] as op}<option>{op}</option>{/each}</Select>
+          <Select aria-label={'Right field ' + (i + 1)} bind:value={calc.right}>{@render options(calc.right, false)}</Select>
         </div>
       {/each}
-      <button type="button" class="ghost sm" disabled={!fields.length || (draft.calculations?.length ?? 0) >= 8}
-        onclick={() => draft.calculations = [...(draft.calculations ?? []), { name: '', left: fields[0], op: '+', right: fields[1] ?? fields[0] }]}>Add calculation</button>
+      <Button variant="ghost" size="sm" disabled={!fields.length || (draft.calculations?.length ?? 0) >= 8}
+        onclick={() => draft.calculations = [...(draft.calculations ?? []), { name: '', left: fields[0], op: '+', right: fields[1] ?? fields[0] }]}>Add calculation</Button>
     </details>
   {:else if regression}
     <p>Ordinary least squares fits Y = intercept + slope × X within each group. Only rows with numeric X and Y are included. No weights or automatic outlier removal.</p>
@@ -270,16 +277,16 @@
   .fields { gap: 12px; }
   label, legend, p { color: var(--muted); font-size: var(--fs-12); }
   p { margin: 0; line-height: 1.45; }
-  input:not([type="checkbox"]), select { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
+  label :global(input:not([type="checkbox"])), label :global(select), .expression :global(select), .chosen :global(select) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--h-control); border-color: var(--bezel); }
   .pair, .expression { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 6px; align-items: end; }
   .expression { grid-template-columns: minmax(0, 1fr) 3.5rem minmax(0, 1fr); margin-block: 6px; }
   .chosen, .choice, fieldset { display: flex; gap: 6px; align-items: center; }
   .chosen { padding-inline: 7px 2px; min-inline-size: 0; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-12); }
   .chosen span { flex: 1; overflow-wrap: anywhere; }
-  .chosen select { inline-size: 6rem; }
+  .chosen :global(select) { inline-size: 6rem; }
   fieldset { margin: 0; padding: 0; border: 0; flex-wrap: wrap; }
   legend { padding: 0; margin-block-end: 5px; }
   .choice { color: inherit; }
   summary { color: var(--accent); font-size: var(--fs-13); cursor: pointer; margin-block-end: 6px; }
-  button:focus-visible, summary:focus-visible { text-decoration: underline; }
+  .fields :global(button:focus-visible), summary:focus-visible { text-decoration: underline; }
 </style>

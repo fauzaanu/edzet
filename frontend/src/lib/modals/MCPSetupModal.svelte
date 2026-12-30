@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, SegmentedControl, useModal } from '../ui'
   import {
     AlertTriangle,
     AppWindow,
@@ -17,7 +18,6 @@
   import { onDestroy, onMount } from 'svelte'
   import { checkMCPConnection, getMCPSetup, type MCPCheckResult, type MCPSetupInfo } from '../api/workspace'
   import { errorMessage } from '../api/errors'
-  import { useModal } from '../components/Modal.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import {
     buildClientGuide,
@@ -172,26 +172,26 @@
           {/if}
         </div>
       </div>
-      <button type="button" class="secondary sm check-btn" disabled={checking || loadingSetup} onclick={() => void runCheck()}>
+      <Button size="sm" class="check-btn" disabled={checking || loadingSetup} onclick={() => void runCheck()}>
         {#if checking}
           <LoaderCircle size={14} strokeWidth={1.75} class="spin" />Checking…
         {:else}
           <RefreshCw size={14} strokeWidth={1.75} />Check connection
         {/if}
-      </button>
+      </Button>
     </div>
 
     <div class="exe-row">
       <span class="exe-label"><Terminal size={13} strokeWidth={1.75} aria-hidden="true" />Executable</span>
       <code class="exe-path" title={executablePath}>{executablePath}</code>
-      <button type="button" class="ghost sm copy-btn" aria-label="Copy executable path"
+      <Button variant="ghost" size="sm" class="copy-btn" aria-label="Copy executable path"
         onclick={() => void copyText('exe', executablePath, 'Executable path')}>
         {#if copiedKey === 'exe'}
           <Check size={13} strokeWidth={2} />Copied
         {:else}
           <Copy size={13} strokeWidth={1.75} />Copy
         {/if}
-      </button>
+      </Button>
     </div>
 
     {#if setup && !setup.packaged}
@@ -258,24 +258,17 @@
           : 'All Edzet tools listed directly (--full)'}
       </span>
     </div>
-    <div class="segmented" role="group" aria-label="Catalog mode">
-      <button type="button" class="seg-btn" aria-pressed={catalogMode === 'search'} onclick={() => { catalogMode = 'search' }}>
-        Search mode
-      </button>
-      <button type="button" class="seg-btn" aria-pressed={catalogMode === 'full'} onclick={() => { catalogMode = 'full' }}>
-        Full catalog
-      </button>
-    </div>
+    <SegmentedControl label="Catalog mode" value={catalogMode}
+      options={[{ id: 'search', label: 'Search mode' }, { id: 'full', label: 'Full catalog' }]}
+      onchange={value => { catalogMode = value }} />
   </div>
 
   <section class="clients-section" aria-label="Client setup instructions">
     <div class="client-tabs" role="tablist" aria-label="External AI clients">
       {#each MCP_CLIENTS as client, index (client.id)}
-        <button
+        <Button variant="plain" class="client-tab"
           id={`mcp-tab-${client.id}`}
-          type="button"
           role="tab"
-          class="client-tab"
           aria-selected={activeClient === client.id}
           aria-controls={`mcp-panel-${client.id}`}
           tabindex={activeClient === client.id ? 0 : -1}
@@ -294,7 +287,7 @@
             <Plug size={14} strokeWidth={1.75} aria-hidden="true" />
           {/if}
           <span>{client.shortLabel}</span>
-        </button>
+        </Button>
       {/each}
     </div>
 
@@ -310,24 +303,9 @@
             ? guide.promptInstruction
             : 'Run or paste the configuration snippets below.'}
         </span>
-        <div class="segmented" role="group" aria-label="Setup method">
-          <button
-            type="button"
-            class="seg-btn"
-            aria-pressed={setupMethod === 'prompt'}
-            onclick={() => { setupMethod = 'prompt' }}
-          >
-            Prompt
-          </button>
-          <button
-            type="button"
-            class="seg-btn"
-            aria-pressed={setupMethod === 'manual'}
-            onclick={() => { setupMethod = 'manual' }}
-          >
-            Manual
-          </button>
-        </div>
+        <SegmentedControl label="Setup method" value={setupMethod}
+          options={[{ id: 'prompt', label: 'Prompt' }, { id: 'manual', label: 'Manual' }]}
+          onchange={value => { setupMethod = value }} />
       </div>
 
       {#if setupMethod === 'prompt'}
@@ -337,9 +315,7 @@
               <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
               Setup prompt
             </span>
-            <button
-              type="button"
-              class="primary sm copy-btn"
+            <Button variant="primary" size="sm" class="copy-btn"
               aria-label={`Copy ${guide.label} setup prompt`}
               onclick={() => void copyText(`prompt-${guide.id}`, guide.prompt, `${guide.label} setup prompt`)}
             >
@@ -348,7 +324,7 @@
               {:else}
                 <Copy size={13} strokeWidth={1.75} />Copy prompt
               {/if}
-            </button>
+            </Button>
           </div>
           <pre class="prompt-body" dir="ltr">{guide.prompt}</pre>
         </div>
@@ -364,9 +340,7 @@
             <div class="code-card">
               <div class="code-head">
                 <span class="code-label">{block.label}</span>
-                <button
-                  type="button"
-                  class="ghost sm copy-btn"
+                <Button variant="ghost" size="sm" class="copy-btn"
                   aria-label={`Copy ${block.label}`}
                   onclick={() => void copyText(block.id, block.code, block.label)}
                 >
@@ -375,7 +349,7 @@
                   {:else}
                     <Copy size={13} strokeWidth={1.75} />Copy
                   {/if}
-                </button>
+                </Button>
               </div>
               <pre class="code-pre"><code>{block.code}</code></pre>
             </div>
@@ -422,7 +396,7 @@
     padding: 12px 14px;
     border-radius: var(--r-card);
     background: var(--chrome);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
   }
 
   .status-head {
@@ -478,7 +452,7 @@
     white-space: nowrap;
   }
 
-  .check-btn {
+  .status-card :global(.check-btn) {
     flex: none;
     gap: 6px;
   }
@@ -487,7 +461,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 6px 4px 10px;
+    padding-block: 4px; padding-inline: 10px 6px;
     border-radius: var(--r-control);
     background: var(--surface);
     min-inline-size: 0;
@@ -571,32 +545,6 @@
     font-size: var(--fs-12);
   }
 
-  .segmented {
-    display: inline-flex;
-    padding: 2px;
-    border-radius: var(--r-control);
-    background: var(--chrome);
-    box-shadow: inset 0 0 0 1px var(--line);
-  }
-
-  .seg-btn {
-    min-block-size: 26px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: calc(var(--r-control) - 2px);
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    font-weight: 500;
-  }
-
-  .seg-btn:hover:not(:disabled) { color: var(--ink); }
-  .seg-btn[aria-pressed='true'] {
-    background: var(--surface);
-    color: var(--ink);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
-  }
-
   .clients-section {
     display: grid;
     gap: 12px;
@@ -610,7 +558,7 @@
     border-block-end: 1px solid var(--line);
   }
 
-  .client-tab {
+  .client-tabs :global(.client-tab) {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -624,12 +572,12 @@
     font-weight: 500;
   }
 
-  .client-tab:hover:not(:disabled) {
+  .client-tabs :global(.client-tab):hover:not(:disabled) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .client-tab[aria-selected='true'] {
+  .client-tabs :global(.client-tab[aria-selected='true']) {
     background: var(--selection);
     color: var(--ink);
   }
@@ -657,7 +605,7 @@
     display: grid;
     border-radius: var(--r-control);
     background: var(--chrome);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
     overflow: hidden;
   }
 
@@ -666,7 +614,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 8px 6px 12px;
+    padding-block: 6px; padding-inline: 12px 8px;
     border-block-end: 1px solid var(--line);
   }
 
@@ -709,7 +657,7 @@
     display: grid;
     border-radius: var(--r-control);
     background: var(--chrome);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
     overflow: hidden;
   }
 
@@ -718,7 +666,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 4px 6px 4px 12px;
+    padding-block: 4px; padding-inline: 12px 6px;
     border-block-end: 1px solid var(--line);
   }
 
@@ -728,12 +676,12 @@
     font-weight: 500;
   }
 
-  .copy-btn {
+  .mcp-modal :global(.copy-btn) {
     flex: none;
     gap: 5px;
   }
-  .ghost.copy-btn { color: var(--muted); }
-  .ghost.copy-btn:hover:not(:disabled) { color: var(--ink); }
+  .mcp-modal :global(.ghost.copy-btn) { color: var(--muted); }
+  .mcp-modal :global(.ghost.copy-btn):hover:not(:disabled) { color: var(--ink); }
 
   .code-pre {
     margin: 0;
@@ -743,7 +691,7 @@
     line-height: 1.5;
     color: var(--ink);
     direction: ltr;
-    text-align: left;
+    text-align: start;
   }
 
   .guide-note {
@@ -759,7 +707,7 @@
     padding: 10px 12px;
     border-radius: var(--r-control);
     background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
+    box-shadow: var(--raise-edge);
   }
 
   .notes-title {
@@ -776,7 +724,7 @@
   }
 
   .notes-body code {
-    font-size: 11.5px;
+    font-size: var(--fs-11-5);
     color: var(--ink);
   }
 

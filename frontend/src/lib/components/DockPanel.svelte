@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { IconButton } from '../ui'
   import { ArrowLeftToLine, ArrowRightToLine, X } from '@lucide/svelte'
   import { onDestroy, tick, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
@@ -91,12 +92,12 @@
     {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
     {#if id !== 'files'}
       <div class="dock-controls">
-        <button class="ghost icon" type="button" disabled={side === 'left'} aria-label={t('dockLeft')} title={t('dockLeft')}
-          bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></button>
-        <button class="ghost icon" type="button" disabled={side === 'right'} aria-label={t('dockRight')} title={t('dockRight')}
-          bind:this={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></button>
-        <button class="ghost icon" type="button" aria-label={t('closePanel')} title={t('closePanel')}
-          onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></button>
+        <IconButton disabled={side === 'left'} label={t('dockLeft')} title={t('dockLeft')}
+          bind:ref={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></IconButton>
+        <IconButton disabled={side === 'right'} label={t('dockRight')} title={t('dockRight')}
+          bind:ref={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></IconButton>
+        <IconButton label={t('closePanel')} title={t('closePanel')}
+          onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></IconButton>
       </div>
     {/if}
   </div>
@@ -151,22 +152,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--fs-11, 11px);
+    font-size: var(--fs-11);
     font-weight: 600;
     letter-spacing: .04em;
     text-transform: uppercase;
   }
-  .dock-controls button {
+  .dock-controls :global(button) {
     inline-size: var(--h-compact);
     min-block-size: var(--h-compact);
     padding: 0;
-    border-radius: var(--r-chip, 6px);
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--quiet);
   }
-  .dock-controls button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .dock-controls :global(button:hover:not(:disabled)) { background: var(--hover); color: var(--ink); }
   .dock-controls { display: flex; flex: none; gap: 2px; }
-  .dock-controls button:disabled { display: none; }
+  .dock-controls :global(button:disabled) { display: none; }
   @media (hover: hover) {
     .dock-controls { opacity: .55; transition: opacity 120ms var(--ease, ease-out); }
     .dock-header:is(:hover, :focus-within) .dock-controls { opacity: 1; }
@@ -176,7 +177,7 @@
   .dock-panel[data-dock="files"] .dock-content { padding: 0; }
   .resize {
     position: absolute;
-    z-index: 1;
+    z-index: var(--z-sticky);
     inset-block: 0;
     inline-size: 9px;
     display: grid;
@@ -184,7 +185,7 @@
     cursor: col-resize;
     touch-action: none;
   }
-  [data-dock="files"] .resize { z-index: 4; }
+  [data-dock="files"] .resize { z-index: var(--z-chat); }
   [data-side="left"] .resize { inset-inline-end: -5px; }
   [data-side="right"] .resize { inset-inline-start: -5px; }
   /* The separator shows a slim bar, never a focus outline box. */

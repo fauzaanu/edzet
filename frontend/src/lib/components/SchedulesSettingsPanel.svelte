@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input, Select, Textarea } from '../ui'
   import { onMount, tick } from 'svelte'
   import { focusUnlessInChat } from '../ai/chatFocus'
   import { CalendarClock, MessageSquare, MessageSquarePlus, Plus } from '@lucide/svelte'
@@ -245,8 +246,8 @@
 {#if active}
   <section bind:this={root}>
     <SettingsHeading title="Schedules">
-      <button class="primary" title="New schedule" aria-label="New schedule" disabled={busy || composing}
-        onclick={() => compose()}><Plus size={15} />New schedule</button>
+      <Button variant="primary" title="New schedule" aria-label="New schedule" disabled={busy || composing}
+        onclick={() => compose()}><Plus size={15} />New schedule</Button>
     </SettingsHeading>
     <p class="helper">Schedule a follow-up in an existing chat or start a new chat at a set time.</p>
     {#if composing}
@@ -254,85 +255,85 @@
         <h3>{editing ? 'Edit schedule' : 'New schedule'}</h3>
         <fieldset disabled={busy}>
           <label>Project
-            <select bind:value={projectId} disabled={!!editing} onchange={() => threadId = ''}>
+            <Select bind:value={projectId} disabled={!!editing} onchange={() => threadId = ''}>
               {#if editing}<option value={projectId}>{names.get(projectId) || projectId}</option>
               {:else}
                 <option value="">Choose project</option>
                 {#each projects as card}<option value={card.projectId} dir="auto">{card.name}</option>{/each}
               {/if}
-            </select>
+            </Select>
           </label>
           <div class="row">
             {#each ['new_thread', 'existing_thread'] as mode}
               {@const label = mode === 'new_thread' ? 'New chat thread' : 'Existing thread'}
-              <button type="button" title={label} aria-label={label} aria-pressed={targetMode === mode}
+              <Button title={label} aria-label={label} aria-pressed={targetMode === mode}
                 disabled={mode === 'existing_thread' && !!editing && !editing.threadId}
-                onclick={() => targetMode = mode}>{label}</button>
+                onclick={() => targetMode = mode}>{label}</Button>
             {/each}
           </div>
           {#if editing && !editing.threadId}
             <p>Create a new schedule to target an existing chat.</p>
           {:else if targetMode === 'existing_thread'}
             <label>Chat thread
-              <select bind:value={threadId} disabled={!!editing || fetching}>
+              <Select bind:value={threadId} disabled={!!editing || fetching}>
                 {#if editing}<option value={threadId} dir="auto">{editing.threadTitle || threadId}</option>
                 {:else}
                   <option value="">{fetching ? 'Loading…' : threads.length ? 'Choose thread' : 'No chats available'}</option>
                   {#each threads as thread}<option value={thread.id} dir="auto">{thread.title || 'Untitled chat'}</option>{/each}
                 {/if}
-              </select>
+              </Select>
             </label>
             {#if threadError}<p role="alert">{threadError}</p>{/if}
           {/if}
-          <label>Title (optional)<input type="text" dir="auto" bind:value={title} /></label>
-          <label>Task<textarea rows="3" dir="auto" bind:value={task}></textarea></label>
-          <label>Run at (local time)<input type="datetime-local" bind:value={when} /></label>
+          <label>Title (optional)<Input type="text" dir="auto" bind:value={title} /></label>
+          <label>Task<Textarea rows={3} dir="auto" bind:value={task} /></label>
+          <label>Run at (local time)<Input type="datetime-local" bind:value={when} /></label>
           <div class="row">
             {#each [15, 60, 180, 0] as minutes}
               {@const label = minutes === 0 ? 'Tomorrow 9:00' : minutes === 15 ? '15m' : minutes / 60 + 'h'}
-              <button class="sm" type="button" title={label} aria-label={label} onclick={() => preset(minutes)}>{label}</button>
+              <Button size="sm" title={label} aria-label={label} onclick={() => preset(minutes)}>{label}</Button>
             {/each}
           </div>
           <div class="row">
             <label>Harness
-              <select bind:value={harness} onchange={() => model = ''}>
+              <Select bind:value={harness} onchange={() => model = ''}>
                 <option value="">Default</option>
                 {#if harness && !providerList.some(p => p.id === harness)}<option value={harness}>{harness}</option>{/if}
                 {#each providerList as provider}
                   <option value={provider.id} disabled={!!assistant.harnesses && !assistant.available(provider.id)}>{provider.label}</option>
                 {/each}
-              </select>
+              </Select>
             </label>
             <label>Model
-              <select bind:value={model} disabled={!harness}>
+              <Select bind:value={model} disabled={!harness}>
                 <option value="">Default</option>
                 {#if model && !models.some(m => m.id === model)}<option value={model}>{model}</option>{/if}
                 {#each models as choice}<option value={choice.id}>{choice.label || choice.id}</option>{/each}
-              </select>
+              </Select>
             </label>
           </div>
           {#if validation}<p role="alert">{validation}</p>{/if}
           <div class="row end">
-            <button type="button" title="Cancel" aria-label="Cancel" onclick={dismiss}>Cancel</button>
-            <button class="primary" title="Save schedule" aria-label="Save schedule">Save schedule</button>
+            <Button title="Cancel" aria-label="Cancel" onclick={dismiss}>Cancel</Button>
+            <Button variant="primary" type="submit" title="Save schedule" aria-label="Save schedule">Save schedule</Button>
           </div>
         </fieldset>
       </form>
     {:else}
       <div class="row toolbar">
-        <input type="search" aria-label="Search schedules" placeholder="Search schedules" bind:value={query} />
-        <select aria-label="Schedule status" bind:value={status}>
+        <Input type="search" aria-label="Search schedules" placeholder="Search schedules" bind:value={query} />
+        <Select aria-label="Schedule status" bind:value={status}>
           <option>All</option><option>Active</option><option>Paused</option>
-        </select>
-        <select aria-label="Filter by project" bind:value={project}>
+        </Select>
+        <Select aria-label="Filter by project" bind:value={project}>
           <option value="">All projects</option>
           {#each [...names] as [id, name]}{#if id}<option value={id} dir="auto">{name || id}</option>{/if}{/each}
-        </select>
+        </Select>
       </div>
     {/if}
     {#if error}
       <p role="alert">{error}</p>
-      <button title="Retry" aria-label="Retry" onclick={load}>Retry</button>
+      <Button title="Retry" aria-label="Retry" onclick={load}>Retry</Button>
     {/if}
     {#if !composing}
       {#each shown as item (item.id)}
@@ -356,18 +357,18 @@
           <div class="row actions">
             {#if confirming === item.id}
               <span>Delete schedule?</span>
-              <button class="danger" title="Delete" aria-label="Delete" onclick={() => run(item, () => ai.DeleteSchedule(item.id))}>Delete</button>
-              <button title="Cancel" aria-label="Cancel" onclick={dismiss}>Cancel</button>
+              <Button variant="danger" title="Delete" aria-label="Delete" onclick={() => run(item, () => ai.DeleteSchedule(item.id))}>Delete</Button>
+              <Button title="Cancel" aria-label="Cancel" onclick={dismiss}>Cancel</Button>
             {:else}
               {@const pause = item.paused ? 'Resume' : 'Pause'}
-              <button disabled={busy} title="Send now" aria-label="Send now" onclick={() => run(item, () => ai.RunScheduleNow(item.id))}>Send now</button>
-              <button disabled={busy} title={pause} aria-label={pause} onclick={() => run(item, () => ai.SetSchedulePaused(item.id, !item.paused))}>{pause}</button>
-              <button disabled={busy} title="Edit" aria-label="Edit" onclick={() => compose(item)}>Edit</button>
+              <Button disabled={busy} title="Send now" aria-label="Send now" onclick={() => run(item, () => ai.RunScheduleNow(item.id))}>Send now</Button>
+              <Button disabled={busy} title={pause} aria-label={pause} onclick={() => run(item, () => ai.SetSchedulePaused(item.id, !item.paused))}>{pause}</Button>
+              <Button disabled={busy} title="Edit" aria-label="Edit" onclick={() => compose(item)}>Edit</Button>
               {#if existing && onOpenChatThread && item.projectId}
-                <button disabled={busy} title="Open chat" aria-label="Open chat" onclick={() => run(item, () => onOpenChatThread?.(item.projectId!, item.threadId!))}>Open chat</button>
+                <Button disabled={busy} title="Open chat" aria-label="Open chat" onclick={() => run(item, () => onOpenChatThread?.(item.projectId!, item.threadId!))}>Open chat</Button>
               {/if}
-              <button class="ghost remove" disabled={busy} title="Delete" aria-label="Delete"
-                onclick={() => confirming = item.id}>Delete</button>
+              <Button variant="ghost" class="remove" disabled={busy} title="Delete" aria-label="Delete"
+                onclick={() => confirming = item.id}>Delete</Button>
             {/if}
           </div>
         </article>
@@ -390,9 +391,9 @@
   .helper, .empty, label, .meta, fieldset p { color: var(--muted); }
   .helper { margin-block-end: 14px; line-height: 1.5; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .row > *, fieldset, input, select, textarea { min-inline-size: 0; max-inline-size: 100%; }
-  .toolbar input { flex: 2 1 180px; }
-  .toolbar select:last-child, .row label { flex: 1 1 150px; }
+  .row > :global(*), fieldset, section :global(:is(input, select, textarea)) { min-inline-size: 0; max-inline-size: 100%; }
+  .toolbar :global(input) { flex: 2 1 180px; }
+  .toolbar :global(select:last-child), .row label { flex: 1 1 150px; }
   article, form, .empty {
     flex: none;
     margin-block-start: 12px;
@@ -403,24 +404,24 @@
   }
   article:focus { background: color-mix(in srgb, var(--accent-solid) 8%, var(--paper)); }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-block: 36px; text-align: center; }
-  h3 { font-size: 14px; font-weight: 600; color: var(--ink); }
+  h3 { font-size: var(--fs-14); font-weight: 600; color: var(--ink); }
   .task { white-space: pre-wrap; line-height: 1.55; margin-block: 4px 8px; }
   .meta { font-size: var(--fs-12); }
   .meta:first-child { margin-block-end: 10px; }
-  time, .remove { margin-inline-start: auto; }
+  time, .actions :global(.remove) { margin-inline-start: auto; }
   .actions { margin-block-start: 12px; }
-  .remove, p[role=alert] { color: var(--danger); }
+  .actions :global(.remove), p[role=alert] { color: var(--danger); }
   p[role=alert] { margin-block-start: 8px; }
   fieldset { margin: 12px 0 0; border: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
   label { display: flex; flex-direction: column; gap: 5px; }
-  input, textarea, select { color: var(--ink); }
-  :is(input, textarea, select):focus-visible { border-color: transparent; background-color: var(--selection); box-shadow: none; }
-  textarea { resize: vertical; padding: 8px; min-block-size: 76px; }
+  section :global(:is(input, textarea, select)) { color: var(--ink); }
+  section :global(:is(input, textarea, select):focus-visible) { border-color: transparent; background-color: var(--selection); box-shadow: none; }
+  section :global(textarea) { resize: vertical; padding: 8px; min-block-size: 76px; }
   .end { justify-content: flex-end; }
   @container preferences (max-width: 420px) {
     article, form { padding: 12px; }
     time { flex-basis: 100%; }
-    .toolbar input { flex-basis: 100%; }
-    .remove { margin-inline-start: 0; }
+    .toolbar :global(input) { flex-basis: 100%; }
+    .actions :global(.remove) { margin-inline-start: 0; }
   }
 </style>

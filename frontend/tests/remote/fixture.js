@@ -3,6 +3,7 @@ const path = '/demo/' + projectName
 const folder = { path, name: projectName, workspace: { id: projectId, name: projectName, version: 1 } }
 const methods = {
   GetStatus: () => ({ installed: true, state: 'installed' }),
+  Status: () => ({ state: 'off' }),
   ListTabs: () => ({ revision: 1, tabs: [] }),
   EnsureBrowserDocument: (project, id) => {
     if (project !== projectId || id !== browserId) throw new Error('Unexpected browser document')
@@ -89,6 +90,16 @@ export async function connectEvents(handlers) {
   return {
     send(raw) {
       const msg = JSON.parse(raw)
+      // Once ready, the desktop uses the event connection for service calls too.
+      if (msg.type === 'rpc_req') {
+        const [service, method] = msg.method.split('.')
+        const respond = data => handlers.onMessage(JSON.stringify({ type: 'rpc_res', id: msg.id, ...data }))
+        void callGo(service, method, msg.args).then(
+          result => respond({ result }),
+          error => respond({ error: { message: error.message } }),
+        )
+        return
+      }
       if (msg.type === 'emit' && ['remote:opened', 'remote:sidebarState', 'remote:modelPreferenceState'].includes(msg.name)) {
         window.ack?.(msg.data)
       }

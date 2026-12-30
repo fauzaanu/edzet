@@ -74,6 +74,7 @@
 </script>
 
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { ArrowLeft } from '@lucide/svelte'
   import { Call } from '../core/runtime'
   import { onMount, tick } from 'svelte'
@@ -137,17 +138,15 @@
 <div class="starter-popover" role="region" aria-label="Presentation starters" onkeydown={keydown}>
   <div class="starter-head">
     {#if onback}
-      <button type="button" class="starter-back" title="Back to new item menu" aria-label="Back" onclick={onback}>
+      <IconButton class="starter-back" title="Back to new item menu" label="Back" onclick={onback}>
         <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
-      </button>
+      </IconButton>
     {/if}
     <span class="starter-title">Presentation starter</span>
   </div>
   <div class="starter-list" bind:this={listEl} role="listbox" aria-label="Choose a starter deck">
     {#each starters as starter, index (starter.id)}
-      <button
-        type="button"
-        class="starter-row"
+      <Button variant="plain" class="starter-row"
         data-starter-row
         role="option"
         aria-selected={index === active}
@@ -164,7 +163,7 @@
             <span>{starter.slideCount} {starter.slideCount === 1 ? 'slide' : 'slides'}</span>
           </span>
         </span>
-      </button>
+      </Button>
     {/each}
   </div>
 </div>
@@ -188,7 +187,7 @@
     border-bottom: 1px solid var(--line);
     min-inline-size: 0;
   }
-  .starter-back {
+  .starter-head :global(.starter-back) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -202,9 +201,9 @@
     background: transparent;
     color: var(--muted);
   }
-  .starter-back:hover { background: var(--surface); color: var(--ink); }
+  .starter-head :global(.starter-back:hover) { background: var(--surface); color: var(--ink); }
   .starter-title {
-    font-size: 12px;
+    font-size: var(--fs-12);
     font-weight: 600;
     color: var(--ink);
   }
@@ -220,7 +219,7 @@
     padding: 2px;
     box-sizing: border-box;
   }
-  .starter-row {
+  .starter-list :global(.starter-row) {
     display: block;
     flex: none;
     inline-size: 100%;
@@ -241,8 +240,8 @@
     gap: 2px;
     inline-size: 100%;
   }
-  .starter-row:hover,
-  .starter-row:focus-visible {
+  .starter-list :global(.starter-row:hover),
+  .starter-list :global(.starter-row:focus-visible) {
     background: var(--hover);
     outline: none;
   }
@@ -263,7 +262,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: var(--fs-11);
     color: var(--muted);
     line-height: 1.25;
   }

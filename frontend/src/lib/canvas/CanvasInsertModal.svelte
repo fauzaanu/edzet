@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { Button, Checkbox, FileInput, Input, Radio, SegmentedControl, Select } from '../ui'
   import { onDestroy, untrack } from 'svelte'
   import {
     AudioLines,
     PenTool,
-    ChartColumn,
     Check,
     FileText,
     Film,
@@ -79,7 +79,7 @@
   let mediaAttempted = $state(false)
   let mediaError = $state('')
   let uploadingMedia = $state(false)
-  let mediaUploadEl = $state<HTMLInputElement | null>(null)
+  let mediaUploadEl = $state<HTMLInputElement>()
 
   // Modal lifecycle and async selection guards
   let closed = false
@@ -129,7 +129,7 @@
   let importing = $state(false)
   let importError = $state('')
   let importResult = $state<JSONCanvasImportData | null>(null)
-  let fileInputEl = $state<HTMLInputElement | null>(null)
+  let fileInputEl = $state<HTMLInputElement>()
 
   $effect(() => {
     activeTab = mode === 'relink' && initialTab === 'import' ? 'document' : initialTab
@@ -618,70 +618,64 @@
 >
   <div class="insert-layout" dir="ltr">
     <div class="tab-bar" role="tablist" aria-label="Insert category">
-      <button
-        type="button"
+      <Button
+        variant="plain" class="tab-btn"
         role="tab"
-        class="tab-btn"
         aria-selected={activeTab === 'document'}
         onclick={() => switchTab('document')}
       >
         <FileText size={14} strokeWidth={1.75} />
         <span>Documents</span>
-      </button>
-      <button type="button" role="tab" class="tab-btn" aria-selected={activeTab === 'design'} onclick={() => switchTab('design')}>
+      </Button>
+      <Button variant="plain" class="tab-btn" role="tab" aria-selected={activeTab === 'design'} onclick={() => switchTab('design')}>
         <PenTool size={14} strokeWidth={1.75}/><span>Designs</span>
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="plain" class="tab-btn"
         role="tab"
-        class="tab-btn"
         aria-selected={activeTab === 'presentation'}
         onclick={() => switchTab('presentation')}
       >
         <Presentation size={14} strokeWidth={1.75} />
         <span>Presentations</span>
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="plain" class="tab-btn"
         role="tab"
-        class="tab-btn"
         aria-selected={activeTab === 'spreadsheet'}
         onclick={() => switchTab('spreadsheet')}
       >
         <Table2 size={14} strokeWidth={1.75} />
         <span>Spreadsheets</span>
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="plain" class="tab-btn"
         role="tab"
-        class="tab-btn"
         aria-selected={activeTab === 'browser'}
         onclick={() => switchTab('browser')}
       >
         <Globe size={14} strokeWidth={1.75} />
         <span>Browser / Web</span>
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="plain" class="tab-btn"
         role="tab"
-        class="tab-btn"
         aria-selected={activeTab === 'media'}
         onclick={() => switchTab('media')}
       >
         <ImageIcon size={14} strokeWidth={1.75} />
         <span>Vault Media</span>
-      </button>
+      </Button>
       {#if mode === 'insert'}
-        <button
-          type="button"
+        <Button
+          variant="plain" class="tab-btn import-tab"
           role="tab"
-          class="tab-btn import-tab"
           aria-selected={activeTab === 'import'}
           onclick={() => switchTab('import')}
         >
           <Upload size={14} strokeWidth={1.75} />
           <span>Import .canvas</span>
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -694,7 +688,7 @@
         <div class="import-fields">
           <label class="field-label">
             <span>Board title</span>
-            <input
+            <Input
               type="text"
               placeholder="Imported board title"
               bind:value={importTitle}
@@ -703,21 +697,18 @@
           </label>
 
           <div class="file-picker-row">
-            <input
-              bind:this={fileInputEl}
-              type="file"
-              accept=".canvas,.json"
+            <FileInput
+              bind:ref={fileInputEl}
               class="hidden-file-input"
+              accept=".canvas,.json"
               onchange={handleFileSelected}
             />
-            <button
-              type="button"
-              class="secondary"
+            <Button
               onclick={() => fileInputEl?.click()}
             >
               <Upload size={14} strokeWidth={1.75} />
               <span>{importFilename ? 'Choose another file' : 'Choose .canvas file'}</span>
-            </button>
+            </Button>
             {#if importFilename}
               <span class="file-picked" data-selectable>{importFilename}</span>
             {/if}
@@ -776,40 +767,37 @@
     {:else if activeTab === 'browser'}
       <div class="browser-pane">
         <div class="browser-subtabs" role="tablist" aria-label="Browser source">
-          <button
-            type="button"
+          <Button
+            variant="plain" class="subtab-btn"
             role="tab"
-            class="subtab-btn"
             aria-selected={browserSubMode === 'tabs'}
             onclick={() => { browserSubMode = 'tabs'; selectedDocId = null }}
           >
             <span>Open Tabs ({browserStore.tabs.length})</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="plain" class="subtab-btn"
             role="tab"
-            class="subtab-btn"
             aria-selected={browserSubMode === 'trails'}
             onclick={() => { browserSubMode = 'trails'; selectedBrowserTabId = null }}
           >
             <span>Browser Trails ({filteredDocs.length})</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="plain" class="subtab-btn"
             role="tab"
-            class="subtab-btn"
             aria-selected={browserSubMode === 'url'}
             onclick={() => { browserSubMode = 'url'; selectedDocId = null; selectedBrowserTabId = null }}
           >
             <span>Web URL</span>
-          </button>
+          </Button>
         </div>
 
         {#if browserSubMode === 'url'}
           <div class="url-form-pane">
             <label class="field-label">
               <span>Web URL</span>
-              <input
+              <Input
                 type="url"
                 placeholder="https://example.com/article"
                 aria-invalid={manualUrlInvalid}
@@ -822,7 +810,7 @@
             </label>
             <label class="field-label">
               <span>Title (optional)</span>
-              <input
+              <Input
                 type="text"
                 dir="auto"
                 placeholder="Card title"
@@ -831,7 +819,7 @@
             </label>
             <label class="field-label">
               <span>Description or note (optional)</span>
-              <input
+              <Input
                 type="text"
                 dir="auto"
                 placeholder="Short summary or excerpt"
@@ -847,7 +835,7 @@
             <div class="picker-left">
               <div class="search-bar">
                 <Search size={14} strokeWidth={1.75} class="search-icon" />
-                <input
+                <Input
                   type="search"
                   class="search-field"
                   placeholder={browserSubMode === 'tabs' ? 'Filter open tabs…' : 'Search browser trails…'}
@@ -862,10 +850,8 @@
                     <ul class="doc-list">
                       {#each filteredTabs as tab (tab.id)}
                         <li class="doc-item">
-                          <button
-                            type="button"
-                            class="doc-row"
-                            class:selected={selectedBrowserTabId === tab.id}
+                          <Button
+                            variant="plain" class={['doc-row', { selected: selectedBrowserTabId === tab.id }]}
                             onclick={() => { selectedBrowserTabId = tab.id }}
                             ondblclick={() => { selectedBrowserTabId = tab.id; void handleConfirmInsert() }}
                           >
@@ -879,7 +865,7 @@
                             <span class="doc-title" dir="auto">
                               {tab.title || tab.url || 'Untitled tab'}
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       {/each}
                     </ul>
@@ -890,10 +876,8 @@
                   <ul class="doc-list">
                     {#each filteredDocs as doc (doc.id)}
                       <li class="doc-item">
-                        <button
-                          type="button"
-                          class="doc-row"
-                          class:selected={selectedDocId === doc.id}
+                        <Button
+                          variant="plain" class={['doc-row', { selected: selectedDocId === doc.id }]}
                           onclick={() => void selectDocument(doc)}
                           ondblclick={() => void confirmDocumentInsert(doc)}
                         >
@@ -907,7 +891,7 @@
                           >
                             {doc.title || 'Untitled'}
                           </span>
-                        </button>
+                        </Button>
                       </li>
                     {/each}
                   </ul>
@@ -937,8 +921,7 @@
                 {:else}
                   <div class="target-options">
                     <label class="target-radio">
-                      <input
-                        type="radio"
+                      <Radio
                         name="trail-target"
                         checked={!selectedTrailNodeId && !selectedAnnotationId}
                         onchange={() => { selectedTrailNodeId = ''; selectedAnnotationId = '' }}
@@ -951,8 +934,7 @@
                           {#each targetOptions.trailNodes as node (node.id)}
                             <li class="target-list-row">
                               <label class="target-radio">
-                                <input
-                                  type="radio"
+                                <Radio
                                   name="trail-target"
                                   checked={selectedTrailNodeId === node.id && !selectedAnnotationId}
                                   onchange={() => { selectedTrailNodeId = node.id; selectedAnnotationId = '' }}
@@ -971,8 +953,7 @@
                           {#each targetOptions.annotations as ann (ann.id)}
                             <li class="target-list-row">
                               <label class="target-radio">
-                                <input
-                                  type="radio"
+                                <Radio
                                   name="trail-target"
                                   checked={selectedAnnotationId === ann.id}
                                   onchange={() => { selectedAnnotationId = ann.id; selectedTrailNodeId = ann.nodeId }}
@@ -1002,29 +983,27 @@
         <div class="picker-left">
           <div class="search-bar">
             <Search size={14} strokeWidth={1.75} class="search-icon" />
-            <input
+            <Input
               type="search"
               class="search-field"
               placeholder={activeTab === 'media' ? 'Search vault media…' : 'Search vault files…'}
               bind:value={search}
             />
             {#if activeTab === 'media'}
-              <input
-                bind:this={mediaUploadEl}
-                type="file"
-                accept="image/*,audio/*,video/*"
+              <FileInput
+                bind:ref={mediaUploadEl}
                 class="hidden-file-input"
+                accept="image/*,audio/*,video/*"
                 onchange={handleMediaUpload}
               />
-              <button
-                type="button"
-                class="secondary sm upload-inline-btn"
+              <Button
+                size="sm" class="upload-inline-btn"
                 disabled={uploadingMedia}
                 onclick={() => mediaUploadEl?.click()}
               >
                 <Upload size={13} strokeWidth={1.75} />
                 <span>{uploadingMedia ? 'Uploading…' : 'Upload…'}</span>
-              </button>
+              </Button>
             {/if}
           </div>
 
@@ -1044,10 +1023,8 @@
                   {#each filteredMedia as item (item.path)}
                     {@const mKind = detectMediaKind(item.name) ?? 'image'}
                     {@const isSel = selectedMediaPath === item.path}
-                    <button
-                      type="button"
-                      class="media-card-btn"
-                      class:selected={isSel}
+                    <Button
+                      variant="plain" class={['media-card-btn', { selected: isSel }]}
                       onclick={() => selectMedia(item)}
                       ondblclick={() => { selectMedia(item); void handleConfirmInsert() }}
                     >
@@ -1068,7 +1045,7 @@
                         </span>
                         <span class="media-name" dir="auto">{item.name}</span>
                       </span>
-                    </button>
+                    </Button>
                   {/each}
                 </div>
               {/if}
@@ -1079,10 +1056,8 @@
                 {#each filteredDocs as doc (doc.id)}
                   {@const isSel = selectedDocId === doc.id}
                   <li class="doc-item">
-                    <button
-                      type="button"
-                      class="doc-row"
-                      class:selected={isSel}
+                    <Button
+                      variant="plain" class={['doc-row', { selected: isSel }]}
                       onclick={() => void selectDocument(doc)}
                       ondblclick={() => { void confirmDocumentInsert(doc) }}
                     >
@@ -1103,7 +1078,7 @@
                       >
                         {doc.title || 'Untitled'}
                       </span>
-                    </button>
+                    </Button>
                   </li>
                 {/each}
               </ul>
@@ -1131,8 +1106,7 @@
               <div class="target-options">
                 <div class="slide-pick-header">
                   <label class="target-radio">
-                    <input
-                      type="radio"
+                    <Radio
                       name="slide-target-cover"
                       checked={targetMode === 'default' && selectedSlideIds.length === 0}
                       onchange={() => { targetMode = 'default'; selectedSlideIds = [] }}
@@ -1140,9 +1114,9 @@
                     <span>Cover slide</span>
                   </label>
                   {#if mode === 'insert' && (targetOptions?.slides?.length ?? 0) > 1}
-                    <button type="button" class="link-btn" onclick={selectAllSlides}>
+                    <Button variant="plain" class="link-btn" onclick={selectAllSlides}>
                       Select all ({targetOptions?.slides?.length})
-                    </button>
+                    </Button>
                   {/if}
                 </div>
                 {#if targetOptions?.slides && targetOptions.slides.length > 0}
@@ -1152,12 +1126,11 @@
                         {@const checked = targetMode === 'slide' && selectedSlideIds.includes(slide.id)}
                         <li class="target-list-row">
                           <label class="target-radio">
-                            <input
-                              type={mode === 'relink' ? 'radio' : 'checkbox'}
-                              name="slide-target"
-                              {checked}
-                              onchange={() => toggleSlideSelection(slide.id)}
-                            />
+                            {#if mode === 'relink'}
+                              <Radio name="slide-target" {checked} onchange={() => toggleSlideSelection(slide.id)} />
+                            {:else}
+                              <Checkbox name="slide-target" {checked} onchange={() => toggleSlideSelection(slide.id)} />
+                            {/if}
                             <span dir="auto" lang={isThaanaText(slide.title || '') ? 'dv' : undefined}>
                               Slide {slide.index + 1}{slide.title ? ` — ${slide.title}` : ''}
                             </span>
@@ -1171,28 +1144,15 @@
             {:else if selectedDoc.kind === DocumentKind.DocumentSpreadsheet}
               <div class="target-options">
                 {#if targetOptions?.charts && targetOptions.charts.length > 0}
-                  <div class="mode-switch" role="radiogroup" aria-label="Spreadsheet card type">
-                    <button
-                      type="button"
-                      role="radio"
-                      class="mode-switch-btn"
-                      aria-checked={sheetInsertMode === 'range'}
-                      onclick={() => { sheetInsertMode = 'range' }}
-                    >
-                      <Table2 size={12} strokeWidth={1.75} />
-                      <span>Table / Range</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      class="mode-switch-btn"
-                      aria-checked={sheetInsertMode === 'chart'}
-                      onclick={() => { sheetInsertMode = 'chart' }}
-                    >
-                      <ChartColumn size={12} strokeWidth={1.75} />
-                      <span>Chart ({targetOptions.charts.length})</span>
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    label="Spreadsheet card type"
+                    value={sheetInsertMode}
+                    options={[
+                      { id: 'range', label: 'Table / Range' },
+                      { id: 'chart', label: `Chart (${targetOptions.charts.length})` },
+                    ] as const}
+                    onchange={(next) => { sheetInsertMode = next }}
+                  />
                 {/if}
 
                 {#if sheetInsertMode === 'chart' && targetOptions?.charts && targetOptions.charts.length > 0}
@@ -1201,8 +1161,7 @@
                       {#each targetOptions.charts as ch (ch.id)}
                         <li class="target-list-row">
                           <label class="target-radio">
-                            <input
-                              type="radio"
+                            <Radio
                               name="chart-target"
                               checked={selectedChartId === ch.id}
                               onchange={() => { selectedChartId = ch.id }}
@@ -1218,18 +1177,18 @@
                 {:else if targetOptions?.sheets && targetOptions.sheets.length > 0}
                   <label class="field-label">
                     <span>Sheet tab</span>
-                    <select
+                    <Select
                       value={selectedSheetName}
                       onchange={(e) => handleSheetChange(e.currentTarget.value)}
                     >
                       {#each targetOptions.sheets as sheet (sheet.name)}
                         <option value={sheet.name}>{sheet.name}</option>
                       {/each}
-                    </select>
+                    </Select>
                   </label>
                   <label class="field-label">
                     <span>Range (e.g. B3:D6)</span>
-                    <input
+                    <Input
                       type="text"
                       placeholder="A1:E10"
                       bind:value={rangeRef}
@@ -1242,8 +1201,7 @@
             {:else}
               <div class="target-options">
                 <label class="target-radio">
-                  <input
-                    type="radio"
+                  <Radio
                     name="doc-target"
                     checked={targetMode === 'default'}
                     onchange={() => { targetMode = 'default'; selectedHeadingSlug = '' }}
@@ -1256,8 +1214,7 @@
                       {#each targetOptions.headings as heading (heading.slug + ':' + heading.line)}
                         <li class="target-list-row">
                           <label class="target-radio">
-                            <input
-                              type="radio"
+                            <Radio
                               name="doc-target"
                               checked={targetMode === 'heading' && selectedHeadingSlug === heading.slug}
                               onchange={() => { targetMode = 'heading'; selectedHeadingSlug = heading.slug }}
@@ -1293,13 +1250,12 @@
 
   {#snippet footer()}
     {#if activeTab === 'import'}
-      <button type="button" class="secondary" onclick={closeModal} disabled={importing}>Cancel</button>
+      <Button onclick={closeModal} disabled={importing}>Cancel</Button>
       {#if importResult}
-        <button type="button" class="primary" onclick={openImportedBoard}>Open imported board</button>
+        <Button variant="primary" onclick={openImportedBoard}>Open imported board</Button>
       {:else}
-        <button
-          type="button"
-          class="primary"
+        <Button
+          variant="primary"
           onclick={handleImportJSONCanvas}
           disabled={!importRaw.trim() || importing}
         >
@@ -1310,13 +1266,12 @@
             <Upload size={14} strokeWidth={1.75} />
             <span>Import .canvas</span>
           {/if}
-        </button>
+        </Button>
       {/if}
     {:else}
-      <button type="button" class="secondary" onclick={closeModal}>Cancel</button>
-      <button
-        type="button"
-        class="primary"
+      <Button onclick={closeModal}>Cancel</Button>
+      <Button
+        variant="primary"
         onclick={() => void handleConfirmInsert()}
         disabled={!canConfirm}
       >
@@ -1326,7 +1281,7 @@
           <Link2 size={14} strokeWidth={1.75} />
         {/if}
         <span>{confirmLabel}</span>
-      </button>
+      </Button>
     {/if}
   {/snippet}
 </Modal>
@@ -1353,7 +1308,7 @@
     overflow-x: auto;
   }
 
-  .tab-btn {
+  .insert-layout :global(.tab-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1370,17 +1325,17 @@
     white-space: nowrap;
   }
 
-  .tab-btn:hover {
+  .insert-layout :global(.tab-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .tab-btn[aria-selected="true"] {
+  .insert-layout :global(.tab-btn[aria-selected="true"]) {
     background: var(--selection);
     color: var(--accent);
   }
 
-  .import-tab {
+  .insert-layout :global(.import-tab) {
     margin-inline-start: auto;
   }
 
@@ -1402,7 +1357,7 @@
     background: var(--surface);
   }
 
-  .subtab-btn {
+  .insert-layout :global(.subtab-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1419,12 +1374,12 @@
     white-space: nowrap;
   }
 
-  .subtab-btn:hover {
+  .insert-layout :global(.subtab-btn:hover) {
     background: var(--hover);
     color: var(--ink);
   }
 
-  .subtab-btn[aria-selected="true"] {
+  .insert-layout :global(.subtab-btn[aria-selected="true"]) {
     background: var(--elevated);
     border-color: var(--bezel);
     color: var(--ink);
@@ -1474,7 +1429,7 @@
     pointer-events: none;
   }
 
-  .search-field {
+  .insert-layout :global(.search-field) {
     flex: 1 1 auto;
     min-inline-size: 0;
     inline-size: 100%;
@@ -1486,7 +1441,7 @@
     font-size: var(--fs-13);
   }
 
-  .upload-inline-btn {
+  .insert-layout :global(.upload-inline-btn) {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1514,7 +1469,7 @@
     flex: none;
   }
 
-  .doc-row {
+  .insert-layout :global(.doc-row) {
     inline-size: 100%;
     display: flex;
     align-items: center;
@@ -1531,11 +1486,11 @@
     white-space: nowrap;
   }
 
-  .doc-row:hover {
+  .insert-layout :global(.doc-row:hover) {
     background: var(--hover);
   }
 
-  .doc-row.selected {
+  .insert-layout :global(.doc-row.selected) {
     background: var(--selection);
     color: var(--accent);
   }
@@ -1549,11 +1504,11 @@
   .row-favicon {
     inline-size: 14px;
     block-size: 14px;
-    border-radius: 3px;
+    border-radius: var(--r-link);
     object-fit: contain;
   }
 
-  .doc-row.selected .doc-icon {
+  .insert-layout :global(.doc-row.selected .doc-icon) {
     color: var(--accent);
   }
 
@@ -1578,7 +1533,7 @@
     grid-auto-rows: max-content;
   }
 
-  .media-card-btn {
+  .insert-layout :global(.media-card-btn) {
     display: block;
     inline-size: 100%;
     min-block-size: 0;
@@ -1591,12 +1546,12 @@
     white-space: normal;
   }
 
-  .media-card-btn:hover {
+  .insert-layout :global(.media-card-btn:hover) {
     border-color: var(--field-line);
     background: var(--hover);
   }
 
-  .media-card-btn.selected {
+  .insert-layout :global(.media-card-btn.selected) {
     border-color: var(--accent-solid);
     background: var(--selection);
   }
@@ -1677,7 +1632,7 @@
     gap: 8px;
   }
 
-  .link-btn {
+  .insert-layout :global(.link-btn) {
     flex: none;
     padding: 2px 6px;
     min-block-size: 22px;
@@ -1689,41 +1644,19 @@
     font-weight: 500;
   }
 
-  .link-btn:hover {
+  .insert-layout :global(.link-btn:hover) {
     background: var(--hover);
   }
 
-  .mode-switch {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    padding: 3px;
-    border-radius: var(--r-control);
-    background: var(--surface);
+  .target-options :global(.ui-choices) {
+    inline-size: 100%;
     border: 1px solid var(--line);
   }
 
-  .mode-switch-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    min-block-size: 26px;
-    block-size: 26px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--r-chip);
-    background: transparent;
-    color: var(--muted);
+  .target-options :global(.ui-choices > button) {
+    flex: 1;
+    padding-inline: var(--ui-spacing);
     font-size: var(--fs-12);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .mode-switch-btn[aria-checked="true"] {
-    background: var(--elevated);
-    color: var(--ink);
-    box-shadow: var(--raise-1);
   }
 
   .target-list-scroll {
@@ -1773,8 +1706,8 @@
     color: var(--muted);
   }
 
-  .field-label input,
-  .field-label select {
+  .field-label :global(input),
+  .field-label :global(select) {
     inline-size: 100%;
     border: 1px solid var(--line);
     border-radius: var(--r-control);
@@ -1835,7 +1768,7 @@
     flex-wrap: wrap;
   }
 
-  .hidden-file-input {
+  .insert-layout :global(.hidden-file-input) {
     display: none;
   }
 

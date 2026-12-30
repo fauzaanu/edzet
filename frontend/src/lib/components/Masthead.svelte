@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton } from '../ui'
   import { onDestroy, tick, untrack } from 'svelte'
   import { t } from '../i18n.svelte'
   import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
@@ -322,7 +323,7 @@
         {:else if exportError}
           <div class="more-load-error" role="alert">
             <span>{exportError}</span>
-            <button type="button" class="ghost sm" onclick={loadExportOptions}>Retry</button>
+            <Button variant="ghost" size="sm" onclick={loadExportOptions}>Retry</Button>
           </div>
         {:else}
           <p class="popover-empty" role="status">Loading…</p>
@@ -330,10 +331,10 @@
       {/snippet}
     </Popover>
   {:else if canvasOpen && oncanvasexport}
-    <button type="button" class={compact ? 'icon ghost quick-export' : 'export-trigger'} aria-label={t('export')} title="Export JSON Canvas (.canvas)"
+    <Button variant={compact ? 'ghost' : 'secondary'} class={compact ? 'icon quick-export' : 'export-trigger'} aria-label={t('export')} title="Export JSON Canvas (.canvas)"
       disabled={studio.switching} onclick={() => oncanvasexport()}>
       <FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}
-    </button>
+    </Button>
   {/if}
 {/snippet}
 
@@ -349,7 +350,7 @@
           {:else if historyError}
             <div class="more-load-error" role="alert">
               <span>{historyError}</span>
-              <button type="button" class="ghost sm" onclick={loadHistoryOptions}>Retry</button>
+              <Button variant="ghost" size="sm" onclick={loadHistoryOptions}>Retry</Button>
             </div>
           {:else}
             <p class="popover-empty" role="status">{t('loadingHistory')}</p>
@@ -361,19 +362,19 @@
 {/snippet}
 
 {#snippet editingCommands(close: () => void, inline: boolean)}
-  {@const buttonClass = inline ? 'icon ghost' : 'ghost popover-row'}
-  <button type="button" class={buttonClass} aria-label="Undo" title="Undo" disabled={editDisabled || !editor.canUndo}
-    onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.undo() }}><Undo2 size={15} />{#if !inline}Undo{/if}</button>
-  <button type="button" class={buttonClass} aria-label="Redo" title="Redo" disabled={editDisabled || !editor.canRedo}
-    onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.redo() }}><Redo2 size={15} />{#if !inline}Redo{/if}</button>
-  <button type="button" class={buttonClass} aria-label="Page setup" title="Page setup" disabled={editDisabled}
-    onclick={() => { close(); editor.pageSetup = 'page' }}><FileCog size={15} />{#if !inline}Page setup{/if}</button>
+  {@const buttonClass = inline ? 'icon' : 'popover-row'}
+  <Button variant="ghost" class={buttonClass} aria-label="Undo" title="Undo" disabled={editDisabled || !editor.canUndo}
+    onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.undo() }}><Undo2 size={15} />{#if !inline}Undo{/if}</Button>
+  <Button variant="ghost" class={buttonClass} aria-label="Redo" title="Redo" disabled={editDisabled || !editor.canRedo}
+    onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.redo() }}><Redo2 size={15} />{#if !inline}Redo{/if}</Button>
+  <Button variant="ghost" class={buttonClass} aria-label="Page setup" title="Page setup" disabled={editDisabled}
+    onclick={() => { close(); editor.pageSetup = 'page' }}><FileCog size={15} />{#if !inline}Page setup{/if}</Button>
 {/snippet}
 
 {#snippet documentStrip()}
   {@render editingCommands(() => {}, true)}
-  <button type="button" class="icon ghost" aria-label={t('templates')} title={t('templates')} disabled={studio.switching}
-    onclick={() => onopen('templates')}><LayoutTemplate size={15} /></button>
+  <IconButton label={t('templates')} title={t('templates')} disabled={studio.switching}
+    onclick={() => onopen('templates')}><LayoutTemplate size={15} /></IconButton>
   {@render historyMenu()}
 {/snippet}
 
@@ -383,14 +384,14 @@
   bind:this={headerEl} style:inline-size={docked ? toolWidth + 'px' : undefined}>
   {#if !docked}
     <div class="masthead-lead">
-      <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
+      <IconButton id="files-toggle" label="Show files" title="Show files (⌘\ / Ctrl+\)"
         aria-expanded="false" onclick={() => void showFiles()}>
         {#if onRight}
           <PanelRightOpen size={16} strokeWidth={1.75} />
         {:else}
           <PanelLeftOpen size={16} strokeWidth={1.75} />
         {/if}
-      </button>
+      </IconButton>
     </div>
     <div class="masthead-title" class:live={!!working} role="group" aria-label="Open file">
       {#if studioOpen}
@@ -409,22 +410,22 @@
     </div>
   {/if}
   {#if docked}
-    <button type="button" class="ghost rail-toggle" title={toggleLabel} aria-label={toggleLabel}
+    <Button variant="ghost" class="rail-toggle" title={toggleLabel} aria-label={toggleLabel}
       aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
       {#if toolsExpanded !== onRight}<ChevronsLeft size={16} />{:else}<ChevronsRight size={16} />{/if}
       {#if toolsExpanded}<span>Collapse</span>{/if}
-    </button>
+    </Button>
   {/if}
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
       {@render exportMenu(true)}
       {#each visibleViews as view (view.key)}
         {@const ViewIcon = resolvePluginIcon(view.icon)}
-        <button type="button" class="ghost labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
+        <Button variant="ghost" class="labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
           title={view.label} disabled={studio.switching}
           onclick={() => plugins.openDocumentView(plugins.activeDocumentViewId === view.key ? null : view.key)}>
           <ViewIcon size={15} strokeWidth={1.75} /><span class="action-label" dir="auto">{view.label}</span>
-        </button>
+        </Button>
       {/each}
       {#each visibleButtons as button (button.key)}
         {@const ButtonIcon = button.icon || docked ? resolvePluginIcon(button.icon || 'Puzzle') : null}
@@ -434,52 +435,52 @@
             {#snippet children(close)}
               {#each plugins.popoverItems(button) as item, index (index)}
                 {@const ItemIcon = item.icon ? resolvePluginIcon(item.icon) : null}
-                <button type="button" class="ghost popover-row" onclick={() => { close(); plugins.runPopoverItem(button, item) }}>
+                <Button variant="ghost" class="popover-row" onclick={() => { close(); plugins.runPopoverItem(button, item) }}>
                   {#if ItemIcon}<ItemIcon size={15} strokeWidth={1.75} />{/if}<span dir="auto">{item.label}</span>
-                </button>
+                </Button>
               {:else}
                 <p class="popover-empty">No actions</p>
               {/each}
             {/snippet}
           </Popover>
         {:else}
-          <button type="button" class="ghost labelled plugin-button" title={button.title || button.label}
+          <Button variant="ghost" class="labelled plugin-button" title={button.title || button.label}
             aria-label={button.title || button.label} aria-pressed={button.active ? plugins.isActive(button) : undefined}
             onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
             {#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>
-          </button>
+          </Button>
         {/if}
       {/each}
       {#if showBrowserToggle}
-        <button id="browser-pane-toggle" type="button" class="ghost labelled" aria-label="Toggle Browser side pane"
+        <Button variant="ghost" class="labelled" id="browser-pane-toggle" aria-label="Toggle Browser side pane"
           aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
           onclick={() => { if (ontogglebrowser) ontogglebrowser(); else browserStore.toggleSidePane() }}>
           <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
-        </button>
+        </Button>
       {/if}
       {#if !toolsOpen}{@render historyMenu(docked)}{/if}
       <UpdateButton {updates} />
     </div>
     <div class="masthead-group workspace-shortcuts">
-      <button id="settings-toggle" type="button" class="icon ghost" aria-pressed={studioView === 'settings'}
-        title={t('settings')} aria-label={t('settings')} onclick={ontogglesettings}>
+      <IconButton id="settings-toggle" aria-pressed={studioView === 'settings'}
+        title={t('settings')} label={t('settings')} onclick={ontogglesettings}>
         <Settings size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('settings')}</span>{/if}
-      </button>
-      <button type="button" class="icon ghost" title={phone.label} aria-label={phone.label} aria-pressed={phone.active}
+      </IconButton>
+      <IconButton title={phone.label} label={phone.label} aria-pressed={phone.active}
         disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
         {#if phone.state === 'connected'}<SmartphoneNfc size={16} strokeWidth={1.75} />
         {:else if phone.state === 'disconnected'}<WifiOff size={16} strokeWidth={1.75} />
         {:else}<Smartphone size={16} strokeWidth={1.75} />{/if}
         {#if docked}<span class="action-label">Phone</span>{/if}
-      </button>
-      <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
+      </IconButton>
+      <IconButton id="plugins-toggle" label={t('plugins')} aria-pressed={studioView === 'plugins'}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
         <Puzzle size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('plugins')}</span>{/if}
-      </button>
-      <button id="benchmark-toggle" type="button" class="icon ghost" aria-label={t('benchmark')} aria-pressed={studioView === 'benchmark'}
+      </IconButton>
+      <IconButton id="benchmark-toggle" label={t('benchmark')} aria-pressed={studioView === 'benchmark'}
         title={t('benchmarkOpenTitle')} onclick={ontogglebenchmark}>
         <Gauge size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('benchmark')}</span>{/if}
-      </button>
+      </IconButton>
       <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="19rem"
         onopen={loadMoreOptions}>
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">More</span>{/if}{/snippet}
@@ -489,10 +490,10 @@
             <hr class="popover-divider" />
           {:else if canvasOpen && (oncanvasundo || oncanvasredo)}
             <div class="edit-tools">
-              <button type="button" class="ghost popover-row" aria-label="Undo" title="Undo" disabled={studio.switching || !canvasStatus.canUndo}
-                onclick={() => { close(); oncanvasundo?.() }}><Undo2 size={15} />Undo</button>
-              <button type="button" class="ghost popover-row" aria-label="Redo" title="Redo" disabled={studio.switching || !canvasStatus.canRedo}
-                onclick={() => { close(); oncanvasredo?.() }}><Redo2 size={15} />Redo</button>
+              <Button variant="ghost" class="popover-row" aria-label="Undo" title="Undo" disabled={studio.switching || !canvasStatus.canUndo}
+                onclick={() => { close(); oncanvasundo?.() }}><Undo2 size={15} />Undo</Button>
+              <Button variant="ghost" class="popover-row" aria-label="Redo" title="Redo" disabled={studio.switching || !canvasStatus.canRedo}
+                onclick={() => { close(); oncanvasredo?.() }}><Redo2 size={15} />Redo</Button>
             </div>
             <hr class="popover-divider" />
           {/if}
@@ -504,7 +505,7 @@
           {:else if moreError}
             <div class="more-load-error" role="alert">
               <span>{moreError}</span>
-              <button type="button" class="ghost sm" onclick={loadMoreOptions}>Retry</button>
+              <Button variant="ghost" size="sm" onclick={loadMoreOptions}>Retry</Button>
             </div>
           {/if}
         {/snippet}
@@ -537,16 +538,16 @@
 {/if}
 
 {#snippet previewFooter()}
-  <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
-  <button class="primary" type="button" disabled={previewBusy || !previewReady || !snapshotPreview.component || restoreDisabled}
+  <Button disabled={previewBusy} onclick={closePreview}>{t('cancel')}</Button>
+  <Button variant="primary" disabled={previewBusy || !previewReady || !snapshotPreview.component || restoreDisabled}
     onclick={() => void restorePreview()}>
     <RotateCcw size={14} strokeWidth={1.75} /> {restoreLabel}
-  </button>
+  </Button>
 {/snippet}
 
 <style>
   .edit-tools { display: flex; flex-wrap: wrap; gap: 2px; }
-  .edit-tools button { flex: 1 0 auto; inline-size: auto; justify-content: center; padding-inline: 4px; }
+  .edit-tools :global(button) { flex: 1 0 auto; inline-size: auto; justify-content: center; padding-inline: 4px; }
   .masthead:not(.docked) .masthead-actions { min-inline-size: 0; }
   /* Keep every docked vertical rail button (including Browser and plugin buttons) identically aligned
      despite the horizontal masthead container query in app.css. */
@@ -564,9 +565,9 @@
     padding-inline: 8px;
     justify-content: flex-start;
   }
-  .plugin-button { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
-  .plugin-button :global(svg) { flex: none; }
-  .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .masthead :global(.plugin-button) { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
+  .masthead :global(.plugin-button svg) { flex: none; }
+  .masthead :global(.plugin-button span) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
   .more-load-error {
     display: flex;
@@ -581,7 +582,7 @@
   .export-notice {
     position: fixed;
     inset: auto;
-    z-index: 20;
+    z-index: var(--ui-popup-layer);
     margin: 0;
     border: 0;
     padding: 0;
@@ -591,7 +592,7 @@
     max-inline-size: min(28rem, calc(100vw - 16px));
     overflow-wrap: anywhere;
     pointer-events: none;
-    font-size: .8125rem;
+    font-size: var(--fs-cli);
   }
   .export-notice:not(:empty) {
     padding: 8px 12px;

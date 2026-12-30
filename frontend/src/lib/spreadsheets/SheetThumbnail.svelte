@@ -49,7 +49,7 @@
     min-inline-size: 0;
     min-block-size: 0;
     overflow: hidden;
-    font-size: 7px;
+    font-size: calc(var(--fs-14) / 2);
     line-height: 1.2;
     color: color-mix(in srgb, var(--ink) 62%, var(--paper));
     -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent);
@@ -68,7 +68,7 @@
   .mini-head, .corner {
     justify-content: center;
     color: var(--quiet);
-    font-size: .86em;
+    font-size: var(--fs-inline-code);
     font-variant-numeric: tabular-nums;
     background: color-mix(in srgb, var(--ink) 3%, var(--paper));
   }
@@ -82,7 +82,7 @@
     inline-size: 55%;
     block-size: .5em;
     margin-inline-start: auto;
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     background: color-mix(in srgb, var(--ink) 14%, var(--paper));
   }
 </style>

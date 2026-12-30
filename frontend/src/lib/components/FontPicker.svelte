@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Input } from '../ui'
   import { tick, untrack } from 'svelte'
   import { Check, ChevronsUpDown } from '@lucide/svelte'
   import type { SystemFont } from '../api/workspace'
@@ -237,17 +238,17 @@
 </script>
 
 <div class="font-picker" bind:this={root}>
-  <button type="button" class="trigger" bind:this={trigger} id={id + '-trigger'}
+  <Button variant="plain" class="trigger" bind:ref={trigger} id={id + '-trigger'}
     aria-haspopup="listbox" aria-expanded={open} aria-label={label + ': ' + current + (missing ? ' (not installed)' : '')}
     aria-disabled={disabled} title={label}
     onclick={() => open ? close() : void show()}>
     <span class="value" dir="auto" style:font-family={family(value)}>{current}</span>
     {#if missing}<span class="note">(not installed)</span>{/if}
     <ChevronsUpDown size={13} strokeWidth={1.75} aria-hidden="true" />
-  </button>
+  </Button>
   {#if open}
     <div class="sheet" popover="manual" bind:this={sheet}>
-      <input bind:this={search} bind:value={query} type="text" role="combobox" dir="auto"
+      <Input bind:ref={search} bind:value={query} type="text" role="combobox" dir="auto"
         placeholder={'Search fonts'} aria-label={'Search ' + label}
         aria-expanded="true" aria-controls={id + '-list'} aria-autocomplete="list"
         aria-activedescendant={choices[active] ? id + '-opt-' + active : undefined}
@@ -281,12 +282,14 @@
 
 <style>
   .font-picker { position: relative; min-inline-size: 0; inline-size: min(100%, 240px); }
-  .trigger {
+  .font-picker :global(.trigger) {
+    min-block-size: var(--h-control);
+    font-weight: 500;
     display: flex; align-items: center; gap: 6px; inline-size: 100%; justify-content: space-between;
-    padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink);
+    padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); color: var(--ink);
     font-size: var(--fs-13); text-align: start;
   }
-  .trigger[aria-disabled='true'] { opacity: .6; cursor: default; }
+  .font-picker :global(.trigger[aria-disabled='true']) { opacity: .6; cursor: default; }
   .value { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note { color: var(--muted); font-size: var(--fs-11); white-space: nowrap; }
   .sheet {
@@ -302,7 +305,7 @@
     padding: 6px;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--ui-popup-radius);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
     color: var(--ink);
@@ -310,7 +313,7 @@
     user-select: none;
   }
   .sheet:popover-open { display: flex; }
-  .sheet input[type='text'] { flex: none; inline-size: 100%; }
+  .sheet :global(input[type='text']) { flex: none; inline-size: 100%; }
   .options {
     flex: 1 1 auto;
     min-block-size: 0;
@@ -323,8 +326,8 @@
   }
   .options li {
     flex: none;
-    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer;
-    color: var(--ink); font-size: 14px;
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-chip); cursor: pointer;
+    color: var(--ink); font-size: var(--fs-14);
   }
   .options li.active { background: var(--hover); }
   .options li[aria-selected='true'] { color: var(--accent); }

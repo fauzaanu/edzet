@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, IconButton, Input } from '../ui'
   import { onMount, tick } from 'svelte'
   import {
     Check, Clock3, Cloud, Copy, Eye, EyeOff, Folder, Globe, Link2Off, Loader,
@@ -212,9 +213,9 @@
     {/if}
   </dl>
   {#if phone.paired && !phone.ephemeral && !confirming}
-    <button class="restart" type="button" disabled={phone.busy || studio.switching} onclick={() => void phone.restartTunnel()}>
+    <Button class="restart" disabled={phone.busy || studio.switching} onclick={() => void phone.restartTunnel()}>
       <RefreshCw size={14} />Restart tunnel
-    </button>
+    </Button>
   {/if}
   {#if phone.restartError}<p role="alert" class="error">{phone.restartError}</p>{/if}
 {/snippet}
@@ -299,22 +300,22 @@
         </div>
       </div>
       <div class="routes" role="group" aria-label="Connection">
-        <button type="button" aria-pressed={routeTab === 'local'} disabled={phone.busy} onclick={() => selectRoute('local')}>
+        <Button aria-pressed={routeTab === 'local'} disabled={phone.busy} onclick={() => selectRoute('local')}>
           <Wifi size={14} />Wi-Fi
-        </button>
-        <button type="button" aria-pressed={routeTab === 'cloudflare'} disabled={phone.busy} onclick={() => selectRoute('cloudflare')}>
+        </Button>
+        <Button aria-pressed={routeTab === 'cloudflare'} disabled={phone.busy} onclick={() => selectRoute('cloudflare')}>
           <Cloud size={14} />Cloudflare
-        </button>
-        <button type="button" aria-pressed={routeTab === 'relay'} disabled={phone.busy} onclick={() => selectRoute('relay')}>
+        </Button>
+        <Button aria-pressed={routeTab === 'relay'} disabled={phone.busy} onclick={() => selectRoute('relay')}>
           <Globe size={14} />Relay
-        </button>
+        </Button>
       </div>
 
       {#if routeTab === 'local'}
         <p>Keep both devices on the same Wi-Fi network, then scan the QR code.</p>
-        <button class="primary connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
+        <Button variant="primary" class="connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
           <QrCode size={15} />{phone.busy ? 'Starting…' : expired ? 'Generate new code' : 'Show QR code'}
-        </button>
+        </Button>
 
       {:else if routeTab === 'cloudflare'}
         {#if phone.cloudflared.checking && !phone.cloudflared.checked}
@@ -328,38 +329,38 @@
             {#if phone.cloudflared.installHint}
               <div class="copy-row">
                 <code class="copy-code" dir="ltr" data-selectable>{phone.cloudflared.installHint}</code>
-                <button type="button" class="sm" aria-label="Copy install command" onclick={() => void copyText('install', phone.cloudflared.installHint)}>
+                <Button size="sm" aria-label="Copy install command" onclick={() => void copyText('install', phone.cloudflared.installHint)}>
                   {#if copiedKey === 'install'}<Check size={14} />Copied{:else}<Copy size={14} />Copy{/if}
-                </button>
+                </Button>
               </div>
             {/if}
             <div class="cf-install-actions">
-              <button type="button" disabled={phone.cloudflared.checking} onclick={() => void phone.checkCloudflared()}>
+              <Button disabled={phone.cloudflared.checking} onclick={() => void phone.checkCloudflared()}>
                 <RefreshCw size={14} class={phone.cloudflared.checking ? 'spin' : ''} />Check again
-              </button>
+              </Button>
             </div>
           </div>
         {:else if !useNamed}
           <p>Session-only Quick Tunnel. Access ends when Edzet quits.</p>
           <div class="cf-actions">
-            <button class="primary" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
+            <Button variant="primary" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
               <Cloud size={15} />{phone.busy ? 'Starting…' : expired ? 'Generate new code' : phone.state === 'error' ? 'Retry Quick Tunnel' : 'Start Quick Tunnel'}
-            </button>
-            <button type="button" class="ghost" aria-pressed={useNamed} disabled={phone.busy} onclick={() => void toggleNamed(true)}>
+            </Button>
+            <Button variant="ghost" aria-pressed={useNamed} disabled={phone.busy} onclick={() => void toggleNamed(true)}>
               <SlidersHorizontal size={14} />Use custom domain
-            </button>
+            </Button>
           </div>
         {:else}
           <div class="cf-toggle-row">
-            <button type="button" class="ghost sm" aria-pressed={useNamed} disabled={phone.busy} onclick={() => void toggleNamed(false)}>
+            <Button variant="ghost" size="sm" aria-pressed={useNamed} disabled={phone.busy} onclick={() => void toggleNamed(false)}>
               <SlidersHorizontal size={14} />Use Quick Tunnel
-            </button>
+            </Button>
           </div>
           <div class="fields">
             <label>
               Hostname
-              <input type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="edzet.example.com"
-                bind:this={hostInput} bind:value={cfHostname} disabled={phone.busy} aria-invalid={!!cfHostname.trim() && !normalizedHost} />
+              <Input type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="edzet.example.com"
+                bind:ref={hostInput} bind:value={cfHostname} disabled={phone.busy} aria-invalid={!!cfHostname.trim() && !normalizedHost} />
             </label>
             {#if cfHostname.trim() && !normalizedHost}
               <p class="field-hint error">Enter a hostname such as edzet.example.com without a path or query.</p>
@@ -368,21 +369,21 @@
             <label>
               Tunnel token
               <span class="secret-input">
-                <input type={showToken ? 'text' : 'password'} dir="ltr" autocomplete="off" spellcheck="false"
+                <Input type={showToken ? 'text' : 'password'} dir="ltr" autocomplete="off" spellcheck="false"
                   placeholder="Paste Cloudflare Zero Trust token"
-                  bind:this={tokenInput} bind:value={cfToken} disabled={phone.busy} aria-invalid={!!cfToken && !tokenValid} />
-                <button type="button" class="icon ghost sm toggle-secret"
-                  aria-label={showToken ? 'Hide tunnel token' : 'Show tunnel token'}
+                  bind:ref={tokenInput} bind:value={cfToken} disabled={phone.busy} aria-invalid={!!cfToken && !tokenValid} />
+                <IconButton size="sm" class="toggle-secret"
+                  label={showToken ? 'Hide tunnel token' : 'Show tunnel token'}
                   title={showToken ? 'Hide token' : 'Show token'}
                   onclick={() => { showToken = !showToken }}>
                   {#if showToken}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
-                </button>
+                </IconButton>
               </span>
             </label>
 
             <label>
               Local port
-              <input type="number" dir="ltr" min={MIN_LOCAL_PORT} max={MAX_LOCAL_PORT} step="1"
+              <Input type="number" dir="ltr" min={MIN_LOCAL_PORT} max={MAX_LOCAL_PORT} step={1}
                 bind:value={cfLocalPort} disabled={phone.busy} aria-invalid={!portValid} />
             </label>
             {#if !portValid}
@@ -393,46 +394,46 @@
               <span class="origin-label">Local origin</span>
               <div class="copy-row">
                 <code class="copy-code" dir="ltr" data-selectable>{localOrigin}</code>
-                <button type="button" class="sm" aria-label="Copy local origin" onclick={() => void copyText('origin', localOrigin)}>
+                <Button size="sm" aria-label="Copy local origin" onclick={() => void copyText('origin', localOrigin)}>
                   {#if copiedKey === 'origin'}<Check size={14} />Copied{:else}<Copy size={14} />Copy{/if}
-                </button>
+                </Button>
               </div>
             </div>
           </div>
-          <button class="primary connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
+          <Button variant="primary" class="connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
             <Cloud size={15} />{phone.busy ? 'Starting…' : expired ? 'Generate new code' : 'Start Tunnel'}
-          </button>
+          </Button>
         {/if}
 
       {:else}
         <label>
           Relay address
-          <input type="url" dir="ltr" autocomplete="off" spellcheck="false" placeholder="wss://relay.example.com"
+          <Input type="url" dir="ltr" autocomplete="off" spellcheck="false" placeholder="wss://relay.example.com"
             bind:value={relay} disabled={phone.busy} aria-invalid={!!relayAddress && !relayValid} />
         </label>
         <p class="relay-hint" class:error={!!relayAddress && !relayValid}>Use a wss:// address without a path, password or query.</p>
-        <button class="primary connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
+        <Button variant="primary" class="connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
           <QrCode size={15} />{phone.busy ? 'Connecting…' : expired ? 'Generate new code' : 'Connect'}
-        </button>
+        </Button>
       {/if}
     </form>
   {/if}
   <div class="foot">
     {#if confirming && phone.paired}
       <p role="alert">Unpair this phone? It will lose access to your projects, AI chat, and live Browser pages.</p>
-      <button type="button" disabled={phone.busy} bind:this={cancel} onclick={() => void confirmUnpair(false)}>Cancel</button>
-      <button type="button" class="danger solid" disabled={phone.busy} onclick={() => phone.stop()}>{phone.busy ? 'Unpairing…' : 'Unpair'}</button>
+      <Button disabled={phone.busy} bind:ref={cancel} onclick={() => void confirmUnpair(false)}>Cancel</Button>
+      <Button variant="danger solid" disabled={phone.busy} onclick={() => phone.stop()}>{phone.busy ? 'Unpairing…' : 'Unpair'}</Button>
     {:else}
       <span><LockKeyhole size={14} strokeWidth={1.75} />End-to-end encrypted</span>
       {#if phone.paired}
-        <button class="ghost danger" type="button" disabled={phone.busy} bind:this={unpair} onclick={() => void confirmUnpair(true)}>
+        <Button variant="ghost" class="danger" disabled={phone.busy} bind:ref={unpair} onclick={() => void confirmUnpair(true)}>
           <Link2Off size={15} />Unpair
-        </button>
-        <button class="primary" type="button" onclick={ondone}>Done</button>
+        </Button>
+        <Button variant="primary" onclick={ondone}>Done</Button>
       {:else if phone.restarting}
-        <button type="button" onclick={ondone}>Done</button>
+        <Button onclick={ondone}>Done</Button>
       {:else if phone.active}
-        <button type="button" disabled={phone.busy} onclick={() => phone.stop()}>Cancel</button>
+        <Button disabled={phone.busy} onclick={() => phone.stop()}>Cancel</Button>
       {/if}
     {/if}
   </div>
@@ -448,7 +449,7 @@
   .notice, .foot p { color: var(--ink); }
   .card { border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); padding: 18px; }
   dd span { display: block; margin-block-start: 3px; font-size: var(--fs-12); color: var(--muted); }
-  .restart { margin-block: 6px 12px; }
+  .card :global(.restart) { margin-block: 6px 12px; }
   .device:has(dl) { padding-block-end: 6px; }
   .pair, .intro { display: flex; gap: 16px; align-items: center; }
   .intro { gap: 12px; align-items: flex-start; }
@@ -460,15 +461,15 @@
   dt { flex: none; color: var(--muted); }
   dd { margin: 0; min-inline-size: 0; text-align: end; overflow-wrap: anywhere; }
   .availability { margin-block-start: 12px; font-size: var(--fs-12); }
-  .code { flex: none; display: grid; place-items: center; inline-size: min(220px, 43%); aspect-ratio: 1; border-radius: var(--r-control); padding: 8px; background: white; color: #222; font-size: var(--fs-13); }
+  .code { flex: none; display: grid; place-items: center; inline-size: min(220px, 43%); aspect-ratio: 1; border-radius: var(--r-control); padding: 8px; background: var(--control-white); color: var(--shade); font-size: var(--fs-13); }
   img { display: block; inline-size: 100%; border-radius: inherit; image-rendering: pixelated; pointer-events: none; user-select: none; }
   .steps { min-inline-size: 0; }
   .timer { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
   .steps p { margin-block-start: 7px; }
   .endpoint-line code { color: var(--ink); }
-  .routes { display: flex; flex-wrap: nowrap; gap: 3px; padding: 3px; margin-block: 14px 12px; border-radius: 10px; background: var(--surface); }
-  .routes button { flex: 1 1 0; min-inline-size: 0; background: transparent; color: var(--muted); min-block-size: 30px; padding-inline: 8px; gap: 5px; white-space: nowrap; transition: none; }
-  .routes button[aria-pressed="true"] { color: var(--ink); background: var(--elevated); box-shadow: var(--raise-1); }
+  .routes { display: flex; flex-wrap: nowrap; gap: 3px; padding: 3px; margin-block: 14px 12px; border-radius: var(--r-control); background: var(--surface); }
+  .routes :global(button) { flex: 1 1 0; min-inline-size: 0; background: transparent; color: var(--muted); min-block-size: 30px; padding-inline: 8px; gap: 5px; white-space: nowrap; transition: none; }
+  .routes :global(button[aria-pressed="true"]) { color: var(--ink); background: var(--elevated); box-shadow: var(--raise-1); }
   .cf-checking { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-13); padding-block: 6px; }
   .cf-install { display: grid; gap: 10px; }
   .cf-install-actions { display: flex; gap: 8px; }
@@ -481,12 +482,12 @@
   .field-hint { margin-block: -4px 0; font-size: var(--fs-12); }
   .relay-hint { margin-block-start: 6px; font-size: var(--fs-12); }
   .secret-input { position: relative; display: flex; align-items: center; }
-  .secret-input input { padding-inline-end: 36px; }
-  .toggle-secret { position: absolute; inset-inline-end: 3px; min-block-size: 26px; inline-size: 26px; padding: 0; }
+  .secret-input :global(input) { padding-inline-end: 36px; }
+  .secret-input :global(.toggle-secret) { position: absolute; inset-inline-end: 3px; min-block-size: 26px; inline-size: 26px; padding: 0; }
   .origin-box { display: grid; gap: 6px; padding-block-start: 2px; }
   .origin-label { color: var(--muted); font-size: var(--fs-12); }
-  input { inline-size: 100%; min-inline-size: 0; }
-  .connect { margin-block-start: 12px; }
+  .card :global(input) { inline-size: 100%; min-inline-size: 0; }
+  .card :global(.connect) { margin-block-start: 12px; }
   .foot, .foot span { display: flex; align-items: center; gap: 8px; }
   .foot { flex-wrap: wrap; margin-block-start: 14px; }
   .foot span { margin-inline-end: auto; color: var(--muted); font-size: var(--fs-12); gap: 6px; }
@@ -497,8 +498,8 @@
     :global(.spin) { animation: none; }
   }
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    .connect { transition: transform 120ms var(--ease), background-color 120ms var(--ease); }
-    .connect:active:enabled:not(:focus-visible) { transform: scale(.98); }
+    .card :global(.connect) { transition: transform 120ms var(--ease), background-color 120ms var(--ease); }
+    .card :global(.connect):active:enabled:not(:focus-visible) { transform: scale(.98); }
   }
   @media (max-height: 590px) {
     .card { padding: 12px; }
@@ -506,7 +507,7 @@
     .routes { margin-block: 10px 8px; }
     .code { inline-size: min(176px, 42%); }
     .steps p, .intro p, form p { line-height: 1.35; margin-block-start: 4px; }
-    .connect, .cf-actions, .foot, dl, .availability { margin-block-start: 8px; }
+    .card :global(.connect), .cf-actions, .foot, dl, .availability { margin-block-start: 8px; }
     dl div { padding-block: 7px; }
   }
   @container preferences (max-width: 450px) {
@@ -514,13 +515,13 @@
     .pair { padding: 12px; gap: 12px; }
     .steps p { font-size: var(--fs-12); }
     .foot span, .foot p { flex-basis: 100%; }
-    .routes button { padding-inline: 6px; font-size: var(--fs-12); gap: 4px; }
+    .routes :global(button) { padding-inline: 6px; font-size: var(--fs-12); gap: 4px; }
   }
   @container preferences (max-width: 350px) {
     .card { padding: 12px; }
     .origin-box .copy-row { flex-wrap: wrap; }
     .origin-box .copy-code { flex-basis: 100%; }
-    .routes button { flex: 1 1 auto; padding-inline: 5px; font-size: var(--fs-12); gap: 3px; }
+    .routes :global(button) { flex: 1 1 auto; padding-inline: 5px; font-size: var(--fs-12); gap: 3px; }
     dl div { flex-direction: column; align-items: flex-start; gap: 4px; }
     dd { text-align: start; max-inline-size: 100%; padding-inline-start: 23px; }
     .pair { flex-direction: column; align-items: stretch; gap: 12px; }

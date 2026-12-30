@@ -65,43 +65,44 @@
 </script>
 
 <script lang="ts">
+  import { Checkbox, Input, Select } from '../ui'
   let { type, draft = $bindable() }: { type: string; draft: Draft } = $props()
 </script>
 
 <div class="settings">
   {#if type === 'box'}
     <label>Quartiles
-      <select aria-label="Quartiles" bind:value={draft.quartiles}>
+      <Select aria-label="Quartiles" bind:value={draft.quartiles}>
         <option value="inclusive">Inclusive median</option>
         <option value="exclusive">Exclusive median</option>
-      </select>
+      </Select>
     </label>
     <p>For odd sample sizes, {draft.quartiles === 'inclusive' ? 'include the median in both halves' : 'omit the median from both halves'}. Whiskers stop at the last observations within 1.5 × IQR of the box.</p>
-    <label class="check"><input type="checkbox" bind:checked={draft.outliers} /> Show outliers</label>
-    <label class="check"><input type="checkbox" checked={draft.mean || draft.line} disabled={draft.line} onchange={e => draft.mean = e.currentTarget.checked} /> Show mean markers</label>
-    <label class="check"><input type="checkbox" bind:checked={draft.line} /> Connect means</label>
+    <label class="check"><Checkbox bind:checked={draft.outliers} /> Show outliers</label>
+    <label class="check"><Checkbox checked={draft.mean || draft.line} disabled={draft.line} onchange={e => draft.mean = e.currentTarget.checked} /> Show mean markers</label>
+    <label class="check"><Checkbox bind:checked={draft.line} /> Connect means</label>
   {:else}
     <label>Binning
-      <select aria-label="Binning" bind:value={draft.rule}>
+      <Select aria-label="Binning" bind:value={draft.rule}>
         <option value="width">Equal width</option>
         <option value="frequency">Equal frequency</option>
         <option value="fixed">Fixed width</option>
         <option value="edges">Cut points</option>
-      </select>
+      </Select>
     </label>
     {#if draft.rule === 'edges'}
-      <label>Cut points <input dir="ltr" bind:value={draft.edges} placeholder="0, 5, 10" /></label>
+      <label>Cut points <Input dir="ltr" bind:value={draft.edges} placeholder="0, 5, 10" /></label>
       <p>Use commas between increasing values. A value equal to a cut point belongs to the lower bin.</p>
     {:else}
       {#if draft.rule === 'fixed'}
-        <label>Bin width <input dir="ltr" inputmode="decimal" bind:value={draft.width} placeholder="Positive number" /></label>
+        <label>Bin width <Input dir="ltr" inputmode="decimal" bind:value={draft.width} placeholder="Positive number" /></label>
       {:else}
-        <label>Bin count <input dir="ltr" inputmode="numeric" bind:value={draft.bins} placeholder="Automatic" /></label>
+        <label>Bin count <Input dir="ltr" inputmode="numeric" bind:value={draft.bins} placeholder="Automatic" /></label>
         {#if draft.rule === 'frequency'}<p>Tied values stay together, so there may be fewer bins.</p>{/if}
       {/if}
       <div class="pair">
-        <label>Underflow ≤ <input aria-label="Underflow" dir="ltr" inputmode="decimal" bind:value={draft.underflow} placeholder="None" /></label>
-        <label>Overflow &gt; <input aria-label="Overflow" dir="ltr" inputmode="decimal" bind:value={draft.overflow} placeholder="None" /></label>
+        <label>Underflow ≤ <Input aria-label="Underflow" dir="ltr" inputmode="decimal" bind:value={draft.underflow} placeholder="None" /></label>
+        <label>Overflow &gt; <Input aria-label="Overflow" dir="ltr" inputmode="decimal" bind:value={draft.overflow} placeholder="None" /></label>
       </div>
       <p>Bins include their upper edge. Each cutoff adds a separate bin.</p>
     {/if}
@@ -113,7 +114,7 @@
   .settings, label, .pair { display: grid; gap: 9px; min-inline-size: 0; }
   .settings { font-size: var(--fs-12); }
   label { gap: 5px; color: var(--muted); font-weight: 500; }
-  input:not([type="checkbox"]), select { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); }
+  .settings :global(input:not([type="checkbox"])), .settings :global(select) { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); }
   .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   p { margin: 0; line-height: 1.4; color: var(--muted); }
   .check { display: flex; align-items: center; color: inherit; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, Input, Textarea } from '../ui'
   import { onMount } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { skillsService, type DocumentInput } from '../api/skills'
@@ -53,18 +54,18 @@
   {:else if !loading}
     <fieldset disabled={saving}>
       <p>Save a global copy of <strong dir="auto">{input.title || 'Untitled'}</strong> for use in Chat.</p>
-      <label>Name<input dir="ltr" bind:value={name} aria-invalid={!valid} spellcheck="false" oninput={() => { overwrite = false }} /></label>
+      <label>Name<Input dir="ltr" bind:value={name} aria-invalid={!valid} spellcheck="false" oninput={() => { overwrite = false }} /></label>
       {#if !valid}<p class="error">{nameHint}</p>{/if}
       {#if collision}
         <div class="collision">
           <p>A global user skill has this name. Saving replaces its instructions.</p>
-          <label><input type="checkbox" bind:checked={overwrite} />Overwrite existing skill</label>
+          <label><Checkbox bind:checked={overwrite} />Overwrite existing skill</label>
         </div>
       {/if}
-      <label>Description<textarea rows="2" dir="auto" bind:value={description}></textarea></label>
+      <label>Description<Textarea rows={2} dir="auto" bind:value={description} /></label>
       {#if tooLong}<p class="error">Keep the description within 1,024 characters.</p>{/if}
       <SkillKinds bind:kinds />
-      <label>License<input dir="auto" placeholder="Optional" bind:value={license} /></label>
+      <label>License<Input dir="auto" placeholder="Optional" bind:value={license} /></label>
       <div>Instructions preview<pre dir="auto" data-selectable>{body.slice(0, 600)}{body.length > 600 ? '…' : ''}</pre></div>
     </fieldset>
   {:else if !error}
@@ -73,11 +74,11 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#snippet footer()}
     {#if saved}
-      <button onclick={() => { onclose(); void openSkills(saved) }}>Open in Skill Writer</button>
-      <button class="primary" onclick={onclose}>Done</button>
+      <Button onclick={() => { onclose(); void openSkills(saved) }}>Open in Skill Writer</Button>
+      <Button variant="primary" onclick={onclose}>Done</Button>
     {:else}
-      <button disabled={saving} onclick={onclose}>Cancel</button>
-      <button class="primary" disabled={loading || saving || !valid || tooLong || !description.trim() || (collision && !overwrite)} onclick={save}>Save as Skill</button>
+      <Button disabled={saving} onclick={onclose}>Cancel</Button>
+      <Button variant="primary" disabled={loading || saving || !valid || tooLong || !description.trim() || (collision && !overwrite)} onclick={save}>Save as Skill</Button>
     {/if}
   {/snippet}
 </Modal>

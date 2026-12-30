@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../ui/Button.svelte'
   // The consent step before a third-party plugin is installed, added or
   // enabled: what it can do once it runs, and what Edzet never lets it do.
   import { Ban, Check, ShieldAlert } from '@lucide/svelte'
@@ -97,15 +98,15 @@
         <p class="quiet">Edzet shows them, and the plugin’s files, once it has read the plugin. You can review both before it runs.</p>
       {/if}
       {#if onreview}
-        <button class="link" type="button" onclick={onreview}>Review its files</button>
+        <Button variant="plain" class="link" onclick={onreview}>Review its files</Button>
       {/if}
     </section>
 
     <p class="quiet">You can turn a plugin off at any time, and Safe Mode pauses every third-party plugin at once.</p>
   </div>
   {#snippet footer()}
-    <button class="ghost" type="button" onclick={oncancel}>Cancel</button>
-    <button class="primary" type="button" disabled={busy} onclick={onconfirm}>{confirms[action]}</button>
+    <Button variant="ghost" onclick={oncancel}>Cancel</Button>
+    <Button variant="primary" disabled={busy} onclick={onconfirm}>{confirms[action]}</Button>
   {/snippet}
 </Modal>
 
@@ -114,7 +115,7 @@
   .lead { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--fs-13); line-height: 1.5; }
   .lead :global(svg) { flex: none; margin-block-start: 2px; color: var(--danger); }
   .subject { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; min-inline-size: 0; }
-  .subject code { color: var(--muted); font-family: var(--mono-font); font-size: 12px; overflow-wrap: anywhere; }
+  .subject code { color: var(--muted); font-family: var(--mono-font); font-size: var(--fs-12); overflow-wrap: anywhere; }
   section { display: grid; gap: 6px; }
   h3 { margin: 0; font-size: var(--fs-13); font-weight: 600; }
   ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -124,19 +125,19 @@
   .permissions { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; }
   .permissions code {
     padding: 1px 6px;
-    border-radius: 4px;
+    border-radius: var(--r-paper);
     background: var(--surface);
     color: var(--muted);
     font-family: var(--mono-font);
-    font-size: 11px;
+    font-size: var(--fs-11);
   }
   .quiet { margin: 0; color: var(--quiet); font-size: var(--fs-12); line-height: 1.5; }
-  .link {
+  .trust-modal :global(.link) {
     justify-self: start;
     padding: 0;
     border: 0;
     background: none;
-    color: var(--primary);
+    color: var(--accent);
     font: inherit;
     font-size: var(--fs-12);
     text-decoration: underline;

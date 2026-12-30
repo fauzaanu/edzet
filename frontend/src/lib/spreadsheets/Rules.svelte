@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Checkbox, ColorInput, IconButton, Input, Select } from '../ui'
   import { Trash2 } from '@lucide/svelte'
   import { untrack } from 'svelte'
   import type { SheetController } from './controller.svelte'
@@ -83,7 +84,7 @@
             <span class="swatch" class:bold={rule.style.bold} style:background-color={rule.style.fill} style:color={rule.style.color}>Aa</span>
             <span dir="auto">{opLabel(rule.op)} {rule.value}{rule.op === 'between' ? ' and ' + rule.value2 : ''}</span>
           {/if}
-          <button type="button" class="icon ghost" aria-label="Remove rule" title="Remove rule" disabled={ctl.locked} onclick={() => remove(index)}><Trash2 size={14} /></button>
+          <IconButton label="Remove rule" title="Remove rule" disabled={ctl.locked} onclick={() => remove(index)}><Trash2 size={14} /></IconButton>
         </li>
       {/each}
     </ul>
@@ -92,40 +93,40 @@
   {/if}
 
   <form onsubmit={add}>
-    <label>Range <input dir="ltr" bind:value={target} aria-describedby="rule-problem" /></label>
+    <label>Range <Input dir="ltr" bind:value={target} aria-describedby="rule-problem" /></label>
     {#if kind === 'validation'}
       <label>Allow
-        <select bind:value={type}>
+        <Select bind:value={type}>
           <option value="list">List of values</option>
           <option value="number">Number</option>
           <option value="date">Date</option>
-        </select>
+        </Select>
       </label>
       {#if type === 'list'}
-        <label class="wide">Values, separated by commas <input dir="auto" bind:value={values} placeholder="Yes, No, Maybe" /></label>
+        <label class="wide">Values, separated by commas <Input dir="auto" bind:value={values} placeholder="Yes, No, Maybe" /></label>
       {:else}
-        <label>At least <input dir="ltr" bind:value={min} placeholder={type === 'date' ? '2025-01-01' : '0'} /></label>
-        <label>At most <input dir="ltr" bind:value={max} placeholder={type === 'date' ? '2025-12-31' : '100'} /></label>
+        <label>At least <Input dir="ltr" bind:value={min} placeholder={type === 'date' ? '2025-01-01' : '0'} /></label>
+        <label>At most <Input dir="ltr" bind:value={max} placeholder={type === 'date' ? '2025-12-31' : '100'} /></label>
       {/if}
     {:else}
       <label>When the value is
-        <select bind:value={op}>
+        <Select bind:value={op}>
           {#each CONDITION_OPS as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
-        </select>
+        </Select>
       </label>
-      <label class:wide={op !== 'between'}>{op === 'between' ? 'From' : 'Value'} <input dir="auto" bind:value={value} /></label>
-      {#if op === 'between'}<label>To <input dir="auto" bind:value={value2} /></label>{/if}
+      <label class:wide={op !== 'between'}>{op === 'between' ? 'From' : 'Value'} <Input dir="auto" bind:value={value} /></label>
+      {#if op === 'between'}<label>To <Input dir="auto" bind:value={value2} /></label>{/if}
       <div class="appearance wide">
-        <label>Fill <input type="color" bind:value={fill} /></label>
-        <label>Text <input type="color" bind:value={color} /></label>
-        <label class="check"><input type="checkbox" bind:checked={bold} /> Bold</label>
+        <label>Fill <ColorInput bind:value={fill} /></label>
+        <label>Text <ColorInput bind:value={color} /></label>
+        <label class="check"><Checkbox bind:checked={bold} /> Bold</label>
         <span class="swatch" style:background-color={fill} style:color class:bold>Aa</span>
       </div>
     {/if}
     {#if problem}<p id="rule-problem" class="error wide" role="alert">{problem}</p>{/if}
     <div class="actions wide">
-      <button type="button" onclick={ondone}>Done</button>
-      <button type="submit" class="primary" disabled={ctl.locked}>Add rule</button>
+      <Button onclick={ondone}>Done</Button>
+      <Button type="submit" variant="primary" disabled={ctl.locked}>Add rule</Button>
     </div>
   </form>
 </div>
@@ -134,19 +135,19 @@
   .rules { display: grid; gap: 14px; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
   .list { max-block-size: 28vh; overflow: auto; margin: 0; padding: 0; list-style: none; }
   .list, .appearance { background: var(--chrome); border: 1px solid var(--line); border-radius: var(--r-control); }
-  .list li { display: flex; flex: none; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; overflow-wrap: anywhere; }
+  .list li { display: flex; flex: none; align-items: center; gap: 10px; padding-block: 4px; padding-inline: 12px 6px; overflow-wrap: anywhere; }
   .list li + li { border-block-start: 1px solid var(--line); }
   .list li > span:nth-last-child(2) { flex: 1; }
   .ref { font: var(--fs-12) var(--mono-font); color: var(--muted); }
-  .swatch { flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; }
+  .swatch { flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-option); }
   .bold { font-weight: 700; }
   .empty { margin: 0; color: var(--muted); }
   form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
-  label :is(input:not([type="checkbox"]), select) { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
+  label :global(input:not([type="checkbox"])), label :global(select) { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
   .appearance { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 12px; }
   .appearance label { display: flex; align-items: center; gap: 6px; }
-  .appearance input[type="color"] { inline-size: 36px; min-block-size: 26px; padding: 0 2px; border: 1px solid var(--bezel); border-radius: 5px; cursor: pointer; }
+  .appearance :global(input[type="color"]) { inline-size: 36px; min-block-size: 26px; padding: 0 2px; border: 1px solid var(--bezel); border-radius: var(--r-option); cursor: pointer; }
   .appearance .swatch { margin-inline-start: auto; padding-inline: 18px; }
   .wide { grid-column: 1 / -1; }
   .error { margin: 0; }

@@ -1,5 +1,7 @@
 package com.edzet.remote
 
+import android.graphics.Color
+import androidx.core.graphics.ColorUtils
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -286,94 +288,50 @@ internal data class CanvasColorSwatch(
     val text: Int,
 )
 
-internal data class CanvasThemeColors(
-    val dark: Boolean,
-    val background: Int,
-    val dotColor: Int,
-    val gridLineColor: Int,
-    val ink: Int,
-    val muted: Int,
-    val quiet: Int,
-    val accent: Int,
-    val accentSolid: Int,
-    val selectionFill: Int,
-    val cardFill: Int,
-    val cardHeaderFill: Int,
-    val cardBorder: Int,
-    val cardShadow: Int,
-    val noteShadow: Int,
-    val frameFill: Int,
-    val frameBorder: Int,
-    val frameHeaderFill: Int,
-    val connectorDefault: Int,
-)
-
-internal val LIGHT_CANVAS_COLORS = CanvasThemeColors(
-    dark = false,
-    background = 0xfffafbfc.toInt(),
-    dotColor = 0x4764748b,
-    gridLineColor = 0x0f101828,
-    ink = 0xff1b1d21.toInt(),
-    muted = 0xff505764.toInt(),
-    quiet = 0xff717988.toInt(),
-    accent = 0xff1355ac.toInt(),
-    accentSolid = 0xff1a72e6.toInt(),
-    selectionFill = 0x1a1a72e6,
-    cardFill = 0xffffffff.toInt(),
-    cardHeaderFill = 0xfffcfcfd.toInt(),
-    cardBorder = 0x21101828,
-    cardShadow = 0x17101828,
-    noteShadow = 0x21101828,
-    frameFill = 0x73eef0f4,
-    frameBorder = 0x2e101828,
-    frameHeaderFill = 0xd9eef0f4.toInt(),
-    connectorDefault = 0xff64748b.toInt(),
-)
-
-internal val DARK_CANVAS_COLORS = CanvasThemeColors(
-    dark = true,
-    background = 0xff17191d.toInt(),
-    dotColor = 0x38b6bdc9,
-    gridLineColor = 0x0fe8eeff,
-    ink = 0xffeff1f5.toInt(),
-    muted = 0xffb6bdc9.toInt(),
-    quiet = 0xff939cab.toInt(),
-    accent = 0xffa3c7f6.toInt(),
-    accentSolid = 0xff6ea8f7.toInt(),
-    selectionFill = 0x246ea8f7,
-    cardFill = 0xff22252b.toInt(),
-    cardHeaderFill = 0xff272b32.toInt(),
-    cardBorder = 0x24e8eeff,
-    cardShadow = 0x5c000000,
-    noteShadow = 0x61000000,
-    frameFill = 0x73262930,
-    frameBorder = 0x2ee8eeff,
-    frameHeaderFill = 0xe02b2e35.toInt(),
-    connectorDefault = 0xff94a3b8.toInt(),
-)
-
-internal fun canvasThemeColors(dark: Boolean): CanvasThemeColors =
-    if (dark) DARK_CANVAS_COLORS else LIGHT_CANVAS_COLORS
+/** Precompute translucent board layers once per view, outside the drawing loop. */
+internal class CanvasThemeColors(p: Palette, overlay: Int) {
+    val dotColor = ColorUtils.setAlphaComponent(if (p.dark) p.muted else p.quiet, if (p.dark) 56 else 71)
+    val gridLineColor = ColorUtils.setAlphaComponent(p.line, 15)
+    val cardShadow = ColorUtils.setAlphaComponent(overlay, if (p.dark) 92 else 23)
+    val noteShadow = if (p.dark) ColorUtils.setAlphaComponent(overlay, 97) else p.bezel
+    val frameFill = ColorUtils.setAlphaComponent(p.container, 115)
+    val frameHeaderFill = if (p.dark) ColorUtils.setAlphaComponent(p.elevated, 224)
+        else ColorUtils.setAlphaComponent(p.container, 217)
+}
 
 private val NOTE_SWATCHES_LIGHT = mapOf(
+    // ui-ignore color -- Preserve the saved yellow sticky-note preset in canvas documents.
     "yellow" to CanvasColorSwatch(0xfffef09b.toInt(), 0xffe5d167.toInt(), 0xff1f2328.toInt()),
+    // ui-ignore color -- Preserve the saved blue sticky-note preset in canvas documents.
     "blue" to CanvasColorSwatch(0xffdbeafe.toInt(), 0xff93c5fd.toInt(), 0xff162447.toInt()),
+    // ui-ignore color -- Preserve the saved green sticky-note preset in canvas documents.
     "green" to CanvasColorSwatch(0xffd6f5e6.toInt(), 0xff74cfa4.toInt(), 0xff153427.toInt()),
+    // ui-ignore color -- Preserve the saved pink sticky-note preset in canvas documents.
     "pink" to CanvasColorSwatch(0xfffce5f1.toInt(), 0xfff4a7cd.toInt(), 0xff4a1831.toInt()),
+    // ui-ignore color -- Preserve the saved purple sticky-note preset in canvas documents.
     "purple" to CanvasColorSwatch(0xffefe3fb.toInt(), 0xffc4a7e7.toInt(), 0xff2e1a47.toInt()),
+    // ui-ignore color -- Preserve the saved neutral sticky-note preset in canvas documents.
     "neutral" to CanvasColorSwatch(0xfff3f4f6.toInt(), 0xffd1d5db.toInt(), 0xff1f2328.toInt()),
 )
 
 private val NOTE_SWATCHES_DARK = mapOf(
+    // ui-ignore color -- Preserve the saved yellow sticky-note preset in canvas documents.
     "yellow" to CanvasColorSwatch(0xff4c431f.toInt(), 0xff7b6c30.toInt(), 0xfff8f3d8.toInt()),
+    // ui-ignore color -- Preserve the saved blue sticky-note preset in canvas documents.
     "blue" to CanvasColorSwatch(0xff1e3352.toInt(), 0xff3e68a3.toInt(), 0xffe3efff.toInt()),
+    // ui-ignore color -- Preserve the saved green sticky-note preset in canvas documents.
     "green" to CanvasColorSwatch(0xff1b3d30.toInt(), 0xff387a60.toInt(), 0xffdefce9.toInt()),
+    // ui-ignore color -- Preserve the saved pink sticky-note preset in canvas documents.
     "pink" to CanvasColorSwatch(0xff482237.toInt(), 0xff8b4168.toInt(), 0xfffce7f3.toInt()),
+    // ui-ignore color -- Preserve the saved purple sticky-note preset in canvas documents.
     "purple" to CanvasColorSwatch(0xff35244a.toInt(), 0xff6f5099.toInt(), 0xfff3e8ff.toInt()),
+    // ui-ignore color -- Preserve the saved neutral sticky-note preset in canvas documents.
     "neutral" to CanvasColorSwatch(0xff2c3038.toInt(), 0xff4e5665.toInt(), 0xffeff1f5.toInt()),
 )
 
+// ui-ignore color -- Default canvas shape artwork when the document omits custom colors.
 private val SHAPE_DEFAULT_LIGHT = CanvasColorSwatch(0xffe6effe.toInt(), 0xff5a7bb5.toInt(), 0xff1b1d21.toInt())
+// ui-ignore color -- Default canvas shape artwork when the document omits custom colors.
 private val SHAPE_DEFAULT_DARK = CanvasColorSwatch(0xff1f2f49.toInt(), 0xff82a7e0.toInt(), 0xffeff1f5.toInt())
 
 internal fun resolveCanvasNoteSwatch(
@@ -393,31 +351,27 @@ internal fun resolveCanvasNoteSwatch(
 
 internal fun resolveCanvasShapeSwatch(style: CanvasStyle, dark: Boolean): CanvasColorSwatch {
     val base = if (dark) SHAPE_DEFAULT_DARK else SHAPE_DEFAULT_LIGHT
-    val fill = if (style.fillColor.equals("transparent", ignoreCase = true)) 0x00000000
-    else parseCanvasColor(style.fillColor) ?: base.fill
-    val border = if (style.strokeColor.equals("transparent", ignoreCase = true)) 0x00000000
-    else parseCanvasColor(style.strokeColor) ?: base.border
+    val fill = parseCanvasColor(style.fillColor) ?: base.fill
+    val border = parseCanvasColor(style.strokeColor) ?: base.border
     val text = parseCanvasColor(style.textColor) ?: base.text
     return CanvasColorSwatch(fill, border, text)
 }
 
-internal fun resolveCanvasCardAccent(cardKind: String, fileKind: String, dark: Boolean): Int {
-    val kind = cardKind.ifBlank { fileKind }.lowercase()
-    return when (kind) {
-        "document", "note" -> if (dark) 0xffbbadff.toInt() else 0xff6654bf.toInt()
-        "presentation", "slides" -> if (dark) 0xfff8b58e.toInt() else 0xffa14820.toInt()
-        "spreadsheet", "sheet" -> if (dark) 0xffd7ccc8.toInt() else 0xff635446.toInt()
-        "browser", "url", "link" -> if (dark) 0xff6ad9ec.toInt() else 0xff08768e.toInt()
-        "canvas" -> if (dark) 0xff6ee7b7.toInt() else 0xff0f766e.toInt()
-        "media", "image", "pdf" -> if (dark) 0xfff4a7cd.toInt() else 0xffb83280.toInt()
-        else -> if (dark) 0xff6ea8f7.toInt() else 0xff1a72e6.toInt()
+internal fun resolveCanvasCardAccent(cardKind: String, fileKind: String, p: Palette): Int =
+    when (cardKind.ifBlank { fileKind }.lowercase()) {
+        "document", "note" -> p.fileColor(ProjectFileType.DOC)
+        "presentation", "slides" -> p.fileColor(ProjectFileType.PPT)
+        "spreadsheet", "sheet" -> p.fileColor(ProjectFileType.SHEET)
+        "browser", "url", "link" -> p.fileColor(ProjectFileType.WEB)
+        "canvas" -> p.fileColor(ProjectFileType.CANVAS)
+        "media", "image", "pdf" -> p.muted
+        else -> p.accent
     }
-}
 
 internal fun parseCanvasColor(raw: String): Int? {
     val s = raw.trim()
     if (s.isEmpty() || s.equals("none", ignoreCase = true)) return null
-    if (s.equals("transparent", ignoreCase = true)) return 0x00000000
+    if (s.equals("transparent", ignoreCase = true)) return Color.TRANSPARENT
     if (s.startsWith("#")) {
         val hex = s.substring(1)
         return when (hex.length) {
@@ -436,7 +390,7 @@ internal fun parseCanvasColor(raw: String): Int? {
             }
             6 -> {
                 val rgb = hex.toLongOrNull(16) ?: return null
-                (0xff000000L or rgb).toInt()
+                Color.BLACK or rgb.toInt()
             }
             8 -> {
                 // CSS hex is #RRGGBBAA

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '../ui/Button.svelte'
   import { Check, ChevronRight, CircleX, LoaderCircle } from '@lucide/svelte'
   import type { CallActivity } from './toolActivity'
 
@@ -55,9 +56,9 @@
     <StatusIcon size={13} aria-hidden="true" />
   </span>
   {#if hasArgs}
-    <button type="button" aria-expanded={open} aria-controls={id} onclick={() => open = !open}>
+    <Button aria-expanded={open} aria-controls={id} onclick={() => open = !open}>
       <ChevronRight size={12} aria-hidden="true" />Redacted arguments
-    </button>
+    </Button>
     <div class="arguments" {id} hidden={!open}>
       {#if open}
         <dl dir="ltr">
@@ -80,15 +81,15 @@
     padding: 8px 10px;
     background: var(--surface);
     border-radius: var(--r-control);
-    font-size: 12px;
+    font-size: var(--fs-12);
   }
-  code { min-inline-size: 0; font: 11.5px/1.5 var(--mono-font); overflow-wrap: anywhere; }
-  .status { font-size: 11px; margin-inline-start: auto; color: var(--muted); }
+  code { min-inline-size: 0; font: var(--fs-11-5)/1.5 var(--mono-font); overflow-wrap: anywhere; }
+  .status { font-size: var(--fs-11); margin-inline-start: auto; color: var(--muted); }
   .failed { color: var(--danger); }
-  button { flex: 1 0 100%; justify-content: start; min-block-size: 24px; padding: 2px 0; color: var(--muted); font-size: 11.5px; background: transparent; }
-  button[aria-expanded=true] :global(svg) { transform: rotate(90deg); }
+  .call :global(button) { flex: 1 0 100%; justify-content: start; min-block-size: 24px; padding: 2px 0; color: var(--muted); font-size: var(--fs-11-5); background: transparent; }
+  .call :global(button[aria-expanded=true]) :global(svg) { transform: rotate(90deg); }
   .arguments { flex: 1 0 100%; min-inline-size: 0; max-block-size: 12rem; overflow: auto; }
-  dl { margin: 0; font: 11.5px/1.55 var(--mono-font); overflow-wrap: anywhere; }
+  dl { margin: 0; font: var(--fs-11-5)/1.55 var(--mono-font); overflow-wrap: anywhere; }
   dl div { display: grid; grid-template-columns: minmax(0, 30%) minmax(0, 1fr); gap: 8px; }
   dt { color: var(--muted); }
   dd { margin: 0; white-space: pre-wrap; text-align: start; }
