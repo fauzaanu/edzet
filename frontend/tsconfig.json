@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["svelte"]
   },
-  "include": ["src/**/*", "bindings/**/*", "vite.config.ts"]
+  "include": ["src/**/*", "bindings/**/*", "vite.config.ts", "tests/DesignSystem.svelte"]
 }

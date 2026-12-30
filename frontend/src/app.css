@@ -142,14 +142,19 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
 
   /* Type scale (UI chrome) */
   --font-size-body: var(--writing-size, 20px);
+  --fs-10: calc(10px * var(--ui-scale) * var(--ui-font-scale));
   --fs-11: calc(11px * var(--ui-scale) * var(--ui-font-scale));
+  --fs-11-5: calc(11.5px * var(--ui-scale) * var(--ui-font-scale));
   --fs-12: calc(12px * var(--ui-scale) * var(--ui-font-scale));
+  --fs-12-5: calc(12.5px * var(--ui-scale) * var(--ui-font-scale));
   --fs-13: calc(13px * var(--ui-scale) * var(--ui-font-scale));
   --fs-control: calc(13.5px * var(--ui-scale) * var(--ui-font-scale));
   --fs-14: calc(14px * var(--ui-scale) * var(--ui-font-scale));
   --fs-15: calc(15px * var(--ui-scale) * var(--ui-font-scale));
+  --fs-16: calc(16px * var(--ui-scale) * var(--ui-font-scale));
   --fs-17: calc(17px * var(--ui-scale) * var(--ui-font-scale));
   --fs-18: calc(18px * var(--ui-scale) * var(--ui-font-scale));
+  --fs-20: calc(20px * var(--ui-scale) * var(--ui-font-scale));
   --fs-22: calc(22px * var(--ui-scale) * var(--ui-font-scale));
   --fs-28: calc(28px * var(--ui-scale) * var(--ui-font-scale));
 
@@ -260,15 +265,15 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
    ghost and danger. 32px standard, .sm 28px, .lg 36px.
    ========================================================================== */
 button, input, textarea, select { color: inherit; font: inherit; }
-button, select, textarea,
+button:where(:not(.ui-button.plain)), select, textarea,
 input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]) {
   border: 1px solid transparent;
   border-radius: var(--r-control);
   background: var(--surface);
 }
-button, select,
+button:where(:not(.ui-button.plain)), select,
 input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]) { min-block-size: var(--h-control); }
-button {
+button:where(:not(.ui-button.plain)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -282,15 +287,15 @@ button {
   transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 120ms var(--ease), border-color 120ms var(--ease);
 }
 button svg { flex: none; }
-button:hover:not(:disabled) { background: var(--hover); }
-button:active:not(:disabled) { background: var(--pressed); }
+button:where(:not(.ui-button.plain)):hover:not(:disabled) { background: var(--hover); }
+button:where(:not(.ui-button.plain)):active:not(:disabled) { background: var(--pressed); }
 button.secondary:hover:not(:disabled), .btn:not(.ghost, .primary, .danger):hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 7%, var(--surface));
 }
 button.secondary:active:not(:disabled), .btn:not(.ghost, .primary, .danger):active:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 11%, var(--surface));
 }
-button[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
+button:where(:not(.ui-button.plain))[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
 
 button.primary {
   border-color: transparent;

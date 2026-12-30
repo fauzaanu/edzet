@@ -24,11 +24,14 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
 
 internal const val FULL = ViewGroup.LayoutParams.MATCH_PARENT
 internal const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+internal fun studioDialog(context: Context): AlertDialog.Builder = AlertDialog.Builder(context)
 
 internal enum class ButtonKind { Primary, Secondary, Quiet }
 
@@ -284,9 +287,28 @@ internal open class StudioUi(val ctx: Context) {
         item.setOnMenuItemClickListener { if (isAttachedToWindow) click(); true }
     }
 
-    fun field(placeholder: String) = EditText(ctx).apply {
+    /** Unframed editor for composite search rows and custom multiline surfaces. */
+    fun studioInput(
+        placeholder: String,
+        size: Float = EdzetUi.FS_CONTROL,
+        singleLine: Boolean = false,
+        hintColor: Int = p.quiet,
+    ): EditText = EditText(ctx).apply {
         hint = placeholder
-        textSize = EdzetUi.FS_CONTROL
+        textSize = size
+        if (singleLine) setSingleLine()
+        background = null
+        minHeight = dp(48)
+        setPadding(0, 0, 0, 0)
+        setTextColor(enabledColors(p.ink, p.quiet))
+        setHintTextColor(enabledColors(hintColor, ColorUtils.setAlphaComponent(p.quiet, 179)))
+        userText()
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
+            android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+    }
+
+    fun field(placeholder: String) = studioInput(placeholder).apply {
         val gap = dp((48 - EdzetUi.H_CONTROL) / 2)
         background = InsetDrawable(StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), surface(p.container, EdzetUi.UI_RADIUS))
@@ -294,16 +316,7 @@ internal open class StudioUi(val ctx: Context) {
             addState(intArrayOf(android.R.attr.state_hovered), surface(p.container, EdzetUi.UI_RADIUS, p.fieldLine))
             addState(intArrayOf(), surface(p.container, EdzetUi.UI_RADIUS))
         }, 0, gap, 0, gap)
-        minHeight = dp(48)
         setPadding(dp(10), dp(13), dp(10), dp(13))
-        setTextColor(enabledColors(p.ink, p.quiet))
-        setHintTextColor(enabledColors(p.quiet, ColorUtils.setAlphaComponent(p.quiet, 179)))
-        textAlignment = View.TEXT_ALIGNMENT_TEXT_START
-        userText()
-        isSaveEnabled = false
-        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
-            android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
     }
 
     fun fieldPanel(field: EditText) = column().apply {

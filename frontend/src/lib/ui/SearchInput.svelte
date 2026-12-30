@@ -3,7 +3,7 @@
   import type { ComponentProps } from 'svelte'
   import Input from './Input.svelte'
 
-  let { ref = $bindable(), class: classes, style, label, placeholder = label, value = $bindable(''), ...attrs }: Omit<ComponentProps<typeof Input>, 'type'> = $props()
+  let { ref = $bindable(), class: classes, style, label, placeholder = label, value = $bindable(''), ...attrs }: Omit<ComponentProps<typeof Input>, 'type' | 'value'> & { value?: string } = $props()
 </script>
 
 <span class={['ui-search', classes]} {style}>

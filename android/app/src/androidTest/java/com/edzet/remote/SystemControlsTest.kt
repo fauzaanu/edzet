@@ -26,6 +26,10 @@ class SystemControlsTest {
                     check(p.dark == night)
                     val disabled = button("Send", R.drawable.ic_send) {}.apply { isEnabled = false }
                     check(disabled.alpha == 1f && disabled.currentTextColor == p.quiet)
+                    val search = studioInput("Search files", EdzetUi.FS_13, singleLine = true, hintColor = p.muted)
+                    check(search.background == null && search.maxLines == 1 && search.minHeight == dp(48))
+                    check(search.currentHintTextColor == p.muted && search.currentTextColor == p.ink)
+                    check(!search.isSaveEnabled && search.textDirection == View.TEXT_DIRECTION_FIRST_STRONG)
                     val name = field("Name").apply { setText("ދިވެހި · Field notes") }
                     val bar = toolbar("Chat") {}.apply {
                         action(R.drawable.ic_history, "Chat history") {}
@@ -54,7 +58,12 @@ class SystemControlsTest {
                                 for (id in listOf(R.drawable.ic_folder, R.drawable.ic_thinking, R.drawable.ic_tool,
                                     R.drawable.ic_send, R.drawable.ic_stop)) addView(icon(id, p.muted, 32, pad = 8))
                             })
-                            addView(field("Search"))
+                            addView(row().apply {
+                                background = surface(p.container, EdzetUi.UI_RADIUS)
+                                inset(EdzetUi.UI_SPACING)
+                                addView(icon(R.drawable.ic_search, p.muted))
+                                fill(search)
+                            })
                             addView(field("Hover").apply { isHovered = true })
                             addView(name)
                             addView(field("Unavailable").apply { isEnabled = false })
@@ -77,7 +86,7 @@ class SystemControlsTest {
                         })
                     }
                     name.requestFocus()
-                    val sheet = AlertDialog.Builder(ctx).setTitle("Rename chat")
+                    val sheet = studioDialog(ctx).setTitle("Rename chat")
                         .setView(fieldPanel(field("Chat title"))).setNegativeButton("Cancel", null)
                         .setPositiveButton("Save", null).create()
                     sheet.delegate.localNightMode = if (night) AppCompatDelegate.MODE_NIGHT_YES

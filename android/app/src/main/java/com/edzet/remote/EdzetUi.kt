@@ -13,14 +13,20 @@ internal object EdzetUi {
     const val H_CONTROL = 32
     const val H_PRIMARY = 36
     const val UI_CHOICE_HEIGHT = 24
+    const val FS_10 = 10f
+    const val FS_BADGE = 10.5f
     const val FS_11 = 11f
+    const val FS_11_5 = 11.5f
     const val FS_12 = 12f
+    const val FS_12_5 = 12.5f
     const val FS_13 = 13f
     const val FS_CONTROL = 13.5f
     const val FS_14 = 14f
     const val FS_15 = 15f
+    const val FS_16 = 16f
     const val FS_17 = 17f
     const val FS_18 = 18f
+    const val FS_20 = 20f
     const val FS_22 = 22f
     const val FS_28 = 28f
 }

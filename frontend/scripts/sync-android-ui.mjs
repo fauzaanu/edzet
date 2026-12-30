@@ -87,8 +87,8 @@ const hardKeywords = new Set(('as break class continue do else false for fun if 
 
 function kotlin(get, copy) {
   const metrics = ['ui-spacing', 'ui-radius', 'radius-chip', 'radius-card', 'radius-modal', 'radius-paper',
-    'h-compact', 'h-control', 'h-primary', 'ui-choice-height', 'fs-11', 'fs-12', 'fs-13', 'fs-control', 'fs-14',
-    'fs-15', 'fs-17', 'fs-18', 'fs-22', 'fs-28']
+    'h-compact', 'h-control', 'h-primary', 'ui-choice-height', 'fs-10', 'fs-badge', 'fs-11', 'fs-11-5', 'fs-12',
+    'fs-12-5', 'fs-13', 'fs-control', 'fs-14', 'fs-15', 'fs-16', 'fs-17', 'fs-18', 'fs-20', 'fs-22', 'fs-28']
   const dimensions = metrics.map(name => {
     const value = get(name)
     const match = /^(?:calc\()?([\d.]+)px(?: \* var\(--[\w-]+\))*\)?$/.exec(value)

@@ -1,11 +1,64 @@
 /* Shared desktop chrome. Keep the base native control states in app.css. */
-button.ui-button {
+button.ui-button:where(:not(.plain)) {
   gap: calc(var(--ui-spacing) * .75);
   padding-inline: calc(var(--ui-spacing) * 1.5);
   border-radius: var(--r-control);
 }
+button.ui-button.xs {
+  min-block-size: var(--ui-choice-height);
+  padding: 0 var(--space-tight);
+  border-radius: var(--r-chip);
+  font-size: var(--fs-12);
+}
+button.ui-button.xs.icon { inline-size: var(--ui-choice-height); }
 button.ui-button.sm { padding-inline: var(--ui-spacing); border-radius: var(--r-chip); }
 button.ui-button.icon { padding: 0; }
+
+/* Structural actions keep native semantics and app focus cues. Caller styles win. */
+:where(button.ui-button.plain) {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: inherit;
+}
+
+.ui-checkbox, .ui-radio, .ui-slider {
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent-solid);
+  vertical-align: middle;
+}
+.ui-checkbox, .ui-radio {
+  flex: none;
+  inline-size: var(--fs-icon);
+  block-size: var(--fs-icon);
+}
+.ui-slider { max-inline-size: 100%; min-block-size: var(--ui-choice-height); }
+.ui-color {
+  inline-size: var(--h-primary);
+  block-size: var(--h-control);
+  padding: var(--space-tight);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+}
+.ui-color::-webkit-color-swatch-wrapper { padding: 0; }
+.ui-color::-webkit-color-swatch { border: 0; border-radius: var(--r-paper); }
+.ui-file { max-inline-size: 100%; padding: 0; color: var(--muted); }
+.ui-file::file-selector-button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  margin-inline: 0 var(--ui-spacing);
+  padding: 0 var(--ui-spacing);
+  min-block-size: var(--h-control);
+  border: 0;
+  border-radius: var(--r-control);
+}
+.ui-file:enabled:hover::file-selector-button { background: var(--hover); }
+.ui-file:disabled::file-selector-button { color: var(--quiet); }
+.ui-file:focus-visible::file-selector-button { color: var(--accent); background: var(--selection); }
 
 .ui-search {
   display: flex;

@@ -37,9 +37,9 @@ for (const [rule, bad, good] of [
 }
 
 test('Svelte markup, snippets and control flow use shared primitives', () => {
-  assert.deepEqual(template('{#snippet form()}<select />{/snippet}{#if open}<dialog />{/if}'), ['dialog', 'select'])
-  assert.deepEqual(template('<div class="segmented"><button>A</button></div>'), ['segments'])
-  assert.deepEqual(template('<div role="radiogroup"><button role="radio">Yes</button></div>'), ['segments'])
+  assert.deepEqual(template('{#snippet form()}<select />{/snippet}{#if open}<dialog />{/if}'), ['control', 'select'])
+  assert.deepEqual(template('<div class="segmented"><button>A</button></div>'), ['control', 'segments'])
+  assert.deepEqual(template('<div role="radiogroup"><button role="radio">Yes</button></div>'), ['control', 'segments'])
   assert.deepEqual(template('<div class="outer-card"><div><Card /></div></div>'), ['cards'])
   assert.deepEqual(rules(css('.card > .item-card { border: 1px solid var(--line) }')), ['cards'])
   assert.deepEqual(template('<Modal><Select/><SegmentedControl/><div class="card"><h2 class="card-title">Title</h2></div></Modal>'), [])
@@ -49,10 +49,10 @@ test('Svelte markup, snippets and control flow use shared primitives', () => {
 
 test('icon actions require accessible names, including conditional icons', () => {
   for (const icon of ['<X/>', '<svg><title>Copy</title></svg>', '{#if ok}<Check />{:else}<X />{/if}', '<span aria-hidden="true">Copy</span>']) {
-    assert.deepEqual(template('<button title="Copy">' + icon + '</button>'), ['label'])
+    assert.deepEqual(template('<button title="Copy">' + icon + '</button>'), ['control', 'label'])
   }
   assert.deepEqual(template('<IconButton label=" "><Plus /></IconButton>'), ['label'])
-  assert.deepEqual(template('<Button><Copy/>ލިޔުން</Button><button aria-labelledby="id"><X/></button><button aria-label={t("close")}><X /></button>'), [])
+  assert.deepEqual(template('<Button><Copy/>ލިޔުން</Button><Button aria-labelledby="id"><X/></Button><Button aria-label={t("close")}><X /></Button>'), [])
 })
 
 test('status uses words or icons, never colored dots', () => {
@@ -111,6 +111,9 @@ test('native resources follow the desktop palette, opacity, type and shared chat
   assert.match(files['res/values/colors.xml'], /name="on_accent">#ffffff/)
   assert.match(files['res/values-night/colors.xml'], /name="on_accent">#141518/)
   assert.match(files['java/com/edzet/remote/EdzetUi.kt'], /UI_SPACING = 9/)
+  for (const metric of ['FS_10 = 10f', 'FS_BADGE = 10.5f', 'FS_11_5 = 11.5f', 'FS_12_5 = 12.5f', 'FS_16 = 16f', 'FS_20 = 20f']) {
+    assert.ok(files['java/com/edzet/remote/EdzetUi.kt'].includes(metric))
+  }
   assert.match(files['java/com/edzet/remote/EdzetUi.kt'], /title = "Chat options"/)
   syncAndroid()
 })
@@ -124,7 +127,7 @@ test('native view factories consume the same color and type tokens', () => {
 
 test('plain indicators are distinguished from chart marks and round action containers', () => {
   assert.deepEqual(template('<span class="dot"></span>'), ['dot'])
-  assert.deepEqual(template('<svg><circle class="chart-dot"/></svg><div class="controls dot"><button>Open</button></div>'), [])
+  assert.deepEqual(template('<svg><circle class="chart-dot"/></svg><div class="controls dot"><Button>Open</Button></div>'), [])
   assert.deepEqual(rules(css('.dot-sig { fill: var(--ink) } .chart-dot { fill: var(--accent) }')), [])
 })
 
@@ -133,7 +136,7 @@ test('Svelte 5 class expressions, inline styles and forwarded attributes', () =>
   assert.deepEqual(template('<span class={{dot: ok}}></span>'), ['dot'])
   assert.deepEqual(template('<div class={[active ? "segments" : other]}></div>'), ['segments'])
   assert.deepEqual(template('<div class={{"outer-card": ok}}><div class={"ca" + "rd"}></div></div>'), ['cards'])
-  assert.deepEqual(template('<button {...props}><Icon /></button>'), [])
+  assert.deepEqual(template('<Button {...props}><Icon /></Button>'), [])
   assert.deepEqual(template('<div style={ok ? "color:red" : "font-size:17px"}></div>'), ['color', 'type'])
   assert.deepEqual(template('<div style={{"font-size":"19px",color:"black"}}></div>'), ['color', 'type'])
   assert.deepEqual(template('<div style={ok && "color:" + "#abc"}></div>'), ['color'])
@@ -275,4 +278,61 @@ test('lint CLI checks changed and untracked files, rejects invalid flags and onl
   for (const args of [['--unknown'], ['--base', base], ['--prune', '--strict'], ['--diff', '--prune'], ['--diff', '--base']]) {
     assert.equal(lint(...args).status, 1)
   }
+})
+
+test('native form elements belong to shared controls and only the dialog host owns its dialog', () => {
+  const markup = '<button>OK</button><input/><textarea></textarea><dialog/>'
+  assert.deepEqual(template(markup), Array(4).fill('control'))
+  assert.deepEqual(template('<Button>OK</Button><Input/><Textarea/><Modal/><Checkbox/><Radio/><FileInput/><Slider/><ColorInput/>'), [])
+  assert.deepEqual(rules(lintSource('src/lib/ui/nested/Action.svelte', markup)), ['control'])
+  assert.deepEqual(rules(lintSource('src/lib/components/Modal.svelte', markup)), Array(3).fill('control'))
+  assert.deepEqual(template('<!-- ui-ignore control -- imported example --><input/><input/>'), ['control'])
+  assert.deepEqual(template('<!-- ui-ignore control -- --><button><X /></button>'), ['control', 'label'])
+  assert.deepEqual(template('<script>const raw = "<button>"</script><!-- <input/> -->'), [])
+})
+
+test('Android widget checks skip strings, nested comments and only the designated factory paths', () => {
+  const root = '../android/app/src/main/java/com/edzet/remote/'
+  const widgets = ['Button', 'ImageButton', 'EditText', 'Switch', 'SwitchCompat', 'CheckBox', 'RadioButton',
+    'Spinner', 'AlertDialog', 'AlertDialog.Builder', 'MaterialAlertDialogBuilder']
+  const controls = widgets.map(name => name + ' (ctx)').join('; ')
+  assert.deepEqual(rules(lintSource(root + 'Screen.kt', controls)), widgets.map(() => 'android-control'))
+  for (const path of ['StudioUi.kt', 'Palette.kt', 'EdzetUi.kt', 'StudioType.kt', 'ui/sub/Widget.kt']) {
+    assert.deepEqual(lintSource(root + path, controls), [])
+  }
+  const source = [
+    '/* outer /* Button(ctx) */ EditText(ctx) */',
+    'val text = "Escaped \\"Switch(ctx)\\"" // CheckBox(ctx)',
+    'val raw = """ImageButton(ctx)', 'Spinner(ctx)"""',
+    'val b = StudioButton(ctx); val c = android.widget.Button /* here */',
+    '    (ctx)',
+    '// ui-ignore android-control -- demo content', 'val x = Switch(ctx)',
+    'val y = EditText(ctx)',
+  ].join('\n')
+  assert.deepEqual(lintSource(root + 'feature/StudioUi.kt', source).map(f => [f.rule, f.line]),
+    [['android-control', 5], ['android-control', 9]])
+})
+
+test('explicit paths isolate strict checks, deduplicate aliases and reject unsupported scopes', t => {
+  const { frontend, native, lint } = sandbox(t)
+  const baseline = join(frontend, 'scripts/design-system-baseline.json')
+  const screen = join(native, 'Screen.kt')
+  const form = 'src/Form.svelte'
+  const markup = '<input/>'
+  writeFileSync(join(frontend, form), markup)
+  writeFileSync(screen, 'val x = EditText(ctx)')
+  writeFileSync(baseline, JSON.stringify({ [form]: [lintSource(form, markup)[0].key] }))
+  assert.equal(lint(form).status, 0)
+  assert.equal(lint('src/app.css').status, 0)
+  const flagged = lint('--strict', form, join(frontend, form), screen)
+  assert.equal(flagged.status, 1)
+  assert.match(flagged.stderr, /Form.svelte:1 \[control\]/)
+  assert.match(flagged.stderr, /Screen.kt:1 \[android-control\]/)
+  assert.match(flagged.stdout, /2 files · 2 new/)
+  for (const args of [['--strict', 'src/missing.css'], ['--strict', 'scripts/design-system-baseline.json'],
+    ['--diff', form], ['--prune', form]]) assert.equal(lint(...args).status, 1)
+  writeFileSync(join(native, 'EdzetUi.kt'), 'unrelated drift')
+  writeFileSync(baseline, 'unrelated edit')
+  assert.equal(lint('--strict', './src/app.css').status, 0)
+  assert.equal(readFileSync(baseline, 'utf8'), 'unrelated edit')
 })

@@ -20,7 +20,8 @@ const messages = {
   layer: 'Use a named stacking layer',
   logical: 'Use a logical inline property',
   select: 'Use Select',
-  dialog: 'Use Modal',
+  control: 'Use a shared control from src/lib/ui',
+  'android-control': 'Use a StudioUi or ui/ factory',
   segments: 'Use SegmentedControl',
   cards: 'Use one surface edge and a flat inner Section or ListRow',
   dot: 'Describe status with text or an icon',
@@ -142,20 +143,23 @@ function hasText(node) {
 
 // Kotlin supports nested comments and triple-quoted strings. Mask comments
 // without consuming strings (Color.parseColor needs its literal argument).
-function stripComments(source) {
+function stripComments(source, maskStrings = false) {
   let depth = 0
   let quote = ''
   let result = ''
   for (let i = 0; i < source.length;) {
     if (quote) {
       if (source.startsWith(quote, i)) {
-        result += quote
+        result += maskStrings ? ' '.repeat(quote.length) : quote
         i += quote.length
         quote = ''
       } else if (quote.length === 1 && source[i] === '\\') {
-        result += source.slice(i, i + 2)
+        result += maskStrings ? '  ' : source.slice(i, i + 2)
         i += 2
-      } else result += source[i++]
+      } else {
+        result += maskStrings && source[i] !== '\n' ? ' ' : source[i]
+        i++
+      }
     } else if (source.startsWith('/*', i) || depth && source.startsWith('*/', i)) {
       depth += source[i] === '/' ? 1 : -1
       result += '  '
@@ -169,7 +173,7 @@ function stripComments(source) {
       i = next
     } else if (source[i] === '"' || source[i] === "'") {
       quote = source.startsWith('"""', i) ? '"""' : source[i]
-      result += quote
+      result += maskStrings ? ' '.repeat(quote.length) : quote
       i += quote.length
     } else result += source[i++]
   }
@@ -262,7 +266,10 @@ export function lintSource(file, source) {
         const opening = source.slice(node.start, node.attributes.at(-1)?.end ?? node.start + tag.length + 1)
         const emit = rule => report(rule, node.start, opening, annotation)
         if (tag === 'select' && file !== 'src/lib/ui/Select.svelte') emit('select')
-        if (tag === 'dialog' && file !== 'src/lib/components/Modal.svelte') emit('dialog')
+        if (file.startsWith('src/') && (
+          !file.startsWith('src/lib/ui/') && ['button', 'input', 'textarea'].includes(tag)
+          || tag === 'dialog' && file !== 'src/lib/components/Modal.svelte'
+        )) emit('control')
         if (/(?:^|[\s_-])(?:segmented(?:-control)?|segments|seg-control)(?:$|[\s_-])/i.test(classes)
           || attrs.role === 'radiogroup' && /role=["']radio["']/.test(source.slice(node.start, node.end))) emit('segments')
         if (card.test(classes) || tag === 'Card') {
@@ -291,6 +298,18 @@ export function lintSource(file, source) {
   }
 
   if (file.endsWith('.kt')) {
+    const path = file.startsWith(native + '/') ? file.slice(native.length + 1) : file
+    if (!path.startsWith('ui/') && !['StudioUi.kt', 'EdzetUi.kt', 'Palette.kt', 'StudioType.kt'].includes(path)) {
+      const widgets = /\b(?:Button|ImageButton|EditText|Switch|SwitchCompat|CheckBox|RadioButton|Spinner|AlertDialog(?:\s*\.\s*Builder)?|MaterialAlertDialogBuilder)\s*\(/g
+      const masked = stripComments(source, true)
+      for (const match of masked.matchAll(widgets)) {
+        const start = source.lastIndexOf('\n', match.index) + 1
+        const previous = source.slice(source.lastIndexOf('\n', start - 2) + 1, start).trim()
+        const end = source.indexOf('\n', match.index + match[0].length)
+        report('android-control', match.index, source.slice(start, end < 0 ? undefined : end),
+          previous.startsWith('//') ? previous.slice(2) : undefined)
+      }
+    }
     // Keep diagnostic offsets and single-line suppression comments from the original.
     let offset = 0
     let previous
@@ -346,16 +365,33 @@ function changed(base) {
 }
 
 function main() {
-  syncAndroid()
-  const { values: { strict, diff, base, prune } } = parseArgs({ options: {
+  const { values: { strict, diff, base, prune }, positionals } = parseArgs({ allowPositionals: true, options: {
     strict: { type: 'boolean' }, diff: { type: 'boolean' }, base: { type: 'string' }, prune: { type: 'boolean' },
   } })
-  if (prune && (diff || strict) || base && !diff) throw new Error('Use --prune alone or --diff [--base REF] [--strict]')
-  const selected = diff ? changed(base ?? 'HEAD') : null
-  const files = sourceFiles().filter(file => !selected || selected.has(file))
+  if (prune && (diff || strict || positionals.length) || base && !diff || diff && positionals.length) {
+    throw new Error('Use --prune alone, --diff [--base REF] [--strict], or [--strict] [paths...]')
+  }
+  // Explicit paths isolate parallel migrations from unrelated token or baseline changes.
+  // Resolve to canonical source names so exclusions and fingerprints cannot be bypassed.
+  let files = sourceFiles()
+  if (positionals.length) {
+    const sources = new Map(files.map(file => [resolve(root, file), file]))
+    files = [...new Set(positionals.map(path => {
+      const file = sources.get(resolve(path)) ?? sources.get(resolve(root, path))
+      if (!file) throw new Error('Unknown UI source: ' + path)
+      return file
+    }))]
+  } else {
+    syncAndroid()
+    if (diff) {
+      const selected = changed(base ?? 'HEAD')
+      files = files.filter(file => selected.has(file))
+    }
+  }
   const findings = files.flatMap(file => lintSource(file, readFileSync(resolve(root, file), 'utf8')))
   const baseline = strict ? {} : JSON.parse(readFileSync(baselinePath, 'utf8'))
-  const { added, stale } = compare(findings, baseline)
+  const scoped = positionals.length ? Object.fromEntries(files.map(file => [file, baseline[file] ?? []])) : baseline
+  const { added, stale } = compare(findings, scoped)
   for (const { file, line, rule, evidence } of added) {
     console.error(`${file}:${line} [${rule}] ${messages[rule]} · ${evidence.slice(0, 140)}`)
   }

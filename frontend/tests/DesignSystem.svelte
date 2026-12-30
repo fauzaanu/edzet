@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Tooltip as BitsTooltip } from 'bits-ui'
   import { Copy, FileText, Plus, Star } from '@lucide/svelte'
-  import { Badge, Banner, Button, DropdownMenu, EmptyState, IconButton, Input, ListRow, Modal, PanelHeader,
-    Popover, ScrollArea, SearchInput, Section, SegmentedControl, Select, Switch, Tabs, Textarea, Tooltip } from '../src/lib/ui'
+  import { Badge, Banner, Button, Checkbox, ColorInput, DropdownMenu, EmptyState, FileInput, IconButton, Input, ListRow, Modal, PanelHeader,
+    Popover, Radio, ScrollArea, SearchInput, Section, SegmentedControl, Select, Slider, Switch, Tabs, Textarea, Tooltip } from '../src/lib/ui'
   import ImportNotice from '../src/lib/components/ImportNotice.svelte'
   import ChatOptionsModal from '../src/lib/components/ChatOptionsModal.svelte'
   import MoreOptions from '../src/lib/popovers/MoreOptions.svelte'
@@ -45,6 +45,18 @@
   let view = $state('draft')
   let tab = $state('draft')
   let result = $state('Ready')
+  let copies = $state<number | null>(2)
+  let text = $state(title)
+  let include = $state(false)
+  let mixed = $state(true)
+  let format = $state('text')
+  let opacity = $state(60)
+  let color = $state('#00878c')
+  let files = $state<FileList>()
+  let fileInput = $state<HTMLInputElement>()
+  let plain = $state<HTMLButtonElement>()
+  let paper = $state('a4')
+  let pages = $state(1)
 </script>
 
 {#snippet layerTriggers()}
@@ -93,7 +105,7 @@
         </Section>
         <Section class="divided" title="Fields">
           <label for="document-title">Document title</label>
-          <Input id="document-title" value={title} />
+          <Input id="document-title" bind:value={text} />
           <SearchInput label="Find a file" class="find" style="flex: 1" />
           <Select label="Default view" options={views} />
           <span id="notes-label">Notes</span>
@@ -126,6 +138,42 @@
           <Banner tone="warning">Changes pending</Banner>
           <Banner tone="danger">File unavailable</Banner>
           <EmptyState message="No archived files" />
+        </Section>
+        <Section class="divided inputs" title="Export">
+          <div class="row">
+            <Checkbox id="include" bind:checked={include} bind:indeterminate={mixed} />
+            <label for="include">Include notes</label>
+            <Radio id="text" name="format" bind:group={format} value="text" />
+            <label for="text">Text</label>
+            <Radio id="html" name="format" bind:group={format} value="html" />
+            <label for="html">HTML</label>
+          </div>
+          <div class="row">
+            <ColorInput label="Paper color" bind:value={color} />
+            <Slider label="Opacity" min={0} max={100} step={5} bind:value={opacity} />
+            <output>{opacity}%</output>
+          </div>
+          <FileInput dir="ltr" label="Attachments" accept=".txt" multiple bind:files bind:ref={fileInput} />
+          <div class="row">
+            <Button variant="plain" bind:ref={plain} onclick={() => fileInput?.focus()}>Focus attachments</Button>
+            <Button size="xs" onclick={() => plain?.focus()}>Back</Button>
+          </div>
+          <output data-test="export">{mixed ? 'Some notes' : include ? 'With notes' : 'Without notes'} · {format.toUpperCase()} · {color} · {files?.length ?? 0} attached</output>
+        </Section>
+        <Section class="divided" title="Print">
+          <Input type="number" label="Copies" min={1} bind:value={copies} />
+          <Input type="date" label="Print date" value="2026-12-30" />
+          <Input type="datetime-local" label="Deadline" value="2026-12-30T09:00" />
+          <Input type="url" label="Source" dir="auto" placeholder="Source URL" />
+          <Select label="Paper" groups={[{ label: 'Standard', options: [{ id: 'a4', label: 'A4' }, { id: 'a5', label: 'A5' }] }]} bind:value={paper} />
+          <Select label="Pages" dir="ltr" bind:value={pages}>
+            <optgroup label="Print range">
+              {#each [1, 2] as n}<option dir="auto" value={n}>{n} {n === 1 ? 'page' : 'pages'}</option>{/each}
+            </optgroup>
+          </Select>
+          <output dir="ltr" data-test="print" data-copies={typeof copies} data-pages={typeof pages}>
+            {copies == null ? 'Choose copies' : copies + ' copies'} · {paper.toUpperCase()} · {pages} {pages === 1 ? 'page' : 'pages'}
+          </output>
         </Section>
       </div>
     </article>
