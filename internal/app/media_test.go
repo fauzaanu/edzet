@@ -1,6 +1,8 @@
 package app
 
 import (
+	"archive/zip"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"testing"
 
 	"edzet/internal/canvas"
+	"edzet/internal/convert"
+	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/store"
 	"edzet/internal/vault"
@@ -464,5 +468,177 @@ func TestFolderAssetsAndFilesLifecycle(t *testing.T) {
 	}
 	if !sawDelete {
 		t.Fatalf("expected delete_media workspace:changed event, got %+v", events)
+	}
+}
+
+func makeMinimalDOCX(t *testing.T, paragraphs ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	var body strings.Builder
+	body.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
+	body.WriteString(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>`)
+	for _, p := range paragraphs {
+		body.WriteString(`<w:p><w:r><w:t>`)
+		body.WriteString(p)
+		body.WriteString(`</w:t></w:r></w:p>`)
+	}
+	body.WriteString(`</w:body></w:document>`)
+	files := map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+		"word/document.xml":   body.String(),
+	}
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestReadVaultAssetConfinementFormatsAndPaging(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	w := NewWorkspace(db, nil)
+	opened, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	browserAssets := filepath.Join(opened.Path, vault.BrowserAssetsDir)
+	mediaAssets := filepath.Join(opened.Path, vault.MediaDir)
+	if err := os.MkdirAll(browserAssets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mediaAssets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Plain text / structured asset with offset/maxChars paging.
+	bibContent := "@article{smith2024,\n  author = {Smith, Jane},\n  title = {Coral Reefs of Maldives},\n  year = {2024}\n}\n"
+	if err := os.WriteFile(filepath.Join(browserAssets, "refs.bib"), []byte(bibContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bibPage1, err := w.ReadVaultAsset(ctx, ReadAssetRequest{
+		Path:     ".edzet-assets/refs.bib",
+		Offset:   0,
+		MaxChars: 30,
+	})
+	if err != nil {
+		t.Fatalf("ReadVaultAsset bib page 1: %v", err)
+	}
+	if bibPage1.Kind != "text" || !bibPage1.Truncated || bibPage1.NextOffset != 30 || len([]rune(bibPage1.Text)) != 30 {
+		t.Fatalf("unexpected bib page 1: %+v", bibPage1)
+	}
+	bibPage2, err := w.ReadVaultAsset(ctx, ReadAssetRequest{
+		Path:     ".edzet-assets/refs.bib",
+		Offset:   bibPage1.NextOffset,
+		MaxChars: 500,
+	})
+	if err != nil {
+		t.Fatalf("ReadVaultAsset bib page 2: %v", err)
+	}
+	if bibPage2.Truncated || bibPage1.Text+bibPage2.Text != bibContent {
+		t.Fatalf("reconstructed bib text mismatch: %q", bibPage1.Text+bibPage2.Text)
+	}
+
+	// 2. DOCX asset in assets/ extracts readable text with paging.
+	docxBytes := makeMinimalDOCX(t, "First DOCX paragraph", "Second DOCX paragraph")
+	if err := os.WriteFile(filepath.Join(mediaAssets, "notes.docx"), docxBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docxRes, err := w.ReadVaultAsset(ctx, ReadAssetRequest{Path: "assets/notes.docx"})
+	if err != nil {
+		t.Fatalf("ReadVaultAsset docx: %v", err)
+	}
+	if docxRes.Kind != "docx" || !strings.Contains(docxRes.Text, "First DOCX paragraph") || !strings.Contains(docxRes.Text, "Second DOCX paragraph") {
+		t.Fatalf("unexpected docx result: %+v", docxRes)
+	}
+
+	// 3. Binary asset returns clear metadata without error.
+	if err := os.WriteFile(filepath.Join(browserAssets, "archive.zip"), []byte("PK\x03\x04binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binRes, err := w.ReadVaultAsset(ctx, ReadAssetRequest{Path: ".edzet-assets/archive.zip"})
+	if err != nil {
+		t.Fatalf("ReadVaultAsset zip: %v", err)
+	}
+	if binRes.Kind != "archive" || binRes.Text != "" || !strings.Contains(strings.ToLower(binRes.Note), "binary") {
+		t.Fatalf("unexpected binary result: %+v", binRes)
+	}
+
+	// 4. Confinement: rejects traversal, root files, dotfiles, nested paths, and symlinks.
+	if err := os.WriteFile(filepath.Join(opened.Path, "root-secret.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(t.TempDir(), "escape.txt")
+	if err := os.WriteFile(outsideFile, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(browserAssets, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, badPath := range []string{
+		"../escape.txt",
+		".edzet-assets/../root-secret.txt",
+		"assets/../../escape.txt",
+		"root-secret.txt",
+		".edzet-assets/.hidden.txt",
+		".edzet-assets/sub/file.txt",
+		".edzet-assets/link.txt",
+	} {
+		if _, err := w.ReadVaultAsset(ctx, ReadAssetRequest{Path: badPath}); err == nil {
+			t.Fatalf("expected ReadVaultAsset(%q) to fail", badPath)
+		}
+	}
+
+	// 5. PDF asset with page-ranged extraction (runs when PDF extractor is available).
+	if convert.Available("paper.pdf") {
+		longBody := strings.Repeat("Coral ecology findings paragraph for page break verification.\n\n", 90)
+		pdfData, err := export.Render(ctx, export.Document{
+			Title:  "Maldives Marine Study",
+			Blocks: []export.Block{{Text: longBody}},
+		}, model.ExportPDF)
+		if err != nil {
+			t.Fatalf("export.Render PDF: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(browserAssets, "study.pdf"), pdfData, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		pdfRes, err := w.ReadVaultAsset(ctx, ReadAssetRequest{
+			Path:      ".edzet-assets/study.pdf",
+			StartPage: 1,
+			EndPage:   1,
+		})
+		if err != nil {
+			t.Fatalf("ReadVaultAsset PDF: %v", err)
+		}
+		if pdfRes.Kind != "pdf" || pdfRes.TotalPages < 2 || pdfRes.StartPage != 1 || pdfRes.EndPage != 1 || !pdfRes.Truncated {
+			t.Fatalf("unexpected PDF page 1 result: %+v", pdfRes)
+		}
+		if !strings.Contains(pdfRes.Text, "--- Page 1 of ") || !strings.Contains(pdfRes.Text, "Maldives Marine Study") {
+			t.Fatalf("unexpected PDF page 1 text: %q", pdfRes.Text)
+		}
+
+		// Out-of-range page fails with validation error.
+		if _, err := w.ReadVaultAsset(ctx, ReadAssetRequest{
+			Path:      ".edzet-assets/study.pdf",
+			StartPage: pdfRes.TotalPages + 1,
+		}); !errors.Is(err, model.ErrValidation) {
+			t.Fatalf("expected ErrValidation for out-of-range startPage, got %v", err)
+		}
 	}
 }

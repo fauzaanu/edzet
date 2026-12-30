@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -242,6 +243,9 @@ type SnapshotOptions struct {
 type SnapshotResult struct {
 	URL         string         `json:"url"`
 	Title       string         `json:"title"`
+	ContentType string         `json:"contentType,omitempty"`
+	IsPDF       bool           `json:"isPdf,omitempty"`
+	PDFURL      string         `json:"pdfUrl,omitempty"`
 	Viewport    Viewport       `json:"viewport"`
 	Generation  uint64         `json:"generation"`
 	Tree        []AXNode       `json:"tree"`
@@ -383,19 +387,23 @@ func (s *PageSession) Snapshot(ctx context.Context, opts SnapshotOptions) (Snaps
 	}
 
 	text, truncated := truncateUTF8Bytes(meta.Text, maxText)
+	isPDF, pdfURL := detectPDFPage(meta, children)
 
 	res := SnapshotResult{
-		URL:        meta.URL,
-		Title:      meta.Title,
-		Viewport:   meta.Viewport,
-		Generation: s.refs.Generation(),
-		Tree:       mainTree,
-		TreeText:   formatAXTree(mainTree),
-		Text:       text,
-		Truncated:  truncated,
-		Dialog:     s.OpenDialog(),
-		Console:    s.ConsoleEntries(),
-		Network:    s.NetworkEntries(),
+		URL:         meta.URL,
+		Title:       meta.Title,
+		ContentType: meta.ContentType,
+		IsPDF:       isPDF,
+		PDFURL:      pdfURL,
+		Viewport:    meta.Viewport,
+		Generation:  s.refs.Generation(),
+		Tree:        mainTree,
+		TreeText:    formatAXTree(mainTree),
+		Text:        text,
+		Truncated:   truncated,
+		Dialog:      s.OpenDialog(),
+		Console:     s.ConsoleEntries(),
+		Network:     s.NetworkEntries(),
 	}
 
 	if opts.IncludeImage || opts.SavePath != "" {
@@ -460,32 +468,67 @@ func (s *PageSession) fetchAXTree(ctx context.Context, sessionID string) ([]cdpA
 	return resp.Nodes, nil
 }
 
+const (
+	pdfViewerExtensionPrefix = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"
+	pdfDOMTextThreshold      = 200
+)
+
 type pageMetadata struct {
-	URL      string
-	Title    string
-	Viewport Viewport
-	Text     string
+	URL         string
+	Title       string
+	ContentType string
+	HasPDFEmbed bool
+	PDFSrc      string
+	Viewport    Viewport
+	Text        string
 }
 
-const pageMetadataExpr = `(() => ({
-	url: typeof location !== 'undefined' ? String(location.href || '') : '',
-	title: typeof document !== 'undefined' ? String(document.title || '') : '',
-	width: typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0,
-	height: typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0,
-	dpr: typeof window !== 'undefined' ? Number(window.devicePixelRatio || 1) : 1,
-	text: (typeof document !== 'undefined' && document.body) ? String(document.body.innerText || '') : ''
-}))()`
+const pageMetadataExpr = `(() => {
+	const doc = typeof document !== 'undefined' ? document : null;
+	const href = typeof location !== 'undefined' ? String(location.href || '') : '';
+	const contentType = doc ? String(doc.contentType || '') : '';
+	let hasPdfEmbed = false;
+	let pdfSrc = '';
+	if (doc && typeof doc.querySelector === 'function') {
+		const embed = doc.querySelector('embed[type="application/pdf"], embed[type="application/x-google-chrome-pdf"], object[type="application/pdf"], iframe[src^="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"]');
+		if (embed) {
+			hasPdfEmbed = true;
+			const raw = String(embed.getAttribute('original-url') || embed.getAttribute('src') || embed.getAttribute('data') || '').trim();
+			if (raw && raw !== 'about:blank') {
+				try {
+					pdfSrc = new URL(raw, href || undefined).href;
+				} catch {
+					pdfSrc = raw;
+				}
+			}
+		}
+	}
+	return {
+		url: href,
+		title: doc ? String(doc.title || '') : '',
+		contentType,
+		hasPdfEmbed,
+		pdfSrc,
+		width: typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0,
+		height: typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0,
+		dpr: typeof window !== 'undefined' ? Number(window.devicePixelRatio || 1) : 1,
+		text: (typeof document !== 'undefined' && document.body) ? String(document.body.innerText || '') : ''
+	};
+})()`
 
 func (s *PageSession) extractPageMetadata(ctx context.Context) (pageMetadata, error) {
 	var resp struct {
 		Result struct {
 			Value struct {
-				URL    string  `json:"url"`
-				Title  string  `json:"title"`
-				Width  int     `json:"width"`
-				Height int     `json:"height"`
-				DPR    float64 `json:"dpr"`
-				Text   string  `json:"text"`
+				URL         string  `json:"url"`
+				Title       string  `json:"title"`
+				ContentType string  `json:"contentType"`
+				HasPDFEmbed bool    `json:"hasPdfEmbed"`
+				PDFSrc      string  `json:"pdfSrc"`
+				Width       int     `json:"width"`
+				Height      int     `json:"height"`
+				DPR         float64 `json:"dpr"`
+				Text        string  `json:"text"`
 			} `json:"value"`
 		} `json:"result"`
 		ExceptionDetails *struct {
@@ -503,8 +546,11 @@ func (s *PageSession) extractPageMetadata(ctx context.Context) (pageMetadata, er
 		return pageMetadata{}, errors.New(resp.ExceptionDetails.Text)
 	}
 	return pageMetadata{
-		URL:   resp.Result.Value.URL,
-		Title: resp.Result.Value.Title,
+		URL:         resp.Result.Value.URL,
+		Title:       resp.Result.Value.Title,
+		ContentType: resp.Result.Value.ContentType,
+		HasPDFEmbed: resp.Result.Value.HasPDFEmbed,
+		PDFSrc:      resp.Result.Value.PDFSrc,
 		Viewport: Viewport{
 			Width:             resp.Result.Value.Width,
 			Height:            resp.Result.Value.Height,
@@ -512,6 +558,58 @@ func (s *PageSession) extractPageMetadata(ctx context.Context) (pageMetadata, er
 		},
 		Text: resp.Result.Value.Text,
 	}, nil
+}
+
+func detectPDFPage(meta pageMetadata, children []FrameSessionInfo) (bool, string) {
+	ct := strings.ToLower(strings.TrimSpace(meta.ContentType))
+	if semi := strings.IndexByte(ct, ';'); semi >= 0 {
+		ct = strings.TrimSpace(ct[:semi])
+	}
+	if ct == "application/pdf" {
+		return true, firstHTTPURL(meta.URL, meta.PDFSrc)
+	}
+
+	domText := strings.TrimSpace(meta.Text)
+	hasViewerChild := false
+	for _, child := range children {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(child.URL)), pdfViewerExtensionPrefix) {
+			hasViewerChild = true
+			break
+		}
+	}
+	if (meta.HasPDFEmbed || hasViewerChild) && len(domText) < pdfDOMTextThreshold {
+		return true, firstHTTPURL(meta.PDFSrc, meta.URL)
+	}
+	if domText == "" && urlPathEndsWithPDF(meta.URL) {
+		return true, firstHTTPURL(meta.URL, meta.PDFSrc)
+	}
+	return false, ""
+}
+
+func firstHTTPURL(candidates ...string) string {
+	for _, raw := range candidates {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		u, err := url.Parse(trimmed)
+		if err != nil {
+			continue
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if (scheme == "http" || scheme == "https") && u.Host != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func urlPathEndsWithPDF(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(u.Path), ".pdf")
 }
 
 func (s *PageSession) buildAXTree(raw []cdpAXNode, sessionID, defaultFrameID string, includeHidden bool, budget *int) []AXNode {

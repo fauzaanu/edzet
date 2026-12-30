@@ -35,4 +35,14 @@ func TestPDFRoundTrip(t *testing.T) {
 	if count := strings.Count(file.Body, "and English."); count != 55 {
 		t.Errorf("PDFKit extracted %d of 55 repeated lines", count)
 	}
+
+	pages, err := ExtractPDFPagesContext(t.Context(), data)
+	if err != nil {
+		t.Fatalf("ExtractPDFPagesContext: %v", err)
+	}
+	if len(pages) < 2 {
+		t.Fatalf("expected multi-page PDF, got %d page(s)", len(pages))
+	}
+	joined := strings.Join(pages, "\n\n")
+	assertContains(t, joined, "Edzet PDF", thaana, "Mixed English paragraph", arabic)
 }

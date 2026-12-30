@@ -96,19 +96,17 @@ static int extractPDF(const void *input, size_t size, size_t maxOutput) {
 			@autoreleasepool {
 				NSString *page = [pageText([document pageAtIndex:i]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 				NSData *text = [page dataUsingEncoding:NSUTF8StringEncoding];
-				if (text.length == 0) {
-					continue;
-				}
-				if (text.length + 2 > maxOutput - total) {
+				size_t needed = text.length + 1;
+				if (needed > maxOutput || total > maxOutput - needed) {
 					return 2;
 				}
-				if (total > 0 && fwrite("\f", 1, 1, stdout) != 1) {
+				if (text.length > 0 && fwrite(text.bytes, 1, text.length, stdout) != text.length) {
 					return 2;
 				}
-				if (fwrite(text.bytes, 1, text.length, stdout) != text.length) {
+				if (fwrite("\f", 1, 1, stdout) != 1) {
 					return 2;
 				}
-				total += text.length + 2;
+				total += needed;
 			}
 		}
 		return fflush(stdout) == 0 ? 0 : 1;

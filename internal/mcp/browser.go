@@ -99,14 +99,16 @@ type browserDiagnosticsResult struct {
 }
 
 type browserSnapshotOutput struct {
-	TabID      string `json:"tabId"`
-	URL        string `json:"url"`
-	Title      string `json:"title"`
-	Epoch      uint64 `json:"epoch"`
-	Text       string `json:"text,omitempty"`
-	Nodes      any    `json:"nodes,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	CapturedAt string `json:"capturedAt"`
+	TabID       string `json:"tabId"`
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	ContentType string `json:"contentType,omitempty"`
+	IsPDF       bool   `json:"isPdf,omitempty"`
+	Epoch       uint64 `json:"epoch"`
+	Text        string `json:"text,omitempty"`
+	Nodes       any    `json:"nodes,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	CapturedAt  string `json:"capturedAt"`
 }
 
 type browserSnapshotInput struct {
@@ -463,7 +465,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
+	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Automatically extracts paginated text from open PDF tabs. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
 		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browserSnapshotOutput{}, err
@@ -486,14 +488,16 @@ func registerBrowserTools(cat *toolCatalog) {
 			nodes = res.Nodes
 		}
 		return browserSnapshotOutput{
-			TabID:      res.TabID,
-			URL:        browser.RedactURL(res.URL),
-			Title:      res.Title,
-			Epoch:      res.Epoch,
-			Text:       res.Text,
-			Nodes:      nodes,
-			Truncated:  res.Truncated,
-			CapturedAt: res.CapturedAt,
+			TabID:       res.TabID,
+			URL:         browser.RedactURL(res.URL),
+			Title:       res.Title,
+			ContentType: res.ContentType,
+			IsPDF:       res.IsPDF,
+			Epoch:       res.Epoch,
+			Text:        res.Text,
+			Nodes:       nodes,
+			Truncated:   res.Truncated,
+			CapturedAt:  res.CapturedAt,
 		}, nil
 	})
 

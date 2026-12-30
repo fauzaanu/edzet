@@ -832,3 +832,59 @@ func TestResizeMobileUserAgentAndTouchEmulation(t *testing.T) {
 		t.Fatalf("expected fill to disable touch & clear UA, touch=%+v ua=%q", tParams, uaParams.UserAgent)
 	}
 }
+
+func TestDetectPDFPage(t *testing.T) {
+	t.Parallel()
+
+	// 1. Direct PDF document via document.contentType === application/pdf.
+	isPDF, target := detectPDFPage(pageMetadata{
+		URL:         "https://arxiv.org/pdf/2301.00001",
+		ContentType: "application/pdf; charset=binary",
+		HasPDFEmbed: true,
+		PDFSrc:      "",
+	}, nil)
+	if !isPDF || target != "https://arxiv.org/pdf/2301.00001" {
+		t.Fatalf("contentType detection = (%v, %q)", isPDF, target)
+	}
+
+	// 2. HTML wrapper embedding a PDF via <embed type="application/pdf"> with little DOM text.
+	isPDF, target = detectPDFPage(pageMetadata{
+		URL:         "https://journal.example/viewer",
+		ContentType: "text/html",
+		HasPDFEmbed: true,
+		PDFSrc:      "https://cdn.journal.example/files/article-42.pdf",
+		Text:        "Download",
+	}, nil)
+	if !isPDF || target != "https://cdn.journal.example/files/article-42.pdf" {
+		t.Fatalf("embed detection = (%v, %q)", isPDF, target)
+	}
+
+	// 3. Chromium PDF viewer extension child iframe with little DOM text.
+	isPDF, target = detectPDFPage(pageMetadata{
+		URL:         "https://example.org/doc?id=7",
+		ContentType: "text/html",
+		Text:        "",
+	}, []FrameSessionInfo{{URL: pdfViewerExtensionPrefix + "/index.html"}})
+	if !isPDF || target != "https://example.org/doc?id=7" {
+		t.Fatalf("extension child detection = (%v, %q)", isPDF, target)
+	}
+
+	// 4. URL ending in .pdf with empty DOM text.
+	isPDF, target = detectPDFPage(pageMetadata{
+		URL:  "https://example.org/files/report.PDF?download=1",
+		Text: "   ",
+	}, nil)
+	if !isPDF || target != "https://example.org/files/report.PDF?download=1" {
+		t.Fatalf(".pdf URL detection = (%v, %q)", isPDF, target)
+	}
+
+	// 5. Regular HTML page with substantive DOM text is not treated as a PDF.
+	isPDF, target = detectPDFPage(pageMetadata{
+		URL:         "https://example.org/about.pdf",
+		ContentType: "text/html",
+		Text:        "This is a regular HTML page describing a PDF.",
+	}, nil)
+	if isPDF || target != "" {
+		t.Fatalf("regular HTML page falsely flagged as PDF: (%v, %q)", isPDF, target)
+	}
+}

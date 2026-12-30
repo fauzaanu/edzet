@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const { WebSocketServer } = require('ws');
 const { ShellBridge } = require('../dist/shellBridge.js');
 const {
+  buildBrowserTabWebPreferences,
   clampBoundsToContentSize,
   normalizeCdpCommandError,
   sanitizeBounds,
@@ -819,4 +820,22 @@ test('Electron removes --remote-debugging-port and cdp.ts completely and overlap
   assert.match(tabsSrc, /browser\.cdpDetach/);
   assert.match(tabsSrc, /browser\.cdpSendCommand/);
   assert.match(tabsSrc, /Refusing to attach CDP debugger to mainWindow/);
+});
+
+test('browser tab WebContentsView enables built-in PDF viewer plugins while keeping sandbox isolation and mainWindow keeps plugins disabled', () => {
+  const prefs = buildBrowserTabWebPreferences('persist:edzet-default');
+  assert.deepEqual(prefs, {
+    partition: 'persist:edzet-default',
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    plugins: true,
+  });
+
+  const electronDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const mainSrc = fs.readFileSync(path.join(electronDir, 'src/main.ts'), 'utf8');
+  assert.doesNotMatch(mainSrc, /\bplugins\s*:\s*true\b/, 'main Edzet app window must not enable plugins');
+
+  const tabsSrc = fs.readFileSync(path.join(electronDir, 'src/browserTabs.ts'), 'utf8');
+  assert.match(tabsSrc, /webPreferences:\s*buildBrowserTabWebPreferences\(partition\)/);
 });

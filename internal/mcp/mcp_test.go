@@ -207,7 +207,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_dashboards evaluate_dashboard preview_dashboard apply_dashboard_changes export_story
  list_designs create_design get_design edit_design resize_design lint_design preview_design export_design design_catalog detect_mask_targets mask_layer refine_mask_edge design_edit_image_layer inspect_media
  list_canvases create_canvas get_canvas edit_canvas
- list_media import_media delete_media get_settings update_settings batch
+ list_media read_asset import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill discover_skills preview_discoverable_skill install_discoverable_skill

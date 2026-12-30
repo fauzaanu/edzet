@@ -289,12 +289,7 @@ export class BrowserTabManager {
     this.ensureSessionHooks(partition, tabSession);
 
     const view = new WebContentsView({
-      webPreferences: {
-        partition,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
+      webPreferences: buildBrowserTabWebPreferences(partition),
     });
     const wc = view.webContents;
 
@@ -1489,6 +1484,16 @@ function normalizeAppearance(raw: unknown): Appearance {
     return raw;
   }
   return 'system';
+}
+
+export function buildBrowserTabWebPreferences(partition: string): Electron.WebPreferences {
+  return {
+    partition,
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    plugins: true,
+  };
 }
 
 export function sanitizeBounds(raw: ViewportRect | undefined): ViewportRect | undefined {

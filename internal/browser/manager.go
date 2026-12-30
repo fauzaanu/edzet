@@ -71,6 +71,7 @@ type Manager struct {
 	onAnnotation               func(AnnotationEvent)
 	downloadDirProvider        func() string
 	onDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
+	pdfExtractor               func(context.Context, []byte) ([]string, error)
 
 	agentOpenMu  sync.Mutex
 	visibilityMu sync.Mutex
@@ -1300,6 +1301,7 @@ func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts Snapshot
 	if res.CapturedAt == "" {
 		res.CapturedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	res = m.enrichPDFSnapshot(ctx, tabID, res, opts)
 	return res, nil
 }
 

@@ -43,6 +43,7 @@ Supported styles (`edzet_format_citations`):
 
 1. **Apply layout preset & style:** Use `edzet_update_document_layout` (or create with an academic preset: `apa7`, `mla9`, `chicago17`, `ieee`, `thesis`, `academic-dv`) and call `edzet_format_citations` with the chosen `style`, `locale`, and `insertBibliography: true`.
 2. **Gather & verify sources:** Inspect user files or open sources in Edzet Browser and save annotations/excerpts in a Browser Trail.
+   - **PDFs in Edzet Browser:** PDFs open natively in Edzet Browser tabs and `edzet_browser_snapshot` automatically extracts paginated text (`--- Page 1 of N ---`). For long PDFs or exact page-number citations, download the PDF with `edzet_browser_download` into `.edzet-assets/` and read exact page ranges with `edzet_read_asset(path, startPage, endPage)` (also supports DOCX, BibTeX/RIS, CSV, JSON, and text assets in `.edzet-assets/` or `assets/`). For scanned image-only PDFs with no selectable text, inspect pages visually with `edzet_browser_screenshot`.
 3. **Populate library:** Add verified records via `edzet_add_reference` (with `edzet` provenance fields when from a Trail or asset) or batch import via `edzet_import_bibtex` (BibTeX, RIS, or CSL-JSON).
 4. **Draft with inline citations:** Write grounded prose with `[@key]` / `[@key, p. N]` on direct quotes and keep `:::bibliography` at the end of the paper.
 5. **Run integrity checks before finalizing:**

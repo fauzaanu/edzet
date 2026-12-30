@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"edzet/internal/ai"
+	"edzet/internal/app"
 	"edzet/internal/model"
 )
 
@@ -102,5 +104,65 @@ func TestBackgroundProjectScoping(t *testing.T) {
 	successful(t, session, "call_tool", viaCallTool("edzet_delete_media", `{"path":"`+imp.Path+`"}`))
 	if _, err := os.Stat(bgAsset); !os.IsNotExist(err) {
 		t.Fatalf("background media %s was not deleted", bgAsset)
+	}
+}
+
+func TestReadAssetToolDiscoveryAndReadOnlyExecution(t *testing.T) {
+	t.Parallel()
+	loop, w, _, _, _ := hybridLoopback(t)
+	ctx := t.Context()
+
+	openFolder, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assetsDir := filepath.Join(openFolder.Path, ".edzet-assets")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, "data.csv"), []byte("island,atoll\nMale,Kaafu\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Discoverable via edzet_search_tools for "pdf", "asset", and "read" queries in read-only mode.
+	roAccess, roRevoke := loop.Grant(ctx, true, nil, nil)
+	t.Cleanup(roRevoke)
+	roSess := overHTTP(t, roAccess.URL, roAccess.Token)
+
+	for _, query := range []string{"pdf", "asset", "read"} {
+		var found searchToolsResult
+		if err := json.Unmarshal(successful(t, roSess, "search_tools", `{"query":"`+query+`"}`), &found); err != nil {
+			t.Fatal(err)
+		}
+		matched := false
+		for _, item := range found.Tools {
+			if item.Name == "edzet_read_asset" && item.ReadOnly && item.Category == "media" {
+				matched = true
+				break
+			}
+		}
+		for _, omitted := range found.Omitted {
+			if omitted == "edzet_read_asset" {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("edzet_search_tools(query=%q) did not discover edzet_read_asset: tools=%+v omitted=%v", query, found.Tools, found.Omitted)
+		}
+	}
+
+	// 2. Read-only MCP session can execute edzet_read_asset via edzet_call_tool.
+	var res app.ReadAssetResult
+	if err := json.Unmarshal(successful(t, roSess, "call_tool", viaCallTool("edzet_read_asset", `{"path":".edzet-assets/data.csv"}`)), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Kind != "text" || !strings.Contains(res.Text, "Male,Kaafu") {
+		t.Fatalf("unexpected edzet_read_asset result: %+v", res)
+	}
+
+	// 3. Traversal outside .edzet-assets/ or assets/ is rejected.
+	if bad := call(t, roSess, "call_tool", viaCallTool("edzet_read_asset", `{"path":"../etc/passwd"}`)); !bad.IsError {
+		t.Fatalf("expected traversal path to be rejected by edzet_read_asset")
 	}
 }

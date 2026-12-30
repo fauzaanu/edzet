@@ -1,16 +1,21 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"edzet/internal/convert"
 	"edzet/internal/model"
 	"edzet/internal/vault"
 )
@@ -200,6 +205,382 @@ func (w *Workspace) DeleteVaultAsset(ctx context.Context, relPath string) error 
 	event.project(project)
 	w.emit(event)
 	return nil
+}
+
+const (
+	defaultReadAssetMaxChars    = 24_000
+	defaultReadAssetPDFMaxChars = 48_000
+	maxReadAssetMaxChars        = 100_000
+	defaultPDFPageWindow        = 5
+)
+
+// ReadAssetRequest describes a confined, read-only read of a vault asset inside
+// .edzet-assets/ or assets/.
+type ReadAssetRequest struct {
+	ProjectID string `json:"projectId,omitempty"`
+	Path      string `json:"path"`
+	StartPage int    `json:"startPage,omitempty"`
+	EndPage   int    `json:"endPage,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	MaxChars  int    `json:"maxChars,omitempty"`
+}
+
+// ReadAssetResult returns bounded extracted text (or metadata for binary files)
+// from a vault asset in .edzet-assets/ or assets/.
+type ReadAssetResult struct {
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	TotalPages int    `json:"totalPages,omitempty"`
+	StartPage  int    `json:"startPage,omitempty"`
+	EndPage    int    `json:"endPage,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
+	NextOffset int    `json:"nextOffset,omitempty"`
+	TotalChars int    `json:"totalChars,omitempty"`
+	Text       string `json:"text,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
+// ReadVaultAsset reads text from a single regular file strictly confined to
+// .edzet-assets/<name> or assets/<name> via os.Root, supporting page-ranged PDF
+// extraction, DOCX conversion, UTF-8 text/structured files, and binary metadata.
+func (w *Workspace) ReadVaultAsset(ctx context.Context, req ReadAssetRequest) (ReadAssetResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return ReadAssetResult{}, err
+	}
+	dir, name, relPath, ok := parseVaultAssetPath(req.Path)
+	if !ok {
+		return ReadAssetResult{}, invalid("asset path must name a file directly inside .edzet-assets/ or assets/")
+	}
+
+	disk, err := w.openAssetVaultDisk(ctx, req.ProjectID)
+	if err != nil {
+		return ReadAssetResult{}, err
+	}
+	defer disk.Close()
+
+	// Validate full non-symlink confinement inside the vault root first.
+	if _, err := disk.ConfinedFilePath(relPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ReadAssetResult{}, &model.Error{Code: model.ErrNotFound, Message: "asset file not found: " + relPath}
+		}
+		return ReadAssetResult{}, invalid("invalid asset path: %s", err.Error())
+	}
+
+	assetDirPath := filepath.Join(disk.Path, dir)
+	assetDirInfo, err := os.Lstat(assetDirPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ReadAssetResult{}, &model.Error{Code: model.ErrNotFound, Message: "asset file not found: " + relPath}
+		}
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	if assetDirInfo.Mode()&os.ModeSymlink != 0 || !assetDirInfo.IsDir() {
+		return ReadAssetResult{}, invalid("%s must be a real directory inside the vault", dir)
+	}
+
+	root, err := os.OpenRoot(assetDirPath)
+	if err != nil {
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	defer root.Close()
+
+	info, err := root.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ReadAssetResult{}, &model.Error{Code: model.ErrNotFound, Message: "asset file not found: " + relPath}
+		}
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	if !info.Mode().IsRegular() {
+		return ReadAssetResult{}, invalid("asset must be a regular file: %s", relPath)
+	}
+
+	f, err := root.Open(name)
+	if err != nil {
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	defer f.Close()
+
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		return ReadAssetResult{}, invalid("asset file changed during read: %s", relPath)
+	}
+
+	sizeBytes := actual.Size()
+	ext := strings.ToLower(path.Ext(name))
+	base := ReadAssetResult{
+		Path:      relPath,
+		Name:      name,
+		SizeBytes: sizeBytes,
+	}
+
+	switch {
+	case ext == ".pdf":
+		return readPDFAsset(ctx, f, base, req)
+	case ext == ".docx":
+		return readDOCXAsset(ctx, f, base, req)
+	case isReadableTextAssetExt(ext):
+		return readTextAsset(f, base, req)
+	default:
+		kind := classifyBinaryAssetKind(ext)
+		base.Kind = kind
+		if kind == "image" {
+			base.Note = fmt.Sprintf("Binary image asset (%d bytes). Text extraction is not applicable; use edzet_inspect_media for images under assets/.", sizeBytes)
+		} else {
+			base.Note = fmt.Sprintf("Binary %s asset (%d bytes). Text extraction is not supported for this file type.", kind, sizeBytes)
+		}
+		return base, nil
+	}
+}
+
+func (w *Workspace) openAssetVaultDisk(ctx context.Context, projectID string) (*vault.Disk, error) {
+	trimmed := strings.TrimSpace(projectID)
+	if trimmed != "" {
+		folder, err := w.SidebarFolder(ctx, trimmed)
+		if err != nil {
+			return nil, err
+		}
+		return vault.Open(folder.Path)
+	}
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	return disk, err
+}
+
+func parseVaultAssetPath(raw string) (dir, name, relPath string, ok bool) {
+	trimmed := strings.TrimSpace(raw)
+	switch {
+	case strings.HasPrefix(trimmed, vault.BrowserAssetsDir+"/"):
+		dir = vault.BrowserAssetsDir
+		name = strings.TrimPrefix(trimmed, vault.BrowserAssetsDir+"/")
+	case strings.HasPrefix(trimmed, vault.MediaDir+"/"):
+		dir = vault.MediaDir
+		name = strings.TrimPrefix(trimmed, vault.MediaDir+"/")
+	default:
+		return "", "", "", false
+	}
+	if name == "" || strings.HasPrefix(name, ".") || path.Base(name) != name || strings.ContainsAny(name, "/\\:\x00") {
+		return "", "", "", false
+	}
+	return dir, name, dir + "/" + name, true
+}
+
+func readPDFAsset(ctx context.Context, f *os.File, base ReadAssetResult, req ReadAssetRequest) (ReadAssetResult, error) {
+	base.Kind = "pdf"
+	if base.SizeBytes > convert.MaxBinaryBytes {
+		return ReadAssetResult{}, invalid("PDF asset exceeds %d MiB limit", convert.MaxBinaryBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, convert.MaxBinaryBytes+1))
+	if err != nil {
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	if len(data) > convert.MaxBinaryBytes {
+		return ReadAssetResult{}, invalid("PDF asset exceeds %d MiB limit", convert.MaxBinaryBytes>>20)
+	}
+	pages, err := convert.ExtractPDFPagesContext(ctx, data)
+	if err != nil {
+		return ReadAssetResult{}, invalid("could not extract text from PDF: %s", err.Error())
+	}
+
+	totalPages := len(pages)
+	base.TotalPages = totalPages
+
+	hasText := false
+	for _, p := range pages {
+		if strings.TrimSpace(p) != "" {
+			hasText = true
+			break
+		}
+	}
+	if !hasText {
+		base.Note = "PDF has no selectable text (scanned image PDF); open it in Edzet Browser and use edzet_browser_screenshot to inspect pages visually."
+		return base, nil
+	}
+
+	if req.StartPage < 0 || req.EndPage < 0 {
+		return ReadAssetResult{}, invalid("startPage and endPage must be positive 1-indexed page numbers")
+	}
+	startPage := req.StartPage
+	if startPage == 0 {
+		startPage = 1
+	}
+	if startPage > totalPages {
+		return ReadAssetResult{}, invalid("startPage %d exceeds PDF page count (%d)", startPage, totalPages)
+	}
+	endPage := req.EndPage
+	if endPage == 0 {
+		endPage = min(startPage+defaultPDFPageWindow-1, totalPages)
+	}
+	if endPage < startPage {
+		return ReadAssetResult{}, invalid("endPage (%d) cannot be less than startPage (%d)", endPage, startPage)
+	}
+	if endPage > totalPages {
+		endPage = totalPages
+	}
+
+	maxChars := req.MaxChars
+	if maxChars < 0 {
+		return ReadAssetResult{}, invalid("maxChars must be positive")
+	}
+	if maxChars == 0 {
+		maxChars = defaultReadAssetPDFMaxChars
+	}
+	if maxChars > maxReadAssetMaxChars {
+		maxChars = maxReadAssetMaxChars
+	}
+
+	var b strings.Builder
+	actualEnd := startPage - 1
+	charTruncated := false
+	writtenRunes := 0
+	for p := startPage; p <= endPage; p++ {
+		body := strings.TrimSpace(pages[p-1])
+		if body == "" {
+			body = "[Page has no selectable text]"
+		}
+		block := fmt.Sprintf("--- Page %d of %d ---\n%s", p, totalPages, body)
+		sep := ""
+		if b.Len() > 0 {
+			sep = "\n\n"
+		}
+		blockRunes := utf8.RuneCountInString(sep) + utf8.RuneCountInString(block)
+		if b.Len() > 0 && writtenRunes+blockRunes > maxChars {
+			charTruncated = true
+			break
+		}
+		if b.Len() == 0 && blockRunes > maxChars {
+			b.WriteString(sliceRunes(block, 0, maxChars))
+			actualEnd = p
+			charTruncated = true
+			break
+		}
+		b.WriteString(sep)
+		b.WriteString(block)
+		writtenRunes += blockRunes
+		actualEnd = p
+	}
+
+	base.StartPage = startPage
+	base.EndPage = actualEnd
+	base.Text = b.String()
+	base.Truncated = actualEnd < totalPages || charTruncated
+	if charTruncated && actualEnd < totalPages {
+		base.Note = fmt.Sprintf("Output capped at %d characters; continue with startPage=%d.", maxChars, actualEnd+1)
+	}
+	return base, nil
+}
+
+func readDOCXAsset(ctx context.Context, f *os.File, base ReadAssetResult, req ReadAssetRequest) (ReadAssetResult, error) {
+	base.Kind = "docx"
+	if base.SizeBytes > convert.MaxBinaryBytes {
+		return ReadAssetResult{}, invalid("DOCX asset exceeds %d MiB limit", convert.MaxBinaryBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, convert.MaxBinaryBytes+1))
+	if err != nil {
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	if len(data) > convert.MaxBinaryBytes {
+		return ReadAssetResult{}, invalid("DOCX asset exceeds %d MiB limit", convert.MaxBinaryBytes>>20)
+	}
+	file, err := convert.Document(ctx, base.Name, data, func(string, []byte) (string, error) {
+		return "", nil
+	})
+	if err != nil {
+		return ReadAssetResult{}, invalid("could not extract text from DOCX: %s", err.Error())
+	}
+	return paginateAssetText(base, file.Body, req)
+}
+
+func readTextAsset(f *os.File, base ReadAssetResult, req ReadAssetRequest) (ReadAssetResult, error) {
+	if base.SizeBytes > convert.MaxSourceBytes {
+		return ReadAssetResult{}, invalid("text asset exceeds %d MiB limit", convert.MaxSourceBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, convert.MaxSourceBytes+1))
+	if err != nil {
+		return ReadAssetResult{}, vaultFailure(err)
+	}
+	if len(data) > convert.MaxSourceBytes {
+		return ReadAssetResult{}, invalid("text asset exceeds %d MiB limit", convert.MaxSourceBytes>>20)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		base.Kind = "binary"
+		base.Note = fmt.Sprintf("File contains binary NUL bytes (%d bytes) and cannot be read as UTF-8 text.", base.SizeBytes)
+		return base, nil
+	}
+	text := string(data)
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "\uFFFD")
+	}
+	base.Kind = "text"
+	return paginateAssetText(base, text, req)
+}
+
+func paginateAssetText(base ReadAssetResult, full string, req ReadAssetRequest) (ReadAssetResult, error) {
+	if req.Offset < 0 || req.MaxChars < 0 {
+		return ReadAssetResult{}, invalid("offset and maxChars must be nonnegative")
+	}
+	maxChars := req.MaxChars
+	if maxChars == 0 {
+		maxChars = defaultReadAssetMaxChars
+	}
+	if maxChars > maxReadAssetMaxChars {
+		maxChars = maxReadAssetMaxChars
+	}
+	runes := []rune(full)
+	totalChars := len(runes)
+	start := min(req.Offset, totalChars)
+	end := min(start+maxChars, totalChars)
+	base.Offset = start
+	base.TotalChars = totalChars
+	base.Text = string(runes[start:end])
+	if end < totalChars {
+		base.Truncated = true
+		base.NextOffset = end
+	}
+	return base, nil
+}
+
+func sliceRunes(s string, start, length int) string {
+	runes := []rune(s)
+	if start >= len(runes) || length <= 0 {
+		return ""
+	}
+	end := min(start+length, len(runes))
+	return string(runes[start:end])
+}
+
+func isReadableTextAssetExt(ext string) bool {
+	switch ext {
+	case ".txt", ".md", ".markdown", ".edzet",
+		".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml",
+		".bib", ".ris", ".csl", ".html", ".htm",
+		".css", ".js", ".ts", ".py", ".sql", ".log", ".ini", ".toml":
+		return true
+	default:
+		return false
+	}
+}
+
+func classifyBinaryAssetKind(ext string) string {
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".avif", ".bmp", ".ico", ".heic", ".heif", ".tif", ".tiff":
+		return "image"
+	case ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".opus", ".wma":
+		return "audio"
+	case ".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".ogv":
+		return "video"
+	case ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar":
+		return "archive"
+	default:
+		return "binary"
+	}
 }
 
 // NotifyMediaAdded emits a workspace:changed media delta so open vault Files

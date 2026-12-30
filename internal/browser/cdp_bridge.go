@@ -293,13 +293,16 @@ func (b *CDPBridge) Snapshot(ctx context.Context, endpoint, tabID string, opts S
 
 	nodes := convertAXNodes(raw.Tree, opts.InteractiveOnly, opts.MaxDepth, 1)
 	res := SnapshotResult{
-		TabID:      tabID,
-		URL:        raw.URL,
-		Title:      raw.Title,
-		Epoch:      raw.Generation,
-		Nodes:      nodes,
-		Truncated:  raw.Truncated,
-		CapturedAt: time.Now().UTC().Format(time.RFC3339),
+		TabID:       tabID,
+		URL:         raw.URL,
+		Title:       raw.Title,
+		ContentType: raw.ContentType,
+		IsPDF:       raw.IsPDF,
+		PDFURL:      raw.PDFURL,
+		Epoch:       raw.Generation,
+		Nodes:       nodes,
+		Truncated:   raw.Truncated,
+		CapturedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	if opts.IncludeText {
 		res.Text = raw.Text

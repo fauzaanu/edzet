@@ -214,14 +214,17 @@ type SnapshotNode struct {
 
 // SnapshotResult is the structured output of a page snapshot.
 type SnapshotResult struct {
-	TabID      string         `json:"tabId"`
-	URL        string         `json:"url"`
-	Title      string         `json:"title"`
-	Epoch      uint64         `json:"epoch"`
-	Text       string         `json:"text,omitempty"`
-	Nodes      []SnapshotNode `json:"nodes,omitempty"`
-	Truncated  bool           `json:"truncated,omitempty"`
-	CapturedAt string         `json:"capturedAt"`
+	TabID       string         `json:"tabId"`
+	URL         string         `json:"url"`
+	Title       string         `json:"title"`
+	ContentType string         `json:"contentType,omitempty"`
+	IsPDF       bool           `json:"isPdf,omitempty"`
+	PDFURL      string         `json:"-"`
+	Epoch       uint64         `json:"epoch"`
+	Text        string         `json:"text,omitempty"`
+	Nodes       []SnapshotNode `json:"nodes,omitempty"`
+	Truncated   bool           `json:"truncated,omitempty"`
+	CapturedAt  string         `json:"capturedAt"`
 }
 
 // ActionRequest describes an interactive browser action invoked by an agent.

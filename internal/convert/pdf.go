@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -8,6 +9,8 @@ import (
 	"edzet/internal/vault"
 	"golang.org/x/text/unicode/norm"
 )
+
+const maxPDFPages = 2000
 
 var pdfLineReplacer = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n\n")
 
@@ -46,6 +49,77 @@ func normalizeArabicPresentationForms(line string) string {
 	return clean.String()
 }
 
+// ExtractPDFPages extracts cleaned, Unicode-normalized plain text for each
+// page of a PDF document (1-to-1 with PDF page order, empty string for
+// image-only pages). Extraction is capped at 2,000 pages and 16 MiB of text.
+func ExtractPDFPages(data []byte) ([]string, error) {
+	return ExtractPDFPagesContext(context.Background(), data)
+}
+
+// ExtractPDFPagesContext is like ExtractPDFPages but respects ctx cancellation.
+func ExtractPDFPagesContext(ctx context.Context, data []byte) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("empty PDF data")
+	}
+	if len(data) > MaxBinaryBytes {
+		return nil, fmt.Errorf("PDF exceeds %d MiB", MaxBinaryBytes>>20)
+	}
+	raw, err := pdf(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	return splitNormalizedPDFPages(raw)
+}
+
+// splitNormalizedPDFPages splits extractor output delimited by form feeds into
+// cleaned per-page strings while preserving original page indices and enforcing
+// the 2,000-page and 16 MiB output caps.
+func splitNormalizedPDFPages(value string) ([]string, error) {
+	if value == "" {
+		return nil, nil
+	}
+	value = pdfLineReplacer.Replace(value)
+	// Both PDFKit and Poppler emit a form feed after each page; strip the single
+	// trailing form feed so an empty final page is still preserved accurately.
+	value = strings.TrimSuffix(value, "\f")
+	parts := strings.Split(value, "\f")
+	if len(parts) > maxPDFPages {
+		return nil, fmt.Errorf("PDF exceeds 2,000 pages")
+	}
+	pages := make([]string, len(parts))
+	totalBytes := 0
+	for i, raw := range parts {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			pages[i] = ""
+			continue
+		}
+		var page strings.Builder
+		page.Grow(len(raw))
+		first := true
+		for line := range strings.SplitSeq(raw, "\n") {
+			if !first {
+				page.WriteByte('\n')
+			}
+			first = false
+			cleaned := normalizeArabicPresentationForms(line)
+			page.WriteString(cleaned)
+			if totalBytes+page.Len() > MaxSourceBytes {
+				return nil, fmt.Errorf("extracted PDF text exceeds 16 MiB")
+			}
+		}
+		pages[i] = page.String()
+		totalBytes += len(pages[i])
+	}
+	return pages, nil
+}
+
 // Both extractors delimit pages with a form feed. Only the converter can
 // create rich page breaks. Text resembling Edzet markup remains literal.
 func pdfPages(value string) (Result, error) {
@@ -59,7 +133,7 @@ func pdfPages(value string) (Result, error) {
 			continue
 		}
 		pages++
-		if pages > 2000 {
+		if pages > maxPDFPages {
 			return Result{}, fmt.Errorf("PDF exceeds 2,000 text pages")
 		}
 		if pages > 1 {

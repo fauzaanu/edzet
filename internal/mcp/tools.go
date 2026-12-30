@@ -353,6 +353,27 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	// media
+	tool(cat, "media", "read_asset", "Read text from a vault asset in .edzet-assets/ or assets/ (supports page-ranged PDF extraction, DOCX, CSV, JSON, BibTeX/RIS, and text files). Use with edzet_browser_download to read downloaded PDFs with exact page numbers.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID string `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the current project or open folder"`
+		Path      string `json:"path" jsonschema:"Vault-relative asset path under .edzet-assets/ or assets/, such as .edzet-assets/paper.pdf"`
+		StartPage int    `json:"startPage,omitempty" jsonschema:"1-indexed starting PDF page number (default 1)"`
+		EndPage   int    `json:"endPage,omitempty" jsonschema:"1-indexed ending PDF page number inclusive (default min(startPage+4, totalPages))"`
+		Offset    int    `json:"offset,omitempty" jsonschema:"Character offset for reading non-PDF text or DOCX assets (default 0)"`
+		MaxChars  int    `json:"maxChars,omitempty" jsonschema:"Maximum characters to return for non-PDF text or DOCX assets (default 24000)"`
+	}) (app.ReadAssetResult, error) {
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return app.ReadAssetResult{}, err
+		}
+		return w.ReadVaultAsset(ctx, app.ReadAssetRequest{
+			ProjectID: projectID,
+			Path:      in.Path,
+			StartPage: in.StartPage,
+			EndPage:   in.EndPage,
+			Offset:    in.Offset,
+			MaxChars:  in.MaxChars,
+		})
+	})
 	tool(cat, "media", "import_media", "Save an image, video or audio file of up to 8 MiB into the project vault's assets folder. Returns its vault path and Markdown to embed it in a document.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID  string `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the current project or open folder"`
 		Filename   string `json:"filename" jsonschema:"File name with a supported media extension, such as cover.png"`
