@@ -239,7 +239,7 @@ func (m *Manager) DownloadAsset(ctx context.Context, req DownloadRequest) (Downl
 	}
 	committed = true
 
-	vaultPath := "assets/" + finalName
+	vaultPath := vaultAssetDirPrefix(assetsDir) + "/" + finalName
 	result := DownloadResult{
 		VaultPath: vaultPath,
 		Filename:  finalName,
@@ -304,7 +304,7 @@ func (m *Manager) handleDownloadUpdated(tabID, fullPath, state string, receivedB
 			sizeBytes = info.Size()
 		}
 	}
-	vaultPath := "assets/" + filename
+	vaultPath := vaultAssetDirPrefix(filepath.Dir(cleanedPath)) + "/" + filename
 	m.emitChanged(ChangedEvent{
 		Operation: "download_completed",
 		TabID:     tabID,
@@ -780,8 +780,16 @@ func mimeFromExtension(ext string) string {
 	return extensionToMIME[strings.ToLower(strings.TrimSpace(ext))]
 }
 
+func vaultAssetDirPrefix(assetsDir string) string {
+	base := filepath.Base(filepath.Clean(strings.TrimSpace(assetsDir)))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ".edzet-assets"
+	}
+	return base
+}
+
 func formatDownloadMarkdown(filename, vaultPath, mimeType string) string {
-	linkTarget := "assets/" + encodeMarkdownFilename(strings.TrimPrefix(vaultPath, "assets/"))
+	linkTarget := encodeMarkdownVaultPath(vaultPath)
 	if strings.HasPrefix(strings.ToLower(mimeType), "image/") {
 		alt := strings.TrimSuffix(filename, filepath.Ext(filename))
 		if strings.TrimSpace(alt) == "" {
@@ -790,6 +798,13 @@ func formatDownloadMarkdown(filename, vaultPath, mimeType string) string {
 		return fmt.Sprintf("![%s](%s)", escapeMarkdownBracket(alt), linkTarget)
 	}
 	return fmt.Sprintf("[%s](%s)", escapeMarkdownBracket(filename), linkTarget)
+}
+
+func encodeMarkdownVaultPath(vaultPath string) string {
+	if dir, file, ok := strings.Cut(vaultPath, "/"); ok && dir != "" {
+		return dir + "/" + encodeMarkdownFilename(file)
+	}
+	return ".edzet-assets/" + encodeMarkdownFilename(vaultPath)
 }
 
 func escapeMarkdownBracket(text string) string {

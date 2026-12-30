@@ -20,6 +20,8 @@ type WorkspaceService struct {
 	appearance *mcp.AppearanceBridge
 	pickFolder func() (string, error)
 	pickFile   func(kind, pattern string) (string, error)
+	revealPath func(string) error
+	openPath   func(string) error
 }
 
 func NewWorkspaceService(gate *CoreGate, workspace *app.Workspace, appearance *mcp.AppearanceBridge, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
@@ -164,6 +166,60 @@ func (s *WorkspaceService) DeleteMedia(ctx context.Context, path string, force b
 		return err
 	}
 	return s.workspace.DeleteMedia(ctx, path, force)
+}
+
+// ListFolderAssets lists all regular files in the open vault's .edzet-assets/ and assets/ folders.
+func (s *WorkspaceService) ListFolderAssets(ctx context.Context) ([]vault.VaultAsset, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListFolderAssets(ctx)
+}
+
+// ListAllFolderFiles lists all non-internal regular files in the open vault root and 1-level visible subfolders.
+func (s *WorkspaceService) ListAllFolderFiles(ctx context.Context) ([]vault.FolderEntry, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListAllFolderFiles(ctx)
+}
+
+// RevealVaultFile validates relPath is strictly confined inside the open vault and reveals it in the OS file manager.
+func (s *WorkspaceService) RevealVaultFile(ctx context.Context, relPath string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	fullPath, err := s.workspace.ResolveVaultFile(relPath)
+	if err != nil {
+		return err
+	}
+	if s.revealPath != nil {
+		return s.revealPath(fullPath)
+	}
+	return openExport(fullPath, true)
+}
+
+// OpenVaultFile validates relPath is strictly confined inside the open vault and opens it with the OS default app.
+func (s *WorkspaceService) OpenVaultFile(ctx context.Context, relPath string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	fullPath, err := s.workspace.ResolveVaultFile(relPath)
+	if err != nil {
+		return err
+	}
+	if s.openPath != nil {
+		return s.openPath(fullPath)
+	}
+	return openExport(fullPath, false)
+}
+
+// DeleteVaultAsset removes one regular file strictly confined to .edzet-assets/<name> or assets/<name>.
+func (s *WorkspaceService) DeleteVaultAsset(ctx context.Context, relPath string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.workspace.DeleteVaultAsset(ctx, relPath)
 }
 
 func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, error) {

@@ -93,6 +93,115 @@ func (w *Workspace) AssetsDir() (string, error) {
 	return filepath.Join(disk.Path, vault.MediaDir), nil
 }
 
+// BrowserAssetsDir returns the canonical path to the open vault's .edzet-assets/
+// directory for browser downloads, verifying that an existing entry is a real
+// directory (never a symlink) inside the open vault.
+func (w *Workspace) BrowserAssetsDir() (string, error) {
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	defer disk.Close()
+	dirPath := filepath.Join(disk.Path, vault.BrowserAssetsDir)
+	if info, statErr := os.Lstat(dirPath); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", invalid("%s must be a real directory inside the vault", vault.BrowserAssetsDir)
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return "", vaultFailure(statErr)
+	}
+	return dirPath, nil
+}
+
+// ListFolderAssets lists all regular files inside the open vault's .edzet-assets/
+// and legacy assets/ directories (any extension), sorted by modification time descending.
+func (w *Workspace) ListFolderAssets(ctx context.Context) ([]vault.VaultAsset, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	defer disk.Close()
+	items, err := disk.ListAllAssets()
+	if err != nil {
+		return nil, vaultFailure(err)
+	}
+	return items, nil
+}
+
+// ListAllFolderFiles lists all non-internal regular files in the open vault root
+// and 1-level visible subfolders.
+func (w *Workspace) ListAllFolderFiles(ctx context.Context) ([]vault.FolderEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	defer disk.Close()
+	entries, err := disk.ListAllFolderFiles()
+	if err != nil {
+		return nil, vaultFailure(err)
+	}
+	return entries, nil
+}
+
+// ResolveVaultFile validates that relPath names a non-escaping, non-symlink
+// regular file inside the open vault and returns its canonical absolute path.
+func (w *Workspace) ResolveVaultFile(relPath string) (string, error) {
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	defer disk.Close()
+	fullPath, err := disk.ConfinedFilePath(relPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", &model.Error{Code: model.ErrNotFound, Message: "vault file not found: " + relPath}
+		}
+		return "", invalid("invalid vault file path: %s", err.Error())
+	}
+	return fullPath, nil
+}
+
+// DeleteVaultAsset removes one regular file of any extension strictly confined
+// to .edzet-assets/<name> or assets/<name> and emits workspace:changed.
+func (w *Workspace) DeleteVaultAsset(ctx context.Context, relPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	project := w.activeProject
+	w.vaultMu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer disk.Close()
+	if err := disk.DeleteAsset(relPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return &model.Error{Code: model.ErrNotFound, Message: "asset file not found: " + relPath}
+		}
+		return invalid("could not delete asset: %s", err.Error())
+	}
+	event := change("delete_media")
+	event.media = relPath
+	event.project(project)
+	w.emit(event)
+	return nil
+}
+
 // NotifyMediaAdded emits a workspace:changed media delta so open vault Files
 // and Media views refresh automatically when an asset is saved directly into
 // assets/ (such as by an embedded browser download).

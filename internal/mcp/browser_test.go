@@ -767,14 +767,14 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 	defer srv.Close()
 
 	sess := overHTTP(t, loop.URL, loop.Token)
-	assetsDir := filepath.Join(w.OpenVaultPath(), "assets")
+	assetsDir := filepath.Join(w.OpenVaultPath(), ".edzet-assets")
 
-	// 1. Normal image download into assets/ + workspace media event notification.
+	// 1. Normal image download into .edzet-assets/ + workspace media event notification.
 	var imgOut browser.DownloadResult
 	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/hero.png?token=topsecret_dl_tok")+`}`)), &imgOut); err != nil {
 		t.Fatal(err)
 	}
-	if imgOut.VaultPath != "assets/hero.png" || imgOut.Filename != "hero.png" || imgOut.MimeType != "image/png" || imgOut.SizeBytes != int64(len(pngBytes)) || imgOut.Markdown != "![hero](assets/hero.png)" {
+	if imgOut.VaultPath != ".edzet-assets/hero.png" || imgOut.Filename != "hero.png" || imgOut.MimeType != "image/png" || imgOut.SizeBytes != int64(len(pngBytes)) || imgOut.Markdown != "![hero](.edzet-assets/hero.png)" {
 		t.Fatalf("unexpected image download output: %+v", imgOut)
 	}
 	if strings.Contains(imgOut.URL, "topsecret_dl_tok") || strings.Contains(imgOut.FinalURL, "topsecret_dl_tok") {
@@ -801,27 +801,27 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/doc")+`}`)), &pdf1); err != nil {
 		t.Fatal(err)
 	}
-	if pdf1.Filename != "annual-report.pdf" || pdf1.VaultPath != "assets/annual-report.pdf" || pdf1.Markdown != "[annual-report.pdf](assets/annual-report.pdf)" {
+	if pdf1.Filename != "annual-report.pdf" || pdf1.VaultPath != ".edzet-assets/annual-report.pdf" || pdf1.Markdown != "[annual-report.pdf](.edzet-assets/annual-report.pdf)" {
 		t.Fatalf("unexpected pdf1 output: %+v", pdf1)
 	}
 	var pdf2 browser.DownloadResult
 	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/doc")+`}`)), &pdf2); err != nil {
 		t.Fatal(err)
 	}
-	if pdf2.Filename != "annual-report-2.pdf" || pdf2.VaultPath != "assets/annual-report-2.pdf" {
+	if pdf2.Filename != "annual-report-2.pdf" || pdf2.VaultPath != ".edzet-assets/annual-report-2.pdf" {
 		t.Fatalf("expected collision-suffixed annual-report-2.pdf, got %+v", pdf2)
 	}
 
-	// 3. Traversal filename sanitization keeps file confined inside assets/.
+	// 3. Traversal filename sanitization keeps file confined inside .edzet-assets/.
 	var travOut browser.DownloadResult
 	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/doc")+`,"filename":"../../evil/escape.pdf"}`)), &travOut); err != nil {
 		t.Fatal(err)
 	}
-	if travOut.Filename != "escape.pdf" || travOut.VaultPath != "assets/escape.pdf" {
-		t.Fatalf("expected sanitized assets/escape.pdf, got %+v", travOut)
+	if travOut.Filename != "escape.pdf" || travOut.VaultPath != ".edzet-assets/escape.pdf" {
+		t.Fatalf("expected sanitized .edzet-assets/escape.pdf, got %+v", travOut)
 	}
 	if _, err := os.Stat(filepath.Join(assetsDir, "escape.pdf")); err != nil {
-		t.Fatalf("expected assets/escape.pdf on disk: %v", err)
+		t.Fatalf("expected .edzet-assets/escape.pdf on disk: %v", err)
 	}
 
 	// 4. URLPolicy blocks direct and redirected loopback MCP and file:// / javascript:.

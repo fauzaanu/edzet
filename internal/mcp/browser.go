@@ -201,7 +201,7 @@ type browserDownloadInput struct {
 	URL        string `json:"url" jsonschema:"http:// or https:// URL of the asset or file to download"`
 	TabID      string `json:"tab_id,omitempty" jsonschema:"Optional browser tab ID whose session cookies and Referer should be used; pass the returned id in parallel work"`
 	TabIDCamel string `json:"tabId,omitempty" jsonschema:"Alias for tab_id"`
-	Filename   string `json:"filename,omitempty" jsonschema:"Optional desired filename (sanitized and saved inside the open vault's assets/ folder)"`
+	Filename   string `json:"filename,omitempty" jsonschema:"Optional desired filename (sanitized and saved inside the open vault's .edzet-assets/ folder)"`
 }
 
 type browserListAnnotationsInput struct {
@@ -674,7 +674,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
-	tool(cat, category, "browser_download", "Download a media asset or file (image, PDF, CSV, video, audio, etc.) from an http:// or https:// URL into the open vault's assets/ folder using the active browser tab's session cookies and URL policy (no size cap). Returns its vault path, MIME type, size, and Markdown embed/link.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserDownloadInput) (browser.DownloadResult, error) {
+	tool(cat, category, "browser_download", "Download a media asset or file (image, PDF, CSV, video, audio, etc.) from an http:// or https:// URL into the open vault's .edzet-assets/ folder using the active browser tab's session cookies and URL policy (no size cap). Returns its vault path, MIME type, size, and Markdown embed/link.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserDownloadInput) (browser.DownloadResult, error) {
 		if err := mgr.EnsureAIAccess(); err != nil {
 			return browser.DownloadResult{}, err
 		}
@@ -685,7 +685,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return browser.DownloadResult{}, err
 		}
-		assetsDir := filepath.Join(folderPath, vault.MediaDir)
+		assetsDir := filepath.Join(folderPath, vault.BrowserAssetsDir)
 		tabID := strings.TrimSpace(in.TabID)
 		if tabID == "" {
 			tabID = strings.TrimSpace(in.TabIDCamel)

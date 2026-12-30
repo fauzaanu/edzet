@@ -340,5 +340,5 @@ func (m *Manager) SaveScreenshotToVault(ctx context.Context, assetsDir, filename
 		return "", "", NewError(model.ErrUnavailable, "failed saving screenshot in vault assets/: "+RedactError(err))
 	}
 	committed = true
-	return "assets/" + finalName, finalName, nil
+	return vaultAssetDirPrefix(resolvedDir) + "/" + finalName, finalName, nil
 }

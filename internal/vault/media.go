@@ -160,6 +160,31 @@ func (d *Disk) OpenMediaWithInfo(name string) (*os.File, fs.FileInfo, MediaType,
 	if !ok {
 		return nil, nil, MediaType{}, os.ErrNotExist
 	}
+	if strings.HasPrefix(name, MediaDir+"/") || strings.HasPrefix(name, BrowserAssetsDir+"/") {
+		dir, base, valid := assetDirAndName(name)
+		if !valid {
+			return nil, nil, MediaType{}, os.ErrNotExist
+		}
+		assets, err := d.openAssetDir(dir)
+		if err != nil {
+			return nil, nil, MediaType{}, os.ErrNotExist
+		}
+		defer assets.Close()
+		info, err := assets.Lstat(base)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, nil, MediaType{}, os.ErrNotExist
+		}
+		file, err := assets.Open(base)
+		if err != nil {
+			return nil, nil, MediaType{}, err
+		}
+		actual, err := file.Stat()
+		if err != nil || !os.SameFile(info, actual) {
+			file.Close()
+			return nil, nil, MediaType{}, os.ErrNotExist
+		}
+		return file, actual, media, nil
+	}
 	info, err := d.checked(name)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, nil, MediaType{}, os.ErrNotExist
@@ -256,8 +281,12 @@ func MediaMiddlewareWithOpener(openFile func(name string) (*os.File, fs.FileInfo
 	})
 }
 
-// MediaDir is the vault folder that holds imported media.
+// MediaDir is the vault folder that holds imported document media.
 const MediaDir = "assets"
+
+// BrowserAssetsDir is the vault folder that holds browser-downloaded assets
+// (PDFs, images, archives, data files, etc.) without cluttering the vault root.
+const BrowserAssetsDir = ".edzet-assets"
 
 // MediaFile is one supported media file directly inside the assets folder.
 type MediaFile struct {
@@ -269,25 +298,55 @@ type MediaFile struct {
 	ModTime time.Time
 }
 
-// openAssets opens the assets folder as its own root after confirming that it
-// is a real directory, not a symlink, inside the vault.
-func (d *Disk) openAssets() (*os.Root, error) {
-	info, err := d.checked(MediaDir)
+// assetDirAndName validates a flat vault-relative asset path under assets/ or
+// .edzet-assets/, rejecting traversal, nested paths, hidden files, and unsafe
+// characters.
+func assetDirAndName(relative string) (dir, name string, ok bool) {
+	switch {
+	case strings.HasPrefix(relative, MediaDir+"/"):
+		dir = MediaDir
+		name = strings.TrimPrefix(relative, MediaDir+"/")
+	case strings.HasPrefix(relative, BrowserAssetsDir+"/"):
+		dir = BrowserAssetsDir
+		name = strings.TrimPrefix(relative, BrowserAssetsDir+"/")
+	default:
+		return "", "", false
+	}
+	if name == "" || strings.HasPrefix(name, ".") || path.Base(name) != name || strings.ContainsAny(name, "/\\:\x00") {
+		return "", "", false
+	}
+	return dir, name, true
+}
+
+// openAssetDir opens an asset folder (assets or .edzet-assets) as its own
+// confined os.Root after confirming that it is a real directory, not a symlink,
+// inside the vault.
+func (d *Disk) openAssetDir(dir string) (*os.Root, error) {
+	if dir != MediaDir && dir != BrowserAssetsDir {
+		return nil, errors.New("unsupported asset directory")
+	}
+	info, err := d.checked(dir)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, errors.New("assets must be a real directory inside the vault")
+		return nil, fmt.Errorf("%s must be a real directory inside the vault", dir)
 	}
-	assets, err := d.root.OpenRoot(MediaDir)
+	assets, err := d.root.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	if actual, err := assets.Stat("."); err != nil || !os.SameFile(info, actual) {
 		_ = assets.Close()
-		return nil, errors.New("assets directory changed")
+		return nil, fmt.Errorf("%s directory changed", dir)
 	}
 	return assets, nil
+}
+
+// openAssets opens the assets folder as its own root after confirming that it
+// is a real directory, not a symlink, inside the vault.
+func (d *Disk) openAssets() (*os.Root, error) {
+	return d.openAssetDir(MediaDir)
 }
 
 // ListMedia reports the supported media files in the assets folder, sorted by
@@ -323,13 +382,14 @@ func (d *Disk) ListMedia() ([]MediaFile, error) {
 	return files, nil
 }
 
-// MediaName validates a vault-relative media path such as assets/photo.png and
-// returns the file name. Paths outside assets, nested paths, traversal, hidden
-// files and unsupported types are rejected.
+// MediaName validates a vault-relative media path such as assets/photo.png or
+// .edzet-assets/photo.png and returns the file name. Paths outside assets/ and
+// .edzet-assets/, nested paths, traversal, hidden files and unsupported types
+// are rejected.
 func MediaName(relative string) (string, error) {
-	name, ok := strings.CutPrefix(relative, MediaDir+"/")
-	if !ok || name == "" || strings.HasPrefix(name, ".") || path.Base(name) != name || strings.ContainsAny(name, "/\\:\x00") {
-		return "", errors.New("media path must name a file directly inside assets/")
+	_, name, ok := assetDirAndName(relative)
+	if !ok {
+		return "", errors.New("media path must name a file directly inside assets/ or .edzet-assets/")
 	}
 	if _, ok := MediaPath(name); !ok {
 		return "", errors.New("unsupported media type")
@@ -337,14 +397,17 @@ func MediaName(relative string) (string, error) {
 	return name, nil
 }
 
-// DeleteMedia removes one regular media file from the assets folder. The
-// removal goes through the assets root, so a symlink is never followed.
+// DeleteMedia removes one regular media file from assets/ or .edzet-assets/.
+// The removal goes through the confined asset root, so a symlink is never followed.
 func (d *Disk) DeleteMedia(relative string) error {
-	name, err := MediaName(relative)
-	if err != nil {
-		return err
+	dir, name, ok := assetDirAndName(relative)
+	if !ok {
+		return errors.New("media path must name a file directly inside assets/ or .edzet-assets/")
 	}
-	assets, err := d.openAssets()
+	if _, ok := MediaPath(name); !ok {
+		return errors.New("unsupported media type")
+	}
+	assets, err := d.openAssetDir(dir)
 	if err != nil {
 		return err
 	}
@@ -372,6 +435,9 @@ func MediaReferences(relative string) []string {
 // MediaURL percent-encodes a vault media path the way the editor writes it
 // into Markdown.
 func MediaURL(relative string) string {
+	if name, ok := strings.CutPrefix(relative, BrowserAssetsDir+"/"); ok {
+		return BrowserAssetsDir + "/" + uriComponent(name)
+	}
 	return MediaDir + "/" + uriComponent(strings.TrimPrefix(relative, MediaDir+"/"))
 }
 

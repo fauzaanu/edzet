@@ -132,8 +132,9 @@
   import { t } from '../i18n.svelte'
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
-  import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
+  import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Table, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
+  import { Events } from '../core/runtime'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { documentFormats } from '../export/formats'
@@ -147,7 +148,19 @@
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
   import { lazy } from '../lazy.svelte'
   import type { DeckStarterChoice } from './StarterDeckPopover.svelte'
-  import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard, type ProjectCounts } from '../api/workspace'
+  import { DocumentKind, ExportFormat, deleteVaultAsset, library, listAllFolderFiles, listFolderAssets, openVaultFile, record, revealVaultFile, workspace, type Document, type Folder, type FolderCard, type FolderEntry, type ProjectCounts, type VaultAsset, type VaultAssetKind } from '../api/workspace'
+  import {
+    assetExtBadge,
+    externalFolderEntries,
+    filterAssets,
+    formatAssetSize,
+    getFolderViewMode,
+    loadFolderViewModes,
+    nextFolderViewMode,
+    saveFolderViewModes,
+    setFolderViewMode,
+    type FolderViewMode,
+  } from './folderViewMode'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type ExportFormatEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
   import { fileEditors, type FileEditorEntry, type PluginVaultFile } from '../plugins/fileEditors.svelte'
@@ -235,7 +248,9 @@
   const path = $derived(studio.folder?.path ?? '')
   const groups = $derived(projects(studio.cards, focus, now))
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
-  const split = $derived(!needle && !settled && !!visible[0]?.active)
+  let folderModes = $state<Record<string, FolderViewMode>>(loadFolderViewModes())
+  const activeFolderMode = $derived<FolderViewMode>(getFolderViewMode(folderModes, path))
+  const split = $derived((!needle || activeFolderMode === 'assets') && !settled && !!visible[0]?.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const workingProjects = $derived(presence.workingProjects())
   const running = $derived(presence.workingFiles(studio.projectId))
@@ -245,7 +260,111 @@
   // Reuse checks the user already ran, only for the same saved revision.
   let checked = $state<Record<string, { version: number; count: number }>>({})
 
+  let folderAssets = $state.raw<VaultAsset[]>([])
+  let folderEntries = $state.raw<FolderEntry[]>([])
+  let assetsRevision = $state(0)
+  let assetsRequest = 0
+  let allFilesRequest = 0
+  let deleteAssetTarget = $state.raw<VaultAsset>()
+  let deletingAsset = $state(false)
+
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe, canvas: VectorSquare, design: PenTool }
+  const assetIcons: Record<VaultAssetKind, typeof File> = {
+    image: Image,
+    pdf: FileText,
+    audio: FileMusic,
+    video: Film,
+    archive: FileArchive,
+    data: Table,
+    file: File,
+  }
+  const assetIconFor = (kind: string) => assetIcons[(kind as VaultAssetKind) in assetIcons ? (kind as VaultAssetKind) : 'file']
+
+  async function refreshFolderAssets(expectedPath = path) {
+    if (!expectedPath) {
+      folderAssets = []
+      return
+    }
+    const req = ++assetsRequest
+    try {
+      const items = await listFolderAssets()
+      if (req === assetsRequest && path === expectedPath) folderAssets = items ?? []
+    } catch {
+      if (req === assetsRequest && path === expectedPath) folderAssets = []
+    }
+  }
+
+  async function refreshFolderAllFiles(expectedPath = path) {
+    if (!expectedPath) {
+      folderEntries = []
+      return
+    }
+    const req = ++allFilesRequest
+    try {
+      const items = await listAllFolderFiles()
+      if (req === allFilesRequest && path === expectedPath) folderEntries = items ?? []
+    } catch {
+      if (req === allFilesRequest && path === expectedPath) folderEntries = []
+    }
+  }
+
+  function selectFolderMode(folderPath: string, nextMode: FolderViewMode) {
+    if (!folderPath) return
+    closeTreeMenu()
+    folderModes = setFolderViewMode(folderModes, folderPath, nextMode)
+    saveFolderViewModes(folderModes)
+    if (nextMode === 'assets') void refreshFolderAssets(folderPath)
+    else if (nextMode === 'all') void refreshFolderAllFiles(folderPath)
+  }
+
+  function onFolderTabKeydown(event: KeyboardEvent, folderPath: string, currentMode: FolderViewMode) {
+    let nextMode: FolderViewMode | null = null
+    if (event.key === 'ArrowRight') nextMode = nextFolderViewMode(currentMode, 1)
+    else if (event.key === 'ArrowLeft') nextMode = nextFolderViewMode(currentMode, -1)
+    else if (event.key === 'Home') nextMode = 'edzet'
+    else if (event.key === 'End') nextMode = 'all'
+    if (!nextMode) return
+    event.preventDefault()
+    selectFolderMode(folderPath, nextMode)
+    const tablist = (event.currentTarget as HTMLElement | null)?.closest('[role="tablist"]')
+    const targetMode = nextMode
+    void tick().then(() => {
+      tablist?.querySelector<HTMLElement>(`[role="tab"][data-mode="${targetMode}"]`)?.focus()
+    })
+  }
+
+  async function runVaultFileAction(fn: () => Promise<void>) {
+    error = ''
+    try {
+      await fn()
+    } catch (cause) {
+      error = errorMessage(cause)
+    }
+  }
+
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard?.writeText(text)
+    } catch {
+      /* Clipboard may be unavailable in restricted contexts. */
+    }
+  }
+
+  async function confirmDeleteAsset() {
+    const asset = deleteAssetTarget
+    if (!asset || deletingAsset) return
+    deletingAsset = true
+    error = ''
+    try {
+      await deleteVaultAsset(asset.path)
+      deleteAssetTarget = undefined
+      await refreshFolderAssets(path)
+    } catch (cause) {
+      error = errorMessage(cause)
+    } finally {
+      deletingAsset = false
+    }
+  }
 
   const summaryTypes = [
     ['files', Files, 'file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
@@ -274,8 +393,37 @@
     const stop = onChatChanged(event => {
       if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++
     })
+    let stopBrowser: (() => void) | undefined
+    try {
+      stopBrowser = Events.On('browser:changed', event => {
+        if (event?.data?.operation === 'download_completed') assetsRevision++
+      })
+    } catch { /* Event runtime may be unavailable in isolated component tests. */ }
     const timer = setInterval(() => { now = Date.now() }, 300000)
-    return () => { stop(); clearInterval(timer) }
+    return () => { stop(); stopBrowser?.(); clearInterval(timer) }
+  })
+
+  $effect(() => {
+    const currentPath = path
+    void studio.mediaRevision
+    void assetsRevision
+    if (!currentPath) {
+      folderAssets = []
+      return
+    }
+    void untrack(() => refreshFolderAssets(currentPath))
+  })
+
+  $effect(() => {
+    const currentPath = path
+    void studio.documents
+    void studio.mediaRevision
+    void assetsRevision
+    if (!currentPath) {
+      folderEntries = []
+      return
+    }
+    void untrack(() => refreshFolderAllFiles(currentPath))
   })
 
   function update(project: string, patch: Partial<typeof focus[string]>) {
@@ -289,6 +437,9 @@
       closeTreeMenu()
       queuedSelectId = ''
       queuedFolderPath = ''
+      folderAssets = []
+      folderEntries = []
+      deleteAssetTarget = undefined
       if (current) update(current, { last: Date.now() })
       managingFolders = settled = false
       query = ''
@@ -322,7 +473,26 @@
   const sources = $derived(studio.importSources.filter(item => !needle || matches(item.name)))
   const customFiles = $derived(fileEditors.files.filter(file => matches(file.name)))
   const writableFormats = $derived(fileEditors.entries.filter(entry => entry.writable))
-  const resultCount = $derived(titleResults.length + textResults.length + sources.length + customFiles.length)
+  const filteredAssets = $derived(filterAssets(folderAssets, query))
+  const knownFolderPaths = $derived.by(() => {
+    const set = new Set<string>()
+    for (const file of fileEditors.files) set.add(file.path.toLocaleLowerCase())
+    for (const source of studio.importSources) {
+      const rel = source.folder ? source.folder + '/' + source.name : source.name
+      set.add(rel.toLocaleLowerCase())
+    }
+    return set
+  })
+  const externalFiles = $derived(externalFolderEntries(folderEntries, knownFolderPaths, ''))
+  const filteredExternalFiles = $derived(externalFolderEntries(folderEntries, knownFolderPaths, query))
+  const edzetFileCount = $derived(studio.documents.length + fileEditors.files.length + studio.importSources.length)
+  const allFileCount = $derived(edzetFileCount + externalFiles.length)
+  const resultCount = $derived(
+    activeFolderMode === 'assets'
+      ? filteredAssets.length
+      : titleResults.length + textResults.length + sources.length + customFiles.length
+        + (activeFolderMode === 'all' ? filteredExternalFiles.length : 0),
+  )
 
   $effect(() => {
     const text = query.trim()
@@ -591,6 +761,29 @@
       fileDialog = undefined
       await fileEditors.refresh()
     })
+  }
+
+  const fileStem = (name: string, ext: string) => (ext && name.toLowerCase().endsWith(ext.toLowerCase()) && name.length > ext.length)
+    ? name.slice(0, -ext.length) : name
+
+  function assetMenu(event: MouseEvent, asset: VaultAsset) {
+    error = ''
+    openMenu(event, 'asset:' + asset.path, [
+      { label: 'Open with default app', icon: ExternalLink, run: () => runVaultFileAction(() => openVaultFile(asset.path)) },
+      { label: 'Reveal in Finder', icon: FolderOpen, run: () => runVaultFileAction(() => revealVaultFile(asset.path)) },
+      { label: 'Copy path', icon: Copy, run: () => copyText(asset.path) },
+      'divider',
+      { label: t('delete'), icon: Trash2, danger: true, run: () => { error = ''; deleteAssetTarget = asset } },
+    ])
+  }
+
+  function externalFileMenu(event: MouseEvent, entry: FolderEntry) {
+    error = ''
+    openMenu(event, 'ext:' + entry.path, [
+      { label: 'Reveal in Finder', icon: FolderOpen, run: () => runVaultFileAction(() => revealVaultFile(entry.path)) },
+      { label: 'Open with default app', icon: ExternalLink, run: () => runVaultFileAction(() => openVaultFile(entry.path)) },
+      { label: 'Copy name', icon: Copy, run: () => copyText(entry.name) },
+    ])
   }
 
   function fileMenu(event: MouseEvent, file: PluginVaultFile) {
@@ -1354,6 +1547,68 @@
   {/each}
 {/snippet}
 
+{#snippet assetRows()}
+  {#if filteredAssets.length}
+    <ul class="ft-branch" role="presentation">
+      {#each filteredAssets as asset (asset.path)}
+        {@const Icon = assetIconFor(asset.kind)}
+        {@const extChip = assetExtBadge(asset.ext, asset.name)}
+        {@const sizeLabel = formatAssetSize(asset.sizeBytes)}
+        {@const displayName = fileStem(asset.name, asset.ext)}
+        <li class="ft-row file-card asset-row" class:menu-open={menuTarget === 'asset:' + asset.path}
+          oncontextmenu={event => assetMenu(event, asset)}>
+          <button class="ft-item" type="button"
+            title={asset.path + ' · ' + extChip + ' · ' + sizeLabel}
+            aria-haspopup="menu"
+            onclick={event => assetMenu(event, asset)}
+            ondblclick={() => void runVaultFileAction(() => openVaultFile(asset.path))}>
+            <span class="type-icon asset-icon" data-asset-kind={asset.kind}>
+              <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(displayName) ? 'dv' : undefined}>
+              {#if needle}{@render marked(displayName)}{:else}{displayName}{/if}
+            </bdi>
+            <span class="asset-meta">
+              <span class="ext-chip">{extChip}</span>
+              <span class="asset-size">{sizeLabel}</span>
+            </span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {:else if needle}
+    <p class="ft-empty">No matching assets</p>
+  {:else}
+    <div class="ft-empty-state">
+      <p class="ft-empty">No assets yet</p>
+      <p class="ft-empty-hint">Images and browser downloads appear here.</p>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet externalFileRows(items: FolderEntry[], search = false)}
+  {#each items as entry (entry.path)}
+    {@const Icon = assetIconFor(entry.kind)}
+    {@const extChip = assetExtBadge(entry.ext, entry.name)}
+    {@const displayName = fileStem(entry.name, entry.ext)}
+    <li class="ft-row file-card external-row" class:menu-open={menuTarget === 'ext:' + entry.path}
+      oncontextmenu={event => externalFileMenu(event, entry)}>
+      <button class="ft-item" type="button"
+        title={(entry.dir ? entry.dir + ' / ' : '') + entry.name + ' · Not opened in Edzet — click or right-click to reveal or open externally'}
+        aria-haspopup="menu"
+        onclick={event => externalFileMenu(event, entry)}>
+        <span class="type-icon external-icon">
+          <Icon size={15} strokeWidth={1.65} aria-hidden="true" />
+        </span>
+        <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(displayName) ? 'dv' : undefined}>
+          {#if search}{@render marked(displayName)}{:else}{displayName}{/if}
+        </bdi>
+        <span class="ext-chip">{extChip}</span>
+      </button>
+    </li>
+  {/each}
+{/snippet}
+
 {#snippet documents(items: Document[])}
   {#each items as document (document.id)}
     {@render fileCard(document)}
@@ -1569,9 +1824,53 @@
           {/if}
         </div>
         {#if card.active && studio.project}
-          <FileListPane label={name + ' files'}>
-            {@render tree()}
-            {#if !studio.documents.length && !sources.length && !customFiles.length}<p class="ft-empty">No files yet</p>{/if}
+          {@const folderTabItems = [
+            { id: 'edzet' as const, label: 'Edzet', count: edzetFileCount, tooltip: `Edzet files (${edzetFileCount})` },
+            { id: 'assets' as const, label: 'Assets', count: folderAssets.length, tooltip: `Assets & downloads (${folderAssets.length})` },
+            { id: 'all' as const, label: 'All', count: allFileCount, tooltip: `All files in folder (${allFileCount})` },
+          ]}
+          <div class="folder-tabs" role="tablist" aria-label={name + ' view'}>
+            {#each folderTabItems as tab (tab.id)}
+              {@const selected = activeFolderMode === tab.id}
+              <button
+                type="button"
+                role="tab"
+                class="folder-tab"
+                class:active={selected}
+                data-mode={tab.id}
+                aria-selected={selected}
+                tabindex={selected ? 0 : -1}
+                title={tab.tooltip}
+                onclick={() => selectFolderMode(card.path, tab.id)}
+                onkeydown={event => onFolderTabKeydown(event, card.path, tab.id)}
+              >
+                <span class="folder-tab-label">{tab.label}</span>
+                {#if tab.count > 0}
+                  <span class="folder-tab-count">{tab.count}</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+          <FileListPane label={name + (activeFolderMode === 'assets' ? ' assets' : activeFolderMode === 'all' ? ' all files' : ' files')}>
+            {#if activeFolderMode === 'assets'}
+              {@render assetRows()}
+            {:else if activeFolderMode === 'all'}
+              {@render tree()}
+              {#if externalFiles.length}
+                {#if studio.documents.length || sources.length || customFiles.length}
+                  <div class="all-section-divider" aria-hidden="true"></div>
+                {/if}
+                <ul class="ft-branch external-branch" role="presentation">
+                  {@render externalFileRows(externalFiles)}
+                </ul>
+              {/if}
+              {#if !studio.documents.length && !sources.length && !customFiles.length && !externalFiles.length}
+                <p class="ft-empty">This folder is empty</p>
+              {/if}
+            {:else}
+              {@render tree()}
+              {#if !studio.documents.length && !sources.length && !customFiles.length}<p class="ft-empty">No files yet</p>{/if}
+            {/if}
           </FileListPane>
         {/if}
       </li>
@@ -1597,6 +1896,10 @@
   {#if sources.length}
     <p class="result-group">Available to import</p>
     <ul class="ft-branch">{@render importRows()}</ul>
+  {/if}
+  {#if activeFolderMode === 'all' && filteredExternalFiles.length}
+    <p class="result-group">Other files</p>
+    <ul class="ft-branch">{@render externalFileRows(filteredExternalFiles, true)}</ul>
   {/if}
   {#if !resultCount}
     <p class="ft-empty">No matches for “<bdi>{query.trim()}</bdi>”</p>
@@ -1649,7 +1952,7 @@
   {#if activeFile}
     <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} canvas={activeFile.kind === 'canvas' ? canvasStatus : undefined} {onreview} errorsOnly />
   {/if}
-  {#if error && !action && !fileDialog}<p role="alert" class="error ft-error">{error}</p>{/if}
+  {#if error && !action && !fileDialog && !deleteAssetTarget}<p role="alert" class="error ft-error">{error}</p>{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
@@ -1661,7 +1964,7 @@
       {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
     {:else if !studio.cards.length}
       <p class="ft-empty">{needle ? 'No open projects to search' : 'No open projects'}</p>
-    {:else if needle}
+    {:else if needle && activeFolderMode !== 'assets'}
       {@render results()}
     {:else if !visible.length}
       <p class="ft-empty">All projects are settled</p>
@@ -1683,6 +1986,21 @@
 {#if review && review.file.projectId === studio.projectId}
   <FileReview file={review.file} checks={review.checks}
     oncount={(file, count) => checked[file.id] = { version: file.version, count }} onclose={() => review = undefined} />
+{/if}
+
+{#if deleteAssetTarget}
+  {@const asset = deleteAssetTarget}
+  <Modal title="Delete asset" onclose={() => { if (!deletingAsset) deleteAssetTarget = undefined }}>
+    <p><bdi dir="auto">{asset.name}</bdi> · {t('confirmDelete')}</p>
+    <p class="asset-delete-path" dir="ltr">{asset.path}</p>
+    <div class="toolbar">
+      <button type="button" disabled={deletingAsset} onclick={() => { deleteAssetTarget = undefined }}>{t('cancel')}</button>
+      <button type="button" class="danger" disabled={deletingAsset} onclick={() => void confirmDeleteAsset()}>
+        <Trash2 size={15} strokeWidth={1.75} /> {t('delete')}
+      </button>
+    </div>
+    {#if error}<p role="alert" class="error">{error}</p>{/if}
+  </Modal>
 {/if}
 
 {#if fileDialog}
@@ -1931,9 +2249,146 @@
     flex: 0 1 auto;
     min-block-size: 0;
   }
-  .card.active .card-head { flex: none; }
+  .card.active .card-head { flex: none; padding-block-end: 9px; min-block-size: 66px; }
   .card.active .ft-branch { --project-bg: var(--file-panel); }
   .card.active .file-card.current { --row-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--file-panel)); }
+
+  /* Per-folder 3-way segmented control: Edzet | Assets | All */
+  .folder-tabs {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    margin: 0 8px 6px;
+    padding: 2px;
+    border-radius: 9px;
+    background: light-dark(
+      color-mix(in srgb, var(--ink) 6%, var(--project-bg)),
+      color-mix(in srgb, #000 22%, var(--project-bg))
+    );
+    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+    container-type: inline-size;
+  }
+  .folder-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-inline-size: 0;
+    block-size: 24px;
+    min-block-size: 24px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease), color 120ms var(--ease), box-shadow 120ms var(--ease);
+  }
+  .folder-tab:hover:not(.active) {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+  .folder-tab:focus-visible {
+    outline: none;
+    box-shadow: none;
+    color: var(--accent);
+    background: var(--selection);
+  }
+  .folder-tab.active {
+    background: light-dark(
+      var(--paper),
+      color-mix(in srgb, var(--ink) 14%, var(--project-bg))
+    );
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow:
+      0 1px 2px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 35%)),
+      inset 0 1px 0 light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 9%));
+  }
+  .folder-tab-label {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .folder-tab-count {
+    flex: none;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--quiet);
+    font-variant-numeric: tabular-nums;
+  }
+  .folder-tab.active .folder-tab-count { color: var(--muted); }
+  @container (max-width: 215px) {
+    .folder-tab { padding: 0 4px; font-size: 11.5px; }
+    .folder-tab-count { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .folder-tab { transition: none; }
+  }
+
+  /* Assets & external folder rows */
+  .asset-row .asset-icon { color: var(--muted); }
+  .asset-meta {
+    flex: none;
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .asset-size {
+    font-size: 11px;
+    color: var(--quiet);
+    font-variant-numeric: tabular-nums;
+    font-weight: 450;
+  }
+  .ext-chip {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 15px;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .external-row .ft-item {
+    color: var(--muted);
+    font-weight: 450;
+  }
+  .external-row .external-icon { color: var(--quiet); }
+  .external-row .ext-chip { margin-inline-start: auto; }
+  .external-row:hover .ft-item { color: var(--ink); }
+  .all-section-divider {
+    block-size: 1px;
+    margin: 7px 6px;
+    background: var(--line);
+  }
+  .ft-empty-state { padding: 10px 8px; }
+  .ft-empty-state .ft-empty { padding: 0; color: var(--muted); font-weight: 500; }
+  .ft-empty-hint {
+    margin: 3px 0 0;
+    color: var(--quiet);
+    font-size: var(--fs-12);
+    line-height: 1.4;
+  }
+  .asset-delete-path {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-family: var(--mono-font);
+    font-size: var(--fs-12);
+    word-break: break-all;
+  }
+  @container (max-width: 215px) {
+    .asset-meta .ext-chip { display: none; }
+  }
   .card:has(button.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
   .card-head {
     background: var(--project-bg);

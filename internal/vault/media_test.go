@@ -219,3 +219,80 @@ func TestMediaSymlinkedAssetsFolderIsNotListed(t *testing.T) {
 		t.Fatal("outside file was removed")
 	}
 }
+
+func TestBrowserAssetsMediaSupport(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	browserDir := filepath.Join(root, vault.BrowserAssetsDir)
+	check(t, os.MkdirAll(browserDir, 0o755))
+	check(t, os.WriteFile(filepath.Join(browserDir, "chart.png"), []byte("png-data"), 0o600))
+	check(t, os.WriteFile(filepath.Join(browserDir, ".edzet-download-tmp.png"), []byte("tmp"), 0o600))
+	check(t, os.MkdirAll(filepath.Join(browserDir, "nested"), 0o755))
+	check(t, os.WriteFile(filepath.Join(browserDir, "nested", "deep.png"), []byte("deep"), 0o600))
+	extFile := filepath.Join(outside, "secret.png")
+	check(t, os.WriteFile(extFile, []byte("secret"), 0o600))
+	check(t, os.Symlink(extFile, filepath.Join(browserDir, "link.png")))
+
+	disk := require[*vault.Disk](t)(vault.Open(root))
+	defer disk.Close()
+
+	// MediaName accepts .edzet-assets/<name> and rejects traversal, nested, hidden, unsupported.
+	gotName := require[string](t)(vault.MediaName(".edzet-assets/chart.png"))
+	if gotName != "chart.png" {
+		t.Fatalf("MediaName = %q, want chart.png", gotName)
+	}
+	for _, bad := range []string{
+		".edzet-assets/", ".edzet-assets/.edzet-download-tmp.png", ".edzet-assets/nested/deep.png",
+		".edzet-assets/../chart.png", ".edzet-assets/report.pdf", "other/chart.png",
+	} {
+		if _, err := vault.MediaName(bad); err == nil {
+			t.Errorf("MediaName accepted %q", bad)
+		}
+	}
+
+	// MediaURL preserves .edzet-assets/ prefix.
+	if got := vault.MediaURL(".edzet-assets/my chart (1).png"); got != ".edzet-assets/my%20chart%20%281%29.png" {
+		t.Fatalf("MediaURL = %q", got)
+	}
+
+	// OpenMedia & OpenMediaWithInfo open confined files in .edzet-assets/ and reject symlinks/nested/hidden.
+	f, info, mt, err := disk.OpenMediaWithInfo(".edzet-assets/chart.png")
+	if err != nil {
+		t.Fatalf("OpenMediaWithInfo(.edzet-assets/chart.png): %v", err)
+	}
+	_ = f.Close()
+	if info.Size() != 8 || mt.MIME != "image/png" {
+		t.Fatalf("unexpected OpenMediaWithInfo metadata: size=%d mt=%+v", info.Size(), mt)
+	}
+	for _, bad := range []string{
+		".edzet-assets/link.png",
+		".edzet-assets/.edzet-download-tmp.png",
+		".edzet-assets/nested/deep.png",
+		".edzet-assets/../chart.png",
+	} {
+		if badFile, _, err := disk.OpenMedia(bad); err == nil {
+			_ = badFile.Close()
+			t.Errorf("OpenMedia opened unsafe path %q", bad)
+		}
+	}
+
+	// MediaMiddleware serves .edzet-assets/ images over HTTP.
+	handler := vault.MediaMiddleware(func() (*vault.Disk, error) { return vault.Open(root) },
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, vault.MediaPrefix+".edzet-assets/chart.png", nil))
+	if resp.Code != http.StatusOK || resp.Body.String() != "png-data" || resp.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("unexpected HTTP response for .edzet-assets/chart.png: %d %q", resp.Code, resp.Body.String())
+	}
+
+	// DeleteMedia removes regular media in .edzet-assets/ and rejects symlinks.
+	if err := disk.DeleteMedia(".edzet-assets/link.png"); err == nil {
+		t.Fatal("DeleteMedia removed symlink in .edzet-assets/")
+	}
+	check(t, disk.DeleteMedia(".edzet-assets/chart.png"))
+	if _, err := os.Stat(filepath.Join(browserDir, "chart.png")); !os.IsNotExist(err) {
+		t.Fatalf("chart.png still exists: %v", err)
+	}
+	if _, err := os.Stat(extFile); err != nil {
+		t.Fatal("outside symlink target was removed")
+	}
+}

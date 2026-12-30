@@ -687,7 +687,7 @@ func runDesktop() error {
 			server.Events().Emit(browser.AnnotationEventName, event)
 		},
 		DownloadDirProvider: func() string {
-			assetsDir, err := domain.AssetsDir()
+			assetsDir, err := domain.BrowserAssetsDir()
 			if err != nil {
 				return ""
 			}

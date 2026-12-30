@@ -569,3 +569,91 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 		t.Fatalf("expected download canceled when no vault open, got (%q, %v)", p, ok)
 	}
 }
+
+func TestDownloadAssetIntoEdzetAssetsDir(t *testing.T) {
+	ctx := context.Background()
+	vaultRoot := t.TempDir()
+	browserAssetsDir := filepath.Join(vaultRoot, ".edzet-assets")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/chart.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(minimalValidPNG)
+		case "/brief.pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = w.Write([]byte("%PDF-1.7\nbrief\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var (
+		mu             sync.Mutex
+		completedPaths []string
+	)
+	be := newMockBackend()
+	mgr, err := NewManager(ManagerOptions{
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
+		DownloadDirProvider: func() string {
+			return browserAssetsDir
+		},
+		OnDownloadCompleted: func(vaultPath, _ string, _ int64) {
+			mu.Lock()
+			completedPaths = append(completedPaths, vaultPath)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	// 1. DownloadAsset uses DownloadDirProvider (.edzet-assets) and emits .edzet-assets/ paths & markdown.
+	imgRes, err := mgr.DownloadAsset(ctx, DownloadRequest{URL: srv.URL + "/chart.png"})
+	if err != nil {
+		t.Fatalf("DownloadAsset(chart.png): %v", err)
+	}
+	if imgRes.VaultPath != ".edzet-assets/chart.png" || imgRes.Markdown != "![chart](.edzet-assets/chart.png)" {
+		t.Fatalf("unexpected img DownloadResult: %+v", imgRes)
+	}
+	if _, err := os.Stat(filepath.Join(browserAssetsDir, "chart.png")); err != nil {
+		t.Fatalf("chart.png missing in .edzet-assets: %v", err)
+	}
+
+	pdfRes, err := mgr.DownloadAsset(ctx, DownloadRequest{URL: srv.URL + "/brief.pdf"})
+	if err != nil {
+		t.Fatalf("DownloadAsset(brief.pdf): %v", err)
+	}
+	if pdfRes.VaultPath != ".edzet-assets/brief.pdf" || pdfRes.Markdown != "[brief.pdf](.edzet-assets/brief.pdf)" {
+		t.Fatalf("unexpected pdf DownloadResult: %+v", pdfRes)
+	}
+
+	// 2. Native CEF download callbacks also target .edzet-assets/ and emit .edzet-assets/<name>.
+	tab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.mu.Lock()
+	cfg := be.cfg
+	be.mu.Unlock()
+
+	dest, ok := cfg.OnBeforeDownload(tab.ID, "https://example.com/archive.zip", "archive.zip")
+	if !ok || filepath.Base(filepath.Dir(dest)) != ".edzet-assets" || filepath.Base(dest) != "archive.zip" {
+		t.Fatalf("unexpected native dest: (%q, %v)", dest, ok)
+	}
+	if err := os.WriteFile(dest, []byte("PK\x03\x04"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.OnDownloadUpdated(tab.ID, dest, "complete", 4)
+
+	mu.Lock()
+	got := append([]string(nil), completedPaths...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != ".edzet-assets/archive.zip" {
+		t.Fatalf("OnDownloadCompleted = %v, want [.edzet-assets/archive.zip]", got)
+	}
+}

@@ -375,3 +375,90 @@ func TestImportMediaBackgroundSidebarVault(t *testing.T) {
 		t.Fatalf("ImportMediaFile on non-sidebar vault = %v, want ErrConflict", err)
 	}
 }
+
+func TestFolderAssetsAndFilesLifecycle(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	var events []WorkspaceChangedEvent
+	w := NewWorkspace(db, EventPublisher(func(ev WorkspaceChangedEvent) {
+		events = append(events, ev)
+	}))
+	opened, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// BrowserAssetsDir returns <vault>/.edzet-assets.
+	browserDir, err := w.BrowserAssetsDir()
+	if err != nil {
+		t.Fatalf("BrowserAssetsDir: %v", err)
+	}
+	if filepath.Base(browserDir) != vault.BrowserAssetsDir || filepath.Dir(browserDir) != opened.Path {
+		t.Fatalf("BrowserAssetsDir = %q, want %q", browserDir, filepath.Join(opened.Path, vault.BrowserAssetsDir))
+	}
+
+	// Create files in .edzet-assets/, assets/, and vault root.
+	if err := os.MkdirAll(browserDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(browserDir, "invoice.pdf"), []byte("%PDF-1.7"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ImportMediaBytes("cover.png", "aW1hZ2U="); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(opened.Path, "data.json"), []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	assets, err := w.ListFolderAssets(ctx)
+	if err != nil || len(assets) != 2 {
+		t.Fatalf("ListFolderAssets = %+v, err=%v", assets, err)
+	}
+
+	entries, err := w.ListAllFolderFiles(ctx)
+	if err != nil {
+		t.Fatalf("ListAllFolderFiles: %v", err)
+	}
+	foundJSON := false
+	for _, entry := range entries {
+		if entry.Path == "data.json" && !entry.Openable && entry.Kind == "data" {
+			foundJSON = true
+		}
+	}
+	if !foundJSON {
+		t.Fatalf("expected data.json in ListAllFolderFiles: %+v", entries)
+	}
+
+	// ResolveVaultFile confirms confinement and rejects traversal.
+	resolved, err := w.ResolveVaultFile(".edzet-assets/invoice.pdf")
+	if err != nil || resolved != filepath.Join(browserDir, "invoice.pdf") {
+		t.Fatalf("ResolveVaultFile = %q, err=%v", resolved, err)
+	}
+	if _, err := w.ResolveVaultFile("../outside.txt"); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ResolveVaultFile traversal = %v, want ErrValidation", err)
+	}
+
+	// DeleteVaultAsset deletes PDF in .edzet-assets/ and emits delete_media.
+	events = nil
+	if err := w.DeleteVaultAsset(ctx, ".edzet-assets/invoice.pdf"); err != nil {
+		t.Fatalf("DeleteVaultAsset: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(browserDir, "invoice.pdf")); !os.IsNotExist(err) {
+		t.Fatalf("invoice.pdf still exists: %v", err)
+	}
+	sawDelete := false
+	for _, ev := range events {
+		if ev.Operation == "delete_media" {
+			sawDelete = true
+		}
+	}
+	if !sawDelete {
+		t.Fatalf("expected delete_media workspace:changed event, got %+v", events)
+	}
+}
