@@ -4,13 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -104,65 +99,15 @@ func TestElectronBrowserManagerSystemManaged(t *testing.T) {
 	}
 }
 
-func TestCDPPortBlockingFromEnvAndShellNotification(t *testing.T) {
-	// Start three local listeners representing CDP ports discovered via:
-	// 1. EDZET_CDP_PORT env var at startup
-	// 2. shell.cdpReady notification with {"port": <int>}
-	// 3. shell.cdpReady notification with {"cdpBaseUrl": "http://127.0.0.1:<port>"}
-	var hits atomic.Int32
-	newDummyCDP := func() (*httptest.Server, int) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			hits.Add(1)
-			_, _ = w.Write([]byte("[]"))
-		}))
-		t.Cleanup(srv.Close)
-		u, err := url.Parse(srv.URL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		port, err := strconv.Atoi(u.Port())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return srv, port
-	}
-
-	_, envPort := newDummyCDP()
-	_, notifPort := newDummyCDP()
-	baseURLSrv, baseURLPort := newDummyCDP()
-	t.Setenv("EDZET_CDP_PORT", strconv.Itoa(envPort))
-
-	// Create a plugin manager with one network-enabled plugin.
-	pm := plugins.NewManager(t.TempDir(), nil)
-	pluginDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(pluginDir, "edzet-plugin.json"), []byte(`{"id":"netprobe","name":"NetProbe","permissions":["network"]}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pluginDir, "index.js"), []byte("export default {}"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pm.AddLocal(pluginDir); err != nil {
-		t.Fatal(err)
-	}
-	session, err := pm.IssueSession("netprobe")
-	if err != nil {
-		t.Fatal(err)
-	}
-
+func TestConfigureDesktopCoreGateDisablesBootstrapAndExposesHandshakeToken(t *testing.T) {
+	// Production / Electron mode: bootstrap disabled, handshake carries capability token.
 	gate, err := desktop.NewCoreGate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	shell, err := rpc.NewShellBridge()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer shell.Close()
+	configureDesktopCoreGate(gate, false)
 
-	srv, err := rpc.NewServer(rpc.Config{
-		CoreGate: gate,
-		Shell:    shell,
-	})
+	srv, err := rpc.NewServer(rpc.Config{CoreGate: gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,118 +117,42 @@ func TestCDPPortBlockingFromEnvAndShellNotification(t *testing.T) {
 		_ = srv.Shutdown(ctx)
 	})
 
-	be := electron.NewBackend(srv.Shell())
-	bm, err := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
-		CDP:        be.CDPProvider(),
-	})
+	hs := srv.Handshake()
+	if len(hs.CoreCapability) != 64 || !gate.VerifyToken(hs.CoreCapability) {
+		t.Fatalf("unexpected handshake CoreCapability length=%d", len(hs.CoreCapability))
+	}
+
+	resp, err := http.Post(srv.URL()+desktop.CoreBootstrapPath, "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bm.Close()
-
-	wireCDPPortBlocking(srv.Shell(), pm.Net(), bm)
-
-	assertPortBlocked := func(label string, port int) {
-		t.Helper()
-		portStr := strconv.Itoa(port)
-
-		// 1. Plugin NetProxy must block HTTP + WS across 127.0.0.1, localhost, [::1].
-		for _, target := range []string{
-			"http://127.0.0.1:" + portStr + "/json/list",
-			"http://localhost:" + portStr + "/json/version",
-			"http://[::1]:" + portStr + "/json/list",
-		} {
-			if _, err := pm.Net().Request(t.Context(), session, plugins.NetRequest{URL: target}); err == nil {
-				t.Errorf("%s: plugin HTTP request to %s was not blocked", label, target)
-			}
-		}
-		handler := pm.Net().Middleware(http.NotFoundHandler())
-		for _, target := range []string{
-			"ws://127.0.0.1:" + portStr + "/devtools/browser/1",
-			"ws://localhost:" + portStr + "/devtools/page/1",
-			"ws://[::1]:" + portStr + "/devtools/page/1",
-		} {
-			body, _ := json.Marshal(plugins.SocketRequest{URL: target})
-			req := httptest.NewRequest(http.MethodPost, plugins.IOPrefix+"net/ws/open", strings.NewReader(string(body)))
-			req.Header.Set(plugins.SessionHeader, session.Token)
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden {
-				t.Errorf("%s: plugin WS to %s returned %d, want 403", label, target, rec.Code)
-			}
-		}
-
-		// 2. Browser URLPolicy must block navigation and subresource/WS access on all loopback aliases.
-		policy := bm.URLPolicy()
-		for _, target := range []string{
-			"http://127.0.0.1:" + portStr + "/json/list",
-			"http://localhost:" + portStr + "/json/list",
-			"http://[::1]:" + portStr + "/json/list",
-		} {
-			if _, err := policy.ValidateNavigationURL(target); err == nil {
-				t.Errorf("%s: browser navigation to %s was not blocked", label, target)
-			}
-		}
-		for _, target := range []string{
-			"ws://127.0.0.1:" + portStr + "/devtools/browser/1",
-			"ws://localhost:" + portStr + "/devtools/page/1",
-			"ws://[::1]:" + portStr + "/devtools/page/1",
-		} {
-			if err := policy.ValidateResourceURL(target); err == nil {
-				t.Errorf("%s: browser WS resource %s was not blocked", label, target)
-			}
-		}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("disabled bootstrap returned %d, want 403", resp.StatusCode)
 	}
 
-	// Verify EDZET_CDP_PORT was blocked immediately at startup.
-	assertPortBlocked("EDZET_CDP_PORT", envPort)
-
-	// Connect a mock Electron shell and deliver shell.cdpReady notifications.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	hs := srv.Handshake()
-	wsConn, _, err := websocket.Dial(ctx, hs.ShellWS, &websocket.DialOptions{
-		HTTPHeader: http.Header{rpc.ShellTokenHeader: {hs.ShellToken}},
-	})
+	// Dev mode (EDZET_DEV=1): HTTP bootstrap remains enabled for standalone browser dev reload.
+	devGate, err := desktop.NewCoreGate()
 	if err != nil {
-		t.Fatalf("dial shell ws: %v", err)
+		t.Fatal(err)
 	}
-	defer wsConn.CloseNow()
-
-	sendNotif := func(params map[string]any) {
-		raw, _ := json.Marshal(map[string]any{
-			"method": "shell.cdpReady",
-			"params": params,
-		})
-		if err := wsConn.Write(ctx, websocket.MessageText, raw); err != nil {
-			t.Fatalf("write shell.cdpReady: %v", err)
-		}
+	configureDesktopCoreGate(devGate, true)
+	devSrv, err := rpc.NewServer(rpc.Config{CoreGate: devGate})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	sendNotif(map[string]any{"port": notifPort})
-	sendNotif(map[string]any{"cdpBaseUrl": baseURLSrv.URL})
-
-	// Wait briefly for the ShellBridge notification worker to process both notifications.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		_, err1 := bm.URLPolicy().ValidateNavigationURL("http://127.0.0.1:" + strconv.Itoa(notifPort))
-		_, err2 := bm.URLPolicy().ValidateNavigationURL("http://127.0.0.1:" + strconv.Itoa(baseURLPort))
-		if err1 != nil && err2 != nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for shell.cdpReady notifications to block CDP ports")
-		}
-		time.Sleep(10 * time.Millisecond)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = devSrv.Shutdown(ctx)
+	})
+	devResp, err := http.Post(devSrv.URL()+desktop.CoreBootstrapPath, "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	assertPortBlocked("shell.cdpReady port", notifPort)
-	assertPortBlocked("shell.cdpReady cdpBaseUrl", baseURLPort)
-
-	if hits.Load() != 0 {
-		t.Fatalf("blocked CDP servers received %d hits", hits.Load())
+	devResp.Body.Close()
+	if devResp.StatusCode != http.StatusOK {
+		t.Fatalf("dev mode bootstrap returned %d, want 200", devResp.StatusCode)
 	}
 }
 

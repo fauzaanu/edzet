@@ -10,9 +10,12 @@ const { WebSocketServer } = require('ws');
 const { ShellBridge } = require('../dist/shellBridge.js');
 const {
   clampBoundsToContentSize,
+  normalizeCdpCommandError,
   sanitizeBounds,
 } = require('../dist/browserTabs.js');
 const {
+  CORE_CAPABILITY_HEADER,
+  CORE_WINDOW_NAME_HEADER,
   DEFAULT_KEYCHAIN_SERVICE,
   DEFAULT_OAUTH_SCHEME,
   DEFAULT_WINDOW_HEIGHT,
@@ -22,7 +25,9 @@ const {
   MIN_WINDOW_WIDTH,
   WINDOW_STATE_FILENAME,
   buildCoreSpawnEnv,
+  buildCoreWebRequestUrls,
   classifyIncomingUrl,
+  createCoreCapabilityHeaderInjector,
   createMainWindowSenderGuard,
   evaluateMainWindowNavigation,
   evaluateWindowOpen,
@@ -30,8 +35,10 @@ const {
   getDefaultBrowserStatus,
   handleDarwinMicrophonePermission,
   isAudienceWindowUrl,
+  isCoreCapabilityRequest,
   isEdzetOrigin,
   loadWindowState,
+  parseCoreHandshakeLine,
   resolveWindowStatePath,
   saveWindowStateSync,
   setAsDefaultBrowser,
@@ -412,7 +419,7 @@ test('getDefaultBrowserStatus and setAsDefaultBrowser check both http and https 
   assert.deepEqual(linuxPending, { isDefault: false, openedSettings: false });
 });
 
-test('ShellBridge carries shell.cdpReady, app.openHttpUrl, and default browser RPC handlers cleanly', async () => {
+test('ShellBridge carries app.openHttpUrl and default browser RPC handlers cleanly', async () => {
   const token = 's'.repeat(64);
   const receivedFromElectron = [];
   let serverSocket = null;
@@ -457,10 +464,6 @@ test('ShellBridge carries shell.cdpReady, app.openHttpUrl, and default browser R
     await bridge.connect(2000);
     await connected;
 
-    bridge.notify('shell.cdpReady', {
-      port: 55123,
-      cdpBaseUrl: 'http://127.0.0.1:55123',
-    });
     bridge.notify('app.openHttpUrl', { url: 'https://edzet.com/' });
 
     const callElectron = (id, method) =>
@@ -490,12 +493,6 @@ test('ShellBridge carries shell.cdpReady, app.openHttpUrl, and default browser R
     });
 
     await new Promise((r) => setTimeout(r, 20));
-    const cdpMsg = receivedFromElectron.find((m) => m.method === 'shell.cdpReady');
-    assert.deepEqual(cdpMsg?.params, {
-      port: 55123,
-      cdpBaseUrl: 'http://127.0.0.1:55123',
-    });
-
     const httpMsg = receivedFromElectron.find((m) => m.method === 'app.openHttpUrl');
     assert.deepEqual(httpMsg?.params, { url: 'https://edzet.com/' });
   } finally {
@@ -639,4 +636,188 @@ test('browserTabs sanitizeBounds snaps sub-pixel edges inward and clampBoundsToC
     clampBoundsToContentSize({ x: 1100, y: 44, width: 400, height: 600 }, 1000, 700),
     { x: 1000, y: 44, width: 0, height: 600 },
   );
+});
+
+test('onBeforeSendHeaders capability injector enforces strict webContentsId + exact core origin scoping', () => {
+  const capToken = 'c'.repeat(64);
+  let destroyed = false;
+  const win = {
+    isDestroyed: () => destroyed,
+    webContents: { id: 17 },
+  };
+  let allowedOrigin = EDZET_ORIGIN;
+  let token = capToken;
+
+  assert.deepEqual(buildCoreWebRequestUrls(EDZET_ORIGIN), [
+    'http://127.0.0.1:41234/*',
+    'ws://127.0.0.1:41234/*',
+  ]);
+
+  // Exact core HTTP and WS URLs match.
+  assert.equal(isCoreCapabilityRequest('http://127.0.0.1:41234/edzet-rpc/call', EDZET_ORIGIN), true);
+  assert.equal(isCoreCapabilityRequest('ws://127.0.0.1:41234/edzet-rpc/events', EDZET_ORIGIN), true);
+
+  // Off-origin, loopback aliases, different port, wrong scheme, and credentialed URLs must NOT match.
+  for (const url of [
+    'http://127.0.0.1:9999/edzet-rpc/call',
+    'ws://127.0.0.1:9999/edzet-rpc/events',
+    'http://localhost:41234/edzet-rpc/call',
+    'ws://localhost:41234/edzet-rpc/events',
+    'http://[::1]:41234/edzet-rpc/call',
+    'https://127.0.0.1:41234/edzet-rpc/call',
+    'wss://127.0.0.1:41234/edzet-rpc/events',
+    'https://example.com/api',
+    'wss://evil.example/ws',
+    'http://user:pass@127.0.0.1:41234/edzet-rpc/call',
+    'file:///etc/passwd',
+    'about:blank',
+    '',
+  ]) {
+    assert.equal(isCoreCapabilityRequest(url, EDZET_ORIGIN), false, `expected reject for ${url}`);
+  }
+
+  const inject = createCoreCapabilityHeaderInjector(
+    () => win,
+    () => allowedOrigin,
+    () => token,
+  );
+
+  const runInject = (details) => {
+    let out = null;
+    inject(details, (resp) => {
+      out = resp;
+    });
+    return out;
+  };
+
+  // 1. Matching mainWindow HTTP RPC request injects X-Edzet-Core-Cap and strips any spoofed casing.
+  const httpRes = runInject({
+    url: 'http://127.0.0.1:41234/edzet-rpc/call',
+    webContentsId: 17,
+    requestHeaders: {
+      'Content-Type': 'application/json',
+      'x-edzet-core-cap': 'spoofed',
+    },
+  });
+  assert.equal(httpRes.requestHeaders[CORE_CAPABILITY_HEADER], capToken);
+  assert.equal(httpRes.requestHeaders['x-edzet-core-cap'], undefined);
+  assert.equal(httpRes.requestHeaders[CORE_WINDOW_NAME_HEADER], 'main');
+  assert.equal(httpRes.requestHeaders['Content-Type'], 'application/json');
+
+  // 2. Matching mainWindow WebSocket upgrade injects X-Edzet-Core-Cap.
+  const wsRes = runInject({
+    url: 'ws://127.0.0.1:41234/edzet-rpc/events',
+    webContentsId: 17,
+    requestHeaders: { Upgrade: 'websocket' },
+  });
+  assert.equal(wsRes.requestHeaders[CORE_CAPABILITY_HEADER], capToken);
+  assert.equal(wsRes.requestHeaders[CORE_WINDOW_NAME_HEADER], 'main');
+
+  // 3. Browser tab WebContentsView or child audience window (different webContentsId) NEVER gets header.
+  assert.deepEqual(
+    runInject({
+      url: 'http://127.0.0.1:41234/edzet-rpc/call',
+      webContentsId: 99,
+      requestHeaders: { Accept: '*/*' },
+    }),
+    {},
+  );
+  assert.deepEqual(
+    runInject({
+      url: 'http://127.0.0.1:41234/edzet-rpc/call',
+      webContentsId: undefined,
+      requestHeaders: { Accept: '*/*' },
+    }),
+    {},
+  );
+
+  // 4. External site or other loopback origin from mainWindow NEVER gets header.
+  assert.deepEqual(
+    runInject({
+      url: 'https://example.com/hook',
+      webContentsId: 17,
+      requestHeaders: { Accept: '*/*' },
+    }),
+    {},
+  );
+  assert.deepEqual(
+    runInject({
+      url: 'http://localhost:41234/edzet-rpc/call',
+      webContentsId: 17,
+      requestHeaders: { Accept: '*/*' },
+    }),
+    {},
+  );
+
+  // 5. Destroyed window or cleared token fails closed.
+  destroyed = true;
+  assert.deepEqual(
+    runInject({
+      url: 'http://127.0.0.1:41234/edzet-rpc/call',
+      webContentsId: 17,
+      requestHeaders: {},
+    }),
+    {},
+  );
+  destroyed = false;
+  token = '';
+  assert.deepEqual(
+    runInject({
+      url: 'http://127.0.0.1:41234/edzet-rpc/call',
+      webContentsId: 17,
+      requestHeaders: {},
+    }),
+    {},
+  );
+});
+
+test('parseCoreHandshakeLine and normalizeCdpCommandError handle valid and error cases', () => {
+  const cap = 'e'.repeat(64);
+  const hs = parseCoreHandshakeLine(
+    JSON.stringify({
+      url: 'http://127.0.0.1:41234',
+      shellWs: 'ws://127.0.0.1:41234/edzet-shell/ws',
+      shellToken: 'f'.repeat(64),
+      coreCapability: cap,
+    }),
+  );
+  assert.equal(hs.url, 'http://127.0.0.1:41234');
+  assert.equal(hs.coreCapability, cap);
+
+  assert.throws(() => parseCoreHandshakeLine(JSON.stringify({ url: 'http://127.0.0.1:1' })));
+
+  assert.deepEqual(
+    normalizeCdpCommandError(new Error('{"code":-32000,"message":"Node not found","data":"id=5"}')),
+    { code: -32000, message: 'Node not found', data: 'id=5' },
+  );
+  assert.deepEqual(
+    normalizeCdpCommandError(new Error('Debugger is not attached')),
+    { code: -32000, message: 'Debugger is not attached' },
+  );
+});
+
+test('Electron removes --remote-debugging-port and cdp.ts completely and overlaps core spawn with app.whenReady', () => {
+  const electronDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  assert.equal(fs.existsSync(path.join(electronDir, 'src/cdp.ts')), false, 'electron/src/cdp.ts must be deleted');
+  assert.equal(fs.existsSync(path.join(electronDir, 'dist/cdp.js')), false, 'electron/dist/cdp.js must be deleted');
+
+  const mainSrc = fs.readFileSync(path.join(electronDir, 'src/main.ts'), 'utf8');
+  assert.doesNotMatch(mainSrc, /appendSwitch\s*\(\s*['"]remote-debugging-port['"]/);
+  assert.doesNotMatch(mainSrc, /appendSwitch\s*\(\s*['"]remote-debugging-address['"]/);
+  assert.doesNotMatch(mainSrc, /DevToolsActivePort/);
+  assert.doesNotMatch(mainSrc, /shell\.cdpReady/);
+  assert.doesNotMatch(mainSrc, /from\s+['"]\.\/cdp['"]/);
+
+  // Verify spawnEdzetCore starts before app.whenReady() and awaits both in parallel.
+  const spawnIdx = mainSrc.indexOf('const coreBootPromise = spawnEdzetCore(');
+  const readyIdx = mainSrc.indexOf('Promise.all([app.whenReady(), coreBootPromise])');
+  assert.ok(spawnIdx > 0 && readyIdx > spawnIdx, 'spawnEdzetCore must launch in parallel with app.whenReady()');
+
+  // Verify browserTabs uses in-process webContents.debugger exclusively for browser tabs (never mainWindow).
+  const tabsSrc = fs.readFileSync(path.join(electronDir, 'src/browserTabs.ts'), 'utf8');
+  assert.doesNotMatch(tabsSrc, /from\s+['"]\.\/cdp['"]/);
+  assert.match(tabsSrc, /browser\.cdpAttach/);
+  assert.match(tabsSrc, /browser\.cdpDetach/);
+  assert.match(tabsSrc, /browser\.cdpSendCommand/);
+  assert.match(tabsSrc, /Refusing to attach CDP debugger to mainWindow/);
 });

@@ -14,12 +14,6 @@ import {
 } from 'electron';
 import { ShellBridge } from './shellBridge';
 import {
-  CdpPortConfig,
-  resolveActiveCdpPort,
-  resolveDevToolsEndpointForTarget,
-  resolveWebContentsTargetId,
-} from './cdp';
-import {
   OriginPolicy,
   isLikelyOAuthUrl,
   sanitizeProfilePartition,
@@ -37,6 +31,7 @@ import {
 } from './userAgent';
 import {
   Appearance,
+  CdpCommandError,
   FindResult,
   NavStatus,
   OpenTabParams,
@@ -67,9 +62,13 @@ interface ManagedTab {
   attachedToWindow: boolean;
   deviceEmulationEnabled: boolean;
   mobileUserAgentApplied: boolean;
-  cdpTargetId?: string;
-  cdpTargetIdPromise?: Promise<string>;
-  devToolsEndpoint?: string;
+  cdpMessageListener?: (
+    event: Electron.Event,
+    method: string,
+    params: unknown,
+    sessionId: string,
+  ) => void;
+  cdpDetachListener?: (event: Electron.Event, reason: string) => void;
   lastFindQuery: string;
   pendingFind?: {
     requestId: number;
@@ -82,7 +81,6 @@ interface ManagedTab {
 export interface BrowserTabManagerOptions {
   bridge: ShellBridge;
   getMainWindow: () => BrowserWindow | null;
-  cdpPortConfig: CdpPortConfig;
   originPolicy: OriginPolicy;
   isHeadlessTest: boolean;
 }
@@ -94,7 +92,6 @@ const FIND_IN_PAGE_TIMEOUT_MS = 1_500;
 export class BrowserTabManager {
   private readonly bridge: ShellBridge;
   private readonly getMainWindow: () => BrowserWindow | null;
-  private readonly cdpPortConfig: CdpPortConfig;
   private readonly originPolicy: OriginPolicy;
   private readonly isHeadlessTest: boolean;
   private readonly cleanUserAgent: string;
@@ -106,14 +103,12 @@ export class BrowserTabManager {
   private readonly configuredSessions = new WeakSet<Session>();
   private readonly managedSessions = new Map<string, Session>();
 
-  private cdpPort = 0;
   private profilesRoot = '';
   private detachWindowListeners: (() => void) | null = null;
 
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
     this.getMainWindow = options.getMainWindow;
-    this.cdpPortConfig = options.cdpPortConfig;
     this.originPolicy = options.originPolicy;
     this.isHeadlessTest = options.isHeadlessTest;
     this.cleanUserAgent = buildCleanBrowserUserAgent(process.versions.chrome);
@@ -144,7 +139,9 @@ export class BrowserTabManager {
     this.bridge.handle('browser.openDevTools', (params) => this.handleOpenDevTools(params));
     this.bridge.handle('browser.handleDialog', (params) => this.handleDialog(params));
     this.bridge.handle('browser.clearBrowsingData', (params) => this.handleClearBrowsingData(params));
-    this.bridge.handle('browser.devToolsEndpoint', (params) => this.handleDevToolsEndpoint(params));
+    this.bridge.handle('browser.cdpAttach', (params) => this.handleCdpAttach(params));
+    this.bridge.handle('browser.cdpDetach', (params) => this.handleCdpDetach(params));
+    this.bridge.handle('browser.cdpSendCommand', (params) => this.handleCdpSendCommand(params));
     this.bridge.handle('browser.setAdBlockSnapshot', (params) => this.handleSetAdBlockSnapshot(params));
     this.bridge.onNotification('browser.setAdBlockSnapshot', (params) => {
       this.handleSetAdBlockSnapshot(params);
@@ -223,7 +220,6 @@ export class BrowserTabManager {
   }
 
   private async handleInit(rawParams: unknown): Promise<{
-    cdpBaseUrl: string;
     chromiumVersion: string;
   }> {
     const params = asRecord(rawParams);
@@ -241,12 +237,7 @@ export class BrowserTabManager {
       this.adBlockMatcher.applySnapshot(params.adBlockSnapshot as CompiledAdBlockSnapshot);
     }
 
-    if (this.cdpPort <= 0) {
-      this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
-    }
-
     return {
-      cdpBaseUrl: `http://127.0.0.1:${this.cdpPort}`,
       chromiumVersion: process.versions.chrome ?? '',
     };
   }
@@ -281,10 +272,6 @@ export class BrowserTabManager {
     const mainWindow = this.getMainWindow();
     if (!mainWindow || mainWindow.isDestroyed()) {
       throw new Error('Main window is not available');
-    }
-
-    if (this.cdpPort <= 0) {
-      this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
     }
 
     // Replace any pre-existing tab with the same ID cleanly.
@@ -740,32 +727,133 @@ export class BrowserTabManager {
     return { ok: true };
   }
 
-  private async handleDevToolsEndpoint(rawParams: unknown): Promise<{
-    endpoint: string;
-    webSocketDebuggerUrl: string;
-    wsUrl: string;
-    targetId: string;
-  }> {
+  private handleCdpAttach(rawParams: unknown): { ok: boolean; tabId: string } {
     const tab = this.requireTab(requireTabId(rawParams));
-    if (this.cdpPort <= 0) {
-      this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
+    this.attachTabDebugger(tab);
+    return { ok: true, tabId: tab.tabId };
+  }
+
+  private handleCdpDetach(rawParams: unknown): { ok: boolean } {
+    const tabId = requireTabId(rawParams);
+    const tab = this.tabs.get(tabId);
+    if (tab) {
+      this.detachTabDebugger(tab);
     }
-    if (!tab.cdpTargetId) {
-      if (!tab.cdpTargetIdPromise) {
-        tab.cdpTargetIdPromise = resolveWebContentsTargetId(tab.webContents).finally(() => {
-          tab.cdpTargetIdPromise = undefined;
+    return { ok: true };
+  }
+
+  private async handleCdpSendCommand(rawParams: unknown): Promise<unknown> {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const method = String(params.method ?? '').trim();
+    if (!method) {
+      throw new Error('browser.cdpSendCommand requires method');
+    }
+
+    this.attachTabDebugger(tab);
+
+    const cmdParams =
+      params.params && typeof params.params === 'object' && !Array.isArray(params.params)
+        ? params.params
+        : undefined;
+    const sessionId =
+      typeof params.sessionId === 'string' && params.sessionId.trim()
+        ? params.sessionId.trim()
+        : undefined;
+
+    try {
+      const dbg = tab.webContents.debugger;
+      const result = sessionId
+        ? await dbg.sendCommand(method, cmdParams, sessionId)
+        : await dbg.sendCommand(method, cmdParams);
+      return result === undefined ? {} : result;
+    } catch (err) {
+      return { cdpError: normalizeCdpCommandError(err) };
+    }
+  }
+
+  private attachTabDebugger(tab: ManagedTab): void {
+    const mainWin = this.getMainWindow();
+    if (mainWin && !mainWin.isDestroyed() && tab.webContents.id === mainWin.webContents.id) {
+      throw new Error('Refusing to attach CDP debugger to mainWindow');
+    }
+    if (tab.closed || tab.webContents.isDestroyed()) {
+      throw new Error(`Browser tab is closed: ${tab.tabId}`);
+    }
+
+    const dbg = tab.webContents.debugger;
+    if (!dbg.isAttached()) {
+      dbg.attach('1.3');
+    }
+
+    if (!tab.cdpMessageListener) {
+      const onMessage = (
+        _ev: Electron.Event,
+        method: string,
+        params: unknown,
+        sessionId: string,
+      ) => {
+        if (tab.closed) return;
+        this.bridge.notify('browser.cdpEvent', {
+          tabId: tab.tabId,
+          method,
+          ...(params !== undefined ? { params } : {}),
+          ...(sessionId ? { sessionId } : {}),
         });
-      }
-      tab.cdpTargetId = await tab.cdpTargetIdPromise;
+      };
+      tab.cdpMessageListener = onMessage;
+      dbg.on('message', onMessage);
     }
-    const endpoint = await resolveDevToolsEndpointForTarget(this.cdpPort, tab.cdpTargetId);
-    tab.devToolsEndpoint = endpoint;
-    return {
-      endpoint,
-      webSocketDebuggerUrl: endpoint,
-      wsUrl: endpoint,
-      targetId: tab.cdpTargetId,
-    };
+
+    if (!tab.cdpDetachListener) {
+      const onDetach = (_ev: Electron.Event, reason: string) => {
+        this.removeTabDebuggerListeners(tab);
+        if (tab.closed) return;
+        this.bridge.notify('browser.cdpDetached', {
+          tabId: tab.tabId,
+          reason: String(reason ?? ''),
+        });
+      };
+      tab.cdpDetachListener = onDetach;
+      dbg.on('detach', onDetach);
+    }
+  }
+
+  private removeTabDebuggerListeners(tab: ManagedTab): void {
+    const wc = tab.webContents;
+    const messageListener = tab.cdpMessageListener;
+    const detachListener = tab.cdpDetachListener;
+    tab.cdpMessageListener = undefined;
+    tab.cdpDetachListener = undefined;
+    if (wc.isDestroyed()) {
+      return;
+    }
+    const dbg = wc.debugger;
+    if (messageListener) {
+      try {
+        dbg.off('message', messageListener);
+      } catch {
+        // ignore listener cleanup errors during teardown
+      }
+    }
+    if (detachListener) {
+      try {
+        dbg.off('detach', detachListener);
+      } catch {
+        // ignore listener cleanup errors during teardown
+      }
+    }
+  }
+
+  private detachTabDebugger(tab: ManagedTab): void {
+    this.removeTabDebuggerListeners(tab);
+    if (!tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached()) {
+      try {
+        tab.webContents.debugger.detach();
+      } catch {
+        // ignore detach errors during teardown
+      }
+    }
   }
 
   private wireTabEvents(tab: ManagedTab): void {
@@ -991,6 +1079,7 @@ export class BrowserTabManager {
     });
 
     wc.once('destroyed', () => {
+      this.removeTabDebuggerListeners(tab);
       this.tabsByWebContentsId.delete(wc.id);
       const current = this.tabs.get(tab.tabId);
       if (current === tab) {
@@ -1249,6 +1338,7 @@ export class BrowserTabManager {
     if (!tab) return;
 
     tab.closed = true;
+    this.detachTabDebugger(tab);
     this.adBlockTelemetry.flushTab(tabId);
     this.tabs.delete(tabId);
     this.tabsByWebContentsId.delete(tab.webContents.id);
@@ -1334,11 +1424,33 @@ export class BrowserTabManager {
       ...(tab.bounds ? { bounds: tab.bounds } : {}),
       visible: tab.visible,
       engine: 'chromium',
-      ...(tab.devToolsEndpoint
-        ? { devToolsEndpoint: tab.devToolsEndpoint, endpoint: tab.devToolsEndpoint }
-        : {}),
     };
   }
+}
+
+export function normalizeCdpCommandError(err: unknown): CdpCommandError {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? 'CDP command failed');
+  const trimmed = rawMessage.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { code?: unknown; message?: unknown; data?: unknown };
+      if (parsed && typeof parsed === 'object' && (typeof parsed.code === 'number' || typeof parsed.message === 'string')) {
+        return {
+          code: typeof parsed.code === 'number' && Number.isFinite(parsed.code) ? parsed.code : -32000,
+          message: typeof parsed.message === 'string' && parsed.message ? parsed.message : trimmed,
+          ...(typeof parsed.data === 'string' && parsed.data ? { data: parsed.data } : {}),
+        };
+      }
+    } catch {
+      // fall through to structured default
+    }
+  }
+  const maybeCode = (err as { code?: unknown } | null)?.code;
+  const code = typeof maybeCode === 'number' && Number.isFinite(maybeCode) ? maybeCode : -32000;
+  return {
+    code,
+    message: trimmed || 'CDP command failed',
+  };
 }
 
 function safeAppLocale(): string {

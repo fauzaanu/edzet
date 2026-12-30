@@ -2,6 +2,7 @@ export interface CoreHandshake {
   url: string;
   shellWs: string;
   shellToken: string;
+  coreCapability?: string;
 }
 
 export interface RpcError {
@@ -116,8 +117,6 @@ export interface TabStateResponse {
   bounds?: ViewportRect;
   visible: boolean;
   engine: 'chromium';
-  devToolsEndpoint?: string;
-  endpoint?: string;
 }
 
 export interface FileFilterParam {
@@ -188,9 +187,37 @@ export interface RecorderTrayUpdateParams {
 
 export type RecorderTrayAction = 'pause' | 'resume' | 'marker' | 'stop' | 'cancel';
 
-export interface ShellCdpReadyParams {
-  port: number;
-  cdpBaseUrl: string;
+export interface CdpAttachParams {
+  tabId: string;
+}
+
+export interface CdpDetachParams {
+  tabId: string;
+}
+
+export interface CdpSendCommandParams {
+  tabId: string;
+  method: string;
+  params?: Record<string, unknown>;
+  sessionId?: string;
+}
+
+export interface CdpCommandError {
+  code: number;
+  message: string;
+  data?: string;
+}
+
+export interface CdpEventNotification {
+  tabId: string;
+  method: string;
+  params?: unknown;
+  sessionId?: string;
+}
+
+export interface CdpDetachedNotification {
+  tabId: string;
+  reason: string;
 }
 
 export interface PrintHtmlParams {

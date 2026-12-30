@@ -17,12 +17,6 @@ import {
   systemPreferences,
 } from 'electron';
 import { BrowserTabManager } from './browserTabs';
-import {
-  CdpPortConfig,
-  clearStaleDevToolsPortFile,
-  resolveActiveCdpPort,
-  resolveRequestedCdpPort,
-} from './cdp';
 import { installApplicationMenu } from './menu';
 import { RecorderPermissionsController } from './recorderPermissions';
 import { RecorderTrayController } from './recorderTray';
@@ -36,7 +30,6 @@ import {
   PrintHtmlResult,
   SaveFileDialogParams,
   SetAsDefaultBrowserResponse,
-  ShellCdpReadyParams,
 } from './types';
 import { OriginPolicy, validateExternalUrl } from './urlPolicy';
 import { buildCleanBrowserUserAgent } from './userAgent';
@@ -44,6 +37,8 @@ import { buildCleanBrowserUserAgent } from './userAgent';
 const APP_DISPLAY_NAME = 'Edzet Electron';
 const IS_HEADLESS_TEST = process.env.EDZET_HEADLESS_TEST === '1';
 
+export const CORE_CAPABILITY_HEADER = 'X-Edzet-Core-Cap';
+export const CORE_WINDOW_NAME_HEADER = 'X-Edzet-Window-Name';
 export const DEFAULT_KEYCHAIN_SERVICE = 'com.edzet.electron.plugins';
 export const DEFAULT_OAUTH_SCHEME = 'edzet-electron';
 export const MACOS_DEFAULT_BROWSER_SETTINGS_URL =
@@ -69,6 +64,116 @@ export function isEdzetOrigin(rawUrl: string, allowedOrigin: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Checks whether rawUrl targets the exact Edzet core origin over HTTP(S) or its
+ * matching WebSocket upgrade scheme (ws:/wss:), with zero credentials and exact
+ * hostname + port match (so localhost, [::1], other ports, and external origins
+ * never match).
+ */
+export function isCoreCapabilityRequest(rawUrl: string, allowedCoreOrigin: string): boolean {
+  if (!rawUrl || !allowedCoreOrigin || allowedCoreOrigin === 'null') {
+    return false;
+  }
+  try {
+    const core = new URL(allowedCoreOrigin);
+    if (core.protocol !== 'http:' && core.protocol !== 'https:') {
+      return false;
+    }
+    if (!core.hostname || core.username || core.password) {
+      return false;
+    }
+    const target = new URL(rawUrl);
+    if (target.username || target.password) {
+      return false;
+    }
+    const protocolMatches =
+      core.protocol === 'http:'
+        ? target.protocol === 'http:' || target.protocol === 'ws:'
+        : target.protocol === 'https:' || target.protocol === 'wss:';
+    if (!protocolMatches) {
+      return false;
+    }
+    return target.hostname === core.hostname && target.port === core.port;
+  } catch {
+    return false;
+  }
+}
+
+export function buildCoreWebRequestUrls(allowedCoreOrigin: string): string[] {
+  const core = new URL(allowedCoreOrigin);
+  const wsProto = core.protocol === 'https:' ? 'wss:' : 'ws:';
+  return [`${core.origin}/*`, `${wsProto}//${core.host}/*`];
+}
+
+export interface CoreHeaderDetailsLike {
+  url: string;
+  webContentsId?: number;
+  requestHeaders: Record<string, string>;
+}
+
+/**
+ * Builds the webRequest.onBeforeSendHeaders handler that injects X-Edzet-Core-Cap
+ * EXCLUSIVELY on HTTP and WebSocket upgrade requests originating from mainWindow's
+ * exact webContentsId and targeting the exact Edzet core origin.
+ */
+export function createCoreCapabilityHeaderInjector(
+  getMainWin: () => MainWindowLike | null,
+  getAllowedOrigin: () => string,
+  getCapabilityToken: () => string,
+): (
+  details: CoreHeaderDetailsLike,
+  callback: (response: { requestHeaders?: Record<string, string> }) => void,
+) => void {
+  return (details, callback) => {
+    const token = getCapabilityToken();
+    const win = getMainWin();
+    if (
+      !token ||
+      !win ||
+      win.isDestroyed() ||
+      typeof details.webContentsId !== 'number' ||
+      details.webContentsId !== win.webContents.id ||
+      !isCoreCapabilityRequest(details.url, getAllowedOrigin())
+    ) {
+      callback({});
+      return;
+    }
+
+    const requestHeaders: Record<string, string> = {};
+    let hasWindowName = false;
+    for (const [k, v] of Object.entries(details.requestHeaders ?? {})) {
+      const lower = k.toLowerCase();
+      if (lower === CORE_CAPABILITY_HEADER.toLowerCase()) {
+        continue;
+      }
+      if (lower === CORE_WINDOW_NAME_HEADER.toLowerCase()) {
+        hasWindowName = true;
+      }
+      requestHeaders[k] = v;
+    }
+    requestHeaders[CORE_CAPABILITY_HEADER] = token;
+    if (!hasWindowName) {
+      requestHeaders[CORE_WINDOW_NAME_HEADER] = 'main';
+    }
+    callback({ requestHeaders });
+  };
+}
+
+export function parseCoreHandshakeLine(line: string): CoreHandshake {
+  const parsed = JSON.parse(line.trim()) as Partial<CoreHandshake>;
+  if (!parsed || typeof parsed !== 'object' || !parsed.url || !parsed.shellWs || !parsed.shellToken) {
+    throw new Error('edzet-core handshake missing url, shellWs, or shellToken');
+  }
+  return {
+    url: parsed.url,
+    shellWs: parsed.shellWs,
+    shellToken: parsed.shellToken,
+    ...(typeof parsed.coreCapability === 'string' && parsed.coreCapability.length > 0
+      ? { coreCapability: parsed.coreCapability }
+      : {}),
+  };
 }
 
 export interface MainWindowSenderEventLike {
@@ -512,12 +617,12 @@ export function normalizeFileFilters(rawFilters: FileFilterParam[]): FileFilter[
 
 let mainWindow: BrowserWindow | null = null;
 let mainAllowedOrigin = '';
+let mainCoreCapability = '';
 let coreProcess: ChildProcess | null = null;
 let shellBridge: ShellBridge | null = null;
 let browserTabs: BrowserTabManager | null = null;
 let recorderPermissions: RecorderPermissionsController | null = null;
 let recorderTray: RecorderTrayController | null = null;
-let cdpPortConfig: CdpPortConfig = { requestedPort: 0, activePortFile: '' };
 let gotSingleInstanceLock = false;
 let isQuitting = false;
 let beforeQuitInFlight = false;
@@ -592,7 +697,9 @@ function resolveEdzetDataDir(): string {
   return path.join(app.getPath('appData'), APP_DISPLAY_NAME);
 }
 
-function spawnEdzetCore(): Promise<{ child: ChildProcess; handshake: CoreHandshake }> {
+function spawnEdzetCore(
+  onSpawn?: (child: ChildProcess) => void,
+): Promise<{ child: ChildProcess; handshake: CoreHandshake }> {
   const binPath = resolveCoreBinaryPath();
   if (!fs.existsSync(binPath)) {
     return Promise.reject(
@@ -611,6 +718,7 @@ function spawnEdzetCore(): Promise<{ child: ChildProcess; handshake: CoreHandsha
     stdio: ['ignore', 'pipe', 'inherit'],
     env,
   });
+  onSpawn?.(child);
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -633,19 +741,9 @@ function spawnEdzetCore(): Promise<{ child: ChildProcess; handshake: CoreHandsha
       rl.close();
       clearTimeout(timeout);
       try {
-        const parsed = JSON.parse(line.trim()) as Partial<CoreHandshake>;
-        if (!parsed.url || !parsed.shellWs || !parsed.shellToken) {
-          throw new Error('edzet-core handshake missing url, shellWs, or shellToken');
-        }
+        const handshake = parseCoreHandshakeLine(line);
         settled = true;
-        resolve({
-          child,
-          handshake: {
-            url: parsed.url,
-            shellWs: parsed.shellWs,
-            shellToken: parsed.shellToken,
-          },
-        });
+        resolve({ child, handshake });
       } catch (err) {
         settled = true;
         try {
@@ -1183,15 +1281,36 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       saveStateTimer = null;
     }
     if (mainWindow === win) {
+      try {
+        win.webContents.session.webRequest.onBeforeSendHeaders(null);
+      } catch {
+        // ignore session teardown errors
+      }
       mainWindow = null;
     }
   });
+
+  // Inject X-Edzet-Core-Cap ONLY on same-origin HTTP/WS requests originating from
+  // mainWindow.webContents.id so the capability never touches renderer JS, URLs,
+  // browser tab WebContentsViews, child audience windows, or external origins.
+  const injectCoreCap = createCoreCapabilityHeaderInjector(
+    () => (win.isDestroyed() ? null : win),
+    () => allowedOrigin,
+    () => mainCoreCapability,
+  );
+  win.webContents.session.webRequest.onBeforeSendHeaders(
+    { urls: buildCoreWebRequestUrls(allowedOrigin) },
+    (details, callback) => {
+      injectCoreCap(details, callback);
+    },
+  );
 
   void win.loadURL(handshake.url);
   return win;
 }
 
 function teardownRuntime(): void {
+  mainCoreCapability = '';
   if (recorderTray) {
     try {
       recorderTray.dispose();
@@ -1244,8 +1363,12 @@ function teardownRuntime(): void {
 // ---------------------------------------------------------------------------
 // 5. Bootstrap & Electron lifecycle
 // ---------------------------------------------------------------------------
-async function bootstrap(): Promise<void> {
-  if (!gotSingleInstanceLock) {
+async function bootstrap(coreBoot: {
+  child: ChildProcess;
+  handshake: CoreHandshake;
+}): Promise<void> {
+  if (!gotSingleInstanceLock || isQuitting) {
+    teardownRuntime();
     return;
   }
 
@@ -1258,9 +1381,10 @@ async function bootstrap(): Promise<void> {
     getMainWindow: () => mainWindow,
   });
 
-  const { child, handshake } = await spawnEdzetCore();
+  const { child, handshake } = coreBoot;
   coreProcess = child;
   mainAllowedOrigin = new URL(handshake.url).origin;
+  mainCoreCapability = handshake.coreCapability ?? '';
 
   const originPolicy = new OriginPolicy();
   originPolicy.blockOriginUrl(handshake.url);
@@ -1280,7 +1404,6 @@ async function bootstrap(): Promise<void> {
   browserTabs = new BrowserTabManager({
     bridge,
     getMainWindow: () => mainWindow,
-    cdpPortConfig,
     originPolicy,
     isHeadlessTest: IS_HEADLESS_TEST,
   });
@@ -1301,22 +1424,9 @@ async function bootstrap(): Promise<void> {
   recorderTray.registerHandlers();
 
   await bridge.connect();
-
-  // Report the active Chromium CDP port to edzet-core BEFORE loading the UI so
-  // Go's NetProxy and browser URL policy immediately block loopback CDP access.
-  try {
-    const cdpPort = await resolveActiveCdpPort(cdpPortConfig);
-    if (cdpPort > 0) {
-      const cdpBaseUrl = `http://127.0.0.1:${cdpPort}`;
-      originPolicy.blockOriginUrl(cdpBaseUrl);
-      const payload: ShellCdpReadyParams = { port: cdpPort, cdpBaseUrl };
-      bridge.notify('shell.cdpReady', payload);
-    }
-  } catch (err) {
-    console.error(
-      '[edzet-electron] Failed to resolve active CDP port before window load:',
-      err instanceof Error ? err.message : String(err),
-    );
+  if (isQuitting) {
+    teardownRuntime();
+    return;
   }
 
   mainWindow = createMainWindow(handshake);
@@ -1346,16 +1456,8 @@ function startElectronApp(): void {
     app.dock.hide();
   }
 
-  // Configure Chromium remote debugging on 127.0.0.1 synchronously before ready.
-  const requestedCdpPort = resolveRequestedCdpPort(process.env);
-  const activePortFile = clearStaleDevToolsPortFile(userDataDir);
-  cdpPortConfig = {
-    requestedPort: requestedCdpPort,
-    activePortFile,
-  };
-
-  app.commandLine.appendSwitch('remote-debugging-port', String(requestedCdpPort));
-  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+  // Never open a localhost --remote-debugging-port TCP listener; browser tabs
+  // use Electron's in-process webContents.debugger API over ShellBridge instead.
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 
   // Enforce single-instance lock scoped to Edzet Electron (isolated from Edzet.app).
@@ -1428,9 +1530,15 @@ function startElectronApp(): void {
     focusMainWindow();
   });
 
-  app
-    .whenReady()
-    .then(() => bootstrap())
+  // Start edzet-core concurrently with Electron/Chromium initialization to
+  // eliminate the sequential app.whenReady() -> spawnEdzetCore() cold-start waterfall.
+  const coreBootPromise = spawnEdzetCore((child) => {
+    coreProcess = child;
+  });
+  coreBootPromise.catch(() => undefined);
+
+  Promise.all([app.whenReady(), coreBootPromise])
+    .then(([, coreBoot]) => bootstrap(coreBoot))
     .catch((err) => {
       console.error('[edzet-electron] Fatal startup error:', err);
       teardownRuntime();

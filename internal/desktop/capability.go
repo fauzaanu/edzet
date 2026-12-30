@@ -44,6 +44,9 @@ type CoreGate struct {
 	pending atomic.Int32
 	// rearm lets a developer reload the page. See AllowReloads.
 	rearm atomic.Bool
+	// bootstrapDisabled permanently closes POST /edzet-internal/core-bootstrap
+	// when the Electron launcher injects CoreCapabilityHeader out-of-band.
+	bootstrapDisabled atomic.Bool
 	// allowTestBypass is set only by NewTestCoreGate, which exists in test
 	// binaries alone (capability_test.go).
 	allowTestBypass bool
@@ -67,8 +70,30 @@ func (g *CoreGate) ArmWindow() { g.pending.Add(1) }
 // page load is something a plugin can cause.
 func (g *CoreGate) AllowReloads() { g.rearm.Store(true) }
 
+// DisableBootstrap permanently disables the unauthenticated HTTP bootstrap
+// redemption endpoint (/edzet-internal/core-bootstrap). In Electron mode the
+// capability travels exclusively over the private stdout handshake pipe and
+// Electron main injects CoreCapabilityHeader via webRequest.onBeforeSendHeaders.
+func (g *CoreGate) DisableBootstrap() { g.bootstrapDisabled.Store(true) }
+
+// BootstrapDisabled reports whether HTTP bootstrap redemption has been disabled.
+func (g *CoreGate) BootstrapDisabled() bool { return g.bootstrapDisabled.Load() }
+
+// HandshakeToken returns the process capability token exclusively for the
+// private stdout handshake pipe between edzet-core and its Electron parent.
+// Callers must never log it or place it in CLI args, env vars, URLs, or events.
+func (g *CoreGate) HandshakeToken() string {
+	if g == nil {
+		return ""
+	}
+	return g.tokenHex
+}
+
 // redeem takes one pending redemption, if any is left.
 func (g *CoreGate) redeem() bool {
+	if g.bootstrapDisabled.Load() {
+		return false
+	}
 	if g.rearm.Load() {
 		return true
 	}
@@ -114,6 +139,10 @@ func (g *CoreGate) Middleware(next http.Handler) http.Handler {
 				refuse(rw, http.StatusMethodNotAllowed, "method not allowed")
 				return
 			}
+			if g.bootstrapDisabled.Load() {
+				refuse(rw, http.StatusForbidden, "core bootstrap is disabled")
+				return
+			}
 			if !g.redeem() {
 				refuse(rw, http.StatusForbidden, "core capability was already redeemed")
 				return
@@ -133,8 +162,22 @@ func (g *CoreGate) Middleware(next http.Handler) http.Handler {
 			}
 			next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), coreVerifiedKey{}, g)))
 		case clean == CoreRPCEventsPath:
-			// Authenticates via its first WebSocket auth frame using VerifyToken,
-			// never via URL query params, and never receives coreVerifiedKey{}.
+			// Authenticates via X-Edzet-Core-Cap on the HTTP upgrade request
+			// (injected by Electron main) or via the first WebSocket auth frame
+			// when HTTP bootstrap is enabled. Never accepts URL query params
+			// and never attaches coreVerifiedKey{}.
+			if presented := r.Header.Get(CoreCapabilityHeader); presented != "" {
+				if !g.VerifyToken(presented) {
+					refuse(rw, http.StatusForbidden, "this call needs the Edzet core capability")
+					return
+				}
+				next.ServeHTTP(rw, r)
+				return
+			}
+			if g.bootstrapDisabled.Load() {
+				refuse(rw, http.StatusForbidden, "this call needs the Edzet core capability")
+				return
+			}
 			next.ServeHTTP(rw, r)
 		default:
 			next.ServeHTTP(rw, r)

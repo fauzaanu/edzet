@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 
@@ -14,11 +11,6 @@ const {
   normalizeElectronResourceType,
   sanitizeProfilePartition,
 } = require('../dist/urlPolicy.js');
-const {
-  resolveRequestedCdpPort,
-  readDevToolsActivePortSync,
-  clearStaleDevToolsPortFile,
-} = require('../dist/cdp.js');
 
 async function startMockShellServer(expectedToken) {
   const receivedHeaders = [];
@@ -253,7 +245,7 @@ test('ShellBridge rejects pending calls when connection drops', async () => {
   }
 });
 
-test('OriginPolicy, external URL validation, resource types, and CDP port helpers', () => {
+test('OriginPolicy, external URL validation, resource types, and partition sanitization', () => {
   const policy = new OriginPolicy();
   policy.blockOriginUrl('http://127.0.0.1:43210');
 
@@ -290,20 +282,4 @@ test('OriginPolicy, external URL validation, resource types, and CDP port helper
   assert.equal(sanitizeProfilePartition('default'), 'default');
   assert.equal(sanitizeProfilePartition('work-1'), 'work-1');
   assert.match(sanitizeProfilePartition('/Users/me/Library/Application Support/Edzet/profiles/a'), /^p-[a-f0-9]{16}$/);
-
-  // CDP port helpers
-  assert.equal(resolveRequestedCdpPort({}), 0);
-  assert.equal(resolveRequestedCdpPort({ EDZET_CDP_PORT: '9222' }), 9222);
-  assert.equal(resolveRequestedCdpPort({ EDZET_CDP_PORT: 'invalid' }), 0);
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-cdp-test-'));
-  try {
-    const portFile = path.join(tmpDir, 'DevToolsActivePort');
-    fs.writeFileSync(portFile, '54321\n/devtools/browser/abc\n', 'utf8');
-    assert.equal(readDevToolsActivePortSync(portFile), 54321);
-    clearStaleDevToolsPortFile(tmpDir);
-    assert.equal(fs.existsSync(portFile), false);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
 });

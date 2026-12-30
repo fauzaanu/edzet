@@ -32,7 +32,6 @@ type electronTab struct {
 	instanceToken     string
 	state             browser.TabState
 	bounds            browser.ViewportRect
-	devToolsEndpoint  string
 	lastFindQuery     string
 	lastFindMatchCase bool
 	lastFindResult    browser.FindResult
@@ -41,9 +40,11 @@ type electronTab struct {
 // Backend implements browser.Backend by forwarding browser lifecycle,
 // navigation, bounds, visibility, and find operations to the Electron main
 // process over rpc.ShellBridge, while delegating CDP automation and Shadow DOM
-// overlays to browser.CDPBridge via each tab's DevTools WebSocket endpoint.
+// overlays to browser.CDPBridge over Electron's in-process webContents.debugger
+// ShellBridge transport (zero localhost CDP TCP port).
 type Backend struct {
 	bridge *rpc.ShellBridge
+	cdpHub *cdpTransportHub
 	cdp    browser.CDPProvider
 
 	mu           sync.RWMutex
@@ -59,36 +60,41 @@ type Backend struct {
 	reconnectDone     chan struct{}
 }
 
-// NewBackend creates an Electron browser backend bound to bridge.
+// NewBackend creates an Electron browser backend bound to bridge using the
+// in-process ShellBridge CDP transport (zero localhost CDP TCP port).
 func NewBackend(bridge *rpc.ShellBridge) *Backend {
+	hub := newCDPTransportHub(bridge)
 	b := &Backend{
 		bridge: bridge,
+		cdpHub: hub,
 		tabs:   make(map[string]*electronTab),
 	}
-	b.cdp = browser.NewCDPBridge(func(tabID string) (string, error) {
+	b.cdp = browser.NewCDPBridgeWithTransport(func(tabID string) (string, error) {
 		return b.DevToolsEndpoint(context.Background(), tabID)
-	})
+	}, hub.Dial)
 	return b
 }
 
 // NewBackendWithCDP creates an Electron browser backend using a custom
 // CDPProvider (useful for deterministic unit tests).
 func NewBackendWithCDP(bridge *rpc.ShellBridge, provider browser.CDPProvider) *Backend {
+	hub := newCDPTransportHub(bridge)
 	b := &Backend{
 		bridge: bridge,
+		cdpHub: hub,
 		cdp:    provider,
 		tabs:   make(map[string]*electronTab),
 	}
 	if b.cdp == nil {
-		b.cdp = browser.NewCDPBridge(func(tabID string) (string, error) {
+		b.cdp = browser.NewCDPBridgeWithTransport(func(tabID string) (string, error) {
 			return b.DevToolsEndpoint(context.Background(), tabID)
-		})
+		}, hub.Dial)
 	}
 	return b
 }
 
-// CDPProvider returns the CDPProvider connected to Electron tabs' DevTools
-// WebSocket endpoints.
+// CDPProvider returns the CDPProvider connected to Electron tabs via
+// ShellBridge's in-process webContents.debugger transport.
 func (b *Backend) CDPProvider() browser.CDPProvider {
 	return b.cdp
 }
@@ -306,6 +312,9 @@ func (b *Backend) Shutdown(ctx context.Context) error {
 			_ = b.cdp.CloseTab(id)
 		}
 	}
+	if b.cdpHub != nil {
+		b.cdpHub.CloseAll()
+	}
 
 	if !wasInit || b.bridge == nil {
 		return nil
@@ -379,22 +388,15 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 		"visible":       req.Visible,
 	}
 	var resp struct {
-		URL              string            `json:"url,omitempty"`
-		Title            string            `json:"title,omitempty"`
-		Status           browser.NavStatus `json:"status,omitempty"`
-		DevToolsEndpoint string            `json:"devToolsEndpoint,omitempty"`
-		Endpoint         string            `json:"endpoint,omitempty"`
+		URL    string            `json:"url,omitempty"`
+		Title  string            `json:"title,omitempty"`
+		Status browser.NavStatus `json:"status,omitempty"`
 	}
 	if err := b.bridge.Call(ctx, "browser.openTab", params, &resp); err != nil {
 		b.mu.Lock()
 		delete(b.tabs, req.TabID)
 		b.mu.Unlock()
 		return browser.TabState{}, err
-	}
-
-	endpoint := strings.TrimSpace(resp.DevToolsEndpoint)
-	if endpoint == "" {
-		endpoint = strings.TrimSpace(resp.Endpoint)
 	}
 
 	b.mu.Lock()
@@ -407,9 +409,6 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 		}
 		if resp.Status != "" {
 			tab.state.Status = resp.Status
-		}
-		if endpoint != "" {
-			tab.devToolsEndpoint = endpoint
 		}
 		tabState = tab.state
 	}
@@ -685,41 +684,16 @@ func (b *Backend) FindInPage(ctx context.Context, tabID, query string, forward, 
 	return res, nil
 }
 
-func (b *Backend) DevToolsEndpoint(ctx context.Context, tabID string) (string, error) {
+// DevToolsEndpoint returns the synthetic in-process ShellBridge tab identifier
+// ("electron-tab://<tabID>") used by CDPBridge without opening any TCP CDP port.
+func (b *Backend) DevToolsEndpoint(_ context.Context, tabID string) (string, error) {
 	if err := b.requireInitialized(); err != nil {
 		return "", err
 	}
-	b.mu.RLock()
-	tab, ok := b.tabs[tabID]
-	if !ok {
-		b.mu.RUnlock()
-		return "", browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
-	}
-	cached := tab.devToolsEndpoint
-	b.mu.RUnlock()
-	if cached != "" {
-		return cached, nil
-	}
-
-	var resp struct {
-		Endpoint             string `json:"endpoint"`
-		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
-	}
-	if err := b.bridge.Call(ctx, "browser.devToolsEndpoint", map[string]any{"tabId": tabID}, &resp); err != nil {
+	if err := b.requireTab(tabID); err != nil {
 		return "", err
 	}
-	endpoint := strings.TrimSpace(resp.Endpoint)
-	if endpoint == "" {
-		endpoint = strings.TrimSpace(resp.WebSocketDebuggerURL)
-	}
-	if endpoint != "" {
-		b.mu.Lock()
-		if current, exists := b.tabs[tabID]; exists {
-			current.devToolsEndpoint = endpoint
-		}
-		b.mu.Unlock()
-	}
-	return endpoint, nil
+	return ElectronTabEndpoint(tabID), nil
 }
 
 func (b *Backend) Snapshot(ctx context.Context, tabID string, opts browser.SnapshotOptions) (browser.SnapshotResult, error) {
@@ -811,6 +785,9 @@ func (b *Backend) registerShellHandlers() {
 	b.bridge.HandleNotification("browser.downloadUpdated", b.handleDownloadUpdatedNotification)
 	b.bridge.HandleNotification("browser.contextMenuAddNote", b.handleContextMenuAddNoteNotification)
 	b.bridge.HandleNotification("browser.diagnostic", b.handleDiagnosticNotification)
+	if b.cdpHub != nil {
+		b.cdpHub.RegisterHandlers()
+	}
 }
 
 func (b *Backend) handleTabEventNotification(params json.RawMessage) {
@@ -824,6 +801,7 @@ func (b *Backend) handleTabEventNotification(params json.RawMessage) {
 	if ev.Engine == "" {
 		ev.Engine = b.engineIDLocked()
 	}
+	closeCDPSession := ev.Kind == browser.TabEventClosed
 	if exists {
 		if ev.InstanceToken == "" {
 			ev.InstanceToken = tab.instanceToken
@@ -878,14 +856,14 @@ func (b *Backend) handleTabEventNotification(params json.RawMessage) {
 				tab.state.LastError = ev.Error
 			}
 			if ev.Diagnostic != nil && ev.Diagnostic.Kind == browser.DiagRendererTerminated {
-				tab.devToolsEndpoint = ""
+				closeCDPSession = true
 			}
 		}
 	}
 	onEvent := b.cfg.OnTabEvent
 	b.mu.Unlock()
 
-	if ev.Kind == browser.TabEventClosed && b.cdp != nil {
+	if closeCDPSession && b.cdp != nil {
 		_ = b.cdp.CloseTab(ev.TabID)
 	}
 	if onEvent != nil {

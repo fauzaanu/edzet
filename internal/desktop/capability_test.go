@@ -9,7 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
+
+	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
 )
 
@@ -318,5 +322,163 @@ func TestCoreGateVerifyToken(t *testing.T) {
 		if gate.VerifyToken(bad) {
 			t.Errorf("gate accepted invalid token %q", bad)
 		}
+	}
+}
+
+func TestCoreGateDisableBootstrapRejectsBootstrapAndAllowsHeaderAuth(t *testing.T) {
+	gate, serve, reached := gated(t)
+	gate.ArmWindow()
+	gate.ArmWindow()
+	gate.AllowReloads()
+	gate.DisableBootstrap()
+
+	if !gate.BootstrapDisabled() {
+		t.Fatal("BootstrapDisabled() = false, want true")
+	}
+	token := gate.HandshakeToken()
+	if len(token) != 64 {
+		t.Fatalf("HandshakeToken() length = %d, want 64", len(token))
+	}
+
+	// POST /edzet-internal/core-bootstrap is rejected even with open tickets and AllowReloads.
+	resp := serve(http.MethodPost, CoreBootstrapPath, nil)
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("disabled bootstrap returned %d, want 403", resp.Code)
+	}
+	if strings.Contains(resp.Body.String(), token) {
+		t.Fatal("disabled bootstrap leaked capability token")
+	}
+
+	// Valid X-Edzet-Core-Cap succeeds on HTTP RPC calls.
+	capability := func(value string) http.Header { return http.Header{CoreCapabilityHeader: {value}} }
+	rpcResp := serve(http.MethodPost, CoreRPCCallPath, capability(token))
+	if rpcResp.Code != http.StatusOK || rpcResp.Header().Get("X-Core") != "yes" || *reached != 1 {
+		t.Fatalf("header-authenticated RPC call failed: %d core=%q reached=%d", rpcResp.Code, rpcResp.Header().Get("X-Core"), *reached)
+	}
+
+	// Events WS upgrade requires valid X-Edzet-Core-Cap header when bootstrap is disabled
+	// (rejects missing header, wrong header, and query-param token attempts).
+	if evNoHeader := serve(http.MethodGet, CoreRPCEventsPath, nil); evNoHeader.Code != http.StatusForbidden {
+		t.Fatalf("events without header returned %d, want 403", evNoHeader.Code)
+	}
+	if evWrongHeader := serve(http.MethodGet, CoreRPCEventsPath, capability(strings.Repeat("0", 64))); evWrongHeader.Code != http.StatusForbidden {
+		t.Fatalf("events with wrong header returned %d, want 403", evWrongHeader.Code)
+	}
+	if evOK := serve(http.MethodGet, CoreRPCEventsPath, capability(token)); evOK.Code != http.StatusOK || evOK.Header().Get("X-Core") != "no" {
+		t.Fatalf("events with valid header returned %d core=%q, want 200 core=no", evOK.Code, evOK.Header().Get("X-Core"))
+	}
+}
+
+func TestCoreGateDisableBootstrapWebSocketHeaderUpgradeEndToEnd(t *testing.T) {
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate.ArmWindow()
+	gate.DisableBootstrap()
+
+	srv, err := rpc.NewServer(rpc.Config{
+		CoreGate: gate,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+
+	hs := srv.Handshake()
+	if hs.CoreCapability != gate.HandshakeToken() || len(hs.CoreCapability) != 64 {
+		t.Fatalf("Handshake().CoreCapability length=%d, want 64 matching gate token", len(hs.CoreCapability))
+	}
+
+	// 1. Bootstrap endpoint rejects POST with 403.
+	bootResp, err := http.Post(srv.URL()+CoreBootstrapPath, "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootResp.Body.Close()
+	if bootResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST %s returned %d, want 403", CoreBootstrapPath, bootResp.StatusCode)
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + CoreRPCEventsPath
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 2. WebSocket upgrade without header (and even with token in query string) is refused with 403.
+	_, respNoHdr, err := websocket.Dial(ctx, wsURL+"?token="+hs.CoreCapability, nil)
+	if err == nil || respNoHdr == nil || respNoHdr.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for WS upgrade without X-Edzet-Core-Cap header, got resp=%v err=%v", respNoHdr, err)
+	}
+
+	// 3. WebSocket upgrade with wrong header is refused with 403.
+	_, respBadHdr, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{CoreCapabilityHeader: {strings.Repeat("f", 64)}},
+	})
+	if err == nil || respBadHdr == nil || respBadHdr.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for WS upgrade with wrong X-Edzet-Core-Cap header, got resp=%v err=%v", respBadHdr, err)
+	}
+
+	// 4. WebSocket upgrade with valid X-Edzet-Core-Cap header receives ready frame immediately
+	// without sending a client auth frame, and supports bidirectional events.
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{CoreCapabilityHeader: {hs.CoreCapability}},
+	})
+	if err != nil {
+		t.Fatalf("WS dial with valid X-Edzet-Core-Cap failed: %v", err)
+	}
+	defer conn.CloseNow()
+
+	_, readyRaw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read ready frame: %v", err)
+	}
+	var readyFrame struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(readyRaw, &readyFrame); err != nil || readyFrame.Type != "ready" {
+		t.Fatalf("expected ready frame, got %s", readyRaw)
+	}
+
+	inboundCh := make(chan rpc.Event, 1)
+	unsub := srv.Events().On("electron:ping", func(ev rpc.Event) {
+		inboundCh <- ev
+	})
+	defer unsub()
+
+	// Go -> client event
+	srv.Events().Emit("electron:pong", map[string]any{"ok": true})
+	_, evRaw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read outbound event: %v", err)
+	}
+	var outbound struct {
+		Type string         `json:"type"`
+		Name string         `json:"name"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(evRaw, &outbound); err != nil || outbound.Name != "electron:pong" || outbound.Data["ok"] != true {
+		t.Fatalf("unexpected outbound event: %s", evRaw)
+	}
+
+	// Client -> Go event (default sender "main")
+	inbound, _ := json.Marshal(map[string]any{
+		"type": "emit",
+		"name": "electron:ping",
+		"data": map[string]any{"seq": 1},
+	})
+	if err := conn.Write(ctx, websocket.MessageText, inbound); err != nil {
+		t.Fatalf("write inbound event: %v", err)
+	}
+	select {
+	case ev := <-inboundCh:
+		if ev.Sender != "main" {
+			t.Fatalf("inbound event sender = %q, want main", ev.Sender)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for inbound client event")
 	}
 }

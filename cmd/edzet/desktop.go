@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,68 +100,16 @@ func makeFileFilters(name, pattern string) []rpc.FileFilter {
 	return []rpc.FileFilter{{Name: name, Extensions: exts}}
 }
 
-func parseValidPort(raw string) (int, bool) {
-	port, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || port < 1 || port > 65535 {
-		return 0, false
-	}
-	return port, true
-}
-
-func extractCDPBlockURLs(params json.RawMessage) []string {
-	var payload struct {
-		Port       int    `json:"port"`
-		CDPBaseURL string `json:"cdpBaseUrl"`
-	}
-	if err := json.Unmarshal(params, &payload); err != nil {
-		return nil
-	}
-	seen := map[int]struct{}{}
-	var urls []string
-	addPort := func(port int) {
-		if port < 1 || port > 65535 {
-			return
-		}
-		if _, ok := seen[port]; ok {
-			return
-		}
-		seen[port] = struct{}{}
-		urls = append(urls, fmt.Sprintf("http://127.0.0.1:%d", port))
-	}
-	addPort(payload.Port)
-	if raw := strings.TrimSpace(payload.CDPBaseURL); raw != "" {
-		if parsed, err := url.Parse(raw); err == nil {
-			if port, ok := parseValidPort(parsed.Port()); ok {
-				addPort(port)
-			}
-		}
-	}
-	return urls
-}
-
-func blockCDPLoopbackURL(cdpURL string, netProxy *plugins.NetProxy, browserMgr *browser.Manager) {
-	if netProxy != nil {
-		netProxy.BlockLoopbackURL(cdpURL)
-	}
-	if browserMgr != nil {
-		if err := browserMgr.BlockLoopbackURL(cdpURL); err != nil {
-			slog.Warn("could not block CDP loopback origin in browser URL policy", "error", err)
-		}
-	}
-}
-
-func wireCDPPortBlocking(shell *rpc.ShellBridge, netProxy *plugins.NetProxy, browserMgr *browser.Manager) {
-	if port, ok := parseValidPort(os.Getenv("EDZET_CDP_PORT")); ok {
-		blockCDPLoopbackURL(fmt.Sprintf("http://127.0.0.1:%d", port), netProxy, browserMgr)
-	}
-	if shell == nil {
+func configureDesktopCoreGate(gate *desktop.CoreGate, devMode bool) {
+	if devMode {
+		// EDZET_DEV=1 lets a standalone browser dev server reload and redeem via HTTP bootstrap.
+		gate.AllowReloads()
 		return
 	}
-	shell.HandleNotification("shell.cdpReady", func(params json.RawMessage) {
-		for _, cdpURL := range extractCDPBlockURLs(params) {
-			blockCDPLoopbackURL(cdpURL, netProxy, browserMgr)
-		}
-	})
+	// In Electron stdout-handshake mode, the capability travels exclusively over the
+	// private stdout pipe and Electron main injects X-Edzet-Core-Cap on same-origin
+	// mainWindow requests. Disable POST /edzet-internal/core-bootstrap permanently.
+	gate.DisableBootstrap()
 }
 
 func parseExternalHTTPURL(raw string) (string, bool) {
@@ -406,10 +353,7 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
-	// EDZET_DEV=1 lets a dev server reload the page. Never set it for normal use.
-	if os.Getenv("EDZET_DEV") == "1" {
-		coreGate.AllowReloads()
-	}
+	configureDesktopCoreGate(coreGate, os.Getenv("EDZET_DEV") == "1")
 
 	events := rpc.NewEventHub(coreGate)
 	events.SetStreamClassifier(isStreamAIEvent)
@@ -466,7 +410,8 @@ func runDesktop() error {
 		})
 		events.Emit(app.WorkspaceChanged, event)
 	}))
-	if err := domain.InitVault(context.Background()); err != nil {
+	needsSync, err := domain.InitVaultFast(context.Background())
+	if err != nil {
 		_ = events.Close()
 		_ = shellBridge.Close()
 		_ = workspace.Close()
@@ -784,11 +729,6 @@ func runDesktop() error {
 		}(bm)
 	}
 
-	// Block Electron's Chromium DevTools Protocol loopback port in both the
-	// plugin network proxy and the embedded browser URL policy (at startup via
-	// EDZET_CDP_PORT and dynamically when Electron reports shell.cdpReady).
-	wireCDPPortBlocking(server.Shell(), pluginManager.Net(), browserManager)
-
 	browserService := desktop.NewBrowserService(coreGate, browserManager)
 	browserServiceRef.Store(browserService)
 	desktop.AttachBrowserWorkspace(browserService, domain)
@@ -1082,8 +1022,19 @@ func runDesktop() error {
 	phone.ModelPreferences = remote.ModelPreferenceEvents(windowResponse("remote:modelPreferenceState"), server.Events().Emit)
 
 	phone.Restore(watchCtx)
+	handshakeEmitted := make(chan struct{})
 	go func() {
 		defer close(watchDone)
+		select {
+		case <-watchCtx.Done():
+			return
+		case <-handshakeEmitted:
+		}
+		if needsSync {
+			if err := domain.SyncVaultBackground(watchCtx); err != nil && !errors.Is(err, context.Canceled) {
+				slog.Warn("background vault sync failed", "error", err)
+			}
+		}
 		domain.WatchVault(watchCtx)
 	}()
 	if err := lease.Publish(loopback.URL, loopback.Token); err != nil {
@@ -1097,11 +1048,9 @@ func runDesktop() error {
 		}
 	})
 
-	// One native window may redeem the core capability, once.
-	coreGate.ArmWindow()
-
 	// Emit the startup handshake JSON line to stdout so the Electron launcher
-	// learns the loopback HTTP URL, Shell WS URL, and secret without blocking.
+	// learns the loopback HTTP URL, Shell WS URL, shell token, and core
+	// capability over the private parent pipe without blocking on disk sync.
 	handshakeBytes, err := json.Marshal(server.Handshake())
 	if err != nil {
 		return err
@@ -1109,6 +1058,7 @@ func runDesktop() error {
 	if _, err := fmt.Fprintf(os.Stdout, "%s\n", handshakeBytes); err != nil {
 		return err
 	}
+	close(handshakeEmitted)
 
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()

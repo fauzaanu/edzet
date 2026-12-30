@@ -154,8 +154,22 @@ function bare<T extends Record<string, unknown>>(values: T): T {
 }
 
 let coreToken = ''
+let headerInjectedSession = false
+
+function isElectronHost(): boolean {
+  const bridge = (globalThis as { __edzetElectron?: unknown }).__edzetElectron
+  return typeof bridge === 'object' && bridge !== null
+}
 
 async function redeem() {
+  // In Electron mode, the main process receives the capability over the private
+  // stdout handshake pipe and injects X-Edzet-Core-Cap via onBeforeSendHeaders
+  // on every same-origin mainWindow fetch and WebSocket upgrade (while HTTP
+  // /edzet-internal/core-bootstrap is disabled with 403).
+  if (isElectronHost()) {
+    headerInjectedSession = true
+    return
+  }
   if (!nativeFetch) throw new Error('Edzet could not start its secure session.')
   const response = await nativeFetch(
     origin + bootstrapPath,
@@ -172,17 +186,16 @@ async function redeem() {
 const audience = globalThis.location?.hash === '#edzet-audience'
 
 /**
- * Resolves once this window holds the capability. Plugins must not start
- * before it does: by then the window's one redemption is spent, so no plugin
- * can ever redeem it.
+ * Resolves once this window holds the capability (or is backed by Electron main's
+ * header-injected session). Plugins must not start before it does.
  */
 export const coreReady: Promise<void> = audience ? Promise.resolve() : redeem()
 // The caller decides what a failure means; an unobserved one must not be reported twice.
 coreReady.catch(() => undefined)
 
-/** Reports whether this window has redeemed a live core capability token. */
+/** Reports whether this window has an authenticated core capability session. */
 export function hasCoreSession(): boolean {
-  return coreToken.length === 64
+  return headerInjectedSession || coreToken.length === 64
 }
 
 async function failure(response: Response) {
@@ -209,7 +222,7 @@ export async function callGo(
   if (signal?.aborted) throw makeAbortError(signal.reason)
   await coreReady
   if (signal?.aborted) throw makeAbortError(signal.reason)
-  if (!coreToken || !nativeFetch) throw new Error('This window cannot reach Edzet.')
+  if ((!coreToken && !headerInjectedSession) || !nativeFetch) throw new Error('This window cannot reach Edzet.')
 
   const background = isBackgroundRpc(service, method)
   if (background) await acquireBackgroundSlot(signal)
@@ -239,11 +252,16 @@ export async function callGo(
       ;(timeoutTimer as { unref?: () => void })?.unref?.()
     }
 
-    const headers: Record<string, string> = bare({
-      'Content-Type': 'application/json',
-      [capabilityHeader]: coreToken,
-      [windowHeader]: 'main',
-    })
+    const headers: Record<string, string> = coreToken
+      ? bare({
+          'Content-Type': 'application/json',
+          [capabilityHeader]: coreToken,
+          [windowHeader]: 'main',
+        })
+      : bare({
+          'Content-Type': 'application/json',
+          [windowHeader]: 'main',
+        })
     const init: Record<string, unknown> = bare({
       method: 'POST',
       headers,
@@ -281,19 +299,21 @@ export interface EventsHandlers {
  */
 export async function connectEvents(handlers: EventsHandlers): Promise<EventsConnection> {
   await coreReady
-  if (!coreToken || !NativeWebSocket || !wsOrigin) {
+  if ((!coreToken && !headerInjectedSession) || !NativeWebSocket || !wsOrigin) {
     throw new Error('This window cannot reach Edzet.')
   }
   const ws = new NativeWebSocket(wsOrigin + rpcEventsPath)
   let closed = false
-  ws.addEventListener('open', () => {
-    if (closed) return
-    try {
-      ws.send(stringify({ type: 'auth', token: coreToken, windowName: 'main' }))
-    } catch {
-      try { ws.close() } catch { /* ignore */ }
-    }
-  }, { once: true })
+  if (coreToken) {
+    ws.addEventListener('open', () => {
+      if (closed) return
+      try {
+        ws.send(stringify({ type: 'auth', token: coreToken, windowName: 'main' }))
+      } catch {
+        try { ws.close() } catch { /* ignore */ }
+      }
+    }, { once: true })
+  }
   ws.addEventListener('message', event => {
     if (closed) return
     if (typeof event.data === 'string') handlers.onMessage(event.data)

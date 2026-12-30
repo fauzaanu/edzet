@@ -2,15 +2,28 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"path"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/coder/websocket"
+)
+
+const (
+	// CoreCapabilityHeader carries the per-process capability token on HTTP RPC
+	// calls and Electron-injected WebSocket event upgrade requests.
+	CoreCapabilityHeader = "X-Edzet-Core-Cap"
+	// WindowNameHeader identifies the originating window on header-authenticated
+	// WebSocket event upgrades.
+	WindowNameHeader = "X-Edzet-Window-Name"
 )
 
 // CoreGate is the security gate wrapping the HTTP server.
@@ -20,12 +33,17 @@ type CoreGate interface {
 	Middleware(next http.Handler) http.Handler
 }
 
+type handshakeTokenProvider interface {
+	HandshakeToken() string
+}
+
 // Handshake is the single JSON line printed by cmd/edzet on startup so the
-// Electron launcher learns the bound loopback HTTP URL, Shell WS URL, and secret.
+// Electron launcher learns the bound loopback HTTP URL, Shell WS URL, and secrets.
 type Handshake struct {
-	URL        string `json:"url"`
-	ShellWS    string `json:"shellWs"`
-	ShellToken string `json:"shellToken"`
+	URL            string `json:"url"`
+	ShellWS        string `json:"shellWs"`
+	ShellToken     string `json:"shellToken"`
+	CoreCapability string `json:"coreCapability,omitempty"`
 }
 
 // Config configures an Edzet desktop RPC/HTTP server.
@@ -53,6 +71,7 @@ type Server struct {
 	listener   net.Listener
 	httpServer *http.Server
 	handler    http.Handler
+	coreGate   CoreGate
 	dispatcher *Dispatcher
 	events     *EventHub
 	shell      *ShellBridge
@@ -98,7 +117,21 @@ func NewServer(cfg Config) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle(RPCCallPath, dispatcher)
-	mux.Handle(RPCEventsPath, events)
+	mux.Handle(RPCEventsPath, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if presented := r.Header.Get(CoreCapabilityHeader); presented != "" {
+			verifier := TokenVerifier(cfg.CoreGate)
+			if verifier == nil {
+				verifier = events.verifier
+			}
+			if verifier == nil || !verifier.VerifyToken(presented) {
+				writeRPCError(rw, http.StatusForbidden, "Error", "invalid core capability", nil)
+				return
+			}
+			events.serveHeaderAuthenticated(rw, r)
+			return
+		}
+		events.ServeHTTP(rw, r)
+	}))
 	mux.Handle(ShellWSPath, shell)
 	mux.Handle("/", assets)
 
@@ -128,6 +161,7 @@ func NewServer(cfg Config) (*Server, error) {
 		listener:   ln,
 		httpServer: httpSrv,
 		handler:    root,
+		coreGate:   cfg.CoreGate,
 		dispatcher: dispatcher,
 		events:     events,
 		shell:      shell,
@@ -169,10 +203,158 @@ func (s *Server) URL() string { return s.url }
 
 // Handshake returns the startup handshake payload for the Electron launcher.
 func (s *Server) Handshake() Handshake {
-	return Handshake{
+	hs := Handshake{
 		URL:        s.url,
 		ShellWS:    s.shellWS,
 		ShellToken: s.shell.Token(),
+	}
+	if provider, ok := s.coreGate.(handshakeTokenProvider); ok {
+		hs.CoreCapability = provider.HandshakeToken()
+	}
+	return hs
+}
+
+// serveHeaderAuthenticated handles a GET /edzet-rpc/events WebSocket upgrade
+// whose HTTP request was already authenticated via CoreCapabilityHeader
+// (injected by Electron main via webRequest.onBeforeSendHeaders).
+func (h *EventHub) serveHeaderAuthenticated(rw http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(rw, r, &websocket.AcceptOptions{
+		OriginPatterns: []string{
+			"127.0.0.1:*",
+			"localhost:*",
+			"[::1]:*",
+		},
+	})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(maxEventMessageBytes)
+
+	readyBytes, _ := json.Marshal(eventOutboundFrame{Type: "ready"})
+	readyCtx, cancelReady := context.WithTimeout(r.Context(), eventWriteTimeout)
+	if err := conn.Write(readyCtx, websocket.MessageText, readyBytes); err != nil {
+		cancelReady()
+		_ = conn.Close(websocket.StatusInternalError, "failed to send ready frame")
+		return
+	}
+	cancelReady()
+
+	windowName := strings.TrimSpace(r.Header.Get(WindowNameHeader))
+	if windowName == "" {
+		windowName = "main"
+	}
+
+	writeBaseCtx, cancelWrite := context.WithCancel(r.Context())
+	client := &eventClient{
+		id:          h.nextID.Add(1),
+		windowName:  windowName,
+		conn:        conn,
+		hub:         h,
+		priority:    newByteRing(eventPriorityQueueSize),
+		stream:      newByteRing(eventStreamQueueSize),
+		wake:        make(chan struct{}, 1),
+		done:        make(chan struct{}),
+		cancelWrite: cancelWrite,
+	}
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		cancelWrite()
+		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+		return
+	}
+	h.clients[client.id] = client
+	h.mu.Unlock()
+
+	defer func() {
+		h.mu.Lock()
+		delete(h.clients, client.id)
+		h.mu.Unlock()
+		client.closeDone()
+		_ = conn.CloseNow()
+	}()
+
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for {
+			msg, ok := client.nextFrame()
+			if !ok {
+				select {
+				case <-client.done:
+					return
+				case <-client.wake:
+					continue
+				}
+			}
+			select {
+			case <-client.done:
+				return
+			default:
+			}
+			wCtx, cancel := context.WithTimeout(writeBaseCtx, eventWriteTimeout)
+			writeErr := conn.Write(wCtx, websocket.MessageText, msg)
+			cancel()
+			if writeErr != nil {
+				_ = conn.Close(websocket.StatusGoingAway, "write failed")
+				return
+			}
+		}
+	}()
+
+	inboundCh := make(chan Event, eventInboundQueueSize)
+	inboundDone := make(chan struct{})
+	go func() {
+		defer close(inboundDone)
+		for ev := range inboundCh {
+			h.dispatchListeners(ev)
+		}
+	}()
+
+	for {
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			break
+		}
+		var frame eventInboundFrame
+		if err := json.Unmarshal(data, &frame); err != nil {
+			continue
+		}
+		if frame.Type == "emit" && strings.TrimSpace(frame.Name) != "" {
+			ev := Event{
+				Name:   frame.Name,
+				Data:   frame.Data,
+				Sender: client.windowName,
+			}
+			select {
+			case inboundCh <- ev:
+				qLen := len(inboundCh)
+				if qLen == 0 {
+					qLen = 1
+				}
+				updateHighWater(&h.inboundQueueHighWater, uint64(qLen))
+			default:
+				updateHighWater(&h.inboundQueueHighWater, uint64(cap(inboundCh)))
+				total := h.droppedInbound.Add(1)
+				if h.inboundDropWarn.allow(dropWarnInterval) {
+					slog.Warn("rpc event hub dropped inbound event: queue full",
+						"event", ev.Name,
+						"window", client.windowName,
+						"dropped_total", total,
+						"queue_cap", cap(inboundCh),
+					)
+				}
+			}
+		}
+	}
+
+	client.closeDone()
+	close(inboundCh)
+	<-writerDone
+	select {
+	case <-inboundDone:
+	case <-time.After(eventShutdownGrace):
 	}
 }
 

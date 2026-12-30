@@ -2,6 +2,7 @@ package electron_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"edzet/internal/browser"
 	"edzet/internal/browser/adblock"
+	"edzet/internal/browser/annotations"
 	"edzet/internal/browser/electron"
 	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
@@ -230,9 +232,8 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 		}
 		_ = json.Unmarshal(params, &p)
 		return map[string]any{
-			"url":              p.URL,
-			"status":           "loading",
-			"devToolsEndpoint": "",
+			"url":    p.URL,
+			"status": "loading",
 		}, nil
 	})
 	shell.onCall("browser.findInPage", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
@@ -249,9 +250,6 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 			active = 2
 		}
 		return browser.FindResult{Count: 3, ActiveMatch: active, Final: true}, nil
-	})
-	shell.onCall("browser.devToolsEndpoint", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
-		return map[string]any{"endpoint": "ws://127.0.0.1:9222/devtools/page/tab-1"}, nil
 	})
 
 	policy := browser.NewURLPolicy("http://127.0.0.1:41234")
@@ -358,14 +356,13 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 		t.Fatalf("FindInPage clear = %+v, query=%q, err=%v", resClear, be.LastFindQuery("tab-1"), err)
 	}
 
-	// DevToolsEndpoint fetches from Electron and caches it.
+	// DevToolsEndpoint returns a synthetic electron-tab:// identifier with zero TCP port or RPC call.
 	ep, err := be.DevToolsEndpoint(ctx, "tab-1")
-	if err != nil || ep != "ws://127.0.0.1:9222/devtools/page/tab-1" {
+	if err != nil || ep != "electron-tab://tab-1" {
 		t.Fatalf("DevToolsEndpoint = %q, err=%v", ep, err)
 	}
-	ep2, err := be.DevToolsEndpoint(ctx, "tab-1")
-	if err != nil || ep2 != ep || shell.callCount("browser.devToolsEndpoint") != 1 {
-		t.Fatalf("DevToolsEndpoint cache failed: ep2=%q calls=%d err=%v", ep2, shell.callCount("browser.devToolsEndpoint"), err)
+	if shell.callCount("browser.devToolsEndpoint") != 0 {
+		t.Fatalf("expected 0 browser.devToolsEndpoint calls, got %d", shell.callCount("browser.devToolsEndpoint"))
 	}
 
 	// Incoming Electron -> Go tabEvent notification.
@@ -543,8 +540,8 @@ func TestElectronBackendAutomationWhenNotReady(t *testing.T) {
 	shell.onCall("browser.openTab", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
 		return map[string]any{}, nil
 	})
-	shell.onCall("browser.devToolsEndpoint", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
-		return map[string]any{"endpoint": ""}, nil
+	shell.onCall("browser.cdpAttach", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return nil, &rpc.ShellRPCError{Code: "internal", Message: "debugger not ready"}
 	})
 
 	if err := be.Init(ctx, browser.BackendConfig{}); err != nil {
@@ -555,16 +552,219 @@ func TestElectronBackendAutomationWhenNotReady(t *testing.T) {
 	}
 
 	if _, err := be.Snapshot(ctx, "tab-nr", browser.SnapshotOptions{}); !errors.Is(err, model.ErrUnavailable) {
-		t.Fatalf("Snapshot without endpoint: got %v, want ErrUnavailable", err)
+		t.Fatalf("Snapshot without debugger attach: got %v, want ErrUnavailable", err)
 	}
 	if _, err := be.Act(ctx, "tab-nr", browser.ActionRequest{Action: "click"}); !errors.Is(err, model.ErrUnavailable) {
-		t.Fatalf("Act without endpoint: got %v, want ErrUnavailable", err)
+		t.Fatalf("Act without debugger attach: got %v, want ErrUnavailable", err)
 	}
 	if err := be.WaitFor(ctx, "tab-nr", browser.WaitRequest{Text: "hi"}); !errors.Is(err, model.ErrUnavailable) {
-		t.Fatalf("WaitFor without endpoint: got %v, want ErrUnavailable", err)
+		t.Fatalf("WaitFor without debugger attach: got %v, want ErrUnavailable", err)
 	}
 	if _, err := be.Evaluate(ctx, "tab-nr", browser.EvalRequest{Expression: "1+1"}); !errors.Is(err, model.ErrUnavailable) {
-		t.Fatalf("Evaluate without endpoint: got %v, want ErrUnavailable", err)
+		t.Fatalf("Evaluate without debugger attach: got %v, want ErrUnavailable", err)
+	}
+}
+
+func TestElectronBackendShellBridgeCDPRoundTripAndDetachReconnect(t *testing.T) {
+	shell := newMockElectronShell(t)
+	be := electron.NewBackend(shell.bridge)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Validate synthetic endpoint parsing rejects non-electron-tab URLs.
+	for _, bad := range []string{
+		"",
+		"ws://127.0.0.1:9222/devtools/page/1",
+		"http://127.0.0.1:9222",
+		"electron-tab://",
+		"electron-tab://tab/with/slash",
+	} {
+		if _, err := electron.ParseElectronTabEndpoint(bad); err == nil {
+			t.Errorf("ParseElectronTabEndpoint(%q) unexpectedly succeeded", bad)
+		}
+	}
+	if id, err := electron.ParseElectronTabEndpoint("electron-tab://tab-cdp"); err != nil || id != "tab-cdp" {
+		t.Fatalf("ParseElectronTabEndpoint(valid) = (%q, %v)", id, err)
+	}
+
+	fakeJPEG := base64.StdEncoding.EncodeToString([]byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10})
+	detachCh := make(chan string, 4)
+
+	shell.onCall("browser.init", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"chromiumVersion": "135.0.0.0"}, nil
+	})
+	shell.onCall("browser.openTab", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var p struct {
+			URL string `json:"url"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return map[string]any{"url": p.URL, "status": "loaded"}, nil
+	})
+	shell.onCall("browser.closeTab", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.cdpAttach", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var p struct {
+			TabID string `json:"tabId"`
+		}
+		_ = json.Unmarshal(params, &p)
+		if p.TabID == "" {
+			return nil, &rpc.ShellRPCError{Code: "validation", Message: "missing tabId"}
+		}
+		return map[string]any{"ok": true, "tabId": p.TabID}, nil
+	})
+	shell.onCall("browser.cdpDetach", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var p struct {
+			TabID string `json:"tabId"`
+		}
+		_ = json.Unmarshal(params, &p)
+		detachCh <- p.TabID
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.cdpSendCommand", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var p struct {
+			TabID  string          `json:"tabId"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		_ = json.Unmarshal(params, &p)
+		switch p.Method {
+		case "Page.getFrameTree":
+			return map[string]any{
+				"frameTree": map[string]any{
+					"frame": map[string]any{
+						"id":  "frame-1",
+						"url": "https://edzet.com/cdp-test",
+					},
+				},
+			}, nil
+		case "Runtime.evaluate":
+			var in struct {
+				Expression string `json:"expression"`
+			}
+			_ = json.Unmarshal(p.Params, &in)
+			if strings.Contains(in.Expression, "trigger_proto_err") {
+				return map[string]any{
+					"cdpError": map[string]any{
+						"code":    -32000,
+						"message": "Simulated CDP protocol error",
+					},
+				}, nil
+			}
+			return map[string]any{
+				"result": map[string]any{
+					"type":  "number",
+					"value": 42,
+				},
+			}, nil
+		case "Page.captureScreenshot":
+			return map[string]any{
+				"data": fakeJPEG,
+			}, nil
+		default:
+			return map[string]any{}, nil
+		}
+	})
+
+	if err := be.Init(ctx, browser.BackendConfig{EngineID: browser.EngineChromium}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if _, err := be.OpenTab(ctx, browser.OpenTabRequest{TabID: "tab-cdp", URL: "https://edzet.com/cdp-test"}); err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+
+	// 1. Runtime.evaluate round-trip over ShellBridge with zero TCP CDP port.
+	evalRes, err := be.Evaluate(ctx, "tab-cdp", browser.EvalRequest{Expression: "21 * 2"})
+	if err != nil || evalRes.Value != float64(42) || evalRes.Type != "number" {
+		t.Fatalf("Evaluate over ShellBridge = (%+v, %v), want value=42", evalRes, err)
+	}
+	if shell.callCount("browser.cdpAttach") != 1 {
+		t.Fatalf("expected 1 browser.cdpAttach call, got %d", shell.callCount("browser.cdpAttach"))
+	}
+
+	// 2. Page.captureScreenshot round-trip over the same ShellBridge CDP session.
+	ep, err := be.DevToolsEndpoint(ctx, "tab-cdp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := be.CDPProvider().CaptureViewportPreview(ctx, ep, "tab-cdp")
+	if err != nil {
+		t.Fatalf("CaptureViewportPreview over ShellBridge: %v", err)
+	}
+	if preview != "data:image/jpeg;base64,"+fakeJPEG {
+		t.Fatalf("unexpected viewport preview: %q", preview)
+	}
+	// Session reused (still 1 attach).
+	if shell.callCount("browser.cdpAttach") != 1 {
+		t.Fatalf("expected session reuse (1 attach), got %d", shell.callCount("browser.cdpAttach"))
+	}
+
+	// 3. Structured CDP protocol error surfaces without tearing down the session.
+	if _, err := be.Evaluate(ctx, "tab-cdp", browser.EvalRequest{Expression: "trigger_proto_err()"}); err == nil || !strings.Contains(err.Error(), "Simulated CDP protocol error") {
+		t.Fatalf("expected simulated CDP protocol error, got %v", err)
+	}
+	if evalAfterErr, err := be.Evaluate(ctx, "tab-cdp", browser.EvalRequest{Expression: "6 * 7"}); err != nil || evalAfterErr.Value != float64(42) {
+		t.Fatalf("session did not survive protocol error: (%+v, %v)", evalAfterErr, err)
+	}
+	if shell.callCount("browser.cdpAttach") != 1 {
+		t.Fatalf("protocol error should not force re-attach, got %d attaches", shell.callCount("browser.cdpAttach"))
+	}
+
+	// 4. Asynchronous CDP event delivery (browser.cdpEvent -> Runtime.bindingCalled -> CDPBridge annotation handler).
+	annCh := make(chan annotations.OverlayEvent, 2)
+	be.CDPProvider().SetAnnotationHandler(func(tabID string, ev annotations.OverlayEvent) {
+		if tabID == "tab-cdp" {
+			annCh <- ev
+		}
+	})
+	shell.sendNotification(t, "browser.cdpEvent", map[string]any{
+		"tabId":  "tab-cdp",
+		"method": "Runtime.bindingCalled",
+		"params": map[string]any{
+			"name":    annotations.BindingName,
+			"payload": `{"type":"pin_mode_changed","active":true}`,
+		},
+	})
+	select {
+	case ev := <-annCh:
+		if ev.Type != annotations.EventPinModeChanged || !ev.Active {
+			t.Fatalf("unexpected annotation event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for browser.cdpEvent delivery to CDPBridge")
+	}
+
+	// 5. browser.cdpDetached tears down the session and next CDP call reconnects cleanly.
+	shell.sendNotification(t, "browser.cdpDetached", map[string]any{
+		"tabId":  "tab-cdp",
+		"reason": "replaced_with_devtools",
+	})
+	// Give the notification worker and cdp.Client readLoop a moment to observe detach.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if evalReconnect, err := be.Evaluate(ctx, "tab-cdp", browser.EvalRequest{Expression: "21 + 21"}); err == nil && evalReconnect.Value == float64(42) {
+			if shell.callCount("browser.cdpAttach") >= 2 {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if shell.callCount("browser.cdpAttach") < 2 {
+		t.Fatalf("expected re-attach after browser.cdpDetached, got %d attaches", shell.callCount("browser.cdpAttach"))
+	}
+
+	// 6. CloseTab triggers browser.cdpDetach cleanly.
+	if err := be.CloseTab(ctx, "tab-cdp"); err != nil {
+		t.Fatalf("CloseTab: %v", err)
+	}
+	select {
+	case detachedTab := <-detachCh:
+		if detachedTab != "tab-cdp" {
+			t.Fatalf("browser.cdpDetach tabId = %q, want tab-cdp", detachedTab)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for browser.cdpDetach on CloseTab")
 	}
 }
 
