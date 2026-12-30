@@ -132,7 +132,7 @@
   import { t } from '../i18n.svelte'
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
-  import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
+  import { ArrowLeftRight, ChevronDown, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Table, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
   import { Events } from '../core/runtime'
   import { errorMessage } from '../api/errors'
@@ -242,15 +242,12 @@
   const folderNames = $derived(new Map(studio.folders.map(folder => [folder.id, folder.name])))
   const folderName = (id: string | null) => id ? folderNames.get(id) ?? '' : ''
   const focus = $state(loadFocus())
-  let now = $state(Date.now())
-  let settled = $state(false)
   let managingFolders = $state(false)
   const path = $derived(studio.folder?.path ?? '')
-  const groups = $derived(projects(studio.cards, focus, now))
-  const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
+  const visible = $derived(projects(studio.cards, focus))
   let folderModes = $state<Record<string, FolderViewMode>>(loadFolderViewModes())
   const activeFolderMode = $derived<FolderViewMode>(getFolderViewMode(folderModes, path))
-  const split = $derived((!needle || activeFolderMode === 'assets') && !settled && !!visible[0]?.active)
+  const split = $derived((!needle || activeFolderMode === 'assets') && !!visible[0]?.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const workingProjects = $derived(presence.workingProjects())
   const running = $derived(presence.workingFiles(studio.projectId))
@@ -374,7 +371,7 @@
   let counts = $state.raw<Record<string, ProjectCounts | undefined>>({})
   let chatRevision = $state(0)
   // Inactive cards already have a file total from the directory listing.
-  const summaryId = $derived(settled ? undefined : groups.active.find(card => card.active && !card.missing)?.projectId)
+  const summaryId = $derived(visible.find(card => card.active && !card.missing)?.projectId)
 
   $effect(() => {
     if (!view.summary || !summaryId) return
@@ -399,8 +396,7 @@
         if (event?.data?.operation === 'download_completed') assetsRevision++
       })
     } catch { /* Event runtime may be unavailable in isolated component tests. */ }
-    const timer = setInterval(() => { now = Date.now() }, 300000)
-    return () => { stop(); stopBrowser?.(); clearInterval(timer) }
+    return () => { stop(); stopBrowser?.() }
   })
 
   $effect(() => {
@@ -427,12 +423,12 @@
   })
 
   function update(project: string, patch: Partial<typeof focus[string]>) {
-    focus[project] = { ...(focus[project] ?? { pinned: false, files: [], last: 0 }), ...patch }
+    focus[project] = { ...(focus[project] ?? { pinned: false, files: [] }), ...patch }
     saveFocus(focus)
   }
 
   $effect(() => {
-    const current = path
+    void path
     untrack(() => {
       closeTreeMenu()
       queuedSelectId = ''
@@ -440,19 +436,11 @@
       folderAssets = []
       folderEntries = []
       deleteAssetTarget = undefined
-      if (current) update(current, { last: Date.now() })
-      managingFolders = settled = false
+      managingFolders = false
       query = ''
       void tick().then(() => treeRoot?.scrollTo(0, 0))
     })
   })
-
-  function toggleSettled() {
-    closeTreeMenu()
-    settled = !settled
-    query = ''
-    treeRoot?.scrollTo(0, 0)
-  }
 
   function pinFile(id: string) {
     const files = [...pins]
@@ -499,7 +487,7 @@
     const projectId = studio.projectId
     void studio.documents
     const request = ++searchRequest
-    if (settled || text.length < 2 || !projectId) {
+    if (text.length < 2 || !projectId) {
       contentHits = new Map()
       return
     }
@@ -1394,16 +1382,13 @@
   function cardMenu(event: MouseEvent, card: FolderCard) {
     const pinned = focus[card.path]?.pinned
     const pin: MenuEntry = { label: pinned ? 'Unpin project' : 'Pin project', icon: pinned ? PinOff : Pin,
-      disabled: card.missing, run: () => update(card.path, { pinned: !pinned, last: Date.now() }) }
-    const archive: MenuEntry = settled
-      ? { label: 'Restore project', icon: ArchiveRestore, run: () => update(card.path, { last: Date.now() }) }
-      : { label: 'Settle project', icon: Archive, run: () => update(card.path, { last: 0, pinned: false }) }
+      disabled: card.missing, run: () => update(card.path, { pinned: !pinned }) }
     const removal: MenuEntry = { label: t('removeFromSidebar'), icon: FolderMinus, disabled: studio.switching,
       run: () => studio.removeCard(card.path) }
     if (!card.active) {
       openMenu(event, 'card:' + card.path, [
         { label: t('switchFolder'), icon: FolderOpen, disabled: studio.switching || card.missing, run: () => switchTo(card) },
-        pin, archive,
+        pin,
         'divider',
         removal,
       ])
@@ -1913,7 +1898,7 @@
     <div class="ft-toolbar">
       <label class="ft-search">
         <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder={settled ? 'Search settled projects' : 'Search files'} aria-label={settled ? 'Search settled projects' : 'Search file names and text'}
+        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder="Search files" aria-label="Search file names and text"
           autocomplete="off" spellcheck="false"
           onkeydown={event => {
             if (event.isComposing) return
@@ -1958,16 +1943,10 @@
   <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
     style:--switchers={Math.min(2, Math.max(0, visible.length - 1))}
     onkeydown={navigate} oncontextmenu={spaceMenu}>
-    {#if settled}
-      <p class="result-group">Settled projects</p>
-      {@render cards(visible)}
-      {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
-    {:else if !studio.cards.length}
+    {#if !visible.length}
       <p class="ft-empty">{needle ? 'No open projects to search' : 'No open projects'}</p>
     {:else if needle && activeFolderMode !== 'assets'}
       {@render results()}
-    {:else if !visible.length}
-      <p class="ft-empty">All projects are settled</p>
     {:else if split}
       {@render cards(visible.slice(0, 1))}
       {#if visible.length > 1}{@render cards(visible.slice(1))}{/if}
@@ -1975,11 +1954,6 @@
       {@render cards(visible)}
     {/if}
   </div>
-  {#if settled || groups.settled.length}
-    <button type="button" class="settled" aria-pressed={settled} onclick={toggleSettled}>
-      {#if settled}<ArchiveRestore size={15} />Back to projects{:else}<Archive size={15} />Settled <span>{groups.settled.length}</span><ChevronRight size={14} />{/if}
-    </button>
-  {/if}
   <SidebarUsage />
 </div>
 
@@ -2560,14 +2534,10 @@
 
   }
 
-  .pin-label, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .show-all:hover { background: var(--hover); color: var(--ink); }
-  .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
+  .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .group-gap { block-size: 7px; }
-  .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
-  .settled span { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
-  .settled:hover { background: var(--hover); color: var(--ink); }
   .ft-row.file-card {
     isolation: isolate;
     flex-wrap: wrap;
@@ -2581,8 +2551,9 @@
   .file-card :global(svg) { flex: none; }
   .file-card [lang="dv"] { font-size: 16px; }
   .tab-count {
+    flex: none;
     margin-inline-start: auto;
-    padding: 0 5px;
+    padding: 0 7px;
     min-inline-size: 22px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--ink) 10%, transparent);

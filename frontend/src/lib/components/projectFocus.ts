@@ -1,17 +1,17 @@
 const key = 'edzet.project-focus'
-const week = 7 * 86400000
 
-type Project = { last: number; pinned: boolean; files: string[] }
+type Project = { pinned: boolean; files: string[] }
 export type Focus = Record<string, Project>
 
 export function loadFocus(): Focus {
   try {
     const rows = JSON.parse(localStorage.getItem(key) ?? '{}')
-    return Object.fromEntries(Object.entries(rows).filter(([, value]) => {
+    return Object.fromEntries(Object.entries(rows).flatMap(([path, value]) => {
       const row = value as Project
-      return row && Number.isFinite(row.last) && typeof row.pinned === 'boolean' &&
-        Array.isArray(row.files) && row.files.every(id => typeof id === 'string')
-    })) as Focus
+      if (!row || typeof row.pinned !== 'boolean' || !Array.isArray(row.files) ||
+          !row.files.every(id => typeof id === 'string')) return []
+      return [[path, { pinned: row.pinned, files: row.files }]]
+    }))
   } catch { return {} }
 }
 
@@ -19,18 +19,14 @@ export function saveFocus(focus: Focus) {
   try { localStorage.setItem(key, JSON.stringify(focus)) } catch { /* Session only. */ }
 }
 
-export function projects<T extends { path: string; active: boolean }>(cards: T[], focus: Focus, now: number) {
-  const active: T[] = [], settled: T[] = []
-  const last = (card: T) => focus[card.path]?.last ?? 0
-  const pinned = (card: T) => !!focus[card.path]?.pinned
+export function projects<T extends { path: string; active: boolean }>(cards: T[], focus: Focus) {
+  const active: T[] = [], pinned: T[] = [], remaining: T[] = []
   for (const card of cards) {
-    if (card.active || pinned(card) || (last(card) && now - last(card) < week)) active.push(card)
-    else settled.push(card)
+    if (card.active) active.push(card)
+    else if (focus[card.path]?.pinned) pinned.push(card)
+    else remaining.push(card)
   }
-  // Keep the open project above pins and preserve insertion order within each group.
-  active.sort((a, b) => Number(b.active) - Number(a.active) || Number(pinned(b)) - Number(pinned(a)))
-  settled.sort((a, b) => last(b) - last(a))
-  return { active, settled }
+  return [...active, ...pinned, ...remaining]
 }
 
 export function elapsed(now: number, start: number) {

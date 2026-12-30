@@ -441,7 +441,7 @@ class Workspace {
     }
   }
 
-  /** Close the active project without implicitly opening a settled folder. */
+  /** Remove a project from the work area without deleting its files or opening another project. */
   async removeCard(path: string) {
     if (this.switching) return
     const closing = path === this.folder?.path

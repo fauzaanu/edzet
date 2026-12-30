@@ -1,43 +1,52 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { elapsed, projectFiles, projects, loadFocus, saveFocus } from '../src/lib/components/projectFocus.ts'
 
 const now = 1700000000000, day = 86400000
-const cards = ['old', 'pin', 'new', 'current', 'unknown'].map(path => ({ path, active: path === 'current' }))
 const focus = {
-  old: { last: now - 7 * day, pinned: false, files: [] },
-  pin: { last: now - 10 * day, pinned: true, files: ['deck'] },
-  new: { last: now - day, pinned: false, files: [] },
+  old: { pinned: false, files: [] },
+  pin: { pinned: true, files: ['deck'] },
+  new: { pinned: false, files: [] },
+  secondPin: { pinned: true, files: [] },
 }
-test('current and pinned projects stay visible while stale folders settle without changing the folder list', () => {
-  const { active, settled } = projects(cards, focus, now)
-  assert.deepEqual(active.map(c => c.path), ['current', 'pin', 'new'])
-  assert.deepEqual(settled.map(c => c.path), ['old', 'unknown'])
-  assert.equal(cards[0].path, 'old')
-  assert.deepEqual(projects(cards, { ...focus, new: { last: 0 } }, now).settled.map(c => c.path), ['old', 'new', 'unknown'])
+
+test('all projects stay in the work area in insertion order after the active project and pins', () => {
+  const paths = ['old', 'pin', 'new', 'current', 'unknown', 'secondPin']
+  const cards = paths.map(path => ({ path, active: path === 'current' }))
+  const legacy = { ...focus, old: { ...focus.old, last: now - 30 * day }, new: { ...focus.new, last: 0 } }
+  assert.deepEqual(projects(cards, legacy).map(c => c.path), ['current', 'pin', 'secondPin', 'old', 'new', 'unknown'])
+  assert.deepEqual(cards.map(c => c.path), paths)
 })
-test('switching projects moves the active project above pins without reordering the others', () => {
-  const paths = ['docs', 'design', 'pin', 'research', 'mail']
-  const visits = Object.fromEntries(paths.map((path, index) => [path, { pinned: path === 'pin', last: now - index * 1000, files: [] }]))
-  for (const selected of ['design', 'mail', 'pin', 'research']) {
-    visits[selected].last = now
-    const items = paths.map(path => ({ path, active: path === selected }))
-    const { active } = projects(items, visits, now)
-    const others = ['pin', 'docs', 'design', 'research', 'mail'].filter(path => path !== selected)
-    assert.deepEqual(active.map(item => item.path), [selected, ...others])
-    assert.equal(active.find(item => item.active).path, selected)
+
+test('switching or closing the active project preserves the order of the other projects', () => {
+  const paths = ['old', 'pin', 'new', 'secondPin']
+  for (const selected of [...paths, undefined]) {
+    const cards = paths.map(path => ({ path, active: path === selected }))
+    const others = ['pin', 'secondPin', 'old', 'new'].filter(path => path !== selected)
+    assert.deepEqual(projects(cards, focus).map(c => c.path), selected ? [selected, ...others] : others)
   }
 })
-test('pins persist by project and corrupt state is ignored', () => {
+
+test('pins persist without visit timestamps and corrupt state is ignored', () => {
   let data
   globalThis.localStorage = { getItem: () => data, setItem: (_, value) => { data = value } }
   try {
-    saveFocus({ ...focus, broken: { files: 'text' } })
+    data = JSON.stringify({ ...focus, pin: { ...focus.pin, last: 0 }, old: { ...focus.old, last: 'invalid' },
+      broken: { pinned: true, files: 'text' } })
     assert.deepEqual(loadFocus(), focus)
+    saveFocus(loadFocus())
+    assert.deepEqual(JSON.parse(data), focus)
     data = '{'
     assert.deepEqual(loadFocus(), {})
   } finally { delete globalThis.localStorage }
 })
+
+test('the Projects sidebar has no settling drawer or settle and restore actions', () => {
+  const tree = readFileSync(new URL('../src/lib/components/DocumentTree.svelte', import.meta.url), 'utf8')
+  assert.doesNotMatch(tree, /settled|settle project|restore project/i)
+})
+
 test('display elapsed minutes, hours and days only for known times', () => {
   assert.deepEqual([0, 60000, 3600000, day, NaN].map(age => elapsed(now, now - age)), ['now', '1m', '1h', '1d', ''])
 })
