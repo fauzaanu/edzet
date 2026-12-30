@@ -1,0 +1,123 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/check-circle.svg" as check
+import "design/resources/assets/alert-triangle.svg" as warning
+import "design/resources/assets/alert-circle.svg" as danger
+
+metrics = tokens {
+  wrapWidth: 144,
+  inset: 7,
+  height: 20
+}
+
+@variants(badgeAccent, badgeSuccess, badgeWarning, badgeDanger, badgeWrap)
+export badge = frame {
+  doc: "Use short metadata in a row. Wrap longer labels within half the available width.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
+    code: "frontend/src/lib/ui/Badge.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  min-height: metrics.height,
+  layout: {stack: {align-items: .center, item-gap: rhythm.spacing.tight}},
+  fill: colors.surfaces.surface,
+  border: colors.lines.hover,
+  corner-radius: corners.radius.chip,
+  padding: [0px, metrics.inset],
+  children: [cue, label],
+
+  cue = asset {
+    width: typeScale.fontSize.fs12,
+    height: typeScale.fontSize.fs12,
+    display: .none,
+    fill: colors.semantic.success,
+    contents: check,
+    sizing: .fit
+  }
+
+  label = text {
+    fill: colors.ink.muted,
+    contents: copy.catalog.defaultState,
+    font-size: typeScale.fontSize.fs11,
+    font-style: "Medium"
+  }
+}
+
+export badgeAccent = frame : badge {
+  left: 0px,
+  top: 64px,
+  fill[0].color: colors.accent.accentTint,
+
+  label {
+    fill[0].color: colors.accent.accent,
+    contents: copy.catalog.selected
+  }
+}
+
+export badgeSuccess = frame : badge {
+  left: 0px,
+  top: 128px,
+  fill[0].color: colors.semantic.successTint,
+
+  label {
+    fill[0].color: colors.semantic.success,
+    contents: copy.chatOptions.done
+  }
+
+  cue {
+    display: .visible
+  }
+}
+
+export badgeWarning = frame : badge {
+  left: 0px,
+  top: 192px,
+  fill[0].color: colors.semantic.warningTint,
+
+  cue {
+    fill[0].color: colors.semantic.warning,
+    contents: warning,
+    display: .visible
+  }
+
+  label {
+    fill[0].color: colors.semantic.warning,
+    contents: copy.chatOptions.off
+  }
+}
+
+export badgeDanger = frame : badge {
+  left: 0px,
+  top: 256px,
+  fill[0].color: colors.semantic.dangerTint,
+
+  cue {
+    fill[0].color: colors.semantic.danger,
+    contents: danger,
+    display: .visible
+  }
+
+  label {
+    fill[0].color: colors.semantic.danger,
+    contents: copy.catalog.disabled
+  }
+}
+
+export badgeWrap = frame : badge {
+  left: 0px,
+  top: 320px,
+  width: metrics.wrapWidth,
+  padding-top: rhythm.spacing.tight,
+  padding-left: metrics.inset,
+  padding-bottom: rhythm.spacing.tight,
+  padding-right: metrics.inset,
+
+  label {
+    width: 100%,
+    contents: copy.chatOptions.autoHint
+  }
+}

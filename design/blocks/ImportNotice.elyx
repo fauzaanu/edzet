@@ -1,0 +1,13 @@
+import "design/controls/Banner.elyx" as banners
+import "design/controls/Input.elyx" as fields
+
+export importNotice = frame : banners.bannerWithAction {
+  meta: {code: "frontend/src/lib/components/ImportNotice.svelte"},
+  left: 0px,
+  top: 0px,
+  width: fields.fieldMetrics.column,
+
+  message {
+    contents: "Check images, tables and page breaks against the original. PDF imports keep selectable text only."
+  }
+}

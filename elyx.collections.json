@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 2,
+  "collections": [
+    {
+      "id": "132b0db6-1026-4146-afd0-a150a823862c",
+      "name": "tokens",
+      "source": {
+        "type": "folder",
+        "rootPath": "design/tokens",
+        "query": {
+          "filters": {
+            "diagnostics": [],
+            "extensions": [
+              ".elyx"
+            ],
+            "gitStatuses": [],
+            "modifiedWithin": null
+          },
+          "search": "",
+          "sort": {
+            "field": "name",
+            "direction": "ascending"
+          }
+        }
+      }
+    },
+    {
+      "id": "3e1e5b95-748b-402d-b6de-78484b1fca16",
+      "name": "controls",
+      "source": {
+        "type": "folder",
+        "rootPath": "design/controls",
+        "query": {
+          "filters": {
+            "diagnostics": [],
+            "extensions": [
+              ".elyx"
+            ],
+            "gitStatuses": [],
+            "modifiedWithin": null
+          },
+          "search": "",
+          "sort": {
+            "field": "name",
+            "direction": "ascending"
+          }
+        }
+      }
+    },
+    {
+      "id": "65ae5c5e-2ef3-4878-b95d-ece4d8ef0274",
+      "name": "blocks",
+      "source": {
+        "type": "folder",
+        "rootPath": "design/blocks",
+        "query": {
+          "filters": {
+            "diagnostics": [],
+            "extensions": [
+              ".elyx"
+            ],
+            "gitStatuses": [],
+            "modifiedWithin": null
+          },
+          "search": "",
+          "sort": {
+            "field": "name",
+            "direction": "ascending"
+          }
+        }
+      }
+    },
+    {
+      "id": "03440569-5c0a-4608-bb4e-6ae81d80f919",
+      "name": "screens",
+      "source": {
+        "type": "folder",
+        "rootPath": "design/screens",
+        "query": {
+          "filters": {
+            "diagnostics": [],
+            "extensions": [
+              ".elyx"
+            ],
+            "gitStatuses": [],
+            "modifiedWithin": null
+          },
+          "search": "",
+          "sort": {
+            "field": "name",
+            "direction": "ascending"
+          }
+        }
+      }
+    },
+    {
+      "id": "205dade1-4f82-41d0-8be9-e1ff53ba5067",
+      "name": "flows",
+      "source": {
+        "type": "folder",
+        "rootPath": "design/flows",
+        "query": {
+          "filters": {
+            "diagnostics": [],
+            "extensions": [
+              ".elyx"
+            ],
+            "gitStatuses": [],
+            "modifiedWithin": null
+          },
+          "search": "",
+          "sort": {
+            "field": "name",
+            "direction": "ascending"
+          }
+        }
+      }
+    },
+    {
+      "id": "329d5c9c-8532-4244-a101-16d3bd6cee04",
+      "name": "icons",
+      "source": {
+        "type": "folder",
+        "rootPath": "design/resources/assets",
+        "query": {
+          "filters": {
+            "diagnostics": [],
+            "extensions": [
+              ".svg"
+            ],
+            "gitStatuses": [],
+            "modifiedWithin": null
+          },
+          "search": "",
+          "sort": {
+            "field": "name",
+            "direction": "ascending"
+          }
+        }
+      }
+    }
+  ]
+}

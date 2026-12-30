@@ -1,0 +1,161 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/file-text.svg" as fileIcon
+import "design/resources/assets/sliders.svg" as sliders
+import "design/resources/assets/sparkles.svg" as sparkles
+import "design/resources/assets/check.svg" as check
+
+metrics = tokens {
+  column: 288
+}
+
+@variants(
+  listRowHover,
+  listRowPressed,
+  listRowSelected,
+  listRowFocus,
+  listRowDisabled,
+  popoverRow,
+  popoverRowSelected
+)
+export listRow = frame {
+  doc: "Fill the list width. Keep the glyph fixed and wrap the label. Use compact rows inside a popover.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
+    code: "frontend/src/lib/ui/ListRow.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  min-height: rhythm.height.control,
+  layout: {
+    grid: {
+      columns: [.auto, 1fr, .auto],
+      rows: .auto,
+      column-gap: rhythm.spacing.base,
+      align-items: .center,
+      align-content: .center
+    }
+  },
+  corner-radius: corners.radius.chip,
+  padding: rhythm.spacing.rowPadding,
+  children: [glyph, label, tick],
+
+  glyph = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    fill: colors.ink.muted,
+    contents: fileIcon,
+    sizing: .fit
+  }
+
+  label = text {
+    width: 100%,
+    fill: colors.ink.ink,
+    contents: copy.catalog.english,
+    font-size: typeScale.fontSize.fs13,
+    font-style: "Medium",
+    line-height: 1.35
+  }
+
+  tick = asset {
+    width: typeScale.fontSize.fs14,
+    height: typeScale.fontSize.fs14,
+    display: .none,
+    fill: colors.accent.accent,
+    contents: check,
+    sizing: .fit
+  }
+}
+
+export listRowHover = frame : listRow {
+  left: 0px,
+  top: 80px,
+  fill[0].color: colors.lines.hover
+}
+
+export listRowPressed = frame : listRow {
+  left: 0px,
+  top: 160px,
+  fill[0].color: colors.lines.pressed
+}
+
+export listRowSelected = frame : listRow {
+  left: 0px,
+  top: 240px,
+  fill[0].color: colors.accent.selection,
+
+  label {
+    fill[0].color: colors.accent.accent
+  }
+
+  glyph {
+    fill[0].color: colors.accent.accent
+  }
+}
+
+export listRowFocus = frame : listRow {
+  left: 0px,
+  top: 320px,
+  fill[0].color: colors.accent.selection
+}
+
+export listRowDisabled = frame : listRow {
+  left: 0px,
+  top: 400px,
+
+  glyph {
+    fill[0].color: colors.ink.quiet,
+    opacity: 0.8
+  }
+
+  label {
+    fill[0].color: colors.ink.quiet
+  }
+}
+
+export popoverRow = frame : listRow {
+  left: 0px,
+  top: 480px,
+  min-height: rhythm.height.compact,
+  padding-top: rhythm.spacing.tight,
+  padding-left: rhythm.spacing.rowPadding,
+  padding-bottom: rhythm.spacing.tight,
+  padding-right: rhythm.spacing.rowPadding,
+
+  glyph {
+    contents: sliders
+  }
+
+  label {
+    contents: copy.chatOptions.title,
+    font-style: "Regular"
+  }
+}
+
+export popoverRowSelected = frame : listRow {
+  left: 0px,
+  top: 560px,
+  min-height: rhythm.height.compact,
+  padding-top: rhythm.spacing.tight,
+  padding-bottom: rhythm.spacing.tight,
+  fill[0].color: colors.accent.selection,
+
+  label {
+    fill[0].color: colors.accent.accent,
+    contents: copy.chatOptions.auto,
+    font-style: "Regular"
+  }
+
+  glyph {
+    fill[0].color: colors.accent.accent,
+    contents: sparkles
+  }
+
+  tick {
+    display: .visible
+  }
+}

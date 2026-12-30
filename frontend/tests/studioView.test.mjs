@@ -109,7 +109,7 @@ test('Settings tabs wrap on the active axis and skip unavailable sections', () =
   assert.equal(move('phone', 'End'), 'updates')
 })
 
-test('Settings is one canvas view, with no second Appearance toggle or settings dialog', () => {
+test('Settings remains a canvas view and Appearance requests can use the tool dock', () => {
   const app = read('../src/App.svelte')
   assert.equal('appearance' in studioViews, false)
   assert.match(app, /studioView === 'settings'[^]*?<settingsView\.component[^>]+bind:section=\{settingsSection\}/)
@@ -121,7 +121,8 @@ test('Settings is one canvas view, with no second Appearance toggle or settings 
   assert.match(app, /studioView !== 'settings' \|\| settingsSection !== 'phone' \|\| phone\.state !== 'waiting'/)
   assert.match(app, /openSettings\('browser'\)/)
   assert.match(app, /request\.pluginId === BROWSER_PLUGIN[^]*?openBrowserSettings\(\)[^]*?openSettings\('plugins'\)/)
-  assert.match(app, /await settingsView\.load\(\)\s+showAppearance\(\)\s+await tick\(\)[^]*?revealAppearance\(control\)/)
+  assert.match(app, /await masthead\?\.revealAppearance\(control \?\? ''\)/)
+  assert.match(app, /if \(layout\.tool === 'appearance'\) layout\.selectTool\(null\)/)
 })
 
 test('Escape dismisses the active Settings search or confirmation before closing, and respects IME and popovers', () => {

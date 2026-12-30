@@ -10,7 +10,9 @@
 # Frontend dependencies and embedded build output
 /frontend/node_modules/
 /frontend/dist/
+/frontend/dist-catalog/
 /frontend/.vite/
+elyx_deps/
 
 # Packaged applications
 /release/

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton } from '../ui'
+  import { PanelFrame, Button, IconButton } from '../ui'
   import { Globe, Maximize2, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import {
@@ -149,6 +149,7 @@
     onkeydown={resizeByKey}
   ></div>
 
+  <PanelFrame />
   <div class="pane-inner">
     <header class="pane-header">
       <div class="pane-title">
@@ -217,7 +218,8 @@
     block-size: 100%;
     display: flex;
     background: var(--paper);
-    border-inline-start: 1px solid var(--line);
+    padding-inline: 2px;
+    padding-block-end: 2px;
     overflow: hidden;
   }
   .browser-side-pane.dragging {
@@ -266,7 +268,7 @@
     justify-content: space-between;
     gap: 8px;
     min-inline-size: 0;
-    min-block-size: 36px;
+    block-size: var(--h-workspace-header);
     padding-block: 3px; padding-inline: 10px 6px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);

@@ -1,0 +1,88 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/plus.svg" as plus
+import "design/resources/assets/more-horizontal.svg" as dots
+import "design/controls/IconButton.elyx" as icons
+
+metrics = tokens {
+  column: 288
+}
+
+@variants(panelHeaderActions, panelHeaderDhivehi)
+export panelHeader = frame {
+  doc: "Let the heading wrap in a narrow panel. Keep the action group at the trailing edge.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/ChatKitViews.kt",
+    code: "frontend/src/lib/ui/PanelHeader.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  layout: {
+    grid: {
+      columns: [1fr, .auto],
+      rows: .auto,
+      column-gap: rhythm.spacing.base,
+      align-items: .center
+    }
+  },
+  children: [title, actions],
+
+  title = text {
+    width: 100%,
+    fill: colors.ink.ink,
+    contents: copy.catalog.title,
+    font-size: typeScale.fontSize.fs15,
+    font-style: "SemiBold",
+    line-height: 1.5
+  }
+
+  actions = frame {
+    display: .none,
+    layout: {stack: {item-gap: rhythm.spacing.base}},
+    children: [add, more],
+
+    add = frame : icons.iconButton {
+      glyph {
+        fill[0].color: colors.ink.ink,
+        contents: plus
+      }
+    }
+
+    more = frame : icons.iconButton {
+      glyph {
+        fill[0].color: colors.ink.ink,
+        contents: dots
+      }
+    }
+  }
+}
+
+export panelHeaderActions = frame : panelHeader {
+  left: 0px,
+  top: 96px,
+
+  actions {
+    display: .visible
+  }
+}
+
+export panelHeaderDhivehi = frame : panelHeader {
+  left: 0px,
+  top: 192px,
+
+  title {
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma",
+    font-style: "Regular",
+    align: .right
+  }
+
+  actions {
+    display: .visible
+  }
+}

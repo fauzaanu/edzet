@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton } from '../ui'
+  import { PanelFrame, Button, IconButton } from '../ui'
   import {
     Eye,
     EyeOff,
@@ -96,6 +96,7 @@
 </script>
 
 <div class="ann-panel" class:docked data-browser-annotations-panel>
+  {#if docked}<PanelFrame />{/if}
   <div class="ann-top">
     <span class="ann-heading">Notes</span>
     <div class="ann-top-actions">
@@ -290,6 +291,7 @@
 
 <style>
   .ann-panel {
+    position: relative;
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -299,6 +301,7 @@
     background: var(--paper);
   }
 
+  .docked .ann-top { block-size: var(--h-workspace-header); flex-wrap: nowrap; }
   .ann-top {
     flex: none;
     display: flex;

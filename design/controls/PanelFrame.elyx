@@ -1,0 +1,40 @@
+import "design/tokens/colors.elyx" as colors
+import "design/screens/DesktopWorkspace.elyx" as workspace
+
+// The seven stops of --chrome-edge in app.css, including the two sRGB mixes.
+@variants(workspace.darkChrome)
+export metal = tokens {
+  bezel: rgb(63.9216%, 67.8431%, 71.7647%),
+  glint: rgb(58.0392%, 83.1373%, 74.5098%),
+  ridge: rgb(96.4706%, 98.4314%, 100%),
+  graze: rgb(46.6667%, 63.9216%, 65.098%)
+}
+
+export panelFrame = frame {
+  doc: "Pointer-transparent 2px overlay on all four sides. One shared, event-driven WebGL2 context draws brushed anodized silver or machined gunmetal with an emerald and teal glint. The CSS gradient remains when motion is reduced or WebGL is unavailable.",
+  meta: {code: "frontend/src/lib/ui/PanelFrame.svelte#PanelFrame"},
+  left: 0px,
+  top: 0px,
+  width: 320px,
+  height: 200px,
+  ignore-stack: .true,
+  border: [
+    {
+      width: 2px,
+      linear-gradient: {
+        from: point(0%, 0%),
+        to: point(100%, 100%),
+        stops: [
+          stop(0%, metal.bezel),
+          stop(12%, metal.glint),
+          stop(24%, metal.ridge),
+          stop(42%, metal.bezel),
+          stop(68%, metal.graze),
+          stop(84%, metal.ridge),
+          stop(100%, metal.bezel)
+        ]
+      }
+    },
+    colors.lines.line
+  ]
+}

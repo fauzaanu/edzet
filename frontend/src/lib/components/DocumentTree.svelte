@@ -133,7 +133,7 @@
   import { t } from '../i18n.svelte'
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
-  import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Table, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
   import { Events } from '../core/runtime'
   import { errorMessage } from '../api/errors'
@@ -142,7 +142,7 @@
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
   import { presence } from '../stores/presence.svelte'
-  import { projects, projectBadge, projectFiles, loadFocus, saveFocus } from './projectFocus'
+  import { projects, projectBadge, projectBranches, projectFiles, loadFocus, saveFocus } from './projectFocus'
   import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
@@ -172,6 +172,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { sidebarChecks } from '../remoteSidebar'
+  import { SvelteSet } from 'svelte/reactivity'
   import { tick, untrack, onDestroy, onMount } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
@@ -245,13 +246,17 @@
   const focus = $state(loadFocus())
   let now = $state(Date.now())
   let settled = $state(false)
-  let managingFolders = $state(false)
+  let projectCollapsed = $state(false)
+  const collapsedFolders = new SvelteSet<string>()
+  function toggleFolder(name: string) {
+    if (!collapsedFolders.delete(name)) collapsedFolders.add(name)
+  }
   const path = $derived(studio.folder?.path ?? '')
   const groups = $derived(projects(studio.cards, focus, now))
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
   let folderModes = $state<Record<string, FolderViewMode>>(loadFolderViewModes())
   const activeFolderMode = $derived<FolderViewMode>(getFolderViewMode(folderModes, path))
-  const split = $derived((!needle || activeFolderMode === 'assets') && !settled && !!visible[0]?.active)
+  const split = $derived(!needle && !settled && !!visible[0]?.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const workingProjects = $derived(presence.workingProjects())
   const running = $derived(presence.workingFiles(studio.projectId))
@@ -312,6 +317,7 @@
   function selectFolderMode(folderPath: string, nextMode: FolderViewMode) {
     if (!folderPath) return
     closeTreeMenu()
+    projectCollapsed = false
     folderModes = setFolderViewMode(folderModes, folderPath, nextMode)
     saveFolderViewModes(folderModes)
     if (nextMode === 'assets') void refreshFolderAssets(folderPath)
@@ -368,7 +374,7 @@
   }
 
   const summaryTypes = [
-    ['files', Files, 'file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
+    ['files', Files, 'plugin file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
     ['spreadsheets', Sheet, 'spreadsheet'], ['canvases', VectorSquare, 'canvas'], ['designs', PenTool, 'design'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
   ] as const
   const liveCounts = $derived(liveFileCounts(studio.documents))
@@ -442,7 +448,9 @@
       folderEntries = []
       deleteAssetTarget = undefined
       if (current) update(current, { last: Date.now() })
-      managingFolders = settled = false
+      projectCollapsed = settled = false
+      collapsedFolders.clear()
+      endFileDrag()
       query = ''
       void tick().then(() => treeRoot?.scrollTo(0, 0))
     })
@@ -626,7 +634,7 @@
   async function createInTree(type: 'folder' | ItemType, parent: string | null = null, presentation?: PresentationCreateOptions) {
     const projectId = studio.projectId
     if (!projectId) return
-    query = ''
+    revealFiles(folderName(parent))
     const result: { item?: NonNullable<typeof renaming> } = {}
     await run(async () => {
       if (projectId !== studio.projectId) return false
@@ -720,11 +728,11 @@
 
   async function pickFile(file: PluginVaultFile) {
     onselectitem?.()
-    managingFolders = false
     await studio.selectPluginFile(file)
   }
 
   async function renameFile(file: PluginVaultFile) {
+    revealFiles(parentPath(file).slice(0, -1))
     fileRename = file
     await tick()
     renameInput?.focus()
@@ -804,8 +812,7 @@
 
   async function beginRename(item: NonNullable<typeof renaming>) {
     if (busy) return
-    managingFolders = item.type === 'folder'
-    query = ''
+    revealFiles(item.type === 'document' ? folderName(item.row.folderId) : '')
     renaming = item
     error = ''
     await tick()
@@ -877,6 +884,16 @@
   const currentFiles = $derived(files.remaining.filter(item => item.id === activeDocumentId))
   const focused = $derived(view.focus && !renaming && (currentFiles.length + files.pinned.length + files.working.length > 0))
 
+  const branches = $derived(projectBranches(studio.folders, files.remaining, customFiles, sources,
+    activeFolderMode === 'all' ? externalFiles : []))
+
+  function revealFiles(folder = '') {
+    query = ''
+    projectCollapsed = false
+    if (folder) collapsedFolders.delete(folder)
+    if (activeFolderMode === 'assets') selectFolderMode(path, 'edzet')
+  }
+
   let queuedSelectId = $state('')
   let queuedFolderPath = $state('')
 
@@ -913,8 +930,11 @@
   async function select(id: string) {
     if (studio.switching) return
     onselectitem?.()
-    managingFolders = false
     const listed = studio.documents.find(item => item.id === id)
+    if (listed && needle) {
+      projectCollapsed = false
+      collapsedFolders.delete(folderName(listed.folderId))
+    }
     if (listed && isBrowserKind(listed.kind) && browserFeature.enabled && onselectbrowser) {
       await onselectbrowser(id)
       return
@@ -940,7 +960,7 @@
   async function createBrowserInTree(parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId || !browserFeature.enabled) return
-    query = ''
+    revealFiles(folderName(parent))
     if (oncreatebrowser) {
       await oncreatebrowser(parent)
       return
@@ -951,14 +971,36 @@
     await studio.refresh()
   }
 
-  async function move() {
-    if (!target || !studio.projectId) return
+  // Only drags started by this tree can move files. OS imports still bubble to the shell.
+  let draggedFile: Document | undefined
+  let dropFolder = $state<string>()
+  function endFileDrag() {
+    draggedFile = undefined
+    dropFolder = undefined
+  }
+
+  function fileDrag(event: DragEvent) {
+    const file = draggedFile
+    if (!file || !event.dataTransfer?.types.includes('application/x-edzet-document') ||
+      busy || studio.switching || file.projectId !== studio.projectId) return
+    const button = event.target instanceof Element && event.target.closest<HTMLElement>('[data-folder], .project.active .project-title')
+    const to = button ? button.dataset.folder ?? '' : undefined
+    dropFolder = to === (file.folderId ?? '') ? undefined : to
+    if (dropFolder === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    if (event.type === 'drop') {
+      void move(file, dropFolder || null)
+      endFileDrag()
+    }
+  }
+
+  async function move(file: Document, parentId: string | null) {
     const projectId = studio.projectId
-    const item = target
-    const parentId = destination || null
+    if (!projectId || projectId !== file.projectId) return
     await run(async () => {
-      if (item.type !== 'document') return false
-      const active = editor.draft?.document.id === item.row.id
+      const active = editor.draft?.document.id === file.id
       const moveDocument = async (document: Document) => {
         const siblings = await writing.ListDocuments(projectId, parentId)
         return writing.MoveDocument({ id: document.id, version: document.version, projectId,
@@ -970,17 +1012,18 @@
           error = editor.error || t('resolveFirst')
           return false
         }
-      } else if (item.row.id === browserStore.activeFile?.id) {
+      } else if (file.id === browserStore.activeFile?.id) {
         await browserStore.flushActiveFileSave()
-        const browserError = browserStore.fileErrors[item.row.id]
+        const browserError = browserStore.fileErrors[file.id]
         if (browserError) {
           error = browserError
           return false
         }
-        const latest = await writing.GetDocument(item.row.id)
+        const latest = await writing.GetDocument(file.id)
         const moved = await moveDocument(latest)
         browserStore.syncActiveFileMeta(moved)
-      } else await moveDocument(item.row)
+      } else await moveDocument(file)
+      revealFiles(folderName(parentId))
     })
   }
 
@@ -1075,6 +1118,19 @@
       ? (studio.folders.find(item => item.id === folder) ? { type: 'folder', row: studio.folders.find(item => item.id === folder)! } : undefined)
       : document ? { type: 'document', row: document } : undefined
     let next: number | undefined
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const expanded = current.getAttribute('aria-expanded')
+      const right = event.key === 'ArrowRight'
+      if (expanded === (right ? 'false' : 'true')) current.click()
+      else if (right && expanded === 'true') {
+        current.closest('li')?.querySelector<HTMLElement>('.ft-branch')?.querySelector<HTMLElement>('.ft-item:not(:disabled)')?.focus()
+      } else if (!right) {
+        const parent = current.closest('.folder-children')?.parentElement ?? current.closest('.project')
+        parent?.querySelector<HTMLElement>('.ft-item[aria-expanded]')?.focus()
+      } else return
+      event.preventDefault()
+      return
+    }
     if (event.key === 'ArrowDown') next = index + 1
     else if (event.key === 'ArrowUp') {
       if (index === 0) {
@@ -1383,11 +1439,14 @@
     if (studio.switching || card.path !== path || !studio.project) return
     await tick()
     if (studio.switching || card.path !== path) return
+    projectCollapsed = false
     await action()
   }
 
   async function showFolders() {
-    managingFolders = true
+    revealFiles()
+    collapsedFolders.clear()
+    if (focused) { view.focus = false; saveFileView(view) }
     await tick()
     treeRoot?.querySelector<HTMLElement>('[data-folder]')?.focus()
   }
@@ -1471,9 +1530,11 @@
         ondragstart={event => {
           if (!event.dataTransfer) return
           event.dataTransfer.setData('application/x-edzet-document', JSON.stringify({ id: document.id, kind: document.kind, title }))
-          event.dataTransfer.effectAllowed = 'link'
+          draggedFile = document
+          event.dataTransfer.effectAllowed = 'all'
           event.stopPropagation()
         }}
+        ondragend={endFileDrag}
         title={(folder ? folder + ' / ' + title : title) + ' · ' + kindLabel}
         aria-current={active ? 'page' : undefined} onclick={() => {
           if (focusObjectId && document.kind === 'design') presence.revealItem(document.projectId, document.id, { layerId: focusObjectId })
@@ -1501,8 +1562,8 @@
   </li>
 {/snippet}
 
-{#snippet customRows(onlyCurrent = false)}
-  {#each customFiles as file (file.path)}
+{#snippet customRows(items: PluginVaultFile[] = customFiles, onlyCurrent = false)}
+  {#each items as file (file.path)}
     {@const active = !viewActive && !workspaceMode.pluginTab && fileEditors.active?.file.path === file.path && fileEditors.active.project === studio.projectId}
     {@const entry = fileEditors.find(file)}
     {@const spec = entry?.spec ?? plugins.list.find(p => p.id === file.pluginId)?.fileFormats?.find(f => f.id === file.formatId)}
@@ -1526,8 +1587,8 @@
   {/each}
 {/snippet}
 
-{#snippet importRows()}
-  {#each sources as source (source.key)}
+{#snippet importRows(items: ImportSource[] = sources)}
+  {#each items as source (source.key)}
     {@const dot = source.name.lastIndexOf('.')}
     {@const ext = dot > 0 ? source.name.slice(dot) : ''}
     {@const stem = dot > 0 ? source.name.slice(0, dot) : source.name}
@@ -1616,38 +1677,15 @@
   {/each}
 {/snippet}
 
+{#snippet branchFiles(branch: typeof branches.root)}
+  {@render documents(branch.documents)}
+  {@render customRows(branch.plugins)}
+  {@render importRows(branch.imports)}
+  {@render externalFileRows(branch.external)}
+{/snippet}
+
 {#snippet tree()}
   <ul class="ft-branch" role="presentation">
-    {#if managingFolders && studio.folders.length}
-      <li class="folder-tools">
-        Folders
-        <Button variant="plain" class="ft-action" aria-label="Close folders" onclick={() => { managingFolders = false }}><X size={14} /></Button>
-      </li>
-      {#each studio.folders as folder (folder.id)}
-        <li data-import-folder={folder.id}>
-          <div class="ft-row folder" class:menu-open={menuTarget === folder.id}
-            oncontextmenu={event => folderMenu(event, folder)} role="presentation">
-            {#if renaming?.row.id === folder.id}
-              {@render inlineRename(folder.name)}
-            {:else}
-              <Button variant="plain" class="ft-item" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
-                onclick={event => folderMenu(event, folder)}
-                ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
-                <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
-                <bdi class="ft-label" dir="auto">{folder.name}</bdi>
-                {@render badges(folderBadges(folder))}
-              </Button>
-              <span class="ft-actions">
-                <Button variant="plain" class="ft-action" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-                  onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></Button>
-                {@render moreButton(folder.name, event => folderMenu(event, folder))}
-              </span>
-            {/if}
-          </div>
-        </li>
-      {/each}
-      <li class="group-gap" aria-hidden="true"></li>
-    {/if}
     {#if files.pinned.length}
       <li class="pin-label"><Pin size={12} />Pinned</li>
       {@render documents(files.pinned)}
@@ -1656,16 +1694,46 @@
     {@render documents(files.working)}
     {#if focused}
       {@render documents(currentFiles)}
-      {@render customRows(true)}
+      {@render customRows(customFiles, true)}
       <li><Button variant="plain" class="show-all" onclick={() => { view.focus = false; saveFileView(view) }}>
         <ChevronDown size={14} />Show all files
       </Button></li>
     {:else}
-      {@render documents(files.remaining)}
-      {@render customRows()}
-      {@render importRows()}
+      {#each branches.folders as branch (branch.name)}
+        {@const folder = branch.folder}
+        {@const expanded = !collapsedFolders.has(branch.name)}
+        {@const count = branch.documents.length + branch.plugins.length + branch.imports.length + branch.external.length}
+        <li data-import-folder={folder?.id}>
+          <div class="ft-row folder" class:drop-target={folder && dropFolder === folder.id} class:menu-open={folder && menuTarget === folder.id}
+            oncontextmenu={event => folder && folderMenu(event, folder)} role="presentation">
+            {#if folder && renaming?.row.id === folder.id}
+              {@render inlineRename(folder.name)}
+            {:else}
+              <Button variant="plain" class="ft-item" data-folder={folder?.id} title={branch.name}
+                aria-expanded={expanded} onclick={() => toggleFolder(branch.name)}
+                ondblclick={() => folder && void beginRename({ type: 'folder', row: folder })}>
+                {#if expanded}<ChevronDown size={13} /><FolderOpen size={15} />
+                {:else}<ChevronRight size={13} /><FolderIcon size={15} />{/if}
+                <bdi class="ft-label" dir="auto">{branch.name}</bdi>
+                {#if folder}{@render badges(folderBadges(folder))}{/if}
+                {#if view.summary}<span class="item-count" title={countLabel(count)}>{count}</span>{/if}
+              </Button>
+              {#if folder}
+                <span class="ft-actions">
+                  <Button variant="plain" class="ft-action" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
+                    onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></Button>
+                  {@render moreButton(folder.name, event => folderMenu(event, folder))}
+                </span>
+              {/if}
+            {/if}
+          </div>
+          {#if expanded && count}
+            <ul class="ft-branch folder-children">{@render branchFiles(branch)}</ul>
+          {/if}
+        </li>
+      {/each}
+      {@render branchFiles(branches.root)}
     {/if}
-
   </ul>
 {/snippet}
 
@@ -1680,47 +1748,48 @@
       {@const activity = workers ? ' · ' + workers + (workers === 1 ? ' agent working' : ' agents working') : ''}
       {@const summary = projectSummary(count, counts[card.projectId ?? ''], card.active ? liveCounts : undefined)}
       {@const details = summaryTypes.flatMap(([key, Icon, label]) => {
-        const value = key === 'files' && card.active ? fileEditors.files.length : summary[key]
-        const name = key === 'files' && card.active ? 'plugin file' : label
-        return value ? [{ key, Icon, value, title: value + ' ' + name + (value === 1 ? '' : 's') }] : []
+        const value = key === 'files' ? fileEditors.files.length : summary[key]
+        return value ? [{ key, Icon, value, title: value + ' ' + label + (value === 1 ? '' : 's') }] : []
       })}
       {@const description = card.missing ? t('folderMissing') : card.active && view.summary && details.length
         ? details.map(item => item.title).join(', ') : countLabel(count)}
-      <li class="card" class:working={workers > 0} class:active={card.active} class:custom={!!color}
-        style:--project-bg={color || null} style:--project-ink={color ? cachedAccentInk(color) : null}
-        class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
+      {@const expanded = card.active && !projectCollapsed && !!studio.project}
+      <li class="project" class:active={card.active} class:missing={card.missing}
+        class:menu-open={menuTarget === 'card:' + card.path}
         oncontextmenu={event => {
           if (event.target instanceof Element && event.target.closest('.ft-row')) return
           event.stopPropagation()
           cardMenu(event, card)
         }}>
-        <div class="card-head">
-          {#snippet projectName()}
-            <span>
-              <bdi class="card-name" dir="auto">{name}</bdi>
-              {#if card.missing}
-                <span class="project-summary">{t('folderMissing')}</span>
-              {:else if card.active && view.summary && details.length}
-                <span class="project-summary" aria-hidden="true">
-                  {#each details as { key, Icon, value, title } (key)}
-                    <span class:chats={key === 'chats'} {title}><Icon size={15} strokeWidth={1.65} />{value}</span>
-                  {/each}
-                </span>
+        <div class="project-head" class:drop-target={card.active && dropFolder === ''}>
+          <Button variant="plain" class="ft-item project-title" title={switchLabel + card.path + ' · ' + description + activity}
+            aria-label={switchLabel + name + ' · ' + description + activity} aria-current={card.active ? 'location' : undefined}
+            aria-expanded={expanded} disabled={card.missing} aria-disabled={studio.switching || card.missing}
+            onclick={() => { if (card.active) projectCollapsed = !projectCollapsed; else switchTo(card) }}>
+            {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+            <span class="monogram" aria-hidden="true" dir="auto" style:background={color || null}
+              style:color={color ? cachedAccentInk(color) : null}>{cachedProjectBadge(card.path, name).initials}</span>
+            <bdi class="project-name" dir="auto">{name}</bdi>
+            {#if card.missing}
+              <span class="item-count">{t('folderMissing')}</span>
+            {:else}
+              {#if workers}<span class="working-label">Working{workers > 1 ? ' ×' + workers : ''}</span>{/if}
+              {#if view.summary}
+                <span class="item-count" title={description}>{count}</span>
+                {#each details as { key, Icon, value, title } (key)}
+                  {#if card.active && key === 'chats'}
+                    <span class="chat-count" {title}><Icon size={12} />{value}</span>
+                  {/if}
+                {/each}
               {/if}
-            </span>
-          {/snippet}
-          {#if card.active}
-            <div class="card-title" role="heading" aria-level="2" aria-current="location"
-              title={card.path + ' · ' + description} aria-label={name + ' · ' + description}>
-              <span class="monogram" aria-hidden="true" dir="auto">{cachedProjectBadge(card.path, name).initials}</span>
-              {@render projectName()}
-            </div>
-            <div class="card-side">
-              <div class="card-actions">
+            {/if}
+          </Button>
+          <div class="project-actions">
+            {#if card.active}
                 <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, design, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                   disabled={studio.switching || card.missing || busy}
                   onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
-                  {#snippet trigger()}Add{/snippet}
+                  {#snippet trigger()}<Plus size={15} />{/snippet}
                   {#snippet children(close)}
                     {#if starterCardId === card.path}
                       {#if starterDeckPopover.component}
@@ -1807,67 +1876,19 @@
                     {/if}
                   {/snippet}
                 </Popover>
-              </div>
-            </div>
-          {:else}
-            <Button variant="plain" class="ft-item card-title" title={switchLabel + card.path + ' · ' + description + activity}
-              aria-label={switchLabel + name + ' · ' + description + activity}
-              disabled={card.missing} aria-disabled={studio.switching || card.missing}
-              onclick={() => switchTo(card)}>
-              <ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />
-              {@render projectName()}
-              {#if workers}
-                <span class="working-label">Working{workers > 1 ? ' ×' + workers : ''}{#if view.summary}<span class="tab-count" title={countLabel(count)}>{count}</span>{/if}</span>
-              {:else if view.summary && !card.missing}
-                <span class="tab-count" title={countLabel(count)}>{count}</span>
-              {/if}
-            </Button>
-          {/if}
-        </div>
-        {#if card.active && studio.project}
-          {@const folderTabItems = [
-            { id: 'edzet' as const, label: 'Edzet', count: edzetFileCount, tooltip: `Edzet files (${edzetFileCount})` },
-            { id: 'assets' as const, label: 'Assets', count: folderAssets.length, tooltip: `Assets & downloads (${folderAssets.length})` },
-            { id: 'all' as const, label: 'All', count: allFileCount, tooltip: `All files in folder (${allFileCount})` },
-          ]}
-          <div class="folder-tabs" role="tablist" aria-label={name + ' view'}>
-            {#each folderTabItems as tab (tab.id)}
-              {@const selected = activeFolderMode === tab.id}
-              <Button variant="plain" class={['folder-tab', { active: selected }]}
-                role="tab"
-                data-mode={tab.id}
-                aria-selected={selected}
-                tabindex={selected ? 0 : -1}
-                title={tab.tooltip}
-                onclick={() => selectFolderMode(card.path, tab.id)}
-                onkeydown={event => onFolderTabKeydown(event, card.path, tab.id)}
-              >
-                <span class="folder-tab-label">{tab.label}</span>
-                {#if tab.count > 0}
-                  <span class="folder-tab-count">{tab.count}</span>
-                {/if}
-              </Button>
-            {/each}
+            {/if}
+            {@render moreButton(name, event => cardMenu(event, card))}
           </div>
+        </div>
+        {#if expanded}
           <FileListPane label={name + (activeFolderMode === 'assets' ? ' assets' : activeFolderMode === 'all' ? ' all files' : ' files')}>
             {#if activeFolderMode === 'assets'}
               {@render assetRows()}
-            {:else if activeFolderMode === 'all'}
-              {@render tree()}
-              {#if externalFiles.length}
-                {#if studio.documents.length || sources.length || customFiles.length}
-                  <div class="all-section-divider" aria-hidden="true"></div>
-                {/if}
-                <ul class="ft-branch external-branch" role="presentation">
-                  {@render externalFileRows(externalFiles)}
-                </ul>
-              {/if}
-              {#if !studio.documents.length && !sources.length && !customFiles.length && !externalFiles.length}
-                <p class="ft-empty">This folder is empty</p>
-              {/if}
             {:else}
               {@render tree()}
-              {#if !studio.documents.length && !sources.length && !customFiles.length}<p class="ft-empty">No files yet</p>{/if}
+              {#if !branches.folders.length && !edzetFileCount && !(activeFolderMode === 'all' && externalFiles.length)}
+                <p class="ft-empty">{activeFolderMode === 'all' ? 'This folder is empty' : 'No files yet'}</p>
+              {/if}
             {/if}
           </FileListPane>
         {/if}
@@ -1923,7 +1944,7 @@
           <Button variant="plain" class="ft-clear" aria-label="Clear search" title="Clear search" onclick={() => clearSearch()}><X size={13} strokeWidth={2} /></Button>
         {/if}
       </label>
-      <Popover label="Files view" triggerClass="ghost sm icon view-options" width="12rem">
+      <Popover label="Files view" triggerClass="ghost sm icon view-options" width="14rem">
         {#snippet trigger()}<SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
         {#snippet children(close)}
           <div class="ft-menu">
@@ -1945,6 +1966,32 @@
         {/snippet}
       </Popover>
     </div>
+    {#if !settled && visible[0]?.active && studio.project}
+      {@const folderTabItems = [
+        { id: 'edzet' as const, label: 'Edzet', count: edzetFileCount, tooltip: `Edzet files (${edzetFileCount})` },
+        { id: 'assets' as const, label: 'Assets', count: folderAssets.length, tooltip: `Assets & downloads (${folderAssets.length})` },
+        { id: 'all' as const, label: 'All', count: allFileCount, tooltip: `All files in folder (${allFileCount})` },
+      ]}
+      <div class="folder-tabs" role="tablist" aria-label={nameOf(visible[0]) + ' view'}>
+        {#each folderTabItems as tab (tab.id)}
+          {@const selected = activeFolderMode === tab.id}
+          <Button variant="plain" class={['folder-tab', { active: selected }]}
+            role="tab"
+            data-mode={tab.id}
+            aria-selected={selected}
+            tabindex={selected ? 0 : -1}
+            title={tab.tooltip}
+            onclick={() => selectFolderMode(path, tab.id)}
+            onkeydown={event => onFolderTabKeydown(event, path, tab.id)}
+          >
+            <span class="folder-tab-label">{tab.label}</span>
+            {#if tab.count > 0}
+              <span class="folder-tab-count">{tab.count}</span>
+            {/if}
+          </Button>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   {#if activeFile}
@@ -1955,15 +2002,16 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
     style:--switchers={Math.min(2, Math.max(0, visible.length - 1))}
-    onkeydown={navigate} oncontextmenu={spaceMenu}>
+    onkeydown={navigate} oncontextmenu={spaceMenu} ondragover={fileDrag} ondrop={fileDrag}
+    ondragleave={event => { if (!treeRoot?.contains(event.relatedTarget as Node | null)) dropFolder = undefined }}>
     {#if settled}
       <p class="result-group">Settled projects</p>
       {@render cards(visible)}
       {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
     {:else if !studio.cards.length}
       <p class="ft-empty">{needle ? 'No open projects to search' : 'No open projects'}</p>
-    {:else if needle && activeFolderMode !== 'assets'}
-      {@render results()}
+    {:else if needle}
+      {#if activeFolderMode === 'assets'}{@render assetRows()}{:else}{@render results()}{/if}
     {:else if !visible.length}
       <p class="ft-empty">All projects are settled</p>
     {:else if split}
@@ -2049,7 +2097,7 @@
       <div class="toolbar">
         {#if item.type === 'document'}
           <Button variant="primary" disabled={busy || (destination || null) === item.row.folderId}
-            onclick={() => void move()}>{t('move')}</Button>
+            onclick={() => void move(item.row, destination || null)}>{t('move')}</Button>
         {/if}
         <IconButton variant="secondary" title={t('moveUp')} label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></IconButton>
         <IconButton variant="secondary" title={t('moveDown')} label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></IconButton>
@@ -2077,8 +2125,7 @@
 <style>
   .document-tree.compact { --file-height: 24px; }
   .document-tree {
-    --file-surface: light-dark(var(--paper), color-mix(in srgb, var(--paper) 89%, var(--ink)));
-    --file-height: 32px;
+    --file-height: 28px;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -2087,26 +2134,12 @@
   }
 
   /* Add folder lives in the dock header. Each New menu targets its own project. */
-  .ft-header { flex: none; padding: 9px 8px 12px; }
+  .ft-header { flex: none; padding: 8px; container-type: inline-size; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.view-options) { color: var(--muted); }
   .ft-toolbar :global(.view-options[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
   .ft-toolbar .ft-menu :global(.ft-menu-row) { justify-content: space-between; }
   .ft-toolbar .ft-menu :global(.ft-menu-row svg) { color: var(--accent); }
-  .card-head :global(.card-new) {
-    min-block-size: 26px;
-    gap: 3px;
-    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-    font-weight: 550;
-    padding: 0 7px;
-    border-radius: var(--r-control);
-    background: var(--file-surface);
-    color: var(--ink);
-    font-size: var(--fs-13);
-  }
-  .card-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) {
-    background: var(--pressed);
-  }
   .ft-search {
     flex: 1;
     min-inline-size: 0;
@@ -2154,7 +2187,7 @@
   .ft-search :global(.ft-clear:hover:not(:disabled)) { color: var(--ink); }
 
   /* Popovers from this header sit on the elevated surface. */
-  .ft-header :global([popover]), .card-head :global([popover]) {
+  .ft-header :global([popover]), .project-head :global([popover]) {
     padding: 6px;
     background: var(--elevated);
     backdrop-filter: none;
@@ -2196,29 +2229,75 @@
     scrollbar-color: var(--field-line) transparent;
   }
 
-  .ft-branch li, .ft-row, .card { flex: none; }
-  .ft-branch { position: relative; list-style: none; margin: 0; padding: 0; }
+  .ft-branch li, .ft-row, .project { flex: none; }
+  .ft-branch, .cards { list-style: none; margin: 0; padding: 0; }
+  .project + .project, .cards + .cards { border-block-start: 1px solid var(--line); }
+  .project.active { display: flex; flex-direction: column; flex: 0 1 auto; min-block-size: 0; }
+  .project-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding-inline: 8px 5px;
+    min-block-size: 35px;
+  }
+  .active > .project-head { background: var(--tree-active); }
+  .project-head:hover, .project.menu-open > .project-head { background: var(--hover); }
+  .project-head :global(.project-title) {
+    display: flex;
+    align-items: center;
+    justify-content: start;
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 34px;
+    gap: 6px;
+    padding: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    font-weight: 550;
+  }
+  .active > .project-head :global(.project-title) { color: var(--ink); font-weight: 650; }
+  .project-head :global(.project-title:focus-visible .project-name),
+  .ft-row :global(.ft-item:focus-visible .ft-label) { text-decoration: underline; text-underline-offset: 3px; }
+  .project-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .monogram {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 21px;
+    block-size: 21px;
+    border-radius: var(--r-small);
+    background: var(--tree-active);
+    font-weight: 650;
+    font-size: var(--fs-10);
+  }
+  .chat-count { display: inline-flex; align-items: center; gap: 3px; }
+  .item-count, .working-label, .chat-count {
+    flex: none;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+  }
+  .project-actions, .ft-actions { display: flex; align-items: center; flex: none; }
+  .project-head :global(.card-new) {
+    inline-size: 22px;
+    min-block-size: 22px;
+    padding: 0;
+    border-radius: var(--r-chip);
+    color: var(--muted);
+  }
+  .project-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) { background: var(--pressed); color: var(--ink); }
+  @media (hover: hover) {
+    .project:not(.menu-open, .missing) .project-head:not(:hover, :focus-within, :has(:global([aria-haspopup][aria-expanded="true"]))) .project-actions,
+    .ft-row:not(:hover, :focus-within, .menu-open) .ft-actions { display: none; }
+  }
+  .project .ft-branch { border-inline-start: 1px solid var(--line); padding-inline-start: 4px; }
+  .project .folder-children { margin-inline-start: 12px; }
+  .project .ft-row { margin-inline: 0; }
+  .project .ft-empty { padding-inline: 8px; }
 
-  .cards { list-style: none; margin: 0; padding: 0 6px; }
-  .card {
-    --project-bg: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
-    background: var(--project-bg);
-    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-    border-radius: calc(var(--r-modal) + 3px);
-    margin-block-end: 11px;
-  }
-  .card.working {
-    border-color: transparent;
-    background: linear-gradient(var(--project-bg), var(--project-bg)) padding-box, var(--ai-rim) border-box;
-  }
-  .working-label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
-  .card.active { --project-bg: var(--active-project); }
-  .card.custom :global(.card-title) {
-    --ink: var(--project-ink);
-    --muted: var(--project-ink);
-    --paper: var(--project-bg);
-  }
-  /* The active card sizes to its files. Leave room for the switcher below it. */
+  /* Leave the next roots reachable while long file lists scroll independently. */
   .tree-scroll.split {
     display: flex;
     flex-direction: column;
@@ -2229,45 +2308,22 @@
     display: flex;
     flex-direction: column;
     flex: 0 1 auto;
-    min-block-size: 0;
-    max-block-size: max(0px, 100% - var(--switchers) * 59px);
+    min-block-size: 35px;
+    max-block-size: max(35px, 100% - var(--switchers) * 36px);
   }
-  /* Reserve one complete switcher on short panels instead of cutting through the next label. */
-  @container project-stack (max-height: 330px) {
-    .split > .cards:first-child { max-block-size: max(0px, 100% - min(var(--switchers), 1) * 59px); }
+  @container project-stack (max-height: 210px) {
+    .split > .cards:first-child { max-block-size: max(35px, 100% - min(var(--switchers), 1) * 36px); }
   }
-  @container project-stack (max-height: 227px) {
-    .split > .cards:first-child { max-block-size: max(0px, 100% - min(var(--switchers), 1) * 48px); }
-    .split .card.active { margin-block-end: 6px; }
-    .split .card.active .card-head { padding-block: 5px; min-block-size: 60px; }
-  }
-  .split > .cards + .cards { overflow: auto; flex: 1 1 auto; min-block-size: 48px; }
-  .card.active {
-    --file-panel: color-mix(in srgb, var(--paper) 90%, var(--project-bg));
-    display: flex;
-    flex-direction: column;
-    flex: 0 1 auto;
-    min-block-size: 0;
-  }
-  .card.active .card-head { flex: none; padding-block-end: 9px; min-block-size: 66px; }
-  .card.active .ft-branch { --project-bg: var(--file-panel); }
-  .card.active .file-card.current { --row-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--file-panel)); }
+  .split > .cards + .cards { overflow: auto; flex: 1 1 auto; min-block-size: 36px; }
 
-  /* Per-folder 3-way segmented control: Edzet | Assets | All */
   .folder-tabs {
-    flex: none;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 2px;
-    margin: 0 8px 6px;
+    margin-block-start: 6px;
     padding: 2px;
-    border-radius: var(--r-title);
-    background: light-dark(
-      color-mix(in srgb, var(--ink) 6%, var(--project-bg)),
-      color-mix(in srgb, var(--shade) 22%, var(--project-bg))
-    );
-    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
-    container-type: inline-size;
+    border-radius: var(--r-control);
+    background: var(--hover);
   }
   .folder-tabs :global(.folder-tab) {
     display: inline-flex;
@@ -2293,22 +2349,15 @@
     color: var(--ink);
     background: color-mix(in srgb, var(--ink) 5%, transparent);
   }
-  .folder-tabs :global(.folder-tab:focus-visible) {
-    outline: none;
-    box-shadow: none;
-    color: var(--accent);
-    background: var(--selection);
-  }
+  .folder-tabs :global(.folder-tab:focus-visible .folder-tab-label) { text-decoration: underline; text-underline-offset: 3px; }
   .folder-tabs :global(.folder-tab.active) {
-    background: light-dark(
-      var(--paper),
-      color-mix(in srgb, var(--ink) 14%, var(--project-bg))
-    );
+    background: var(--ui-choice-selected);
     color: var(--ink);
     font-weight: 600;
     box-shadow: var(--ui-choice-shadow);
   }
   .folder-tab-label {
+    line-height: 1.5;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2364,11 +2413,6 @@
   .external-row .external-icon { color: var(--quiet); }
   .external-row .ext-chip { margin-inline-start: auto; }
   .external-row:hover :global(.ft-item) { color: var(--ink); }
-  .all-section-divider {
-    block-size: 1px;
-    margin: 7px 6px;
-    background: var(--line);
-  }
   .ft-empty-state { padding: 10px 8px; }
   .ft-empty-state .ft-empty { padding: 0; color: var(--muted); font-weight: 500; }
   .ft-empty-hint {
@@ -2387,113 +2431,6 @@
   @container (max-width: 215px) {
     .asset-meta .ext-chip { display: none; }
   }
-  .card:has(:global(button.card-title:hover)), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
-  .card-head {
-    background: var(--project-bg);
-    border-radius: calc(var(--r-modal) + 2px);
-    padding: 13px 14px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 9px;
-    min-block-size: 75px;
-  }
-  .card-head :global(.card-title) {
-    display: grid;
-    background: transparent;
-    text-align: start;
-    align-items: center;
-    flex: 1;
-    min-inline-size: 0;
-    grid-template-columns: 38px minmax(0, 1fr);
-    gap: 13px;
-    padding: 0;
-    color: var(--ink);
-    border-radius: var(--r-small);
-  }
-  .card-head :global(.card-title > span) { min-inline-size: 0; }
-  .card-head :global(.card-title:focus-visible) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
-  .monogram {
-    display: grid;
-    place-items: center;
-    inline-size: 100%;
-    aspect-ratio: 1;
-    border-radius: var(--r-control);
-    background: color-mix(in srgb, var(--ink) 9%, transparent);
-    font-weight: 650;
-    font-size: var(--fs-13);
-  }
-  .card-name {
-    display: block;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-size: var(--fs-18);
-    line-height: 25px;
-    font-weight: 610;
-    letter-spacing: -.45px;
-    text-align: start;
-  }
-  .card-name:dir(rtl) { letter-spacing: normal; }
-  .project-summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 3px 14px;
-    margin-top: 6px;
-    color: color-mix(in srgb, var(--ink) 72%, var(--paper));
-    font-size: var(--fs-13);
-    line-height: 18px;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-  }
-  .project-summary > span { display: inline-flex; align-items: center; gap: 4px; }
-  .project-summary > span + .chats {
-    border-inline-start: 1px solid color-mix(in srgb, var(--ink) 13%, transparent);
-    padding-inline-start: 12px;
-  }
-  .card-side { display: grid; justify-items: end; gap: 4px; }
-  .card-actions { display: flex; align-items: center; gap: 5px; }
-  @container (max-width: 392px) {
-    .card-head { padding: 12px 11px; gap: 5px; min-block-size: 71px; }
-    .card-head :global(.card-title) { grid-template-columns: 36px minmax(0, 1fr); gap: 9px; }
-    .card-name { font-size: var(--fs-15); }
-    .project-summary { column-gap: 9px; line-height: 16px; }
-    .project-summary > span + .chats { padding-inline-start: 8px; }
-    .card-actions { gap: 2px; }
-  }
-  @container (max-width: 330px) {
-    .project-summary { column-gap: 5px; font-size: var(--fs-11); }
-    .project-summary > span { gap: 2px; }
-    .project-summary :global(svg) { width: 13px; }
-    .project-summary > span + .chats { padding-inline-start: 4px; }
-  }
-  @container (max-width: 270px) {
-    .card-head { padding-inline: 7px; }
-    .card-head :global(.card-title) { grid-template-columns: 32px minmax(0, 1fr); gap: 6px; }
-    .monogram { font-size: var(--fs-12); }
-    .project-summary { column-gap: 3px; font-size: var(--fs-10); }
-    .project-summary > span { gap: 1px; }
-    .project-summary :global(svg) { width: 11px; }
-  }
-  .card:not(.active) .card-head {
-    display: block;
-    min-block-size: 0;
-    padding: 0;
-  }
-  .card:not(.active) :global(.card-title) {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    inline-size: 100%;
-    min-block-size: 46px;
-    padding: 7px 14px;
-    gap: 10px;
-    border-radius: inherit;
-  }
-  .card:not(.active) .card-name { font-size: var(--fs-14); letter-spacing: normal; }
-  .card:not(.active) :global(.card-title svg) { opacity: .75; }
-  .card.active .ft-row { margin-inline: 0; }
-  .card.active .ft-empty { padding-inline: 8px; }
-
   .ft-row {
     --row-bg: transparent;
     position: relative;
@@ -2501,13 +2438,14 @@
     align-items: center;
     min-block-size: var(--file-height);
     margin: 0 6px;
-    border-radius: var(--r-title);
+    border-radius: var(--r-small);
     color: var(--ink);
     background: var(--row-bg);
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
+  .project .drop-target { background: var(--pressed); color: var(--ink); }
   .ft-row.menu-open { box-shadow: var(--ui-switch-shadow); }
-  .ft-row:has(:global(.ft-item:focus-visible)) { --row-bg: var(--selection); color: var(--accent); }
+  .ft-row:has(:global(.ft-item:focus-visible)) { --row-bg: var(--tree-active); color: var(--ink); }
   .ft-row :global(.ft-item) {
     display: inline-flex;
     white-space: nowrap;
@@ -2518,7 +2456,7 @@
     justify-content: flex-start;
     gap: 4px;
     padding-block: 0;
-    padding-inline: 10px 10px;
+    padding-inline: 7px;
     border: 0;
     border-radius: inherit;
     background: transparent;
@@ -2529,13 +2467,11 @@
   }
   .document-tree :global(.ft-item:focus-visible) { outline: none; }
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .folder-tools { display: flex; align-items: center; justify-content: space-between; padding-inline: 10px 3px; color: var(--muted); font-size: var(--fs-12); }
-  .ft-row.folder:is(:hover, :focus-within, .menu-open) :global(.ft-item) { padding-inline-end: 48px; }
-  .ft-row.folder :global(.ft-item) { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
-  .current :global(.ft-item) { font-weight: 600; }
+  .ft-row.folder :global(.ft-item) { gap: 5px; padding-inline-start: 6px; font-weight: 500; }
+  .ft-row.folder :global(svg), .project-head :global(svg) { flex: none; }
+  .ft-row.folder :global(svg), .type-icon { color: var(--muted); }
+  .ft-row.current :global(.ft-item) { font-weight: 600; }
 
-  /* Hover actions fade in over the label end, on the row's own tint. */
-  .ft-actions { display: flex; align-items: center; gap: 0; padding-inline-end: 3px; }
   .document-tree :global(.ft-action) {
     flex: none;
     inline-size: 22px;
@@ -2546,22 +2482,6 @@
     color: var(--quiet);
   }
   .document-tree :global(.ft-action:hover:not(:disabled)) { background: var(--tree-active); color: var(--ink); }
-  @media (hover: hover) {
-    .ft-actions {
-      position: absolute;
-      inset-block: 0;
-      inset-inline-end: 0;
-      padding-inline-start: 20px;
-      /* Match the row tint over the card, fading only at the label edge. */
-      background: linear-gradient(var(--row-bg), var(--row-bg)), var(--project-bg);
-      border-radius: inherit;
-      mask-image: linear-gradient(to right, transparent, black 16px);
-      visibility: hidden;
-    }
-    .ft-row:is(:hover, .menu-open, :focus-within) .ft-actions { visibility: visible; }
-
-  }
-
   .pin-label, .document-tree :global(.settled) { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .document-tree :global(.show-all), .document-tree :global(.settled) { display: inline-flex; align-items: center; border-radius: var(--r-control); }
   .document-tree :global(.show-all) { min-block-size: var(--h-control); background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
@@ -2577,11 +2497,10 @@
     flex-wrap: wrap;
     transition: background .2s;
   }
-  .file-card + .file-card { margin-block-start: 8px; }
-  .ft-row.file-card.current { --row-bg: color-mix(in srgb, var(--ink) 11%, var(--paper)); }
+  .ft-row.file-card.current { --row-bg: var(--tree-active); }
   .type-icon { display: flex; }
-  .file-card :global(.ft-item) { gap: 9px; font-weight: 500; }
-  .file-card.current :global(.ft-item) { font-weight: 650; }
+  .file-card :global(.ft-item) { gap: 7px; font-weight: 450; }
+  .file-card.current .type-icon { color: var(--ink); }
   .file-card :global(svg) { flex: none; }
   .file-card [lang="dv"] { font-size: var(--fs-16); }
   .tab-count {

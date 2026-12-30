@@ -1,0 +1,51 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+
+@variants(colorInputAccent, colorInputFocused, colorInputDisabled)
+export colorInput = frame {
+  doc: "Keep the swatch compact inside one edge. Expand the surrounding hit area to 48dp on touch screens.",
+  meta: {code: "frontend/src/lib/ui/ColorInput.svelte"},
+  left: 40px,
+  top: 40px,
+  width: rhythm.height.primary,
+  height: rhythm.height.control,
+  layout: {stack: {include-borders: .true}},
+  fill: colors.surfaces.surface,
+  border: colors.lines.line,
+  corner-radius: corners.radius.control,
+  padding: rhythm.spacing.tight,
+  children: swatch,
+
+  swatch = frame {
+    width: 100%,
+    height: 100%,
+    fill: colors.brand.aiTeal,
+    corner-radius: corners.radius.paper
+  }
+}
+
+export colorInputAccent = frame : colorInput {
+  left: 278px,
+  top: 40px,
+
+  swatch {
+    fill[0].color: colors.accent.accentSolid
+  }
+}
+
+export colorInputFocused = frame : colorInput {
+  left: 40px,
+  top: 152px,
+  border[0].color: colors.accent.accent,
+  fill[0].color: colors.accent.selection
+}
+
+export colorInputDisabled = frame : colorInput {
+  left: 278px,
+  top: 152px,
+
+  swatch {
+    opacity: 0.55
+  }
+}

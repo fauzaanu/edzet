@@ -1,0 +1,91 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/chevron-down.svg" as downGlyph
+import "design/controls/Input.elyx" as fields
+
+@variants(selectAuto, selectHover, selectFocused, selectDisabled, selectDhivehi)
+export select = frame {
+  doc: "Reserve the trailing edge for the chevron. Use a native choice menu with 48dp Android rows.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/WorkspaceControls.kt#workspaceModes",
+    code: "frontend/src/lib/ui/Select.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: fields.fieldMetrics.column,
+  height: rhythm.height.control,
+  layout: {
+    grid: {
+      columns: [1fr, .auto],
+      rows: 1fr,
+      column-gap: rhythm.spacing.tight,
+      align-items: .center
+    }
+  },
+  fill: colors.surfaces.surface,
+  corner-radius: corners.radius.control,
+  padding: [0px, rhythm.spacing.base, 0px, fields.fieldMetrics.inlineInset],
+  children: [value, chevron],
+
+  value = text {
+    fill: colors.ink.ink,
+    contents: copy.chatOptions.manual,
+    font-size: typeScale.fontSize.control
+  }
+
+  chevron = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    fill: colors.ink.quiet,
+    contents: downGlyph,
+    sizing: .fit
+  }
+}
+
+export selectAuto = frame : select {
+  left: 440px,
+  top: 40px,
+
+  value {
+    contents: copy.chatOptions.auto
+  }
+}
+
+export selectHover = frame : select {
+  left: 40px,
+  top: 152px,
+  border[0].color: colors.lines.fieldLine
+}
+
+export selectFocused = frame : select {
+  left: 440px,
+  top: 152px,
+  border[0].color: opacity(colors.accent.accent, 55%),
+  fill[0].color: colors.accent.selection
+}
+
+export selectDisabled = frame : select {
+  left: 40px,
+  top: 264px,
+
+  value {
+    fill[0].color: colors.ink.quiet
+  }
+}
+
+export selectDhivehi = frame : select {
+  left: 440px,
+  top: 264px,
+
+  value {
+    width: 100%,
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma",
+    align: .right
+  }
+}

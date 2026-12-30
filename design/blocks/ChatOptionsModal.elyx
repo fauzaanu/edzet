@@ -1,0 +1,53 @@
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/controls/Button.elyx" as buttons
+import "design/tokens/strings.elyx" as copy
+import "design/controls/Modal.elyx" as dialogs
+import "design/blocks/AndroidChatOptionsSheet.elyx" as mobile
+
+export chatOptionsModal = frame : dialogs.modal {
+  meta: {code: "frontend/src/lib/components/ChatOptionsModal.svelte"},
+  width: mobile.viewport.phone,
+
+  footer {
+    overrides: [insert(action, after = .nil), remove(dialogs.modal.footer.done)],
+    padding-top: 0px,
+    padding-bottom: rhythm.spacing.base,
+    padding-right: rhythm.spacing.section
+  }
+
+  body {
+    overrides: [insert(form, after = .nil), remove(dialogs.modal.body.content)],
+    padding-left: rhythm.spacing.section,
+    padding-bottom: rhythm.spacing.base,
+    padding-right: rhythm.spacing.section
+  }
+
+  heading {
+    height: rhythm.height.androidTouch,
+
+    title {
+      font-size: ts.fontSize.fs17
+    }
+
+    padding-left: rhythm.spacing.section
+  }
+
+  action = frame {
+    height: rhythm.height.androidTouch,
+    layout: {stack: {align-items: .center}},
+    children: done,
+
+    done = frame : buttons.buttonPrimary {
+      label {
+        contents: copy.chatOptions.done
+      }
+    }
+  }
+
+  form = frame : mobile.optionsForm {
+    left: mobile.viewport.sample,
+    width: 100%,
+    fill[0].visible: .false
+  }
+}

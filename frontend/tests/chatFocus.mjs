@@ -151,6 +151,29 @@ test('Chat composer never loses focus during agent live-follow across all worksp
     ]
   })
 
+  // The rail uses the same dock beside the document even as Chat remains mounted.
+  const history = page.locator('.masthead .quick-history')
+  await history.press('Enter')
+  const dock = page.locator('#workspace-tool')
+  await dock.locator('.snapshot-form').waitFor()
+  assert.ok(await dock.locator('header button').evaluate(el => el === document.activeElement))
+  assert.ok(await dock.evaluate(el => !el.closest('dialog, [popover]') && el.closest('.workspace') !== null))
+  await page.locator('.masthead .quick-export').press('Enter')
+  await dock.locator('.export-row').first().waitFor()
+  assert.equal(await page.locator('[data-dock="history"]').count(), 0)
+  assert.ok(await page.evaluate(() => {
+    const headers = ['.dock-header', '.tool-header', '.document-header', '.chat-header'].map(q => document.querySelector(q))
+    const boxes = headers.map(header => header.getBoundingClientRect())
+    return boxes.every((box, i) => box.top === 0 && box.height === 44 && getComputedStyle(headers[i]).borderBottomWidth === '1px' &&
+      (!i || boxes[i - 1].right <= box.left))
+  }))
+  // This page emulates reduced motion. Only the token-based CSS frames should be visible.
+  assert.ok(await page.locator('.panel-chrome').isHidden())
+  assert.match(await dock.locator('.ui-panel-frame').evaluate(el => getComputedStyle(el).borderImageSource), /linear-gradient/)
+  await page.keyboard.press('Escape')
+  assert.equal(await dock.count(), 0)
+  assert.ok(await page.locator('.masthead .quick-export').evaluate(el => el === document.activeElement))
+
   const composer = page.locator('#bottom-chat [data-chat-pane] textarea[data-chat-prompt]')
   await composer.waitFor()
   await composer.click()
@@ -397,7 +420,7 @@ test('Chat composer never loses focus during agent live-follow across all worksp
     window.__chatBlurCount = 0
   })
 
-  // 5. Switch back to Doc, resize to NARROW window (where chatOverlay applies),
+  // 5. Switch back to Doc, resize to NARROW window (where Chat normally folds),
   //    then agent opens Browser again! Previously setCompactPanels closed Chat & killed focus!
   await page.evaluate(async () => {
     const { presence } = await import('/src/lib/stores/presence.svelte.ts')
@@ -422,7 +445,7 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   await page.locator('[data-browser-surface="workspace"]').waitFor()
   await page.waitForTimeout(150)
   await page.keyboard.type('narrow ok, ', { delay: 10 })
-  await assertStillFocusedInChat('after narrow live-follow to browser overlay', 'Steering: check sheet, update deck, canvas ok, ދިވެހި check browser, plugin ok, file-editor ok, narrow ok, ')
+  await assertStillFocusedInChat('after narrow live-follow to browser', 'Steering: check sheet, update deck, canvas ok, ދިވެހި check browser, plugin ok, file-editor ok, narrow ok, ')
   if (saveShots) {
     await page.screenshot({ path: resolve(screenshotsDir, '03-narrow-browser-chat-preserved.png'), animations: 'disabled' })
   }

@@ -1,0 +1,318 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/strings.elyx" as copy
+import "design/blocks/WorkspaceHeader.elyx" as chrome
+import "design/controls/Input.elyx" as fields
+import "design/controls/Button.elyx" as buttons
+import "design/controls/SegmentedControl.elyx" as choices
+import "design/controls/ListRow.elyx" as rows
+import "design/resources/assets/sparkles.svg" as ai
+
+export studio = tokens {
+  width: 1440,
+  height: 900,
+  dockHeight: 884,
+  historyWidth: 248
+}
+
+export historySidebar = frame : chrome.dock {
+  meta: {
+    code: "frontend/src/lib/popovers/HistoryOptions.svelte",
+    placement: "docked"
+  },
+  left: 0px,
+  top: 0px,
+  width: studio.historyWidth,
+  height: studio.dockHeight,
+  overrides: [insert(timeline, after = chrome.dock.header)],
+
+  header {
+    title {
+      contents: "History"
+    }
+  }
+
+  timeline = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    padding: rhythm.spacing.md,
+    children: [
+      snapshot,
+      filter,
+      today,
+      opening,
+      refs,
+      translation,
+      morning,
+      yesterday,
+      draft,
+      outline,
+      created
+    ],
+
+    snapshot = frame {
+      width: 100%,
+      layout: {
+        grid: {
+          columns: [1fr, .auto],
+          rows: .auto,
+          column-gap: rhythm.spacing.base,
+          align-items: .center
+        }
+      },
+      children: [field, save],
+
+      field = frame : fields.inputPlaceholder {
+        width: 100%,
+
+        value {
+          fill[0].color: colors.ink.muted,
+          contents: "Snapshot name"
+        }
+      }
+
+      save = frame : buttons.buttonPrimary {
+        height: rhythm.height.control
+      }
+    }
+
+    filter = frame : choices.segmentedThreeUp {
+      width: 100%,
+      layout.stack.justify-content: .space-between,
+
+      first {
+        label {
+          contents: copy.chatOptions.all
+        }
+      }
+
+      second {
+        label {
+          contents: "AI"
+        }
+      }
+
+      third {
+        label {
+          contents: copy.chatOptions.manual
+        }
+      }
+    }
+
+    today = text {
+      fill: colors.ink.muted,
+      contents: "Today",
+      font-size: ts.fontSize.fs12,
+      font-style: "SemiBold"
+    }
+
+    yesterday = text {
+      fill: colors.ink.muted,
+      contents: "Yesterday",
+      font-size: ts.fontSize.fs12,
+      font-style: "SemiBold"
+    }
+
+    opening = frame : rows.listRowSelected {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.accent.accent,
+          contents: "Revised opening",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "You    ·    Just now",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    refs = frame : rows.listRow {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      glyph {
+        contents: ai
+      }
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.ink.ink,
+          contents: "Checked references",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "AI    ·    12m ago",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    translation = frame : rows.listRow {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      glyph {
+        contents: ai
+      }
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.ink.ink,
+          contents: "Dhivehi translation",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "AI    ·    26m ago",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    morning = frame : rows.listRow {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.ink.ink,
+          contents: "Morning survey",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "You    ·    1h ago",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    draft = frame : rows.listRow {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.ink.ink,
+          contents: "First draft",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "You    ·    3:18 PM",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    outline = frame : rows.listRow {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      glyph {
+        contents: ai
+      }
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.ink.ink,
+          contents: "Survey outline",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "AI    ·    10:42 AM",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    created = frame : rows.listRow {
+      width: 100%,
+      overrides: [
+        insert(detail, after = rows.listRow.glyph),
+        remove(rows.listRow.label)
+      ],
+
+      detail = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        children: [nameLabel, time],
+
+        nameLabel = text {
+          fill: colors.ink.ink,
+          contents: "Created document",
+          font-size: ts.fontSize.fs13,
+          font-style: "Medium"
+        }
+
+        time = text {
+          fill: colors.ink.muted,
+          contents: "You    ·    9:05 AM",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+  }
+}

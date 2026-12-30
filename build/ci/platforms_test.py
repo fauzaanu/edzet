@@ -29,15 +29,19 @@ class PlatformSelection(unittest.TestCase):
             with self.subTest(paths=paths):
                 self.assertEqual({job["name"] for job in matrix(paths)["include"]}, expected)
 
-    def test_android_only_skips_go(self):
+    def test_android_and_design_only_skip_go(self):
+        paths = ["android/app/ChatScreen.kt", "android/app/colors.xml", "design/tokens/colors.elyx",
+                 "elyx.json", "elyx.collections.json"]
         for event in ["pull_request", "push"]:
-            result = select_matrix(
-                {"GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main"},
-                lambda: ["android/app/ChatScreen.kt", "android/app/colors.xml"],
-            )
-            self.assertEqual(result, {"include": []})
-        self.assertEqual(matrix(["android/app/colors.xml", "frontend/package.json"]),
-                         matrix(["frontend/package.json"]))
+            for changed in [[path] for path in paths] + [paths]:
+                with self.subTest(event=event, changed=changed):
+                    result = select_matrix(
+                        {"GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main"},
+                        lambda: changed,
+                    )
+                    self.assertEqual(result, {"include": []})
+        self.assertEqual(matrix(paths + ["frontend/package.json"]), matrix(["frontend/package.json"]))
+        self.assertEqual(matrix(paths, event_name="schedule"), matrix(None))
 
     def test_main_push_runs_non_macos_runners(self):
         # Pushes to main run Linux amd64/arm64 + Windows amd64 (macOS tests run locally).

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Button, IconButton } from '../ui'
-  import { onDestroy, tick, untrack } from 'svelte'
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Palette, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
@@ -10,7 +10,9 @@
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { phone } from '../stores/phone.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { layout } from '../stores/layout.svelte'
+  import { layout, type WorkspaceTool } from '../stores/layout.svelte'
+  import { settings } from '../stores/settings.svelte'
+  import DockPanel from './DockPanel.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import { presence } from '../stores/presence.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
@@ -31,7 +33,9 @@
   import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp' | 'templates'
-  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
+  let { shell, toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, canvasExport, oncanvasundo, oncanvasredo }: {
+    /** Keep one owner for dialogs and tool state while the shell moves the rail. */
+    shell?: Snippet<[Snippet, Snippet, Snippet]>
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
@@ -58,7 +62,7 @@
     ontogglebenchmark: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
-    oncanvasexport?: () => void
+    canvasExport?: Snippet<[() => void]>
     oncanvasundo?: () => void
     oncanvasredo?: () => void
   } = $props()
@@ -176,7 +180,7 @@
       if (browserFeature.enabled) untrack(() => browserStore.requestBoundsSync())
     }
   })
-  // The popovers and version preview load on first use.
+  // The tool panels and version preview load on first use.
   const exportOptions = lazy(() => import('../popovers/ExportOptions.svelte'))
   const historyOptions = lazy(() => import('../popovers/HistoryOptions.svelte'))
   const moreOptions = lazy(() => import('../popovers/MoreOptions.svelte'))
@@ -292,7 +296,7 @@
 
   const showBrowserToggle = $derived(browserFeature.enabled && !browserFeature.workspaceTabOpen)
 
-  /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
+  /** ⌘P / Ctrl+P prints the open document, as the Export panel advertises. */
   function printShortcut(event: KeyboardEvent) {
     if (event.key.toLowerCase() !== 'p' || !(event.metaKey || event.ctrlKey) || event.shiftKey ||
         event.altKey || event.isComposing) return
@@ -302,6 +306,66 @@
   // Export stays in the status bar independently of the expandable document strip.
   export function documentExport() { return exportMenu }
   export function documentControls() { return documentStrip }
+
+  const preferences = lazy(() => import('./AppearanceSection.svelte'))
+  let preferenceError = $state('')
+  function loadPreferences() {
+    preferenceError = ''
+    void preferences.load().catch(cause => { preferenceError = errorMessage(cause) })
+  }
+  let preferencePanel = $state<ReturnType<typeof import('./AppearanceSection.svelte').default>>()
+  let trigger: HTMLElement | null = null
+
+  export function showCanvasExport() {
+    if (canvasOpen) void selectTool('export', document.activeElement instanceof HTMLElement ? document.activeElement : null, false)
+  }
+
+  async function selectTool(tool: WorkspaceTool, button: HTMLElement | null, toggle = true) {
+    trigger = button
+    if (toggle || layout.tool !== tool) layout.selectTool(tool)
+    await tick()
+    if (layout.tool === tool) document.querySelector<HTMLElement>('#workspace-tool header button')?.focus()
+  }
+
+  async function closeTool() {
+    const tool = layout.tool
+    layout.selectTool(null)
+    await tick()
+    if (layout.tool || document.querySelector('dialog[open]')) return
+    const button = trigger?.isConnected ? trigger : document.querySelector<HTMLElement>('[data-tool="' + tool + '"]')
+    button?.focus()
+  }
+
+  function dismissTool(event: KeyboardEvent) {
+    if (!layout.tool || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return
+    if (!(event.target instanceof Element) || !event.target.closest('#workspace-tool') ||
+        event.target.closest('dialog, :popover-open') || document.querySelector(':popover-open')) return
+    event.preventDefault()
+    if (!preferencePanel?.dismiss()) closeTool()
+  }
+
+  export async function revealAppearance(control: string) {
+    if (layout.tool !== 'appearance') {
+      trigger = null
+      layout.selectTool('appearance')
+    }
+    await preferences.load()
+    await tick()
+    if (control) await preferencePanel?.reveal(control)
+  }
+
+  $effect(() => {
+    if (layout.tool === 'history') {
+      if (titleShown) loadHistoryOptions()
+      else layout.selectTool(null)
+    } else if (layout.tool === 'export') {
+      if (active) loadExportOptions()
+      else if (!canvasOpen) layout.selectTool(null)
+    } else if (layout.tool === 'appearance') {
+      loadPreferences()
+      untrack(() => void settings.loadSystemFonts())
+    }
+  })
 </script>
 
 {#if skillDocument}
@@ -309,30 +373,11 @@
 {/if}
 
 {#snippet exportMenu(compact = false)}
-  {#if active}
-    <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost quick-export' : 'export-trigger'} disabled={studio.switching} width="16rem"
-      onopen={loadExportOptions}>
-      {#snippet trigger()}<FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}{/snippet}
-      {#snippet children(close)}
-        {#if exportOptions.component}
-          <exportOptions.component onexport={format => void runExport(close, format)}
-            onpluginexport={format => void runExport(close, format)}
-            onsaveasskill={() => saveAsSkill(close)}
-            showMailMerge={active && !deck && !sheet && !!onmailmerge}
-            onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
-        {:else if exportError}
-          <div class="more-load-error" role="alert">
-            <span>{exportError}</span>
-            <Button variant="ghost" size="sm" onclick={loadExportOptions}>Retry</Button>
-          </div>
-        {:else}
-          <p class="popover-empty" role="status">Loading…</p>
-        {/if}
-      {/snippet}
-    </Popover>
-  {:else if canvasOpen && oncanvasexport}
-    <Button variant={compact ? 'ghost' : 'secondary'} class={compact ? 'icon quick-export' : 'export-trigger'} aria-label={t('export')} title="Export JSON Canvas (.canvas)"
-      disabled={studio.switching} onclick={() => oncanvasexport()}>
+  {#if active || (canvasOpen && canvasExport)}
+    <Button variant={compact ? 'ghost' : 'secondary'} class={compact ? 'icon quick-export' : 'export-trigger'}
+      aria-label={t('export')} title={t('exportFormats')} disabled={studio.switching} data-tool="export"
+      aria-expanded={layout.tool === 'export'} aria-controls={layout.tool === 'export' ? 'workspace-tool' : undefined}
+      onclick={event => void selectTool('export', event.currentTarget)}>
       <FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}
     </Button>
   {/if}
@@ -340,13 +385,34 @@
 
 {#snippet historyMenu(inRail = false)}
   {#if titleShown}
-    {#key studio.document?.id}
-      <Popover label={t('history')} triggerClass="icon ghost quick-history" disabled={studio.switching || aiLocked} width="23.5rem"
-        onopen={loadHistoryOptions}>
-        {#snippet trigger()}<History size={16} strokeWidth={1.75} />{#if inRail}<span class="action-label">History</span>{/if}{/snippet}
-        {#snippet children(close)}
+    <IconButton label={t('history')} class="quick-history" disabled={studio.switching || aiLocked} data-tool="history"
+      aria-expanded={layout.tool === 'history'} aria-controls={layout.tool === 'history' ? 'workspace-tool' : undefined}
+      onclick={event => void selectTool('history', event.currentTarget)}>
+      <History size={16} strokeWidth={1.75} />{#if inRail}<span class="action-label">History</span>{/if}
+    </IconButton>
+  {/if}
+{/snippet}
+
+{#snippet toolDock()}
+  {#if layout.tool}
+    {@const tool = layout.tool}
+    <DockPanel id="tools" side="left" width={layout.toolWidth} label={tool === 'appearance' ? 'Appearance' : t(tool)} onclose={closeTool}>
+      {#if tool === 'appearance'}
+        {#if preferences.component}
+          <preferences.component bind:this={preferencePanel}
+            onscrolltop={() => document.querySelector('#workspace-tool .dock-content')?.scrollTo(0, 0)} />
+        {:else if preferenceError}
+          <div class="more-load-error" role="alert">
+            <span>{preferenceError}</span>
+            <Button variant="ghost" size="sm" onclick={loadPreferences}>Retry</Button>
+          </div>
+        {:else}
+          <p role="status">Loading…</p>
+        {/if}
+      {:else if tool === 'history'}
+        {#key studio.document?.id}
           {#if historyOptions.component}
-            <historyOptions.component onclose={close} />
+            <historyOptions.component onclose={closeTool} />
           {:else if historyError}
             <div class="more-load-error" role="alert">
               <span>{historyError}</span>
@@ -355,9 +421,24 @@
           {:else}
             <p class="popover-empty" role="status">{t('loadingHistory')}</p>
           {/if}
-        {/snippet}
-      </Popover>
-    {/key}
+        {/key}
+      {:else if canvasOpen}
+        {@render canvasExport?.(closeTool)}
+      {:else if exportOptions.component}
+        <exportOptions.component onexport={format => void runExport(closeTool, format)}
+          onpluginexport={format => void runExport(closeTool, format)}
+          onsaveasskill={() => saveAsSkill(closeTool)}
+          showMailMerge={active && !deck && !sheet && !!onmailmerge}
+          onmailmerge={onmailmerge ? () => void openMailMerge(closeTool) : undefined} />
+      {:else if exportError}
+        <div class="more-load-error" role="alert">
+          <span>{exportError}</span>
+          <Button variant="ghost" size="sm" onclick={loadExportOptions}>Retry</Button>
+        </div>
+      {:else}
+        <p class="popover-empty" role="status">Loading…</p>
+      {/if}
+    </DockPanel>
   {/if}
 {/snippet}
 
@@ -378,8 +459,9 @@
   {@render historyMenu()}
 {/snippet}
 
-<svelte:window onkeydown={printShortcut} />
+<svelte:window onkeydown={event => { printShortcut(event); dismissTool(event) }} />
 
+{#snippet toolbar()}
 <header class="masthead" class:docked class:expanded={docked && toolsExpanded} class:onRight
   bind:this={headerEl} style:inline-size={docked ? toolWidth + 'px' : undefined}>
   {#if !docked}
@@ -393,21 +475,7 @@
         {/if}
       </IconButton>
     </div>
-    <div class="masthead-title" class:live={!!working} role="group" aria-label="Open file">
-      {#if studioOpen}
-        {#if studioView !== 'settings'}<bdi class="file-title">{studioViewTitle}</bdi>{/if}
-      {:else if page}
-        <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
-      {:else if titleShown}
-        <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
-      {/if}
-      {#if browserActive || titleShown}
-        <FileSaveStatus browser={browserActive} {sheet} {canvas} {onreview} />
-      {/if}
-      {#if working && aiDocument}
-        <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : design ? 'design' : canvas ? 'canvas' : 'document'} />
-      {/if}
-    </div>
+    {@render fileHeading()}
   {/if}
   {#if docked}
     <Button variant="ghost" class="rail-toggle" title={toggleLabel} aria-label={toggleLabel}
@@ -462,6 +530,11 @@
       <UpdateButton {updates} />
     </div>
     <div class="masthead-group workspace-shortcuts">
+      <IconButton label="Appearance" data-tool="appearance" aria-expanded={layout.tool === 'appearance'}
+        aria-controls={layout.tool === 'appearance' ? 'workspace-tool' : undefined}
+        onclick={event => void selectTool('appearance', event.currentTarget)}>
+        <Palette size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">Appearance</span>{/if}
+      </IconButton>
       <IconButton id="settings-toggle" aria-pressed={studioView === 'settings'}
         title={t('settings')} label={t('settings')} onclick={ontogglesettings}>
         <Settings size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('settings')}</span>{/if}
@@ -514,6 +587,32 @@
   </nav>
   <div class="export-notice" class:error={exportFailed} bind:this={noticeEl} data-browser-cutout={notice ? '8' : undefined} popover="manual" dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>
+{/snippet}
+
+{#snippet fileHeading()}
+  <div class="masthead-title" class:live={!!working} role="group" aria-label="Open file">
+    {#if studioOpen}
+      {#if studioView !== 'settings'}<bdi class="file-title">{studioViewTitle}</bdi>{/if}
+    {:else if page}
+      <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
+    {:else if titleShown}
+      <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
+    {/if}
+    {#if browserActive || titleShown}
+      <FileSaveStatus browser={browserActive} {sheet} {canvas} {onreview} />
+    {/if}
+    {#if working && aiDocument}
+      <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : design ? 'design' : canvas ? 'canvas' : 'document'} />
+    {/if}
+  </div>
+{/snippet}
+
+{#if shell}
+  {@render shell(toolbar, toolDock, fileHeading)}
+{:else}
+  {@render toolbar()}
+  {@render toolDock()}
+{/if}
 
 {#if previewTarget}
   <Modal title={previewTitle} size="wide" onclose={closePreview} footer={previewFooter}>

@@ -1,0 +1,123 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+
+// Match the thumb inset and short drop shadow in app.css.
+switchMetrics = tokens {
+  inset: 2,
+  shadowOffset: 1,
+  shadowBlur: 2
+}
+
+@variants(
+  switchOn,
+  switchHover,
+  switchPressed,
+  switchFocused,
+  switchDisabled,
+  switchOnDisabled,
+  switchRtl,
+  switchOnRtl
+)
+export switch = frame {
+  doc: "Use for an immediate on or off change. Center the track in a 48dp touch row and mirror thumb travel for RTL.",
+  meta: {
+    android: "android/app/src/debug/java/com/edzet/remote/ui/StudioSwitch.kt#studioSwitch",
+    code: "frontend/src/lib/ui/Switch.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: rhythm.height.control,
+  height: typeScale.fontSize.fs18,
+  layout: {stack: {align-items: .center}},
+  fill: [colors.surfaces.surface, opacity(colors.ink.ink, 24%)],
+  border: colors.lines.line,
+  corner-radius: corners.radius.full,
+  padding: [0px, switchMetrics.inset],
+  children: thumb,
+
+  thumb = frame {
+    width: typeScale.fontSize.fs14,
+    height: typeScale.fontSize.fs14,
+    fill: colors.controls.controlWhite,
+    shadow: {
+      drop-shadow: {
+        color: opacity(colors.controls.shade, 20%),
+        offset: point(0px, switchMetrics.shadowOffset),
+        blur-radius: switchMetrics.shadowBlur
+      }
+    },
+    corner-radius: corners.radius.full
+  }
+}
+
+export switchOn = frame : switch {
+  left: 275px,
+  top: 40px,
+  fill[0].color: colors.accent.accentSolid,
+  fill[1].visible: .false,
+  layout.stack.justify-content: .end,
+
+  thumb {
+    fill[0].color: colors.accent.onAccent
+  }
+}
+
+export switchHover = frame : switch {
+  left: 510px,
+  top: 40px,
+  fill[1].color: opacity(colors.ink.ink, 30%)
+}
+
+export switchPressed = frame : switch {
+  left: 40px,
+  top: 136px,
+  fill[2].color: opacity(colors.controls.shade, 10%)
+}
+
+export switchFocused = frame : switch {
+  left: 275px,
+  top: 136px,
+  border[0].color: colors.ink.ink,
+
+  thumb {
+    fill[1].color: opacity(colors.accent.accentSolid, 32%)
+  }
+}
+
+export switchDisabled = frame : switch {
+  left: 510px,
+  top: 136px,
+  opacity: 0.55
+}
+
+export switchOnDisabled = frame : switch {
+  left: 40px,
+  top: 232px,
+  opacity: 0.55,
+  fill[0].color: colors.accent.accentSolid,
+  fill[1].visible: .false,
+  layout.stack.justify-content: .end,
+
+  thumb {
+    fill[0].color: colors.accent.onAccent
+  }
+}
+
+export switchRtl = frame : switch {
+  left: 275px,
+  top: 232px,
+  layout.stack.justify-content: .end
+}
+
+export switchOnRtl = frame : switch {
+  left: 510px,
+  top: 232px,
+  fill[0].color: colors.accent.accentSolid,
+  fill[1].visible: .false,
+
+  thumb {
+    fill[0].color: colors.accent.onAccent
+  }
+}

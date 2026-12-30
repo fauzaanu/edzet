@@ -1,0 +1,201 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/controls/Input.elyx" as fields
+
+// Shared inset around the choice track in controls.css and SegmentedControl.kt.
+choiceMetrics = tokens {
+  inset: 2
+}
+
+@variants(
+  segmentedTwoUp,
+  segmentedThreeUp,
+  segmentedSecondSelected,
+  segmentedHover,
+  segmentedPressed,
+  segmentedFocused,
+  segmentedDisabled
+)
+export segmentedControl = frame {
+  doc: "Use short exclusive choices. Keep each visible pill at 24dp within a 48dp Android target. Wrap on narrow rows.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/SegmentedControl.kt#segmentedControl",
+    code: "frontend/src/lib/ui/SegmentedControl.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  layout: {
+    stack: {
+      align-items: .center,
+      item-gap: rhythm.spacing.tight,
+      wrap: .true,
+      line-gap: rhythm.spacing.tight
+    }
+  },
+  fill: colors.controls.choiceBg,
+  corner-radius: corners.radius.control,
+  padding: choiceMetrics.inset,
+  children: [first, second, third],
+
+  first = frame {
+    height: rhythm.height.choice,
+    min-width: rhythm.height.androidTouch,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    fill: colors.controls.choiceSelected,
+    border: colors.lines.line,
+    corner-radius: corners.radius.chip,
+    padding: [0px, fields.fieldMetrics.inlineInset],
+    children: label,
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.manual,
+      font-size: typeScale.fontSize.fs13,
+      font-style: "Medium"
+    }
+  }
+
+  second = frame {
+    height: rhythm.height.choice,
+    min-width: rhythm.height.androidTouch,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    corner-radius: corners.radius.chip,
+    padding: [0px, fields.fieldMetrics.inlineInset],
+    children: label,
+
+    label = text {
+      fill: colors.ink.muted,
+      contents: copy.chatOptions.auto,
+      font-size: typeScale.fontSize.fs13,
+      font-style: "Medium"
+    }
+  }
+
+  third = frame {
+    height: rhythm.height.choice,
+    min-width: rhythm.height.androidTouch,
+    display: .none,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    corner-radius: corners.radius.chip,
+    padding: [0px, fields.fieldMetrics.inlineInset],
+    children: label,
+
+    label = text {
+      fill: colors.ink.muted,
+      contents: copy.catalog.screens,
+      font-size: typeScale.fontSize.fs13,
+      font-style: "Medium"
+    }
+  }
+}
+
+export segmentedTwoUp = frame : segmentedControl {
+  left: 360px,
+  top: 40px,
+
+  first {
+    label {
+      contents: copy.chatOptions.on
+    }
+  }
+
+  second {
+    label {
+      contents: copy.chatOptions.off
+    }
+  }
+}
+
+export segmentedThreeUp = frame : segmentedControl {
+  left: 40px,
+  top: 152px,
+
+  first {
+    label {
+      contents: copy.catalog.controls
+    }
+  }
+
+  second {
+    label {
+      contents: copy.catalog.blocks
+    }
+  }
+
+  third {
+    display: .visible
+  }
+}
+
+export segmentedSecondSelected = frame : segmentedControl {
+  left: 360px,
+  top: 152px,
+
+  second {
+    border[0].color: colors.lines.line,
+    fill[0].color: colors.controls.choiceSelected,
+
+    label {
+      fill[0].color: colors.ink.ink
+    }
+  }
+
+  first {
+    label {
+      fill[0].color: colors.ink.muted
+    }
+
+    fill[0].visible: .false,
+    border[0].visible: .false
+  }
+}
+
+export segmentedHover = frame : segmentedControl {
+  left: 40px,
+  top: 264px,
+
+  second {
+    fill[0].color: colors.lines.hover
+  }
+}
+
+export segmentedPressed = frame : segmentedControl {
+  left: 360px,
+  top: 264px,
+
+  second {
+    fill[0].color: colors.lines.pressed
+  }
+}
+
+export segmentedFocused = frame : segmentedControl {
+  left: 40px,
+  top: 376px,
+
+  first {
+    label {
+      fill[0].color: colors.accent.accent,
+      underline: .single
+    }
+  }
+}
+
+export segmentedDisabled = frame : segmentedControl {
+  left: 360px,
+  top: 376px,
+
+  first {
+    label {
+      fill[0].color: colors.ink.quiet
+    }
+  }
+
+  second {
+    label {
+      fill[0].color: colors.ink.quiet
+    }
+  }
+}

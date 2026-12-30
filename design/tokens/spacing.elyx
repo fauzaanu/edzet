@@ -1,0 +1,17 @@
+// Edzet Design System · run npm run sync:ui from frontend to regenerate.
+export spacing = tokens {
+  tight: 4,
+  base: 8,
+  md: 12,
+  section: 16,
+  rowPadding: 8
+}
+
+export height = tokens {
+  choice: 24,
+  compact: 28,
+  control: 32,
+  primary: 36,
+  workspaceHeader: 44,
+  androidTouch: 48
+}

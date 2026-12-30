@@ -1,0 +1,714 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/arrow-left.svg" as arrow
+import "design/resources/assets/edzet.svg" as mark
+import "design/resources/assets/search.svg" as search
+import "design/resources/assets/more-horizontal.svg" as dots
+import "design/resources/assets/check.svg" as check
+import "design/resources/assets/x.svg" as closeIcon
+import "design/resources/assets/file-text.svg" as documentIcon
+
+metrics = tokens {
+  phone: 320,
+  column: 288,
+  tablet: 620,
+  iconGap: 6,
+  fieldInset: 10,
+  sheetRadius: 20,
+  handleTop: 10,
+  handleBottom: 2
+}
+
+@variants(androidToolbarLogo, androidToolbarDhivehi)
+export androidToolbar = frame {
+  doc: "Reserve 48dp per navigation or action target. Keep the title between them and the bottom rule inside the bar.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#toolbar"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.phone,
+  height: rhythm.height.androidTouch,
+  layout: {
+    grid: {columns: [.auto, 1fr, .auto, .auto], rows: 1fr, align-items: .center}
+  },
+  fill: colors.surfaces.chrome,
+  border: {color: colors.lines.line, sides: .bottom},
+  children: [navigation, title, find, more],
+
+  navigation = frame {
+    width: rhythm.height.androidTouch,
+    height: rhythm.height.androidTouch,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    children: [back, logo],
+
+    back = asset {
+      width: typeScale.fontSize.icon,
+      height: typeScale.fontSize.icon,
+      fill: colors.ink.muted,
+      contents: arrow,
+      sizing: .fit
+    }
+
+    logo = asset {
+      width: rhythm.height.control,
+      height: rhythm.height.control,
+      display: .none,
+      contents: mark,
+      sizing: .fit
+    }
+  }
+
+  title = text {
+    width: 100%,
+    fill: colors.ink.ink,
+    contents: copy.catalog.english,
+    font-size: typeScale.fontSize.control,
+    font-style: "Medium"
+  }
+
+  find = frame {
+    width: rhythm.height.androidTouch,
+    height: rhythm.height.androidTouch,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    children: glyph,
+
+    glyph = asset {
+      width: typeScale.fontSize.icon,
+      height: typeScale.fontSize.icon,
+      fill: colors.ink.muted,
+      contents: search,
+      sizing: .fit
+    }
+  }
+
+  more = frame : find {
+    glyph {
+      contents: dots
+    }
+  }
+}
+
+export androidToolbarLogo = frame : androidToolbar {
+  left: 0px,
+  top: 112px,
+  padding-top: 0px,
+  padding-left: rhythm.spacing.base,
+  padding-bottom: 0px,
+  padding-right: rhythm.spacing.base,
+
+  navigation {
+    back {
+      display: .none
+    }
+
+    logo {
+      display: .visible
+    }
+  }
+
+  title {
+    contents: copy.catalog.title
+  }
+}
+
+export androidToolbarDhivehi = frame : androidToolbar {
+  left: 432px,
+  top: 0px,
+
+  title {
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma",
+    font-style: "Regular",
+    align: .right
+  }
+}
+
+@variants(
+  androidButtonPrimaryHover,
+  androidButtonPrimaryPressed,
+  androidButtonPrimaryFocused,
+  androidButtonPrimaryDisabled
+)
+export androidButtonPrimary = frame {
+  doc: "Keep the 48dp target around the 36dp primary face. Center a short label inside the visible area.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#StudioButton",
+    code: "frontend/src/lib/ui/Button.svelte"
+  },
+  left: 0px,
+  top: 256px,
+  height: rhythm.height.androidTouch,
+  min-width: rhythm.height.androidTouch,
+  layout: {
+    stack: {direction: .column, justify-content: .center, align-items: .stretch}
+  },
+  children: face,
+
+  face = frame {
+    height: rhythm.height.primary,
+    layout: {
+      stack: {
+        justify-content: .center,
+        align-items: .center,
+        item-gap: metrics.iconGap
+      }
+    },
+    fill: colors.accent.accentSolid,
+    corner-radius: corners.radius.control,
+    padding: [0px, rhythm.spacing.section],
+    children: [glyph, label],
+
+    glyph = asset {
+      width: typeScale.fontSize.icon,
+      height: typeScale.fontSize.icon,
+      display: .none,
+      fill: colors.accent.onAccent,
+      contents: check,
+      sizing: .fit
+    }
+
+    label = text {
+      fill: colors.accent.onAccent,
+      contents: copy.catalog.save,
+      font-size: typeScale.fontSize.control,
+      font-style: "Medium"
+    }
+  }
+}
+
+export androidButtonPrimaryHover = frame : androidButtonPrimary {
+  left: 0px,
+  top: 368px,
+
+  face {
+    fill[1].color: opacity(colors.controls.shade, 10%)
+  }
+}
+
+export androidButtonPrimaryPressed = frame : androidButtonPrimary {
+  left: 0px,
+  top: 480px,
+
+  face {
+    fill[1].color: opacity(colors.controls.shade, 18%)
+  }
+}
+
+export androidButtonPrimaryFocused = frame : androidButtonPrimary {
+  left: 0px,
+  top: 592px,
+
+  face {
+    fill[1].color: colors.accent.selection
+  }
+}
+
+export androidButtonPrimaryDisabled = frame : androidButtonPrimary {
+  left: 0px,
+  top: 704px,
+
+  face {
+    fill[0].color: colors.surfaces.surface,
+
+    label {
+      fill[0].color: colors.ink.quiet
+    }
+
+    glyph {
+      fill[0].color: colors.ink.quiet,
+      opacity: 0.8
+    }
+  }
+}
+
+@variants(
+  androidButtonSecondaryHover,
+  androidButtonSecondaryPressed,
+  androidButtonSecondaryFocused,
+  androidButtonSecondaryDisabled,
+  androidButtonSecondarySelected
+)
+export androidButtonSecondary = frame {
+  doc: "Keep the 48dp target around the 32dp secondary face. Center a short label inside the visible area.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#StudioButton",
+    code: "frontend/src/lib/ui/Button.svelte"
+  },
+  left: 352px,
+  top: 256px,
+  height: rhythm.height.androidTouch,
+  min-width: rhythm.height.androidTouch,
+  layout: {
+    stack: {direction: .column, justify-content: .center, align-items: .stretch}
+  },
+  children: face,
+
+  face = frame {
+    height: rhythm.height.control,
+    layout: {
+      stack: {
+        justify-content: .center,
+        align-items: .center,
+        item-gap: metrics.iconGap
+      }
+    },
+    fill: colors.surfaces.surface,
+    corner-radius: corners.radius.control,
+    padding: [0px, rhythm.spacing.md],
+    children: [glyph, label],
+
+    glyph = asset {
+      width: typeScale.fontSize.icon,
+      height: typeScale.fontSize.icon,
+      fill: colors.ink.ink,
+      contents: search,
+      sizing: .fit
+    }
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: copy.catalog.search,
+      font-size: typeScale.fontSize.control,
+      font-style: "Medium"
+    }
+  }
+}
+
+export androidButtonSecondaryHover = frame : androidButtonSecondary {
+  left: 352px,
+  top: 368px,
+
+  face {
+    fill[1].color: opacity(colors.ink.ink, 7%)
+  }
+}
+
+export androidButtonSecondaryPressed = frame : androidButtonSecondary {
+  left: 352px,
+  top: 480px,
+
+  face {
+    fill[1].color: opacity(colors.ink.ink, 11%)
+  }
+}
+
+export androidButtonSecondaryFocused = frame : androidButtonSecondary {
+  left: 352px,
+  top: 592px,
+
+  face {
+    fill[1].color: colors.accent.selection
+  }
+}
+
+export androidButtonSecondaryDisabled = frame : androidButtonSecondary {
+  left: 352px,
+  top: 704px,
+
+  face {
+    label {
+      fill[0].color: colors.ink.quiet
+    }
+
+    glyph {
+      fill[0].color: colors.ink.quiet,
+      opacity: 0.8
+    }
+  }
+}
+
+export androidButtonSecondarySelected = frame : androidButtonSecondary {
+  left: 352px,
+  top: 816px,
+
+  face {
+    fill[0].color: colors.accent.selection,
+
+    label {
+      fill[0].color: colors.accent.accent
+    }
+
+    glyph {
+      fill[0].color: colors.accent.accent
+    }
+  }
+}
+
+@variants(
+  androidButtonQuietHover,
+  androidButtonQuietPressed,
+  androidButtonQuietFocused,
+  androidButtonQuietDisabled,
+  androidButtonQuietSelected
+)
+export androidButtonQuiet = frame {
+  doc: "Keep the 48dp target around the 32dp quiet face. Center a short label inside the visible area.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#StudioButton",
+    code: "frontend/src/lib/ui/Button.svelte"
+  },
+  left: 704px,
+  top: 256px,
+  height: rhythm.height.androidTouch,
+  min-width: rhythm.height.androidTouch,
+  layout: {
+    stack: {direction: .column, justify-content: .center, align-items: .stretch}
+  },
+  children: face,
+
+  face = frame {
+    height: rhythm.height.control,
+    layout: {
+      stack: {
+        justify-content: .center,
+        align-items: .center,
+        item-gap: metrics.iconGap
+      }
+    },
+    corner-radius: corners.radius.control,
+    padding: [0px, rhythm.spacing.md],
+    children: [glyph, label],
+
+    glyph = asset {
+      width: typeScale.fontSize.icon,
+      height: typeScale.fontSize.icon,
+      display: .none,
+      fill: colors.ink.ink,
+      contents: check,
+      sizing: .fit
+    }
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: copy.catalog.cancel,
+      font-size: typeScale.fontSize.control,
+      font-style: "Medium"
+    }
+  }
+}
+
+export androidButtonQuietHover = frame : androidButtonQuiet {
+  left: 704px,
+  top: 368px,
+
+  face {
+    fill[0].color: colors.lines.hover
+  }
+}
+
+export androidButtonQuietPressed = frame : androidButtonQuiet {
+  left: 704px,
+  top: 480px,
+
+  face {
+    fill[0].color: colors.lines.pressed
+  }
+}
+
+export androidButtonQuietFocused = frame : androidButtonQuiet {
+  left: 704px,
+  top: 592px,
+
+  face {
+    fill[1].color: colors.accent.selection,
+    fill[0].color: opacity(colors.surfaces.surface, 0%)
+  }
+}
+
+export androidButtonQuietDisabled = frame : androidButtonQuiet {
+  left: 704px,
+  top: 704px,
+
+  face {
+    glyph {
+      fill[0].color: colors.ink.quiet,
+      opacity: 0.8
+    }
+
+    label {
+      fill[0].color: colors.ink.quiet
+    }
+  }
+}
+
+export androidButtonQuietSelected = frame : androidButtonQuiet {
+  left: 704px,
+  top: 816px,
+
+  face {
+    fill[0].color: colors.accent.selection,
+
+    label {
+      fill[0].color: colors.accent.accent
+    }
+
+    glyph {
+      fill[0].color: colors.accent.accent
+    }
+  }
+}
+
+@variants(
+  androidFieldValue,
+  androidFieldHover,
+  androidFieldFocused,
+  androidFieldDisabled,
+  androidFieldDhivehi
+)
+export androidField = frame {
+  doc: "Keep the full 48dp editor tappable. Tint the inset surface on focus and follow the first strong character.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#field",
+    code: "frontend/src/lib/ui/Input.svelte"
+  },
+  left: 1056px,
+  top: 256px,
+  width: metrics.column,
+  height: rhythm.height.androidTouch,
+  layout: {stack: {align-items: .center}},
+  children: face,
+
+  face = frame {
+    width: 100%,
+    height: rhythm.height.control,
+    layout: {stack: {align-items: .center}},
+    fill: colors.surfaces.surface,
+    corner-radius: corners.radius.control,
+    padding: [0px, metrics.fieldInset],
+    children: value,
+
+    value = text {
+      width: 100%,
+      fill: colors.ink.quiet,
+      contents: copy.chatOptions.filter,
+      font-size: typeScale.fontSize.control
+    }
+  }
+}
+
+export androidFieldValue = frame : androidField {
+  left: 1056px,
+  top: 368px,
+
+  face {
+    value {
+      fill[0].color: colors.ink.ink,
+      contents: copy.catalog.english
+    }
+  }
+}
+
+export androidFieldHover = frame : androidField {
+  left: 1056px,
+  top: 480px,
+
+  face {
+    border[0].color: colors.lines.fieldLine
+  }
+}
+
+export androidFieldFocused = frame : androidField {
+  left: 1056px,
+  top: 592px,
+
+  face {
+    fill[0].color: colors.accent.selection,
+
+    value {
+      fill[0].color: colors.ink.ink,
+      contents: copy.catalog.english
+    }
+  }
+}
+
+export androidFieldDisabled = frame : androidField {
+  left: 1056px,
+  top: 704px,
+
+  face {
+    value {
+      opacity: 0.7
+    }
+  }
+}
+
+export androidFieldDhivehi = frame : androidField {
+  left: 1056px,
+  top: 816px,
+
+  face {
+    value {
+      fill[0].color: colors.ink.ink,
+      contents: copy.catalog.dhivehi,
+      font-family: "Faruma",
+      align: .right
+    }
+  }
+}
+
+@variants(androidBottomSheetTablet)
+export androidBottomSheet = frame {
+  doc: "Dock to the phone bottom and keep the lower corners square. Drag from the header and scroll the body independently.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/BottomSheetViews.kt#BottomSheetHost"
+  },
+  left: 0px,
+  top: 992px,
+  width: metrics.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.paper,
+  corner-radius: [metrics.sheetRadius, metrics.sheetRadius, 0px, 0px],
+  children: [grip, heading, body],
+
+  grip = frame {
+    width: 100%,
+    layout: {stack: {justify-content: .center}},
+    padding: [metrics.handleTop, 0px, metrics.handleBottom],
+    children: handle,
+
+    handle = frame {
+      width: rhythm.height.primary,
+      height: rhythm.spacing.tight,
+      fill: colors.lines.bezel,
+      corner-radius: corners.radius.mark
+    }
+  }
+
+  heading = frame {
+    width: 100%,
+    height: rhythm.height.androidTouch,
+    layout: {grid: {columns: [1fr, .auto], rows: 1fr, align-items: .center}},
+    border: {color: colors.lines.line, sides: .bottom},
+    padding: [0px, metrics.iconGap, 0px, rhythm.spacing.section],
+    children: [title, close],
+
+    title = text {
+      width: 100%,
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.title,
+      font-size: typeScale.fontSize.fs17,
+      font-style: "SemiBold"
+    }
+
+    close = frame {
+      width: rhythm.height.workspaceHeader,
+      height: rhythm.height.workspaceHeader,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      children: glyph,
+
+      glyph = asset {
+        width: typeScale.fontSize.fs20,
+        height: typeScale.fontSize.fs20,
+        fill: colors.ink.muted,
+        contents: closeIcon,
+        sizing: .fit
+      }
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {
+      stack: {
+        direction: .column,
+        align-items: .end,
+        item-gap: rhythm.spacing.base
+      }
+    },
+    overflow: .scroll,
+    padding: rhythm.spacing.section,
+    children: [searchField, message, done],
+
+    searchField = frame : androidFieldValue {
+      width: 100%
+    }
+
+    message = text {
+      width: 100%,
+      fill: colors.ink.muted,
+      contents: copy.chatOptions.noMatch,
+      font-size: typeScale.fontSize.fs14,
+      align: .center
+    }
+
+    done = frame : androidButtonPrimary {
+      face {
+        label {
+          contents: copy.chatOptions.done
+        }
+      }
+    }
+  }
+}
+
+export androidBottomSheetTablet = frame : androidBottomSheet {
+  left: 432px,
+  top: 992px,
+  width: metrics.tablet,
+  corner-radius: rhythm.spacing.section,
+  padding-top: metrics.iconGap,
+  padding-left: 0px,
+  padding-bottom: 0px,
+  padding-right: 0px,
+  border[0].color: colors.lines.line,
+
+  grip {
+    display: .none
+  }
+}
+
+@variants(androidCardDhivehi)
+export androidCard = frame {
+  doc: "Use one elevated surface with a single line. Place ordinary content inside without another card.",
+  meta: {android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#card"},
+  left: 0px,
+  top: 1344px,
+  width: metrics.column,
+  layout: {
+    grid: {
+      columns: [.auto, 1fr],
+      rows: .auto,
+      column-gap: rhythm.spacing.md,
+      align-items: .center
+    }
+  },
+  fill: colors.surfaces.elevated,
+  border: colors.lines.line,
+  corner-radius: corners.radius.card,
+  padding: rhythm.spacing.section,
+  children: [glyph, title],
+
+  glyph = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    fill: colors.accent.accent,
+    contents: documentIcon,
+    sizing: .fit
+  }
+
+  title = text {
+    width: 100%,
+    fill: colors.ink.ink,
+    contents: copy.catalog.english,
+    font-size: typeScale.fontSize.fs14,
+    font-style: "Medium"
+  }
+}
+
+export androidCardDhivehi = frame : androidCard {
+  left: 432px,
+  top: 1344px,
+
+  title {
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma",
+    font-style: "Regular",
+    align: .right
+  }
+}

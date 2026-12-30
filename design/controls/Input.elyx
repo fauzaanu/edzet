@@ -1,0 +1,89 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+
+// A 320px phone column after two section gutters. Override width to fill the host.
+// Insets follow app.css fields (also used by choice labels in controls.css).
+export fieldMetrics = tokens {
+  column: 288,
+  inlineInset: 10,
+  blockInset: 5
+}
+
+@variants(
+  inputPlaceholder,
+  inputHover,
+  inputFocused,
+  inputDisabled,
+  inputDhivehi
+)
+export input = frame {
+  doc: "Fit the form column inside phone gutters. Keep a 48dp Android target and follow the direction of entered text.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#field",
+    code: "frontend/src/lib/ui/Input.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: fieldMetrics.column,
+  height: rhythm.height.control,
+  layout: {stack: {align-items: .center}},
+  fill: colors.surfaces.surface,
+  corner-radius: corners.radius.control,
+  overflow: .clip,
+  padding: [0px, fieldMetrics.inlineInset],
+  children: value,
+
+  value = text {
+    fill: colors.ink.ink,
+    contents: copy.catalog.english,
+    font-size: typeScale.fontSize.control
+  }
+}
+
+export inputPlaceholder = frame : input {
+  left: 440px,
+  top: 40px,
+
+  value {
+    fill[0].color: colors.ink.quiet,
+    contents: copy.catalog.search
+  }
+}
+
+export inputHover = frame : input {
+  left: 40px,
+  top: 152px,
+  border[0].color: colors.lines.fieldLine
+}
+
+export inputFocused = frame : input {
+  left: 440px,
+  top: 152px,
+  border[0].color: opacity(colors.accent.accent, 55%),
+  fill[0].color: colors.accent.selection
+}
+
+export inputDisabled = frame : input {
+  left: 40px,
+  top: 264px,
+
+  value {
+    fill[0].color: colors.ink.quiet
+  }
+}
+
+export inputDhivehi = frame : input {
+  left: 440px,
+  top: 264px,
+  layout.stack.justify-content: .end,
+
+  value {
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma"
+  }
+}

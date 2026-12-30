@@ -2,7 +2,7 @@
   import type { RevisionSummary } from '../api/workspace'
 
   /**
-   * The revision most recently opened from this popover. Kept for backward
+   * The revision most recently opened from this panel. Kept for backward
    * compatibility with any SnapshotPreview host that omits explicit metadata.
    */
   export const previewing = $state<{ revision: RevisionSummary | null }>({ revision: null })
@@ -53,6 +53,7 @@
   import { t, uiLanguage } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import type { HarnessId } from '../ai/providers'
+  import { tabStep } from '../components/toolbarTabs'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import {
     compactModelName, filterTimeline, formatToolsBadge, groupRevisions,
@@ -166,6 +167,16 @@
     }
   }
 
+  function filterKey(event: KeyboardEvent) {
+    const id = tabStep(filters.map(item => item.id), filter, event.key)
+    const next = filters.find(tab => tab.id === id)
+    if (!next || event.isComposing) return
+    event.preventDefault()
+    filter = next.id
+    const tabs = (event.currentTarget as HTMLElement).parentElement
+    tabs?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[filters.indexOf(next)]?.focus()
+  }
+
   function countFor(id: HistoryFilter): number {
     if (id === 'all') return timeline.length
     if (id === 'ai') return aiCount
@@ -173,7 +184,7 @@
   }
 </script>
 
-<div class="history-popover" lang="en" dir="ltr">
+<div class="history-panel" lang="en" dir="ltr">
   <form class="snapshot-form" onsubmit={save}>
     <Input class="snapshot-name" lang="dv" dir="auto" label={t('snapshotName')}
       placeholder={t('snapshotName')} bind:value={label} />
@@ -190,6 +201,7 @@
       {#each filters as tab (tab.id)}
         {@const count = countFor(tab.id)}
         <Button variant="plain" class="filter-tab" role="tab" aria-selected={filter === tab.id}
+          tabindex={filter === tab.id ? 0 : -1} onkeydown={filterKey}
           onclick={() => { filter = tab.id }}>
           <span>{tab.label}</span>
           {#if count > 0}<span class="filter-count">{count}</span>{/if}
@@ -283,7 +295,7 @@
 </div>
 
 <style>
-  .history-popover { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; }
+  .history-panel { min-block-size: 0; display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; }
   .snapshot-form { display: flex; align-items: center; gap: 6px; padding: 2px; }
   .snapshot-form :global(.snapshot-name) { flex: 1; min-inline-size: 0; min-block-size: 30px; font-size: var(--fs-13); }
   .snapshot-form :global(button) { flex: none; min-block-size: 30px; }
@@ -322,7 +334,6 @@
   :global(.filter-tab[aria-selected="true"]) .filter-count { color: var(--muted); }
 
   .revisions-scroll {
-    max-block-size: min(46vh, 360px);
     overflow-y: auto;
     overscroll-behavior: contain;
     min-block-size: 0;

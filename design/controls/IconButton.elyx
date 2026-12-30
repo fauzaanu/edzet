@@ -1,0 +1,165 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/resources/assets/copy.svg" as copyGlyph
+import "design/resources/assets/plus.svg" as plusGlyph
+import "design/resources/assets/star.svg" as starGlyph
+import "design/resources/assets/x.svg" as closeGlyph
+
+@variants(
+  iconButtonSecondary,
+  iconButtonPrimary,
+  iconButtonDanger,
+  iconButtonDangerSolid,
+  iconButtonPlain,
+  iconButtonSmall,
+  iconButtonXs,
+  iconButtonLarge,
+  iconButtonHover,
+  iconButtonPressed,
+  iconButtonSelected,
+  iconButtonDisabled,
+  iconButtonFocused
+)
+export iconButton = frame {
+  doc: "Supply a name for every glyph. Keep the square face centered in a 48dp toolbar target.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#action",
+    code: "frontend/src/lib/ui/IconButton.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: rhythm.height.control,
+  height: rhythm.height.control,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  corner-radius: corners.radius.control,
+  children: glyph,
+
+  glyph = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    fill: colors.ink.muted,
+    contents: copyGlyph,
+    sizing: .fit
+  }
+}
+
+export iconButtonSecondary = frame : iconButton {
+  left: 270px,
+  top: 40px,
+  fill[0].color: colors.surfaces.surface,
+
+  glyph {
+    fill[0].color: colors.ink.ink
+  }
+}
+
+export iconButtonPrimary = frame : iconButton {
+  left: 500px,
+  top: 40px,
+  width: rhythm.height.primary,
+  height: rhythm.height.primary,
+  fill[0].color: colors.accent.primary,
+
+  glyph {
+    fill[0].color: colors.accent.onAccent,
+    contents: plusGlyph
+  }
+}
+
+export iconButtonDanger = frame : iconButton {
+  left: 40px,
+  top: 144px,
+  fill[0].color: colors.surfaces.surface,
+
+  glyph {
+    fill[0].color: colors.semantic.danger,
+    contents: closeGlyph
+  }
+}
+
+export iconButtonDangerSolid = frame : iconButton {
+  left: 270px,
+  top: 144px,
+  fill[0].color: colors.semantic.dangerSolid,
+
+  glyph {
+    fill[0].color: colors.controls.controlWhite,
+    contents: closeGlyph
+  }
+}
+
+export iconButtonPlain = frame : iconButton {
+  left: 500px,
+  top: 144px,
+  width: typeScale.fontSize.icon,
+  height: typeScale.fontSize.icon,
+  corner-radius: 0px
+}
+
+export iconButtonSmall = frame : iconButton {
+  left: 40px,
+  top: 248px,
+  width: rhythm.height.compact,
+  height: rhythm.height.compact,
+  corner-radius: corners.radius.chip
+}
+
+export iconButtonXs = frame : iconButton {
+  left: 270px,
+  top: 248px,
+  width: rhythm.height.choice,
+  height: rhythm.height.choice,
+  corner-radius: corners.radius.chip
+}
+
+export iconButtonLarge = frame : iconButton {
+  left: 500px,
+  top: 248px,
+  width: rhythm.height.primary,
+  height: rhythm.height.primary
+}
+
+export iconButtonHover = frame : iconButton {
+  left: 40px,
+  top: 352px,
+  fill[0].color: colors.lines.hover
+}
+
+export iconButtonPressed = frame : iconButton {
+  left: 270px,
+  top: 352px,
+  fill[0].color: colors.lines.pressed
+}
+
+export iconButtonSelected = frame : iconButton {
+  left: 500px,
+  top: 352px,
+  fill[0].color: colors.accent.selection,
+
+  glyph {
+    fill[0].color: colors.accent.accent,
+    contents: starGlyph
+  }
+}
+
+export iconButtonDisabled = frame : iconButton {
+  left: 40px,
+  top: 456px,
+
+  glyph {
+    fill[0].color: colors.ink.quiet,
+    opacity: 0.8
+  }
+}
+
+export iconButtonFocused = frame : iconButton {
+  left: 270px,
+  top: 456px,
+  fill[0].color: colors.accent.selection,
+
+  glyph {
+    fill[0].color: colors.accent.accent
+  }
+}

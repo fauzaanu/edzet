@@ -1,0 +1,255 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/sliders.svg" as adjust
+import "design/resources/assets/x.svg" as closeIcon
+import "design/controls/Button.elyx" as buttons
+import "design/controls/IconButton.elyx" as icons
+import "design/controls/Section.elyx" as sections
+import "design/controls/ScrollArea.elyx" as lists
+
+metrics = tokens {
+  phone: 328,
+  narrow: 288,
+  desktop: 620,
+  wide: 800,
+  wideHeight: 560,
+  xl: 1080,
+  xlHeight: 740,
+  anchored: 380,
+  heading: 52,
+  inset: 20,
+  bodyEnd: 22,
+  shadowSpread: -6
+}
+
+@variants(
+  modalCompactMobile,
+  modalDesktop,
+  modalWide,
+  modalXl,
+  modalAnchored,
+  modalFlush,
+  modalScrolled,
+  modalLocked,
+  modalNoFooter,
+  modalWithActions
+)
+export modal = frame {
+  doc: "Place over the overlay with 16px side margins. Keep the heading and optional footer fixed while the body scrolls.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+    code: "frontend/src/lib/components/Modal.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.elevated,
+  border: {color: colors.lines.bezel, position: .outside},
+  shadow: [
+    {
+      drop-shadow: {
+        color: colors.lines.bezel,
+        offset: point(0px, 2px),
+        blur-radius: corners.radius.option
+      }
+    },
+    {
+      drop-shadow: {
+        color: colors.surfaces.overlay,
+        offset: point(0px, 10px),
+        blur-radius: rhythm.height.choice,
+        spread: metrics.shadowSpread
+      }
+    }
+  ],
+  corner-radius: corners.radius.modal,
+  overflow: .clip,
+  children: [heading, body, footer],
+
+  heading = frame {
+    width: 100%,
+    height: metrics.heading,
+    layout: {
+      grid: {
+        columns: [1fr, .auto],
+        rows: 1fr,
+        column-gap: rhythm.spacing.md,
+        align-items: .center
+      }
+    },
+    padding: [0px, rhythm.spacing.md, 0px, metrics.inset],
+    children: [title, close],
+
+    title = text {
+      width: 100%,
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.title,
+      font-size: typeScale.fontSize.fs15,
+      font-style: "SemiBold"
+    }
+
+    close = frame : icons.iconButtonSmall {
+      glyph {
+        contents: closeIcon
+      }
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: metrics.inset}},
+    overflow: .scroll,
+    padding: [rhythm.spacing.tight, metrics.inset, metrics.bodyEnd],
+    children: content,
+
+    content = frame : sections.section {
+      width: 100%
+    }
+  }
+
+  footer = frame {
+    width: 100%,
+    layout: {
+      stack: {
+        justify-content: .end,
+        align-items: .center,
+        item-gap: rhythm.spacing.base,
+        wrap: .true
+      }
+    },
+    fill: [colors.surfaces.elevated, opacity(colors.surfaces.chrome, 65%)],
+    border: {color: colors.lines.line, sides: .top},
+    padding: [rhythm.spacing.md, metrics.inset],
+    children: done,
+
+    done = frame : buttons.buttonPrimary {
+      height: rhythm.height.control,
+      padding-top: 0px,
+      padding-left: rhythm.spacing.md,
+      padding-bottom: 0px,
+      padding-right: rhythm.spacing.md,
+
+      label {
+        contents: copy.chatOptions.done
+      }
+    }
+  }
+}
+
+export modalCompactMobile = frame : modal {
+  left: 0px,
+  top: 288px,
+  width: metrics.narrow
+}
+
+export modalDesktop = frame : modal {
+  left: 0px,
+  top: 576px,
+  width: metrics.desktop
+}
+
+export modalWide = frame : modal {
+  left: 800px,
+  top: 0px,
+  width: metrics.wide,
+  height: metrics.wideHeight,
+  layout: {grid: {columns: 1fr, rows: [.auto, 1fr, .auto]}},
+
+  body {
+    height: 100%
+  }
+}
+
+export modalXl = frame : modal {
+  left: 800px,
+  top: 688px,
+  width: metrics.xl,
+  height: metrics.xlHeight,
+  layout: {grid: {columns: 1fr, rows: [.auto, 1fr, .auto]}},
+
+  body {
+    height: 100%
+  }
+}
+
+export modalAnchored = frame : modal {
+  left: 0px,
+  top: 864px,
+  width: metrics.anchored
+}
+
+export modalFlush = frame : modal {
+  left: 0px,
+  top: 1152px,
+
+  body {
+    overrides: [insert(list, after = .nil), remove(modal.body.content)],
+    overflow: .clip,
+    padding-top: 0px,
+    padding-left: 0px,
+    padding-bottom: 0px,
+    padding-right: 0px
+  }
+
+  heading {
+    border[0].color: colors.lines.bezel,
+    border[0].sides: .bottom
+  }
+
+  list = frame : lists.scrollArea {
+    width: 100%
+  }
+}
+
+export modalScrolled = frame : modal {
+  left: 0px,
+  top: 1440px,
+
+  heading {
+    border[0].color: colors.lines.fieldLine,
+    border[0].sides: .bottom
+  }
+}
+
+export modalLocked = frame : modal {
+  left: 0px,
+  top: 1728px,
+
+  heading {
+    close {
+      glyph {
+        fill[0].color: colors.ink.quiet,
+        opacity: 0.8
+      }
+    }
+  }
+}
+
+export modalNoFooter = frame : modal {
+  left: 0px,
+  top: 2016px,
+
+  footer {
+    display: .none
+  }
+}
+
+export modalWithActions = frame : modal {
+  left: 800px,
+  top: 1584px,
+
+  heading {
+    layout.grid.columns: [1fr, .auto, .auto],
+    overrides: [insert(settings, after = modal.heading.title)]
+  }
+
+  settings = frame : icons.iconButtonSmall {
+    glyph {
+      contents: adjust
+    }
+  }
+}

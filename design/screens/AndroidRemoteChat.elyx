@@ -1,0 +1,257 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/strings.elyx" as copy
+import "design/blocks/AndroidChatOptionsSheet.elyx" as mobile
+import "design/controls/AndroidControls.elyx" as native
+import "design/controls/Input.elyx" as fields
+import "design/resources/assets/sliders.svg" as sliders
+import "design/resources/assets/sparkles.svg" as ai
+import "design/controls/IconButton.elyx" as icons
+import "design/controls/Textarea.elyx" as notes
+import "design/controls/Select.elyx" as models
+import "design/resources/assets/send.svg" as sendIcon
+import "design/resources/assets/paperclip.svg" as attach
+
+export androidRemoteChat = frame {
+  meta: {android: "android/app/src/main/java/com/edzet/remote/ChatScreen.kt"},
+  width: mobile.viewport.phone,
+  height: mobile.viewport.height,
+  layout: {grid: {columns: 1fr, rows: [.auto, 1fr, .auto]}},
+  fill: colors.surfaces.chrome,
+  children: [toolbar, conversation, composer],
+
+  toolbar = frame : native.androidToolbarLogo {
+    width: 100%,
+
+    title {
+      contents: copy.catalog.english
+    }
+  }
+
+  conversation = frame {
+    width: 100%,
+    height: 100%,
+    layout: {
+      stack: {
+        direction: .column,
+        align-items: .end,
+        item-gap: rhythm.spacing.section
+      }
+    },
+    fill: colors.surfaces.paper,
+    padding: [rhythm.height.choice, rhythm.spacing.section],
+    children: [date, request, reply, followup, answer],
+
+    date = text {
+      width: 100%,
+      fill: colors.ink.muted,
+      contents: "Today, 9:12 AM",
+      font-size: ts.fontSize.fs12,
+      align: .center
+    }
+
+    request = frame {
+      width: fields.fieldMetrics.column,
+      layout: {stack: {direction: .column}},
+      fill: colors.accent.accentTint,
+      corner-radius: corners.radius.card,
+      padding: rhythm.spacing.md,
+      children: question,
+
+      question = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "Summarize the morning survey in two sentences.",
+        font-size: ts.fontSize.fs14,
+        line-height: 1.5
+      }
+    }
+
+    reply = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      children: [author, summary, source],
+
+      author = frame {
+        layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+        children: [glyph, label],
+
+        glyph = asset {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          fill: colors.brand.aiTeal,
+          contents: ai
+        }
+
+        label = text {
+          fill: colors.ink.ink,
+          contents: "Edzet",
+          font-size: ts.fontSize.fs14,
+          font-style: "SemiBold"
+        }
+      }
+
+      summary = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "At low tide, the water was clear enough to see the sandy bottom. We found the densest seagrass along the eastern shore.",
+        font-size: ts.fontSize.fs14,
+        line-height: 1.55
+      }
+
+      source = frame : native.androidButtonSecondary {
+        face {
+          glyph {
+            contents: attach
+          }
+
+          label {
+            contents: "Morning survey"
+          }
+        }
+      }
+    }
+
+    followup = frame {
+      width: fields.fieldMetrics.column,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+      fill: colors.accent.accentTint,
+      corner-radius: corners.radius.card,
+      padding: rhythm.spacing.md,
+      children: [ask, heading],
+
+      ask = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "Use this heading for the translation.",
+        font-size: ts.fontSize.fs14,
+        line-height: 1.5
+      }
+
+      heading = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: copy.catalog.dhivehi,
+        font-size: ts.fontSize.fs18,
+        font-family: "Faruma",
+        line-height: 1.6,
+        align: .right
+      }
+    }
+
+    answer = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.surfaces.chrome,
+      corner-radius: corners.radius.card,
+      padding: rhythm.spacing.md,
+      children: [heading, body],
+
+      heading = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: copy.catalog.dhivehi,
+        font-size: ts.fontSize.fs18,
+        font-family: "Faruma",
+        line-height: 1.6,
+        align: .right
+      }
+
+      body = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "ހެނދުނު މޫދު އެހާ ސާފުވެފައިވާތީ އަޑި ފެނުނެވެ. މޫދު ވިނަ އެންމެ ގިނައިން ހުރީ އިރުމަތީ ފަރާތުގައެވެ.‏",
+        font-size: ts.fontSize.fs16,
+        font-family: "Faruma",
+        line-height: 1.75,
+        align: .right
+      }
+    }
+  }
+
+  composer = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+    border: {color: colors.lines.line, sides: .top},
+    padding: rhythm.spacing.md,
+    children: [draft, actions],
+
+    draft = frame : notes.textarea {
+      width: 100%,
+
+      value {
+        contents: "Add it to the draft."
+      }
+    }
+
+    actions = frame {
+      width: 100%,
+      layout: {
+        grid: {
+          columns: [1fr, .auto, .auto, .auto],
+          rows: 1fr,
+          align-items: .center
+        }
+      },
+      children: [model, clip, options, send],
+
+      model = frame {
+        width: 100%,
+        height: rhythm.height.androidTouch,
+        layout: {stack: {align-items: .center}},
+        children: picker,
+
+        picker = frame : models.select {
+          width: 100%,
+
+          value {
+            contents: copy.chatOptions.auto
+          }
+        }
+      }
+
+      clip = frame {
+        width: rhythm.height.androidTouch,
+        height: rhythm.height.androidTouch,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: face,
+
+        face = frame : icons.iconButton {
+          glyph {
+            contents: attach
+          }
+        }
+      }
+
+      options = frame {
+        width: rhythm.height.androidTouch,
+        height: rhythm.height.androidTouch,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: face,
+
+        face = frame : icons.iconButton {
+          glyph {
+            contents: sliders
+          }
+        }
+      }
+
+      send = frame {
+        width: rhythm.height.androidTouch,
+        height: rhythm.height.androidTouch,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: face,
+
+        face = frame : icons.iconButtonPrimary {
+          glyph {
+            contents: sendIcon
+          }
+        }
+      }
+    }
+  }
+}

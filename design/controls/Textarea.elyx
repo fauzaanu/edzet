@@ -1,0 +1,83 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/controls/Input.elyx" as fields
+
+@variants(
+  textareaPlaceholder,
+  textareaHover,
+  textareaFocused,
+  textareaDisabled,
+  textareaDhivehi
+)
+export textarea = frame {
+  doc: "Wrap user text within the phone column. Grow vertically and preserve at least 48dp for touch.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#studioInput",
+    code: "frontend/src/lib/ui/Textarea.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: fields.fieldMetrics.column,
+  min-height: rhythm.height.androidTouch,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.surface,
+  corner-radius: corners.radius.control,
+  padding: [fields.fieldMetrics.blockInset, fields.fieldMetrics.inlineInset],
+  children: value,
+
+  value = text {
+    width: 100%,
+    fill: colors.ink.ink,
+    contents: copy.chatOptions.manualHint,
+    font-size: typeScale.fontSize.control,
+    line-height: 1.5
+  }
+}
+
+export textareaPlaceholder = frame : textarea {
+  left: 440px,
+  top: 40px,
+
+  value {
+    fill[0].color: colors.ink.quiet,
+    contents: copy.chatOptions.title
+  }
+}
+
+export textareaHover = frame : textarea {
+  left: 40px,
+  top: 168px,
+  border[0].color: colors.lines.fieldLine
+}
+
+export textareaFocused = frame : textarea {
+  left: 440px,
+  top: 168px,
+  border[0].color: opacity(colors.accent.accent, 55%),
+  fill[0].color: colors.accent.selection
+}
+
+export textareaDisabled = frame : textarea {
+  left: 40px,
+  top: 296px,
+
+  value {
+    fill[0].color: colors.ink.quiet
+  }
+}
+
+export textareaDhivehi = frame : textarea {
+  left: 440px,
+  top: 296px,
+
+  value {
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma",
+    align: .right
+  }
+}

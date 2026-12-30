@@ -1,0 +1,21 @@
+// Edzet Design System · run npm run sync:ui from frontend to regenerate.
+export fontSize = tokens {
+  fs10: 10,
+  badge: 10.5,
+  fs11: 11,
+  fs115: 11.5,
+  fs12: 12,
+  fs125: 12.5,
+  fs13: 13,
+  control: 13.5,
+  fs14: 14,
+  fs15: 15,
+  fs16: 16,
+  fs17: 17,
+  fs18: 18,
+  fs20: 20,
+  fs22: 22,
+  fs28: 28,
+  icon: 16,
+  body: 20
+}

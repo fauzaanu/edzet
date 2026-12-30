@@ -1,0 +1,96 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as ts
+import "design/controls/PanelHeader.elyx" as headers
+import "design/resources/assets/x.svg" as close
+import "design/controls/Input.elyx" as fields
+
+metrics = tokens {
+  sample: 96
+}
+
+export workspaceHeader = frame : headers.panelHeaderActions {
+  meta: {code: "frontend/src/lib/components/Masthead.svelte"},
+  left: 0px,
+  top: 0px,
+  width: fields.fieldMetrics.column,
+  height: rhythm.height.workspaceHeader,
+  padding-top: 0px,
+  padding-left: rhythm.spacing.md,
+  padding-bottom: 0px,
+  padding-right: rhythm.spacing.base,
+  border[0].color: colors.lines.fieldLine,
+  border[0].sides: .bottom,
+  border[1].linear-gradient.stops[0].color: opacity(colors.brand.aiTeal, 25%),
+  border[1].linear-gradient.stops[0].position: 0%,
+  border[1].linear-gradient.stops[1].color: opacity(colors.brand.aiLime, 45%),
+  border[1].linear-gradient.stops[1].position: 50%,
+  border[1].linear-gradient.stops[2].color: opacity(colors.brand.aiGreen, 18%),
+  border[1].linear-gradient.stops[2].position: 100%,
+  border[1].sides: .top,
+  fill[0].color: colors.surfaces.chrome,
+  fill[1].linear-gradient.from: [0%, 0%],
+  fill[1].linear-gradient.stops[0].color: opacity(colors.brand.aiGreen, 10%),
+  fill[1].linear-gradient.stops[0].position: 0%,
+  fill[1].linear-gradient.stops[1].color: opacity(colors.surfaces.glass, 35%),
+  fill[1].linear-gradient.stops[1].position: 50%,
+  fill[1].linear-gradient.stops[2].color: colors.lines.line,
+  fill[1].linear-gradient.stops[2].position: 100%,
+  fill[1].linear-gradient.to: [0%, 100%],
+  layout.grid.rows: 1fr,
+
+  actions {
+    add {
+      display: .none
+    }
+
+    more {
+      glyph {
+        contents: close
+      }
+    }
+  }
+
+  title {
+    contents: "History",
+    font-size: ts.fontSize.fs14
+  }
+}
+
+// The continuous outside stroke remains visible even when adjacent surfaces match.
+export dock = frame {
+  left: 0px,
+  top: metrics.sample,
+  width: fields.fieldMetrics.column,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  border: [
+    {color: colors.lines.fieldLine, position: .outside},
+    {
+      opacity: 0.36,
+      position: .outside,
+      linear-gradient: {
+        from: point(0%, 0%),
+        to: point(100%, 100%),
+        stops: [
+          stop(0%, opacity(colors.brand.aiTeal, 32%)),
+          stop(33.3333%, opacity(colors.brand.aiLime, 16%)),
+          stop(66.6667%, colors.lines.line),
+          stop(100%, opacity(colors.brand.aiGreen, 32%))
+        ]
+      }
+    }
+  ],
+  corner-radius: corners.radius.control,
+  overflow: .clip,
+  children: header,
+
+  header = frame : workspaceHeader {
+    width: 100%,
+
+    title {
+      contents: "Citations"
+    }
+  }
+}

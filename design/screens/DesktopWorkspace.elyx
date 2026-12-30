@@ -1,0 +1,1308 @@
+use "internal/fonts/assets/Faruma.ttf"
+use "internal/fonts/assets/SourceSerif4.woff2"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/strings.elyx" as copy
+import "design/blocks/WorkspaceHeader.elyx" as chrome
+import "design/resources/assets/more-horizontal.svg" as dots
+import "design/controls/IconButton.elyx" as icons
+import "design/resources/assets/star.svg" as star
+import "design/controls/Input.elyx" as fields
+import "design/blocks/HistorySidebar.elyx" as history
+import "design/controls/Button.elyx" as buttons
+import "design/controls/SegmentedControl.elyx" as choices
+import "design/controls/ListRow.elyx" as rows
+import "design/resources/assets/file-text.svg" as page
+import "design/resources/assets/sliders.svg" as sliders
+import "design/resources/assets/sparkles.svg" as ai
+import "design/controls/SearchInput.elyx" as search
+import "design/controls/Badge.elyx" as badges
+import "design/controls/PanelFrame.elyx" as chromeEdge
+import "design/resources/assets/chevron-down.svg" as chevron
+import "design/resources/assets/upload.svg" as upload
+import "design/resources/assets/paperclip.svg" as reference
+import "design/resources/assets/folder.svg" as folder
+import "design/resources/assets/arrow-left.svg" as back
+
+// Elyx resolves contextual colors by file. This is the dark counterpart of PanelFrame’s shell palette.
+@context(appearance="dark")
+file {}
+
+export darkChrome = tokens : chromeEdge.metal {
+  bezel: rgb(23.5294%, 27.451%, 29.8039%),
+  glint: rgb(36.8627%, 67.8431%, 55.2941%),
+  ridge: rgb(41.1765%, 46.6667%, 49.0196%),
+  graze: rgb(19.2157%, 43.5294%, 42.7451%)
+}
+
+// Compact dock widths leave the writing surface visible at 1440px.
+metrics = tokens {
+  projects: 208,
+  tools: 276,
+  browser: 320,
+  citations: 200,
+  rightRail: 40,
+  paperHeight: 752,
+  illustration: 122
+}
+
+export desktopWorkspace = frame {
+  meta: {code: "frontend/src/App.svelte"},
+  width: history.studio.width,
+  height: history.studio.height,
+  layout: {
+    grid: {columns: [.auto, .auto, .auto, 1fr, .auto, .auto, .auto], rows: 1fr}
+  },
+  fill: colors.surfaces.frame,
+  children: [projects, rail, revisions, editor, browser, citations, rightRail],
+
+  projects = frame {
+    meta: {code: "frontend/src/lib/components/DocumentTree.svelte"},
+    width: metrics.projects,
+    height: 100%,
+    layout: {stack: {direction: .column}},
+    fill: colors.surfaces.chrome,
+    children: [header, filters, tree, edge],
+
+    header = frame : chrome.workspaceHeader {
+      width: 100%,
+
+      actions {
+        more {
+          glyph {
+            contents: back
+          }
+        }
+
+        add {
+          display: .visible
+        }
+      }
+
+      title {
+        contents: "Projects"
+      }
+    }
+
+    filters = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 6px}},
+      padding: rhythm.spacing.base,
+      children: [toolbar, modes],
+
+      toolbar = frame {
+        width: 100%,
+        layout: {
+          grid: {
+            columns: [1fr, .auto],
+            rows: 1fr,
+            column-gap: rhythm.spacing.tight,
+            align-items: .center
+          }
+        },
+        children: [query, options],
+
+        query = frame : search.searchInput {
+          width: 100%,
+
+          value {
+            fill[0].color: colors.ink.muted,
+            contents: "Search files"
+          }
+        }
+
+        options = frame : icons.iconButtonSmall {
+          glyph {
+            contents: sliders
+          }
+        }
+      }
+
+      modes = frame : choices.segmentedThreeUp {
+        meta: {role: "tablist", scope: "Active project"},
+        width: 100%,
+        fill[0].color: colors.lines.hover,
+        layout.stack.item-gap: 2px,
+        layout.stack.justify-content: .space-between,
+        layout.stack.wrap: .false,
+
+        first {
+          width: 61px,
+          layout.stack.item-gap: rhythm.spacing.tight,
+          padding-left: 0px,
+          padding-right: 0px,
+          overrides: [
+            insert(edzetCount, after = choices.segmentedControl.first.label)
+          ],
+
+          label {
+            contents: "Edzet",
+            font-size: ts.fontSize.fs12,
+            font-style: "SemiBold"
+          }
+        }
+
+        second {
+          overrides: [
+            insert(assetsCount, after = choices.segmentedControl.second.label)
+          ],
+          width: 61px,
+          layout.stack.item-gap: rhythm.spacing.tight,
+
+          label {
+            contents: "Assets",
+            font-size: ts.fontSize.fs12
+          }
+
+          padding-left: 0px,
+          padding-right: 0px
+        }
+
+        third {
+          overrides: [
+            insert(allCount, after = choices.segmentedControl.third.label)
+          ],
+          width: 61px,
+          layout.stack.item-gap: rhythm.spacing.tight,
+
+          label {
+            contents: "All",
+            font-size: ts.fontSize.fs12
+          }
+
+          padding-left: 0px,
+          padding-right: 0px
+        }
+
+        edzetCount = text {
+          fill: colors.ink.muted,
+          contents: "5",
+          font-size: ts.fontSize.badge
+        }
+
+        assetsCount = text {
+          fill: colors.ink.muted,
+          contents: "2",
+          font-size: ts.fontSize.badge
+        }
+
+        allCount = text {
+          fill: colors.ink.muted,
+          contents: "7",
+          font-size: ts.fontSize.badge
+        }
+      }
+    }
+
+    tree = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      children: [survey, files, tides, archives, library],
+
+      survey = frame : rows.listRow {
+        width: 100%,
+        height: 35px,
+        corner-radius: 0px,
+        padding-top: 0px,
+        padding-bottom: 0px,
+        fill[0].color: colors.surfaces.treeActive,
+        layout.grid.column-gap: rhythm.spacing.tight,
+        layout.grid.columns: [.auto, .auto, 1fr],
+        overrides: [insert(toggle, after = .nil)],
+
+        glyph {
+          contents: folder
+        }
+
+        label {
+          contents: "Lagoon survey",
+          font-style: "SemiBold"
+        }
+
+        toggle = asset {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          fill: colors.ink.muted,
+          contents: chevron,
+          sizing: .fit
+        }
+      }
+
+      files = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        padding-left: rhythm.spacing.section,
+        padding-right: rhythm.spacing.base,
+        children: branch,
+
+        branch = frame {
+          width: 100%,
+          layout: {stack: {direction: .column}},
+          border: {color: colors.lines.fieldLine, sides: .left},
+          padding-left: rhythm.spacing.base,
+          children: [current, schedule, stations, logs, drafts],
+
+          current = frame : rows.listRow {
+            width: 100%,
+            height: rhythm.height.compact,
+            min-height: rhythm.height.compact,
+            padding-top: 0px,
+            padding-bottom: 0px,
+            fill[0].color: colors.surfaces.treeActive
+          }
+
+          schedule = frame : rows.listRow {
+            width: 100%,
+            height: rhythm.height.compact,
+            min-height: rhythm.height.compact,
+            padding-top: 0px,
+            padding-bottom: 0px,
+
+            label {
+              contents: "Survey plan"
+            }
+          }
+
+          stations = frame : rows.listRow {
+            width: 100%,
+            height: rhythm.height.compact,
+            min-height: rhythm.height.compact,
+            padding-top: 0px,
+            padding-left: 0px,
+            padding-bottom: 0px,
+            layout.grid.column-gap: rhythm.spacing.tight,
+            layout.grid.columns: [.auto, .auto, 1fr],
+            overrides: [insert(toggle, after = .nil)],
+
+            glyph {
+              contents: folder
+            }
+
+            label {
+              contents: "Stations"
+            }
+
+            toggle = asset {
+              width: ts.fontSize.icon,
+              height: ts.fontSize.icon,
+              fill: colors.ink.muted,
+              contents: chevron,
+              sizing: .fit
+            }
+          }
+
+          logs = frame {
+            width: 100%,
+            layout: {stack: {direction: .column}},
+            padding-left: rhythm.spacing.base,
+            children: branch,
+
+            branch = frame {
+              width: 100%,
+              layout: {stack: {direction: .column}},
+              border: {color: colors.lines.fieldLine, sides: .left},
+              padding-left: rhythm.spacing.base,
+              children: [north, east, south],
+
+              north = frame : rows.listRow {
+                width: 100%,
+                height: rhythm.height.compact,
+                min-height: rhythm.height.compact,
+                padding-top: 0px,
+                padding-bottom: 0px,
+
+                label {
+                  contents: "North point"
+                }
+              }
+
+              east = frame : rows.listRow {
+                width: 100%,
+                height: rhythm.height.compact,
+                min-height: rhythm.height.compact,
+                padding-top: 0px,
+                padding-bottom: 0px,
+
+                label {
+                  contents: "East bank"
+                }
+              }
+
+              south = frame : rows.listRow {
+                width: 100%,
+                height: rhythm.height.compact,
+                min-height: rhythm.height.compact,
+                padding-top: 0px,
+                padding-bottom: 0px,
+
+                label {
+                  contents: "South channel"
+                }
+              }
+            }
+          }
+
+          drafts = frame : rows.listRow {
+            width: 100%,
+            height: rhythm.height.compact,
+            min-height: rhythm.height.compact,
+            padding-top: 0px,
+            padding-left: 0px,
+            padding-bottom: 0px,
+            layout.grid.column-gap: rhythm.spacing.tight,
+            layout.grid.columns: [.auto, .auto, 1fr],
+            overrides: [insert(toggle, after = .nil)],
+
+            glyph {
+              contents: folder
+            }
+
+            label {
+              contents: "Drafts"
+            }
+
+            toggle = asset {
+              width: ts.fontSize.icon,
+              height: ts.fontSize.icon,
+              transform: [0, 1, 0, -1, 0, 0],
+              fill: colors.ink.muted,
+              contents: chevron,
+              sizing: .fit
+            }
+          }
+        }
+      }
+
+      tides = frame : rows.listRow {
+        width: 100%,
+        height: 35px,
+        corner-radius: 0px,
+        padding-top: 0px,
+        padding-bottom: 0px,
+        border[0].color: colors.lines.line,
+        border[0].sides: .top,
+        layout.grid.column-gap: rhythm.spacing.tight,
+        layout.grid.columns: [.auto, .auto, 1fr],
+        overrides: [insert(toggle, after = .nil)],
+
+        glyph {
+          contents: folder
+        }
+
+        label {
+          contents: "Tide records",
+          font-style: "SemiBold"
+        }
+
+        toggle = asset {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          transform: [0, 1, 0, -1, 0, 0],
+          fill: colors.ink.muted,
+          contents: chevron,
+          sizing: .fit
+        }
+      }
+
+      archives = frame : rows.listRow {
+        width: 100%,
+        height: 35px,
+        corner-radius: 0px,
+        padding-top: 0px,
+        padding-bottom: 0px,
+        border[0].color: colors.lines.line,
+        border[0].sides: .top,
+        layout.grid.column-gap: rhythm.spacing.tight,
+        layout.grid.columns: [.auto, .auto, 1fr],
+        overrides: [insert(toggle, after = .nil)],
+
+        glyph {
+          contents: folder
+        }
+
+        label {
+          contents: "Field archive",
+          font-style: "SemiBold"
+        }
+
+        toggle = asset {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          transform: [0, 1, 0, -1, 0, 0],
+          fill: colors.ink.muted,
+          contents: chevron,
+          sizing: .fit
+        }
+      }
+
+      library = frame : rows.listRow {
+        width: 100%,
+        height: 35px,
+        corner-radius: 0px,
+        padding-top: 0px,
+        padding-bottom: 0px,
+        border[0].color: colors.lines.line,
+        border[0].sides: .top,
+        layout.grid.column-gap: rhythm.spacing.tight,
+        layout.grid.columns: [.auto, .auto, 1fr],
+        overrides: [insert(toggle, after = .nil)],
+
+        glyph {
+          contents: folder
+        }
+
+        label {
+          contents: "Reading list",
+          font-style: "SemiBold"
+        }
+
+        toggle = asset {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          transform: [0, 1, 0, -1, 0, 0],
+          fill: colors.ink.muted,
+          contents: chevron,
+          sizing: .fit
+        }
+      }
+    }
+
+    edge = frame : chromeEdge.panelFrame {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+      height: 100%
+    }
+  }
+
+  rail = frame {
+    width: rhythm.height.workspaceHeader,
+    height: 100%,
+    layout: {
+      stack: {
+        direction: .column,
+        justify-content: .space-between,
+        align-items: .center
+      }
+    },
+    fill: colors.surfaces.chrome,
+    padding-bottom: rhythm.spacing.base,
+    children: [tools, settings],
+
+    tools = frame {
+      layout: {
+        stack: {
+          direction: .column,
+          align-items: .center,
+          item-gap: rhythm.spacing.tight
+        }
+      },
+      children: [toggle, exportTool, browserTool, historyTool, more],
+
+      toggle = frame : icons.iconButton {
+        width: rhythm.height.workspaceHeader,
+        height: rhythm.height.workspaceHeader,
+        corner-radius: 0px,
+        border[0].color: colors.lines.line,
+        border[0].sides: .bottom,
+
+        glyph {
+          transform: [0, 1, 0, -1, 0, 0],
+          contents: chevron
+        }
+      }
+
+      exportTool = frame : icons.iconButton {
+        glyph {
+          contents: upload
+        }
+      }
+
+      browserTool = frame {
+        width: rhythm.height.control,
+        height: rhythm.height.control,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: colors.controls.railActiveBg,
+        corner-radius: corners.radius.control,
+        children: globe,
+
+        globe = frame {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          border: {color: colors.controls.railActiveInk, width: 1.5px},
+          corner-radius: rhythm.spacing.base,
+          children: [equator, meridian],
+
+          equator = frame {
+            left: 0px,
+            top: 7.25px,
+            width: 100%,
+            height: 1.5px,
+            fill: colors.controls.railActiveInk
+          }
+
+          meridian = shape {
+            left: 4.5px,
+            top: 0px,
+            width: 7px,
+            height: 100%,
+            border: {color: colors.controls.railActiveInk, width: 1.25px},
+            type: .ellipse
+          }
+        }
+      }
+
+      historyTool = frame {
+        width: rhythm.height.control,
+        height: rhythm.height.control,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: colors.controls.railActiveBg,
+        corner-radius: corners.radius.control,
+        children: clock,
+
+        clock = frame {
+          width: ts.fontSize.icon,
+          height: ts.fontSize.icon,
+          border: {color: colors.controls.railActiveInk, width: 1.5px},
+          corner-radius: rhythm.spacing.base,
+          children: [hour, minute],
+
+          hour = frame {
+            left: 7.25px,
+            top: 3.5px,
+            width: 1.5px,
+            height: 5px,
+            fill: colors.controls.railActiveInk
+          }
+
+          minute = frame {
+            left: 7.25px,
+            top: 8.25px,
+            width: 4.5px,
+            height: 1.5px,
+            transform: [0.866, -0.5, 0, 0.5, 0.866, 0],
+            fill: colors.controls.railActiveInk
+          }
+        }
+      }
+
+      more = frame : icons.iconButton {
+        glyph {
+          contents: dots
+        }
+      }
+    }
+
+    settings = frame : icons.iconButton {
+      glyph {
+        contents: sliders
+      }
+    }
+  }
+
+  revisions = frame : history.historySidebar {
+    width: metrics.tools,
+    height: 100%,
+    corner-radius: 0px,
+    border[0].opacity: 0,
+    border[1].opacity: 0,
+    overrides: [insert(edge, after = history.historySidebar.timeline)],
+
+    edge = frame : chromeEdge.panelFrame {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+      height: 100%
+    }
+  }
+
+  editor = frame : chrome.dock {
+    top: chrome.metrics.sample,
+    width: 100%,
+    height: 100%,
+    corner-radius: 0px,
+    border[0].opacity: 0,
+    border[1].opacity: 0,
+    fill[0].color: colors.surfaces.frame,
+    layout.stack.align-items: .center,
+    layout.stack.justify-content: .space-between,
+    overrides: [
+      insert(paper, after = chrome.dock.header),
+      insert(footer, after = paper),
+      insert(edge, after = footer)
+    ],
+
+    header {
+      actions {
+        more {
+          glyph {
+            contents: dots
+          }
+        }
+      }
+
+      title {
+        contents: copy.catalog.english
+      }
+    }
+
+    edge = frame : chromeEdge.panelFrame {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+      height: 100%
+    }
+
+    paper = frame {
+      width: 94%,
+      height: metrics.paperHeight,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.section}},
+      fill: colors.surfaces.paper,
+      border: colors.lines.line,
+      shadow: {
+        drop-shadow: {
+          color: colors.lines.bezel,
+          offset: point(0px, rhythm.spacing.tight),
+          blur-radius: rhythm.spacing.md
+        }
+      },
+      corner-radius: corners.radius.paper,
+      padding: rhythm.height.choice,
+      children: [
+        folio,
+        title,
+        intro,
+        heading,
+        observations,
+        table,
+        translation,
+        dhivehi
+      ],
+
+      folio = text {
+        width: 100%,
+        fill: colors.ink.muted,
+        contents: "EASTERN SHORE     /     18 JUNE 2026",
+        font-size: ts.fontSize.fs11,
+        font-style: "SemiBold",
+        letter-spacing: 9%
+      }
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: copy.catalog.english,
+        font-size: ts.fontSize.fs28,
+        font-family: "Source Serif 4"
+      }
+
+      intro = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "At low tide, the water was clear enough to see the sandy bottom. We found the densest seagrass along the eastern shore. [1]",
+        font-size: ts.fontSize.fs17,
+        font-family: "Source Serif 4",
+        line-height: 1.55
+      }
+
+      heading = text {
+        fill: colors.ink.ink,
+        contents: "Morning survey",
+        font-size: ts.fontSize.fs18,
+        font-style: "SemiBold"
+      }
+
+      observations = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "We walked three sections of the lagoon before the tide turned. At each stop, we recorded the depth and the amount of seagrass visible from the surface. [2, 3]",
+        font-size: ts.fontSize.fs17,
+        font-family: "Source Serif 4",
+        line-height: 1.55
+      }
+
+      table = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        children: [titles, north, east, south],
+
+        titles = frame {
+          width: 100%,
+          height: rhythm.height.control,
+          layout: {
+            grid: {columns: [1.4fr, 1fr, 1fr], rows: 1fr, align-items: .center}
+          },
+          fill: colors.surfaces.chrome,
+          border: {color: colors.lines.line, sides: .bottom},
+          padding: [0px, rhythm.spacing.base],
+          children: [station, depth, cover],
+
+          station = text {
+            width: 100%,
+            fill: colors.ink.muted,
+            contents: "Station",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          depth = text {
+            width: 100%,
+            fill: colors.ink.muted,
+            contents: "Depth",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          cover = text {
+            width: 100%,
+            fill: colors.ink.muted,
+            contents: "Seagrass",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+        }
+
+        north = frame {
+          width: 100%,
+          height: rhythm.height.control,
+          layout: {
+            grid: {columns: [1.4fr, 1fr, 1fr], rows: 1fr, align-items: .center}
+          },
+          border: {color: colors.lines.line, sides: .bottom},
+          padding: [0px, rhythm.spacing.base],
+          children: [station, depth, cover],
+
+          station = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "North point",
+            font-size: ts.fontSize.fs13
+          }
+
+          depth = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "0.4 m",
+            font-size: ts.fontSize.fs13
+          }
+
+          cover = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "Sparse",
+            font-size: ts.fontSize.fs13
+          }
+        }
+
+        east = frame {
+          width: 100%,
+          height: rhythm.height.control,
+          layout: {
+            grid: {columns: [1.4fr, 1fr, 1fr], rows: 1fr, align-items: .center}
+          },
+          border: {color: colors.lines.line, sides: .bottom},
+          padding: [0px, rhythm.spacing.base],
+          children: [station, depth, cover],
+
+          station = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "East bank",
+            font-size: ts.fontSize.fs13
+          }
+
+          depth = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "0.6 m",
+            font-size: ts.fontSize.fs13
+          }
+
+          cover = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "Dense",
+            font-size: ts.fontSize.fs13
+          }
+        }
+
+        south = frame {
+          width: 100%,
+          height: rhythm.height.control,
+          layout: {
+            grid: {columns: [1.4fr, 1fr, 1fr], rows: 1fr, align-items: .center}
+          },
+          border: {color: colors.lines.line, sides: .bottom},
+          padding: [0px, rhythm.spacing.base],
+          children: [station, depth, cover],
+
+          station = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "South channel",
+            font-size: ts.fontSize.fs13
+          }
+
+          depth = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "0.9 m",
+            font-size: ts.fontSize.fs13
+          }
+
+          cover = text {
+            width: 100%,
+            fill: colors.ink.ink,
+            contents: "Scattered",
+            font-size: ts.fontSize.fs13
+          }
+        }
+      }
+
+      translation = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: copy.catalog.dhivehi,
+        font-size: ts.fontSize.fs22,
+        font-family: "Faruma",
+        line-height: 1.6,
+        align: .right
+      }
+
+      dhivehi = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "ހެނދުނު މޫދު އެހާ ސާފުވެފައިވާތީ އަޑި ފެނުނެވެ. މޫދު ވިނަ އެންމެ ގިނައިން ހުރީ އިރުމަތީ ފަރާތުގައެވެ.‏",
+        font-size: ts.fontSize.body,
+        font-family: "Faruma",
+        line-height: 1.75,
+        align: .right
+      }
+    }
+
+    footer = frame {
+      width: 100%,
+      height: rhythm.height.workspaceHeader,
+      layout: {stack: {justify-content: .space-between, align-items: .center}},
+      fill: colors.surfaces.chrome,
+      border: {color: colors.lines.line, sides: .top},
+      padding: [0px, rhythm.spacing.md],
+      children: [view, exportFile],
+
+      view = frame : choices.segmentedThreeUp {
+        first {
+          label {
+            contents: "Editing"
+          }
+        }
+
+        second {
+          label {
+            contents: "Source"
+          }
+        }
+
+        third {
+          label {
+            contents: "Reading"
+          }
+        }
+      }
+
+      exportFile = frame : buttons.button {
+        label {
+          contents: "Export"
+        }
+      }
+    }
+  }
+
+  browser = frame : chrome.dock {
+    top: chrome.metrics.sample,
+    width: metrics.browser,
+    height: 100%,
+    corner-radius: 0px,
+    border[0].opacity: 0,
+    border[1].opacity: 0,
+    fill[0].color: colors.surfaces.paper,
+    overrides: [
+      insert(nav, after = chrome.dock.header),
+      insert(article, after = nav),
+      insert(edge, after = article)
+    ],
+
+    header {
+      title {
+        contents: "Browser"
+      }
+    }
+
+    edge = frame : chromeEdge.panelFrame {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+      height: 100%
+    }
+
+    nav = frame {
+      width: 100%,
+      layout: {
+        grid: {
+          columns: [.auto, 1fr, .auto],
+          rows: .auto,
+          column-gap: rhythm.spacing.tight,
+          align-items: .center
+        }
+      },
+      fill: colors.surfaces.chrome,
+      border: {color: colors.lines.line, sides: .bottom},
+      padding: rhythm.spacing.base,
+      children: [previous, url, bookmark],
+
+      previous = frame : icons.iconButton {
+        glyph {
+          contents: back
+        }
+      }
+
+      url = frame : fields.input {
+        width: 100%,
+
+        value {
+          contents: "survey.example/lagoon",
+          font-size: ts.fontSize.fs12
+        }
+      }
+
+      bookmark = frame : icons.iconButton {
+        glyph {
+          contents: star
+        }
+      }
+    }
+
+    article = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.section}},
+      padding: rhythm.spacing.section,
+      children: [
+        publisher,
+        title,
+        lagoon,
+        caption,
+        lead,
+        subhead,
+        copyText,
+        link
+      ],
+
+      publisher = text {
+        fill: colors.brand.aiTeal,
+        contents: "ISLAND FIELD GUIDE",
+        font-size: ts.fontSize.fs11,
+        font-style: "SemiBold",
+        letter-spacing: 10%
+      }
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: "Reading a lagoon",
+        font-size: ts.fontSize.fs22,
+        font-style: "SemiBold"
+      }
+
+      lagoon = frame {
+        width: 100%,
+        height: metrics.illustration,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: {
+          linear-gradient: {
+            from: point(0%, 0%),
+            to: point(100%, 100%),
+            stops: [
+              stop(0%, colors.accent.accent),
+              stop(50%, colors.brand.aiTeal),
+              stop(100%, colors.brand.aiGreen)
+            ]
+          }
+        },
+        corner-radius: corners.radius.chip,
+        children: reef,
+
+        reef = frame {
+          width: 78%,
+          height: 74%,
+          transform: [0.99, -0.12, 0, 0.12, 0.99, 0],
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: opacity(colors.controls.controlWhite, 28%),
+          border: opacity(colors.controls.controlWhite, 45%),
+          corner-radius: [
+            rhythm.height.androidTouch,
+            rhythm.height.choice,
+            rhythm.height.workspaceHeader,
+            rhythm.height.compact
+          ],
+          children: sand,
+
+          sand = frame {
+            width: 68%,
+            height: 62%,
+            layout: {stack: {justify-content: .center, align-items: .center}},
+            fill: colors.controls.controlWhite,
+            corner-radius: [
+              rhythm.height.choice,
+              rhythm.height.control,
+              rhythm.spacing.md,
+              rhythm.height.workspaceHeader
+            ],
+            children: island,
+
+            island = frame {
+              width: 86%,
+              height: 78%,
+              fill: {
+                linear-gradient: {
+                  stops: [
+                    stop(0%, colors.brand.aiLime),
+                    stop(100%, colors.brand.aiGreen)
+                  ]
+                }
+              },
+              corner-radius: [
+                rhythm.spacing.section,
+                rhythm.height.control,
+                rhythm.spacing.base,
+                rhythm.height.choice
+              ]
+            }
+          }
+        }
+      }
+
+      caption = text {
+        fill: colors.ink.muted,
+        contents: "Fig. 1   /   Reef, lagoon and sand bank",
+        font-size: ts.fontSize.fs12
+      }
+
+      lead = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "A lagoon can look uniform from the shore. At low tide the pattern becomes clearer. Pale sand gives way to dark patches of seagrass.",
+        font-size: ts.fontSize.fs15,
+        line-height: 1.55
+      }
+
+      subhead = text {
+        fill: colors.ink.ink,
+        contents: "Along the waterline",
+        font-size: ts.fontSize.fs16,
+        font-style: "SemiBold"
+      }
+
+      copyText = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "Follow the edge of the meadow. Compare the sheltered bank with the open channel and note where the cover changes.",
+        font-size: ts.fontSize.fs15,
+        line-height: 1.55
+      }
+
+      link = text {
+        fill: colors.accent.accent,
+        contents: "Next chapter    /    Tides",
+        font-size: ts.fontSize.fs13,
+        font-style: "Medium"
+      }
+    }
+  }
+
+  citations = frame : chrome.dock {
+    top: chrome.metrics.sample,
+    width: metrics.citations,
+    height: 100%,
+    corner-radius: 0px,
+    border[0].opacity: 0,
+    border[1].opacity: 0,
+    overrides: [
+      insert(library, after = chrome.dock.header),
+      insert(edge, after = library)
+    ],
+
+    header {
+      actions {
+        add {
+          display: .visible
+        }
+      }
+    }
+
+    edge = frame : chromeEdge.panelFrame {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+      height: 100%
+    }
+
+    library = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.md}},
+      padding: rhythm.spacing.md,
+      children: [query, count, guide, east, tides, add],
+
+      query = frame : search.searchInput {
+        width: 100%,
+
+        value {
+          fill[0].color: colors.ink.muted,
+          contents: "Find a source"
+        }
+      }
+
+      count = text {
+        fill: colors.ink.muted,
+        contents: "In this document",
+        font-size: ts.fontSize.fs12,
+        font-style: "SemiBold"
+      }
+
+      guide = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        border: {color: colors.lines.line, sides: .bottom},
+        padding-bottom: rhythm.spacing.md,
+        children: [number, title, detail],
+
+        number = frame : badges.badgeAccent {
+          label {
+            contents: "[1]   Open in Browser"
+          }
+        }
+
+        title = text {
+          fill: colors.ink.ink,
+          contents: "Reading a lagoon",
+          font-size: ts.fontSize.fs13,
+          font-style: "SemiBold"
+        }
+
+        detail = text {
+          fill: colors.ink.muted,
+          contents: "Island field guide   ·   2026",
+          font-size: ts.fontSize.fs12
+        }
+      }
+
+      east = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        border: {color: colors.lines.line, sides: .bottom},
+        padding-bottom: rhythm.spacing.md,
+        children: [number, title, detail],
+
+        number = frame : badges.badge {
+          label {
+            contents: "[2]"
+          }
+        }
+
+        title = text {
+          fill: colors.ink.ink,
+          contents: "Eastern shore transect",
+          font-size: ts.fontSize.fs13,
+          font-style: "SemiBold"
+        }
+
+        detail = text {
+          fill: colors.ink.muted,
+          contents: "Survey log   ·   18 June",
+          font-size: ts.fontSize.fs12
+        }
+      }
+
+      tides = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+        border: {color: colors.lines.line, sides: .bottom},
+        padding-bottom: rhythm.spacing.md,
+        children: [number, title, detail],
+
+        number = frame : badges.badge {
+          label {
+            contents: "[3]"
+          }
+        }
+
+        title = text {
+          fill: colors.ink.ink,
+          contents: "Tide records",
+          font-size: ts.fontSize.fs13,
+          font-style: "SemiBold"
+        }
+
+        detail = text {
+          fill: colors.ink.muted,
+          contents: "Station 04   ·   18 June",
+          font-size: ts.fontSize.fs12
+        }
+      }
+
+      add = frame : buttons.button {
+        width: 100%,
+
+        label {
+          contents: "Add source"
+        }
+      }
+    }
+  }
+
+  rightRail = frame {
+    width: metrics.rightRail,
+    height: 100%,
+    layout: {
+      stack: {
+        direction: .column,
+        align-items: .center,
+        item-gap: rhythm.spacing.tight
+      }
+    },
+    fill: colors.surfaces.chrome,
+    children: [chat, outline, sources, favorites],
+
+    chat = frame : icons.iconButton {
+      width: metrics.rightRail,
+      height: rhythm.height.workspaceHeader,
+      corner-radius: 0px,
+      border[0].color: colors.lines.line,
+      border[0].sides: .bottom,
+
+      glyph {
+        contents: ai
+      }
+    }
+
+    outline = frame : icons.iconButton {
+      glyph {
+        contents: page
+      }
+    }
+
+    sources = frame : icons.iconButton {
+      fill[0].color: colors.controls.railActiveBg,
+
+      glyph {
+        fill[0].color: colors.controls.railActiveInk,
+        contents: reference
+      }
+    }
+
+    favorites = frame : icons.iconButton {
+      glyph {
+        contents: star
+      }
+    }
+  }
+}

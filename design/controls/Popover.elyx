@@ -1,0 +1,121 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/sliders.svg" as adjust
+import "design/controls/IconButton.elyx" as icons
+import "design/controls/ListRow.elyx" as rows
+
+metrics = tokens {
+  popupWidth: 224,
+  column: 288,
+  offset: 6
+}
+
+@variants(popoverOpen, popoverEnd, popoverAbove, popoverFitTo, popoverDisabled)
+export popover = frame {
+  doc: "Anchor the panel to the trigger. Leave 12px at the viewport edges and flip above when space runs out.",
+  meta: {code: "frontend/src/lib/components/Popover.svelte"},
+  left: 0px,
+  top: 0px,
+  layout: {stack: {direction: .column, item-gap: metrics.offset}},
+  children: [trigger, surface],
+
+  trigger = frame : icons.iconButton {
+    glyph {
+      contents: adjust
+    }
+  }
+
+  surface = frame {
+    width: metrics.popupWidth,
+    display: .none,
+    layout: {stack: {direction: .column}},
+    fill: colors.surfaces.elevated,
+    border: {color: colors.lines.bezel, position: .outside},
+    shadow: {
+      drop-shadow: {
+        color: colors.lines.bezel,
+        offset: point(0px, 2px),
+        blur-radius: corners.radius.option
+      }
+    },
+    corner-radius: corners.radius.popup,
+    overflow: .scroll,
+    padding: corners.radius.option,
+    children: content,
+
+    content = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      children: [manual, auto],
+
+      manual = frame : rows.popoverRow {
+        width: 100%,
+
+        label {
+          contents: copy.chatOptions.manual
+        }
+      }
+
+      auto = frame : rows.popoverRowSelected {
+        width: 100%
+      }
+    }
+  }
+}
+
+export popoverOpen = frame : popover {
+  left: 0px,
+  top: 112px,
+
+  trigger {
+    fill[0].color: colors.lines.hover
+  }
+
+  surface {
+    display: .visible
+  }
+}
+
+export popoverEnd = frame : popover {
+  left: 0px,
+  top: 288px,
+  layout.stack.align-items: .end,
+
+  surface {
+    display: .visible
+  }
+}
+
+export popoverAbove = frame : popover {
+  left: 0px,
+  top: 464px,
+  overrides: [move(popover.trigger, after = popover.surface)],
+
+  surface {
+    display: .visible
+  }
+}
+
+export popoverFitTo = frame : popover {
+  left: 0px,
+  top: 640px,
+  width: metrics.column,
+
+  surface {
+    width: 100%,
+    display: .visible
+  }
+}
+
+export popoverDisabled = frame : popover {
+  left: 0px,
+  top: 816px,
+
+  trigger {
+    glyph {
+      fill[0].color: colors.ink.quiet,
+      opacity: 0.8
+    }
+  }
+}

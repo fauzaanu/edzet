@@ -1,0 +1,106 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/search.svg" as magnifier
+import "design/controls/Input.elyx" as fields
+
+@variants(
+  searchInputFilled,
+  searchInputFocused,
+  searchInputDisabled,
+  searchInputFilter,
+  searchInputDhivehi
+)
+export searchInput = frame {
+  doc: "Keep the magnifier fixed while the query shrinks. Tint the whole field on focus and allow a 48dp Android target.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ComposerTools.kt#optionsPanel",
+    code: "frontend/src/lib/ui/SearchInput.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: fields.fieldMetrics.column,
+  height: rhythm.height.control,
+  layout: {
+    grid: {
+      columns: [.auto, 1fr],
+      rows: 1fr,
+      column-gap: rhythm.spacing.base,
+      align-items: .center
+    }
+  },
+  fill: colors.surfaces.surface,
+  corner-radius: corners.radius.control,
+  overflow: .clip,
+  padding: [0px, rhythm.spacing.base],
+  children: [glyph, value],
+
+  glyph = asset {
+    width: typeScale.fontSize.fs15,
+    height: typeScale.fontSize.fs15,
+    fill: colors.ink.muted,
+    contents: magnifier,
+    sizing: .fit
+  }
+
+  value = text {
+    fill: colors.ink.quiet,
+    contents: copy.catalog.search,
+    font-size: typeScale.fontSize.control
+  }
+}
+
+export searchInputFilled = frame : searchInput {
+  left: 440px,
+  top: 40px,
+
+  value {
+    fill[0].color: colors.ink.ink,
+    contents: copy.catalog.english
+  }
+}
+
+export searchInputFocused = frame : searchInput {
+  left: 40px,
+  top: 152px,
+  fill[0].color: colors.accent.selection,
+
+  glyph {
+    fill[0].color: colors.accent.accent
+  }
+}
+
+export searchInputDisabled = frame : searchInput {
+  left: 440px,
+  top: 152px,
+
+  value {
+    opacity: 0.7
+  }
+}
+
+export searchInputFilter = frame : searchInput {
+  left: 40px,
+  top: 264px,
+
+  value {
+    contents: copy.chatOptions.filter
+  }
+}
+
+export searchInputDhivehi = frame : searchInput {
+  left: 440px,
+  top: 264px,
+
+  value {
+    fill[0].color: colors.ink.ink,
+    width: 100%,
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma",
+    align: .right
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": { "$lib/*": ["../src/lib/*"] },
+    "types": ["svelte", "vite/client", "node"]
+  },
+  "include": ["./**/*.ts", "./**/*.svelte", "../src/**/*.d.ts", "../vite.catalog.config.ts"]
+}

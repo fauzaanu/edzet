@@ -1,0 +1,157 @@
+{
+  "components": [
+    {
+      "id": "Button",
+      "label": "Buttons",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Button-light.png",
+      "dark": "Button-dark.png"
+    },
+    {
+      "id": "IconButton",
+      "label": "Toolbar actions",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ChatKitViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "IconButton-light.png",
+      "dark": "IconButton-dark.png"
+    },
+    {
+      "id": "Input",
+      "label": "Text fields",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Input-light.png",
+      "dark": "Input-dark.png"
+    },
+    {
+      "id": "SearchInput",
+      "label": "Search",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "SearchInput-light.png",
+      "dark": "SearchInput-dark.png"
+    },
+    {
+      "id": "SegmentedControl",
+      "label": "Segmented controls",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/SegmentedControl.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "SegmentedControl-light.png",
+      "dark": "SegmentedControl-dark.png"
+    },
+    {
+      "id": "Checkbox",
+      "label": "Checkboxes",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ComposerTools.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Checkbox-light.png",
+      "dark": "Checkbox-dark.png"
+    },
+    {
+      "id": "Switch",
+      "label": "Switches",
+      "androidSource": "android/app/src/debug/java/com/edzet/remote/ui/StudioSwitch.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Switch-light.png",
+      "dark": "Switch-dark.png"
+    },
+    {
+      "id": "ListRow",
+      "label": "List rows",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "ListRow-light.png",
+      "dark": "ListRow-dark.png"
+    },
+    {
+      "id": "PanelHeader",
+      "label": "Toolbar and sheet header",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/BottomSheetViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "PanelHeader-light.png",
+      "dark": "PanelHeader-dark.png"
+    },
+    {
+      "id": "Section",
+      "label": "Cards and surfaces",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Section-light.png",
+      "dark": "Section-dark.png"
+    },
+    {
+      "id": "DropdownMenu",
+      "label": "Menu rows",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "DropdownMenu-light.png",
+      "dark": "DropdownMenu-dark.png"
+    },
+    {
+      "id": "Modal",
+      "label": "Dialog",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Modal-light.png",
+      "dark": "Modal-dark.png"
+    },
+    {
+      "id": "Badge",
+      "label": "Connection badges",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Badge-light.png",
+      "dark": "Badge-dark.png"
+    },
+    {
+      "id": "Banner",
+      "label": "Status banners",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Banner-light.png",
+      "dark": "Banner-dark.png"
+    },
+    {
+      "id": "EmptyState",
+      "label": "Empty collection",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "EmptyState-light.png",
+      "dark": "EmptyState-dark.png"
+    },
+    {
+      "id": "Typography",
+      "label": "Type scale",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/StudioType.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "Typography-light.png",
+      "dark": "Typography-dark.png"
+    },
+    {
+      "id": "ChatOptions",
+      "label": "Chat options",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ComposerTools.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "ChatOptions-light.png",
+      "dark": "ChatOptions-dark.png"
+    }
+  ]
+}

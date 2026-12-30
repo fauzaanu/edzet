@@ -1,0 +1,25 @@
+{
+  "name": "edzet",
+  "baseAppearance": "light",
+  "color": { "space": "sRGB", "depth": "RGBA8", "encoding": "rgb" },
+  "canvasColor": { "file": "design/tokens/colors.elyx", "token": "surfaces.frame" },
+  "defaults": {
+    "text": {
+      "font": { "family": "Inter", "style": "Regular" },
+      "fontSize": 13.5,
+      "fontWeight": 400
+    }
+  },
+  "files": {
+    "include": ["design", "internal/fonts/assets"],
+    "tokenDirectoryPatterns": ["**/tokens"]
+  },
+  "assets": { "include": ["design/resources/assets"] },
+  "fonts": { "include": ["internal/fonts/assets"] },
+  "git": { "flow": "branch" },
+  "exports": {
+    "./design/controls/*": "./design/controls/*",
+    "./design/blocks/*": "./design/blocks/*",
+    "./design/screens/*": "./design/screens/*"
+  }
+}

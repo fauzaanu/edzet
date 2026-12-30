@@ -2,6 +2,7 @@ import { CHAT_MIN_WIDTH } from '../ai/chatLayout'
 import type { AppearanceControl } from './tokens'
 
 export const minPanelWidth = 200
+export const minToolWidth = 276
 export const maxPanelWidth = 480
 export const maxSidebarWidth = 2560
 
@@ -55,6 +56,7 @@ export function builtinDockWidthControl(id: 'outline' | 'dictionary' | 'citation
 // Store preferred sizes. A narrow workspace may temporarily fit them to the
 // available space without overwriting the user's choices.
 export const layoutControls: AppearanceControl[] = [
+  length('tools-width', 'Workspace tools width', 320, minToolWidth, maxPanelWidth, 'Layout'),
   length('files-width', 'Projects sidebar width', 244, minPanelWidth, maxPanelWidth, 'Layout'),
   length('chat-width', 'Chat and right sidebar width', 400, CHAT_MIN_WIDTH, maxSidebarWidth, 'Layout'),
   length('rail-width', 'Right icon rail width', 40, 32, 96, 'Layout'),

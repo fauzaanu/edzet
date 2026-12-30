@@ -78,6 +78,9 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --hover: light-dark(rgb(16 24 40 / 5.5%), rgb(232 238 255 / 7%));
   --pressed: light-dark(rgb(16 24 40 / 10%), rgb(232 238 255 / 12%));
   --active-project: light-dark(#e7f0ff, #233752);
+  --rail-active-bg: light-dark(#1d2229, #e6ebf2);
+  --rail-active-ink: light-dark(#ffffff, #14171c);
+  --rail-active-hover: light-dark(#2b313b, #f3f6fa);
   --tree-active: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 8.5%));
 
   /* Edzet icon stroke and halo, with darker stops on light surfaces. */
@@ -86,6 +89,15 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --ai-teal: light-dark(#008879, #14dcc8);
   --ai-halo: light-dark(#00bc78, #42ffad);
   --ai-rim: linear-gradient(120deg, var(--ai-lime), var(--ai-green) 35%, var(--ai-teal) 65%, var(--ai-lime));
+
+  /* Machined panel edges. The same stops also supply the shell shader. */
+  --chrome-bezel: light-dark(#a3adb7, #3c464c);
+  --chrome-ridge: light-dark(#f6fbff, #69777d);
+  --chrome-glint: color-mix(in srgb, var(--ai-green) 40%, var(--chrome-ridge));
+  --chrome-graze: color-mix(in srgb, var(--ai-teal) 27%, var(--chrome-bezel));
+  --chrome-edge: linear-gradient(133deg, var(--chrome-bezel), var(--chrome-glint) 12%,
+    var(--chrome-ridge) 24%, var(--chrome-bezel) 42%, var(--chrome-graze) 68%,
+    var(--chrome-ridge) 84%, var(--chrome-bezel));
 
   /* Accent */
   --accent: light-dark(var(--accent-light, #1355ac), var(--accent-dark, #a3c7f6));
@@ -484,6 +496,22 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 /* ==========================================================================
    Masthead: one calm 44px row.
    ========================================================================== */
+.studio-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--z-dock);
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  block-size: var(--h-workspace-header);
+  padding-inline: 14px 8px;
+  border-block-end: 1px solid var(--line);
+  background: var(--chrome);
+}
+.studio-header h1 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-14); font-weight: 600; }
+.studio-header h1:focus-visible { outline: none; }
 .masthead {
   position: relative;
   z-index: var(--z-workspace);
@@ -514,10 +542,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .masthead :is(.masthead-group, .masthead-lead) > button.icon { inline-size: var(--tool-width, var(--h-compact)); padding: 0; }
 .masthead-group > button.labelled { gap: 5px; padding-inline: 7px 9px; }
 .masthead :is(.masthead-group, .masthead-lead) > button:hover:enabled { color: var(--ink); }
-.masthead .masthead-group > button:is([aria-pressed="true"], [aria-expanded="true"]):enabled {
-  color: var(--accent);
-  background: var(--selection);
-}
 .masthead .masthead-group > button:active:enabled { background: var(--pressed); }
 .masthead .masthead-group > button:disabled { color: var(--quiet); }
 .masthead-group { display: flex; align-items: center; flex: none; gap: 2px; }
@@ -946,6 +970,14 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   background: var(--chrome);
   backdrop-filter: none;
 }
+.masthead.docked::after, .right-rail::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: calc(var(--h-workspace-header) - 1px);
+  border-block-end: 1px solid var(--line);
+  pointer-events: none;
+}
 .masthead.docked.onRight { border-inline-start: 1px solid var(--line); border-inline-end: 0; }
 .masthead-group:not(:has(> button)) { display: none; }
 .docked .masthead-actions {
@@ -954,7 +986,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  padding: 0 5px 6px;
+  padding: 0 5.5px 6px;
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -972,11 +1004,23 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: var(--r-control);
   font-size: var(--fs-12);
 }
-.masthead.docked .rail-toggle { color: var(--muted); margin: 6px 5px; inline-size: auto; }
+.masthead.docked .rail-toggle { color: var(--muted); margin: 6px 5.5px; inline-size: auto; }
 .masthead.docked .rail-toggle:hover { color: var(--ink); }
-@media (max-height: 460px) {
-  .masthead.docked .masthead-group > button { min-block-size: 27px; }
-  .masthead.docked .masthead-group { gap: 1px; }
+/* One selection treatment for panel toggles and open tool popovers on either rail. */
+.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .masthead > .rail-toggle, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active) {
+  color: var(--rail-active-ink);
+  background: var(--rail-active-bg);
+  border-radius: var(--r-control);
+  box-shadow: var(--raise-1);
+}
+.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .masthead > .rail-toggle, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active):hover {
+  background-color: var(--rail-active-hover);
+}
+.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .masthead > .rail-toggle, .right-rail > .rail-button):focus-visible {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: center bottom 3px;
+  background-size: 14px 2px;
+  background-repeat: no-repeat;
 }
 .masthead.docked .masthead-group > button > svg { flex: none; }
 .masthead.docked .masthead-group > button > .action-label { display: none; }

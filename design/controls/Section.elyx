@@ -1,0 +1,77 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/controls/PanelHeader.elyx" as headers
+
+metrics = tokens {
+  column: 288
+}
+
+@variants(sectionDivided, sectionActions)
+export section = frame {
+  doc: "Keep this group unboxed. Divide adjacent groups once and replace body content as needed.",
+  meta: {code: "frontend/src/lib/ui/Section.svelte"},
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+  children: [heading, body],
+
+  heading = frame : headers.panelHeader {
+    width: 100%,
+
+    title {
+      contents: copy.chatOptions.skills,
+      font-size: typeScale.fontSize.fs13
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    children: hint,
+
+    hint = text {
+      width: 100%,
+      fill: colors.ink.muted,
+      contents: copy.chatOptions.manualHint,
+      font-size: typeScale.fontSize.fs13,
+      line-height: 1.5
+    }
+  }
+}
+
+export sectionDivided = frame : section {
+  left: 0px,
+  top: 144px,
+  padding-top: rhythm.spacing.section,
+  padding-left: 0px,
+  padding-bottom: 0px,
+  padding-right: 0px,
+  border[0].color: colors.lines.line,
+  border[0].sides: .top,
+
+  body {
+    hint {
+      contents: copy.chatOptions.agentsHint
+    }
+  }
+
+  heading {
+    title {
+      contents: copy.chatOptions.agents
+    }
+  }
+}
+
+export sectionActions = frame : section {
+  left: 0px,
+  top: 288px,
+
+  heading {
+    actions {
+      display: .visible
+    }
+  }
+}

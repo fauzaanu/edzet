@@ -1,0 +1,57 @@
+# Edzet design system
+
+Start at [index.elyx](index.elyx) for live Android and desktop previews. The Elyx project root is the repository root, where [elyx.json](../elyx.json) defines asset paths, font discovery and the default appearance.
+
+## Build mobile first
+
+1. **Design in Elyx at 360 dp.** Start with [Android Remote chat](screens/AndroidRemoteChat.elyx). Keep the hierarchy in one column and center 32 dp controls and 36 dp primary faces inside 48 dp touch targets. Keep the toolbar 48 dp tall. Check English and ދިވެހި ލިޔުން together, including Faruma vowel marks, line breaks and final punctuation. Keep chrome in English and let user content follow its own direction.
+2. **Implement native Android first.** Use the linked Kotlin controls. Verify the entire target responds, including the area outside the visible face. Check the keyboard, scrolling and dismissal on a narrow device.
+3. **Match desktop.** Preserve the visible sizes, labels, selection state and action order in Svelte. The sheet and dialog share `optionsForm` from [AndroidChatOptionsSheet.elyx](blocks/AndroidChatOptionsSheet.elyx). Change the shared form once. Leave the drag handle and modal frame to their hosts.
+4. **Review side by side.** Open [PlatformParity](screens/PlatformParity.elyx) in light and dark. Compare the field, Save, Manual/Auto, All/None, filter, skill rows, Sub-agents and Done. Compare both implementations with the board. Check the [catalog](screens/DesignSystemCatalog.elyx) against [the Svelte fixture](../frontend/tests/DesignSystem.svelte) for Actions, Fields, View, Feedback, Export and Overlays.
+
+The boards specify the target design. The Android implementation lives in [ComposerTools.kt](../android/app/src/main/java/com/edzet/remote/ComposerTools.kt) under `optionsPanel`. Both it and [ChatOptionsModal.svelte](../frontend/src/lib/components/ChatOptionsModal.svelte) currently use On/Off segments for Sub-agents. The parity board uses a switch. The desktop implementation also offers skill management and extra skill details.
+
+## Layers and imports
+
+Build in this order. Imports point back toward the foundations. Keep dependencies acyclic and reuse exported instances, including for previews.
+
+| Layer | Responsibility |
+| --- | --- |
+| [tokens](tokens/) and [resources/assets](resources/assets/) | Generated semantic colors, spacing, type, radii and copy, plus the Edzet mark and SVG glyphs. Bundled fonts live in [internal/fonts/assets](../internal/fonts/assets/). |
+| [controls](controls/) | Shared primitives and their states. Use the existing exported variant before adding another. |
+| [blocks](blocks/) | Compose controls into the sheet, dialog, More tools menu, import notice, workspace header and History sidebar. Keep shared sublayouts in the owning block. |
+| [screens](screens/) | Arrange blocks and controls into complete screens or review boards. Use layout tokens for board dimensions and the shared rhythm for controls. |
+| [flows](flows/) | Place screen and block instances together and connect them with labeled `connections`. [MobileFirstParityFlow](flows/MobileFirstParityFlow.elyx) shows the three entry points with persistent arrows. |
+
+Use project-root imports such as `import "design/controls/SearchInput.elyx" as search`. Instantiate `search.searchInputFilter` and override only the content or sizing that the host needs. Keep `meta.code` and `meta.android` relative to the repository root. An optional `#symbol` helps readers locate an implementation. Lint checks the path, so verify the symbol separately.
+
+## Workspace shell
+
+[DesktopWorkspace](screens/DesktopWorkspace.elyx) shows the 1440 × 900 reference layout.
+
+- Dock History, Files, Browser and Citations inside the workspace. Never float a tool panel over the writing sheet. More tools is a contextual command menu. Its panel actions open docks.
+- Use `dock` and `workspaceHeader` from [WorkspaceHeader.elyx](blocks/WorkspaceHeader.elyx). Align every panel at the same top coordinate and keep the bar at `rhythm.height.workspaceHeader` (44 px).
+- Preserve a continuous four-sided metallic edge, including between Browser and Citations. Layer the bezel with a subtle reflection from `brand.aiGreen`, `brand.aiTeal` and `brand.aiLime`. Keep the recessed `surfaces.frame` visible around `surfaces.paper` in both appearances.
+
+## Local workflow
+
+From the repository root, install the frontend dependencies once with `npm ci --prefix frontend`. Put the pinned CLI on the current shell’s path.
+
+```sh
+export PATH="$PWD/frontend/node_modules/.bin:$PATH"
+```
+
+When shared values change, edit [app.css](../frontend/src/app.css) or [chatOptions.json](../frontend/src/lib/ui/chatOptions.json) and run `npm run sync:ui --prefix frontend`. This rewrites the generated Android and Elyx files. Skip regeneration for changes confined to hand-authored boards.
+
+Normalize each edited document and check the entire project. The render script defaults to all blocks and screens and accepts explicit paths for individual boards.
+
+```sh
+elyx normalize --write design/screens/PlatformParity.elyx
+elyx diagnostics
+npm run lint:elyx --prefix frontend
+npm run render:elyx --prefix frontend
+npm run render:elyx --prefix frontend -- design/index.elyx design/flows/MobileFirstParityFlow.elyx
+elyx diff --base HEAD --output agentdocs/_verify_elyx/review.html
+```
+
+Require zero errors and warnings. Inspect both theme PNGs under `agentdocs/_verify_elyx/` for clipping, overlapping labels, contrast, header alignment and visible panel edges. Keep review output local. Use `elyx .` from the root for an interactive design session. Automated verification stays headless.

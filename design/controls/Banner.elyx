@@ -1,0 +1,135 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/x.svg" as closeIcon
+import "design/controls/IconButton.elyx" as icons
+import "design/resources/assets/info.svg" as info
+import "design/resources/assets/check-circle.svg" as success
+import "design/resources/assets/alert-triangle.svg" as warning
+import "design/resources/assets/alert-circle.svg" as danger
+
+metrics = tokens {
+  column: 288
+}
+
+@variants(
+  bannerAccent,
+  bannerSuccess,
+  bannerWarning,
+  bannerDanger,
+  bannerWithAction
+)
+export banner = frame {
+  doc: "Let the message wrap beside a fixed icon. Use the danger tone for alerts.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
+    code: "frontend/src/lib/ui/Banner.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  layout: {
+    grid: {
+      columns: [.auto, 1fr, .auto],
+      rows: .auto,
+      column-gap: rhythm.spacing.base,
+      align-items: .center
+    }
+  },
+  fill: colors.surfaces.surface,
+  padding: [rhythm.spacing.tight, rhythm.spacing.md],
+  children: [cue, message, action],
+
+  cue = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    fill: colors.ink.muted,
+    contents: info,
+    sizing: .fit
+  }
+
+  message = text {
+    width: 100%,
+    fill: colors.ink.ink,
+    contents: copy.chatOptions.autoHint,
+    font-size: typeScale.fontSize.fs13,
+    line-height: 1.5
+  }
+
+  action = frame : icons.iconButtonSmall {
+    display: .none,
+
+    glyph {
+      contents: closeIcon
+    }
+  }
+}
+
+export bannerAccent = frame : banner {
+  left: 0px,
+  top: 80px,
+  fill[0].color: colors.accent.accentTint,
+
+  cue {
+    fill[0].color: colors.accent.accent
+  }
+
+  message {
+    contents: copy.chatOptions.agentsHint
+  }
+}
+
+export bannerSuccess = frame : banner {
+  left: 0px,
+  top: 160px,
+  fill[0].color: colors.semantic.successTint,
+
+  cue {
+    fill[0].color: colors.semantic.success,
+    contents: success
+  }
+
+  message {
+    contents: copy.chatOptions.done
+  }
+}
+
+export bannerWarning = frame : banner {
+  left: 0px,
+  top: 240px,
+  fill[0].color: colors.semantic.warningTint,
+
+  cue {
+    fill[0].color: colors.semantic.warning,
+    contents: warning
+  }
+
+  message {
+    contents: copy.chatOptions.manualHint
+  }
+}
+
+export bannerDanger = frame : banner {
+  left: 0px,
+  top: 320px,
+  fill[0].color: colors.semantic.dangerTint,
+
+  cue {
+    fill[0].color: colors.semantic.danger,
+    contents: danger
+  }
+
+  message {
+    contents: copy.chatOptions.empty
+  }
+}
+
+export bannerWithAction = frame : banner {
+  left: 0px,
+  top: 400px,
+
+  action {
+    display: .visible
+  }
+}

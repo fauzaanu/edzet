@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton, Textarea } from '../ui'
+  import { PanelFrame, Button, IconButton, Textarea } from '../ui'
   import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, Layers, MessageSquarePlus, Mic, Paperclip, PenLine, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type Scope } from '../api/ai'
@@ -61,11 +61,11 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onremote, onclose, onsetup, reservedWidth = 0, canvasWidth, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
+  let { open, onremote, onclose, onsetup, reservedWidth = 0, canvasWidth, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onremote?: () => void; onclose: () => void; onsetup: () => void
-    /** Width of the rail and adjacent docks, or just the rail in overlay mode. */
-    reservedWidth?: number; canvasWidth?: number; overlay?: boolean
+    /** Width of the rail and adjacent docks. */
+    reservedWidth?: number; canvasWidth?: number
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
     sidebarOpen?: boolean
     /** A right-side panel shown in place of Chat at the same width; Chat stays mounted underneath. */
@@ -74,12 +74,10 @@
   } = $props()
   const fileLimit = 8
   let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
-  // Leave the canvas a comfortable width beside the open docks; chat overlays when that cannot fit.
-  const availableWidth = $derived(overlay ? Math.max(0, viewportWidth - reservedWidth) : viewportWidth)
-  const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, availableWidth))
-  const maxWidth = $derived(Math.min(maxSidebarWidth, maxChatWidth(availableWidth, reservedWidth, overlay, canvasWidth)))
+  const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, viewportWidth))
+  const maxWidth = $derived(Math.min(maxSidebarWidth, maxChatWidth(viewportWidth, reservedWidth, canvasWidth)))
   let dragWidth = $state<number>()
-  const width = $derived(clampChatWidth(dragWidth ?? appearance.value('chat-width'), availableWidth, reservedWidth, overlay, canvasWidth))
+  const width = $derived(clampChatWidth(dragWidth ?? appearance.value('chat-width'), viewportWidth, reservedWidth, canvasWidth))
   let resizeStart: { x: number; width: number; pointer: number } | undefined
   let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()
@@ -928,6 +926,7 @@
 
 <section id="bottom-chat" class="bottom-chat" class:resizing aria-label={open ? 'AI Chat' : panelTitle || 'Sidebar'} hidden={!sidebarOpen}
   style:--chat-width={width + 'px'}>
+  <PanelFrame />
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
   <div class="resize" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical"
     title="Drag to resize sidebar"
@@ -1345,7 +1344,6 @@
     grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
     padding-block-end: 12px;
     background: var(--chrome);
-    border-inline-start: 1px solid var(--line);
   }
   .bottom-chat[hidden] { display: none; }
   .pending-child { padding: 16px; overflow-wrap: anywhere; }
@@ -1386,6 +1384,7 @@
 
   /* Header: opaque, 44px like the top bar beside it, title + scope on the left, actions on the right. */
   .chat-header {
+    block-size: var(--h-workspace-header);
     position: sticky;
     inset-block-start: 0;
     z-index: var(--z-sticky);

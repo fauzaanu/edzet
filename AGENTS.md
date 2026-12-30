@@ -24,6 +24,7 @@ Before starting work, check for a local, gitignored `FACTORY.md` in the reposito
 
 Read **only** the guide(s) relevant to the area your task touches:
 
+- **Mobile-first design system, Elyx source and parity catalog** — [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
 - **Desktop UI, Svelte, CSS, popovers, modals, visual verification:** [docs/UI.md](docs/UI.md)
 - **Documents, Rich Documents (`docmodel`), vaults, templates, media, exports, HTML Design:** [docs/DOCUMENTS.md](docs/DOCUMENTS.md)
 - **Presentations, Slides, Design System v2, `slide-design`, PPTX:** [docs/PRESENTATIONS.md](docs/PRESENTATIONS.md)

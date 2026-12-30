@@ -103,11 +103,7 @@
     display: flex;
     flex-direction: column;
     min-inline-size: 0;
-    min-block-size: 46px;
-    margin: 0 8px 8px;
-    border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
-    border-radius: var(--r-card);
-    background: var(--file-panel);
+    min-block-size: 0;
     overflow: hidden;
   }
   .viewport {
@@ -120,7 +116,7 @@
     scroll-padding-block: 5px;
   }
   .viewport::-webkit-scrollbar { display: none; }
-  .contents { display: flow-root; padding: 5px 6px; container-type: inline-size; }
+  .contents { display: flow-root; padding-block: 3px 5px; padding-inline: 15px 5px; container-type: inline-size; }
   .contents.overflow { padding-inline-end: 17px; }
   .anchor {
     position: sticky;

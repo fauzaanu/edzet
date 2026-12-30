@@ -1,0 +1,71 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/controls/Input.elyx" as fields
+
+@variants(sliderMinimum, sliderMaximum, sliderFocused, sliderDisabled)
+export slider = frame {
+  doc: "Fit the available column. Split the track at the current value and reserve 48dp vertically for touch.",
+  meta: {code: "frontend/src/lib/ui/Slider.svelte"},
+  left: 40px,
+  top: 40px,
+  width: fields.fieldMetrics.column,
+  height: rhythm.height.choice,
+  layout: {grid: {columns: [3fr, .auto, 2fr], rows: 1fr, align-items: .center}},
+  children: [progress, thumb, remaining],
+
+  progress = frame {
+    width: 100%,
+    height: rhythm.spacing.tight,
+    fill: colors.accent.accentSolid,
+    corner-radius: [corners.radius.full, 0px, 0px, corners.radius.full]
+  }
+
+  thumb = frame {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    fill: colors.accent.accentSolid,
+    corner-radius: corners.radius.full
+  }
+
+  remaining = frame {
+    width: 100%,
+    height: rhythm.spacing.tight,
+    fill: colors.lines.fieldLine,
+    corner-radius: [0px, corners.radius.full, corners.radius.full, 0px]
+  }
+}
+
+export sliderMinimum = frame : slider {
+  left: 440px,
+  top: 40px,
+  layout.grid.columns: [0px, .auto, 1fr]
+}
+
+export sliderMaximum = frame : slider {
+  left: 40px,
+  top: 152px,
+  layout.grid.columns: [1fr, .auto, 0px]
+}
+
+export sliderFocused = frame : slider {
+  left: 440px,
+  top: 152px,
+  corner-radius: corners.radius.paper,
+  fill[0].color: colors.accent.selection
+}
+
+export sliderDisabled = frame : slider {
+  left: 40px,
+  top: 264px,
+  opacity: 0.55,
+
+  progress {
+    fill[0].color: colors.ink.quiet
+  }
+
+  thumb {
+    fill[0].color: colors.ink.quiet
+  }
+}

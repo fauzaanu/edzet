@@ -394,7 +394,8 @@ test('UI components wire IME guard, Masthead history for all 3 modes, WebKit scr
   assert.match(thaana, /handleUndoRedoKey\(event, false\)/)
 
   const masthead = read('../src/lib/components/Masthead.svelte')
-  assert.match(masthead, /\{#if titleShown\}\s*\{#key studio\.document\?\.id\}\s*<Popover label=\{t\('history'\)\}/)
+  assert.match(masthead, /\{#if titleShown\}\s*<IconButton label=\{t\('history'\)\}/)
+  assert.match(masthead, /tool === 'history'\}\s*\{#key studio\.document\?\.id\}/)
   assert.match(masthead, /aria-label="Undo"[^]*?onclick=\{\(\) => \{ close\(\); editor\.undo\(\) \}\}/)
   assert.match(masthead, /aria-label="Redo"[^]*?onclick=\{\(\) => \{ close\(\); editor\.redo\(\) \}\}/)
 

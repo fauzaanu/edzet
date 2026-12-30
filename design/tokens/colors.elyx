@@ -1,0 +1,76 @@
+import "design/tokens/colors.dark.elyx" as dark
+
+// Edzet Design System · run npm run sync:ui from frontend to regenerate.
+file {}
+
+@variants(dark.darkSurfaces)
+export surfaces = tokens {
+  frame: rgb(92.1569%, 92.9412%, 94.902%),
+  chrome: rgb(96.8627%, 97.2549%, 98.0392%),
+  paper: .white,
+  surface: rgb(93.3333%, 94.1176%, 95.6863%),
+  elevated: .white,
+  masthead: rgb(96.8627%, 97.2549%, 98.0392%, 94%),
+  pill: rgb(90.1961%, 91.3725%, 93.3333%),
+  glass: rgb(100%, 100%, 100%, 90%),
+  activeProject: rgb(90.5882%, 94.1176%, 100%),
+  treeActive: rgb(6.2745%, 9.4118%, 15.6863%, 7%),
+  overlay: rgb(9.0196%, 12.549%, 18.8235%, 22%)
+}
+
+@variants(dark.darkInk)
+export ink = tokens {
+  ink: rgb(10.5882%, 11.3725%, 12.9412%),
+  muted: rgb(31.3725%, 34.1176%, 39.2157%),
+  quiet: rgb(44.3137%, 47.451%, 53.3333%)
+}
+
+@variants(dark.darkLines)
+export lines = tokens {
+  line: rgb(6.2745%, 9.4118%, 15.6863%, 10%),
+  bezel: rgb(6.2745%, 9.4118%, 15.6863%, 13%),
+  fieldLine: rgb(6.2745%, 9.4118%, 15.6863%, 18%),
+  hover: rgb(6.2745%, 9.4118%, 15.6863%, 5.5%),
+  pressed: rgb(6.2745%, 9.4118%, 15.6863%, 10%)
+}
+
+@variants(dark.darkAccent)
+export accent = tokens {
+  accent: rgb(7.451%, 33.3333%, 67.451%),
+  accentSolid: rgb(10.1961%, 44.7059%, 90.1961%),
+  accentTint: rgb(10.1961%, 44.7059%, 90.1961%, 10%),
+  selection: rgb(10.1961%, 44.7059%, 90.1961%, 13%),
+  primary: rgb(10.1961%, 44.7059%, 90.1961%),
+  onAccent: .white
+}
+
+@variants(dark.darkSemantic)
+export semantic = tokens {
+  success: rgb(9.4118%, 50.1961%, 21.9608%),
+  warning: rgb(69.0196%, 37.6471%, 0%),
+  danger: rgb(85.098%, 18.8235%, 14.5098%),
+  dangerSolid: rgb(85.098%, 18.8235%, 14.5098%),
+  successTint: rgb(9.4118%, 50.1961%, 21.9608%, 10%),
+  warningTint: rgb(69.0196%, 37.6471%, 0%, 10%),
+  dangerTint: rgb(85.098%, 18.8235%, 14.5098%, 10%),
+  highlight: rgb(99.2157%, 83.9216%, 38.8235%, 45%)
+}
+
+@variants(dark.darkBrand)
+export brand = tokens {
+  aiLime: rgb(40.7843%, 62.7451%, 0%),
+  aiGreen: rgb(0%, 60%, 36.0784%),
+  aiTeal: rgb(0%, 53.3333%, 47.451%),
+  aiHalo: rgb(0%, 73.7255%, 47.0588%)
+}
+
+@variants(dark.darkControls)
+export controls = tokens {
+  choiceBg: rgb(93.3333%, 94.1176%, 95.6863%),
+  choiceSelected: .white,
+  controlWhite: .white,
+  shade: .black,
+  railActiveBg: rgb(11.3725%, 13.3333%, 16.0784%),
+  railActiveInk: .white,
+  railActiveHover: rgb(16.8627%, 19.2157%, 23.1373%)
+}

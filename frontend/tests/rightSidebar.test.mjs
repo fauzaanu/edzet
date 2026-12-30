@@ -234,3 +234,29 @@ test('individual plugin dock widths follow registration, docking, resize and res
   layout.unregister(a)
   layout.unregister(b)
 })
+
+test('History, Export and Appearance share a resizable slot independently of Files and Citations', () => {
+  layout.open('files')
+  layout.open('citations')
+  const docks = layout.active
+  try {
+    layout.selectTool('history')
+    assert.equal(layout.tool, 'history')
+    layout.resize('tools', 350, false)
+    assert.equal(layout.toolWidth, 350)
+    layout.persist()
+    layout.selectTool('export')
+    assert.deepEqual([layout.tool, layout.toolWidth], ['export', 350])
+    assert.equal(layout.visible('files'), true)
+    assert.equal(layout.visible('citations'), true)
+    layout.selectTool('appearance')
+    assert.equal(layout.tool, 'appearance')
+    layout.selectTool('appearance')
+    assert.deepEqual([layout.tool, layout.toolWidth], [null, 0])
+    assert.deepEqual(layout.active, docks)
+  } finally {
+    layout.selectTool(null)
+    layout.resize('tools', 320)
+    layout.close('citations')
+  }
+})

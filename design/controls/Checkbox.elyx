@@ -1,0 +1,98 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/resources/assets/check.svg" as checkGlyph
+import "design/resources/assets/minus.svg" as minusGlyph
+
+@variants(
+  checkboxChecked,
+  checkboxIndeterminate,
+  checkboxFocused,
+  checkboxDisabled,
+  checkboxCheckedDisabled,
+  checkboxAndroidChecked
+)
+export checkbox = frame {
+  doc: "Pair the mark with a tappable label in a 48dp row. Use the dash for a partial selection.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ComposerTools.kt#optionsPanel",
+    code: "frontend/src/lib/ui/Checkbox.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: typeScale.fontSize.icon,
+  height: typeScale.fontSize.icon,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  fill: colors.surfaces.surface,
+  border: colors.lines.fieldLine,
+  corner-radius: corners.radius.paper,
+  children: mark,
+
+  mark = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    display: .none,
+    fill: colors.accent.onAccent,
+    contents: checkGlyph,
+    sizing: .fit
+  }
+}
+
+export checkboxChecked = frame : checkbox {
+  left: 275px,
+  top: 40px,
+  border[0].visible: .false,
+  fill[0].color: colors.accent.accentSolid,
+
+  mark {
+    display: .visible
+  }
+}
+
+export checkboxIndeterminate = frame : checkbox {
+  left: 510px,
+  top: 40px,
+  border[0].visible: .false,
+  fill[0].color: colors.accent.accentSolid,
+
+  mark {
+    display: .visible,
+    contents: minusGlyph
+  }
+}
+
+export checkboxFocused = frame : checkbox {
+  left: 40px,
+  top: 136px,
+  border[0].color: colors.accent.accent,
+  fill[0].color: colors.accent.selection
+}
+
+export checkboxDisabled = frame : checkbox {
+  left: 275px,
+  top: 136px,
+  opacity: 0.55
+}
+
+export checkboxCheckedDisabled = frame : checkbox {
+  left: 510px,
+  top: 136px,
+  opacity: 0.55,
+  border[0].visible: .false,
+  fill[0].color: colors.ink.quiet,
+
+  mark {
+    display: .visible
+  }
+}
+
+export checkboxAndroidChecked = frame : checkbox {
+  left: 40px,
+  top: 232px,
+  fill[0].visible: .false,
+
+  mark {
+    fill[0].color: colors.accent.accent,
+    display: .visible
+  }
+}

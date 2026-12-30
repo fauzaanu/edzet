@@ -105,8 +105,9 @@ test('native resources follow the desktop palette, opacity, type and shared chat
   assert.equal(androidColor('#fff'), '#ffffff')
   assert.throws(() => androidColor('red'), /Unsupported/)
   const tree = readFileSync(new URL('../src/lib/components/DocumentTree.svelte', import.meta.url), 'utf8')
-  const active = /\.card\.active\s*\{\s*--project-bg:\s*([^;]+)/.exec(tree)?.[1]
-  assert.ok(active === 'var(--active-project)' || sheet.includes('--active-project: ' + active + ';'))
+  assert.match(tree, /\.active > \.project-head \{ background: var\(--tree-active\); \}/)
+  assert.match(files['res/values/colors.xml'], /name="tree_active"/)
+  assert.match(files['res/values/colors.xml'], /name="active_project"/)
   assert.match(files['res/values/colors.xml'], /name="focus_ring">@color\/accent/)
   assert.match(files['res/values/colors.xml'], /name="on_accent">#ffffff/)
   assert.match(files['res/values-night/colors.xml'], /name="on_accent">#141518/)

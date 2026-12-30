@@ -1,0 +1,114 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/controls/Input.elyx" as fields
+
+@variants(
+  fileInputSelected,
+  fileInputHover,
+  fileInputFocused,
+  fileInputDisabled,
+  fileInputDhivehi
+)
+export fileInput = frame {
+  doc: "Let the native picker supply the action label. Keep the filename beside it and allow 48dp for the Android action.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/MainActivity.kt#pickFiles",
+    code: "frontend/src/lib/ui/FileInput.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: fields.fieldMetrics.column,
+  height: rhythm.height.control,
+  layout: {
+    grid: {
+      columns: [.auto, 1fr],
+      rows: 1fr,
+      column-gap: rhythm.spacing.base,
+      align-items: .center
+    }
+  },
+  overflow: .clip,
+  children: [picker, filename],
+
+  picker = frame {
+    height: rhythm.height.control,
+    layout: {stack: {align-items: .center}},
+    fill: colors.surfaces.surface,
+    corner-radius: corners.radius.control,
+    padding: [0px, rhythm.spacing.base],
+    children: label,
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: copy.catalog.search,
+      font-size: typeScale.fontSize.control
+    }
+  }
+
+  filename = text {
+    fill: colors.ink.muted,
+    contents: copy.chatOptions.none,
+    font-size: typeScale.fontSize.control
+  }
+}
+
+export fileInputSelected = frame : fileInput {
+  left: 440px,
+  top: 40px,
+
+  filename {
+    contents: copy.catalog.english
+  }
+}
+
+export fileInputHover = frame : fileInput {
+  left: 40px,
+  top: 152px,
+
+  picker {
+    fill[0].color: colors.lines.hover
+  }
+}
+
+export fileInputFocused = frame : fileInput {
+  left: 440px,
+  top: 152px,
+
+  picker {
+    fill[0].color: colors.accent.selection,
+
+    label {
+      fill[0].color: colors.accent.accent
+    }
+  }
+}
+
+export fileInputDisabled = frame : fileInput {
+  left: 40px,
+  top: 264px,
+
+  picker {
+    label {
+      fill[0].color: colors.ink.quiet
+    }
+  }
+
+  filename {
+    fill[0].color: colors.ink.quiet
+  }
+}
+
+export fileInputDhivehi = frame : fileInput {
+  left: 440px,
+  top: 264px,
+
+  filename {
+    contents: copy.catalog.dhivehi,
+    font-family: "Faruma"
+  }
+}

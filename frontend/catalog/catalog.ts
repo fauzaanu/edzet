@@ -1,0 +1,69 @@
+import { readProps, writeProps } from './props'
+import manifest from './android/manifest.json'
+import { accentPresets, defaultAccent } from '$lib/accent'
+import { semanticTokens } from '$lib/appearance/tokens'
+
+export const groups = {
+  'Overview & Tokens': ['Tokens', 'Spacing', 'Radii', 'Typography', 'Matrix'],
+  Actions: ['Button', 'IconButton'],
+  Fields: ['Input', 'SearchInput', 'Textarea', 'Select', 'ColorInput', 'FileInput', 'Slider'],
+  Choices: ['SegmentedControl', 'Switch', 'Checkbox', 'Radio', 'Tabs'],
+  Feedback: ['Badge', 'Banner', 'EmptyState'],
+  Structure: ['PanelHeader', 'Section', 'ListRow', 'ScrollArea'],
+  Overlays: ['Modal', 'Popover', 'DropdownMenu', 'Tooltip'],
+  'Shared Blocks': ['ChatOptions'],
+} as const
+
+export type Page = (typeof groups)[keyof typeof groups][number]
+export const pages: Page[] = Object.values(groups).flat()
+export const overview: Partial<Record<Page, string>> = {
+  Tokens: 'Color ladder', Spacing: 'Spacing & heights', Radii: 'Radii', Typography: 'Type scale', Matrix: 'Parity matrix',
+}
+export const native = new Map(manifest.components.map(item => [item.id, item]))
+const shots = import.meta.glob<string>('./android/*.png', { eager: true, query: '?url', import: 'default' })
+export const imageUrl = (file: string) => shots['./android/' + file]
+
+export const accents = [
+  { id: 'blue', label: 'Edzet Blue', seed: defaultAccent },
+  { id: 'teal', label: 'Lagoon Teal', seed: accentPresets.find(([name]) => name === 'Teal')![1] },
+  { id: 'emerald', label: 'Forest Emerald', seed: '#188038' },
+  { id: 'slate', label: 'Slate', seed: '#475569' },
+]
+export const sliders = semanticTokens.filter(token => ['ui-scale', 'ui-density', 'ui-radius'].includes(token.id))
+export const modes = ['parity', 'desktop', 'mobile']
+export function choices(values: readonly string[]) {
+  return values.map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) }))
+}
+
+export function readRoute() {
+  const query = new URLSearchParams(location.search)
+  const page = pages.find(item => item.toLowerCase() === location.hash.slice(1).toLowerCase()) ?? 'Button'
+  const appearance: Record<string, number> = {}
+  for (const { id, min, max, step, defaultValue } of sliders) {
+    const value = Number(query.get(id) ?? defaultValue)
+    appearance[id] = value >= min && value <= max && (value - min) % step === 0 ? value : defaultValue
+  }
+  return {
+    page, appearance, props: readProps(query),
+    theme: query.get('theme') === 'dark' ? 'dark' as const : 'light' as const,
+    rtl: query.has('rtl') && query.get('rtl') !== '0',
+    view: modes.find(mode => query.get('view') === mode) ?? 'parity',
+    accent: accents.find(option => query.get('accent') === option.id)?.id ?? 'blue',
+  }
+}
+export type Route = ReturnType<typeof readRoute>
+
+export function routeUrl(route: Route) {
+  const url = new URL(location.href)
+  url.hash = route.page
+  url.search = ''
+  if (route.theme !== 'light') url.searchParams.set('theme', route.theme)
+  if (route.rtl) url.searchParams.set('rtl', '1')
+  if (route.view !== 'parity') url.searchParams.set('view', route.view)
+  if (route.accent !== 'blue') url.searchParams.set('accent', route.accent)
+  for (const { id, defaultValue } of sliders) {
+    if (route.appearance[id] !== defaultValue) url.searchParams.set(id, String(route.appearance[id]))
+  }
+  writeProps(url.searchParams, route.props)
+  return url
+}

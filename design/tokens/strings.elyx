@@ -1,0 +1,38 @@
+// Edzet Design System · run npm run sync:ui from frontend to regenerate.
+export chatOptions = tokens {
+  title: "Chat options",
+  skills: "Skills",
+  mode: "Skills mode",
+  manual: "Manual",
+  auto: "Auto",
+  autoHint: "AI reads enabled skills on demand.",
+  manualHint: "Only checked skills are sent. AI cannot read other skills.",
+  all: "All",
+  none: "None",
+  filter: "Filter skills",
+  filterThreshold: 5,
+  empty: "No skills are enabled. Turn skills on in Plugins Studio or Settings.",
+  noMatch: "No skills match.",
+  agents: "Sub-agents",
+  agentsHint: "Allow this chat to delegate image generation, research, and reviews.",
+  on: "On",
+  off: "Off",
+  done: "Done"
+}
+
+export catalog = tokens {
+  title: "Edzet Design System",
+  english: "Island field notes",
+  dhivehi: "ދިވެހި ލިޔުން",
+  controls: "Controls",
+  blocks: "Blocks",
+  screens: "Screens",
+  defaultState: "Default",
+  hover: "Hover",
+  pressed: "Pressed",
+  selected: "Selected",
+  disabled: "Disabled",
+  save: "Save",
+  cancel: "Cancel",
+  search: "Search"
+}

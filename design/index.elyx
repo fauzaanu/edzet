@@ -1,0 +1,302 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/strings.elyx" as copy
+import "design/screens/AndroidRemoteChat.elyx" as android
+import "design/controls/AndroidControls.elyx" as native
+import "design/resources/assets/arrow-left.svg" as arrow
+import "design/resources/assets/edzet.svg" as logo
+import "design/controls/SegmentedControl.elyx" as choices
+import "design/controls/Switch.elyx" as toggle
+import "design/screens/DesktopWorkspace.elyx" as desktop
+import "design/controls/Badge.elyx" as badges
+
+metrics = tokens {
+  previewWidth: 936,
+  previewHeight: 585
+}
+
+export welcome = frame {
+  layout: {stack: {direction: .column, item-gap: rhythm.height.choice}},
+  fill: colors.surfaces.chrome,
+  padding: rhythm.height.control,
+  children: [masthead, architecture, examples],
+
+  masthead = frame {
+    width: 100%,
+    layout: {stack: {justify-content: .space-between, align-items: .center}},
+    children: [branding, description],
+
+    branding = frame {
+      layout: {stack: {align-items: .center, item-gap: rhythm.spacing.md}},
+      children: [mark, title],
+
+      mark = asset {
+        width: rhythm.height.workspaceHeader,
+        height: rhythm.height.workspaceHeader,
+        contents: logo,
+        sizing: .fit
+      }
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: copy.catalog.title,
+        font-size: ts.fontSize.fs28,
+        font-style: "SemiBold"
+      }
+    }
+
+    description = text {
+      fill: colors.ink.muted,
+      contents: "Design at 360 dp first. Match the same actions on desktop.",
+      font-size: ts.fontSize.fs15
+    }
+  }
+
+  architecture = frame {
+    width: 100%,
+    layout: {stack: {justify-content: .space-between, align-items: .center}},
+    fill: colors.surfaces.paper,
+    border: colors.lines.line,
+    corner-radius: corners.radius.card,
+    padding: rhythm.spacing.section,
+    children: [
+      tokensLayer,
+      step1,
+      controls,
+      step2,
+      blocks,
+      step3,
+      screens,
+      step4,
+      flows
+    ],
+
+    tokensLayer = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+      children: [title, detail],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: "Tokens",
+        font-size: ts.fontSize.fs16,
+        font-style: "SemiBold"
+      }
+
+      detail = text {
+        fill: colors.ink.muted,
+        contents: "Color, type and spacing",
+        font-size: ts.fontSize.fs13
+      }
+    }
+
+    step1 = asset {
+      width: ts.fontSize.fs20,
+      height: ts.fontSize.fs20,
+      transform: [-1, 0, 0, 0, 1, 0],
+      fill: colors.brand.aiTeal,
+      contents: arrow
+    }
+
+    controls = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+      children: [title, detail],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: copy.catalog.controls,
+        font-size: ts.fontSize.fs16,
+        font-style: "SemiBold"
+      }
+
+      detail = text {
+        fill: colors.ink.muted,
+        contents: "Shared UI primitives",
+        font-size: ts.fontSize.fs13
+      }
+    }
+
+    step2 = asset {
+      width: ts.fontSize.fs20,
+      height: ts.fontSize.fs20,
+      transform: [-1, 0, 0, 0, 1, 0],
+      fill: colors.brand.aiTeal,
+      contents: arrow
+    }
+
+    blocks = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+      children: [title, detail],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: copy.catalog.blocks,
+        font-size: ts.fontSize.fs16,
+        font-style: "SemiBold"
+      }
+
+      detail = text {
+        fill: colors.ink.muted,
+        contents: "Reusable interactions",
+        font-size: ts.fontSize.fs13
+      }
+    }
+
+    step3 = asset {
+      width: ts.fontSize.fs20,
+      height: ts.fontSize.fs20,
+      transform: [-1, 0, 0, 0, 1, 0],
+      fill: colors.brand.aiTeal,
+      contents: arrow
+    }
+
+    screens = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+      children: [title, detail],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: copy.catalog.screens,
+        font-size: ts.fontSize.fs16,
+        font-style: "SemiBold"
+      }
+
+      detail = text {
+        fill: colors.ink.muted,
+        contents: "Android and desktop",
+        font-size: ts.fontSize.fs13
+      }
+    }
+
+    step4 = asset {
+      width: ts.fontSize.fs20,
+      height: ts.fontSize.fs20,
+      transform: [-1, 0, 0, 0, 1, 0],
+      fill: colors.brand.aiTeal,
+      contents: arrow
+    }
+
+    flows = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+      children: [title, detail],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: "Flows",
+        font-size: ts.fontSize.fs16,
+        font-style: "SemiBold"
+      }
+
+      detail = text {
+        fill: colors.ink.muted,
+        contents: "Connected screens",
+        font-size: ts.fontSize.fs13
+      }
+    }
+  }
+
+  examples = frame {
+    layout: {stack: {item-gap: rhythm.height.choice}},
+    children: [mobile, studio],
+
+    mobile = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.md}},
+      children: [label, chat],
+
+      label = text {
+        fill: colors.ink.ink,
+        contents: "Android Remote",
+        font-size: ts.fontSize.fs17,
+        font-style: "SemiBold"
+      }
+
+      chat = frame : android.androidRemoteChat {
+        border[0].color: colors.lines.bezel,
+        border[0].position: .outside
+      }
+    }
+
+    studio = frame {
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.md}},
+      children: [label, preview, shared],
+
+      label = text {
+        fill: colors.ink.ink,
+        contents: "Desktop workspace",
+        font-size: ts.fontSize.fs17,
+        font-style: "SemiBold"
+      }
+
+      preview = frame {
+        width: metrics.previewWidth,
+        height: metrics.previewHeight,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        children: workspace,
+
+        workspace = frame : desktop.desktopWorkspace {
+          transform: [0.65, 0, 0, 0, 0.65, 0]
+        }
+      }
+
+      shared = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.md}},
+        fill: colors.surfaces.paper,
+        border: colors.lines.line,
+        corner-radius: corners.radius.card,
+        padding: rhythm.height.choice,
+        children: [title, samples, hint],
+
+        title = text {
+          fill: colors.ink.ink,
+          contents: "Shared controls",
+          font-size: ts.fontSize.fs17,
+          font-style: "SemiBold"
+        }
+
+        samples = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [field, save, mode, agents, status],
+
+          field = frame : native.androidFieldValue {}
+
+          save = frame : native.androidButtonPrimary {}
+
+          mode = frame : choices.segmentedControl {}
+
+          agents = frame {
+            height: rhythm.height.androidTouch,
+            layout: {
+              stack: {align-items: .center, item-gap: rhythm.spacing.base}
+            },
+            children: [label, state],
+
+            label = text {
+              fill: colors.ink.ink,
+              contents: copy.chatOptions.agents,
+              font-size: ts.fontSize.fs13
+            }
+
+            state = frame : toggle.switchOn {}
+          }
+
+          status = frame : badges.badgeSuccess {
+            label {
+              contents: "Saved"
+            }
+          }
+        }
+
+        hint = text {
+          fill: colors.ink.muted,
+          contents: "Review control states in DesignSystemCatalog and compare the two Chat options layouts in PlatformParity.",
+          font-size: ts.fontSize.fs14
+        }
+      }
+    }
+  }
+}

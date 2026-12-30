@@ -1,0 +1,110 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/sliders.svg" as adjust
+import "design/resources/assets/info.svg" as info
+import "design/controls/IconButton.elyx" as icons
+
+metrics = tokens {
+  offset: 6,
+  limit: 288
+}
+
+@variants(tooltipHover, tooltipFocus, tooltipWrapped)
+export tooltip = frame {
+  doc: "Give the trigger its own accessible label. Keep the hint brief and leave room for viewport collision handling.",
+  meta: {code: "frontend/src/lib/ui/Tooltip.svelte"},
+  left: 0px,
+  top: 0px,
+  layout: {
+    stack: {direction: .column, align-items: .center, item-gap: metrics.offset}
+  },
+  children: [trigger, bubble],
+
+  trigger = frame : icons.iconButton {
+    glyph {
+      contents: adjust
+    }
+  }
+
+  bubble = frame {
+    max-width: metrics.limit,
+    display: .none,
+    layout: {stack: {}},
+    fill: colors.surfaces.elevated,
+    border: {color: colors.lines.bezel, position: .outside},
+    shadow: {
+      drop-shadow: {
+        color: colors.lines.bezel,
+        offset: point(0px, 2px),
+        blur-radius: corners.radius.option
+      }
+    },
+    corner-radius: corners.radius.popup,
+    padding: [rhythm.spacing.tight, rhythm.spacing.base],
+    children: hint,
+
+    hint = text {
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.title,
+      font-size: typeScale.fontSize.fs12,
+      line-height: 1.5
+    }
+  }
+}
+
+export tooltipHover = frame : tooltip {
+  left: 0px,
+  top: 112px,
+
+  trigger {
+    fill[0].color: colors.lines.hover
+  }
+
+  bubble {
+    display: .visible
+  }
+}
+
+export tooltipFocus = frame : tooltip {
+  left: 0px,
+  top: 256px,
+
+  trigger {
+    fill[0].color: colors.accent.selection,
+
+    glyph {
+      fill[0].color: colors.accent.accent
+    }
+  }
+
+  bubble {
+    display: .visible
+  }
+}
+
+export tooltipWrapped = frame : tooltip {
+  left: 0px,
+  top: 400px,
+
+  trigger {
+    fill[0].color: colors.lines.hover,
+
+    glyph {
+      contents: info
+    }
+  }
+
+  bubble {
+    width: metrics.limit,
+
+    hint {
+      width: 100%,
+      contents: copy.chatOptions.agentsHint
+    }
+
+    display: .visible
+  }
+}

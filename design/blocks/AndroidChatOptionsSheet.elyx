@@ -1,0 +1,244 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/strings.elyx" as copy
+import "design/controls/AndroidControls.elyx" as native
+import "design/controls/SegmentedControl.elyx" as choices
+import "design/controls/SearchInput.elyx" as search
+import "design/controls/Checkbox.elyx" as checks
+import "design/controls/ListRow.elyx" as rows
+import "design/controls/Switch.elyx" as toggle
+
+export viewport = tokens {
+  phone: 360,
+  height: 780,
+  sample: 424,
+  content: 328
+}
+
+export androidChatOptionsSheet = frame : native.androidBottomSheet {
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ComposerTools.kt#optionsPanel"
+  },
+  left: 0px,
+  top: 0px,
+  width: viewport.phone,
+
+  body {
+    overrides: [
+      insert(form, after = .nil),
+      remove(native.androidBottomSheet.body.message),
+      remove(native.androidBottomSheet.body.searchField)
+    ],
+    padding-top: rhythm.spacing.tight,
+    padding-bottom: rhythm.spacing.base
+  }
+
+  heading {
+    close {
+      width: rhythm.height.androidTouch,
+      height: rhythm.height.androidTouch
+    }
+  }
+
+  form = frame : optionsForm {
+    left: viewport.sample,
+    width: 100%
+  }
+}
+
+// Share the complete ordered form with the compact desktop modal.
+export optionsForm = frame {
+  left: viewport.sample,
+  top: 0px,
+  width: viewport.content,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.paper,
+  children: [mode, quick, filter, skills, agents, explanation],
+
+  mode = frame {
+    width: 100%,
+    height: rhythm.height.androidTouch,
+    layout: {stack: {justify-content: .space-between, align-items: .center}},
+    children: [title, selection],
+
+    title = text {
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.skills,
+      font-size: ts.fontSize.fs13,
+      font-style: "SemiBold"
+    }
+
+    selection = frame : choices.segmentedControl {}
+  }
+
+  quick = frame {
+    width: 100%,
+    layout: {
+      grid: {columns: [1fr, .auto, .auto], rows: .auto, align-items: .center}
+    },
+    children: [hint, all, none],
+
+    hint = text {
+      width: 100%,
+      fill: colors.ink.muted,
+      contents: copy.chatOptions.manualHint,
+      font-size: ts.fontSize.fs12,
+      line-height: 1.4
+    }
+
+    all = frame : native.androidButtonQuiet {
+      face {
+        label {
+          fill[0].color: colors.accent.accent,
+          contents: copy.chatOptions.all
+        }
+      }
+    }
+
+    none = frame : native.androidButtonQuiet {
+      face {
+        label {
+          fill[0].color: colors.accent.accent,
+          contents: copy.chatOptions.none
+        }
+      }
+    }
+  }
+
+  filter = frame {
+    width: 100%,
+    height: rhythm.height.androidTouch,
+    layout: {stack: {align-items: .center}},
+    children: input,
+
+    input = frame : search.searchInputFilter {
+      width: 100%
+    }
+  }
+
+  skills = frame {
+    width: 100%,
+    layout: {stack: {direction: .column}},
+    padding-bottom: rhythm.spacing.base,
+    children: [notes, edit, citations, language, layoutSkill, summary],
+
+    notes = frame : rows.listRow {
+      width: 100%,
+      height: rhythm.height.androidTouch,
+      overrides: [insert(box, after = .nil), remove(rows.listRow.glyph)],
+
+      label {
+        contents: "island-notes"
+      }
+
+      box = frame : checks.checkboxAndroidChecked {}
+    }
+
+    edit = frame : rows.listRow {
+      width: 100%,
+      height: rhythm.height.androidTouch,
+      overrides: [insert(box, after = .nil), remove(rows.listRow.glyph)],
+
+      label {
+        contents: "copy-edit"
+      }
+
+      box = frame : checks.checkbox {
+        fill[0].visible: .false
+      }
+    }
+
+    citations = frame : rows.listRow {
+      width: 100%,
+      height: rhythm.height.androidTouch,
+      overrides: [insert(box, after = .nil), remove(rows.listRow.glyph)],
+
+      label {
+        contents: "citations"
+      }
+
+      box = frame : checks.checkbox {
+        fill[0].visible: .false
+      }
+    }
+
+    language = frame : rows.listRow {
+      width: 100%,
+      height: rhythm.height.androidTouch,
+      overrides: [insert(box, after = .nil), remove(rows.listRow.glyph)],
+
+      label {
+        contents: copy.catalog.dhivehi,
+        font-size: ts.fontSize.fs16,
+        font-family: "Faruma",
+        font-style: "Regular",
+        align: .right
+      }
+
+      box = frame : checks.checkboxAndroidChecked {}
+    }
+
+    layoutSkill = frame : rows.listRow {
+      width: 100%,
+      height: rhythm.height.androidTouch,
+      overrides: [insert(box, after = .nil), remove(rows.listRow.glyph)],
+
+      label {
+        contents: "layout"
+      }
+
+      box = frame : checks.checkbox {
+        fill[0].visible: .false
+      }
+    }
+
+    summary = frame : rows.listRow {
+      width: 100%,
+      height: rhythm.height.androidTouch,
+      overrides: [insert(box, after = .nil), remove(rows.listRow.glyph)],
+
+      label {
+        contents: "summaries"
+      }
+
+      box = frame : checks.checkbox {
+        fill[0].visible: .false
+      }
+    }
+  }
+
+  agents = frame {
+    width: 100%,
+    height: rhythm.height.androidTouch,
+    layout: {stack: {justify-content: .space-between, align-items: .center}},
+    border: {color: colors.lines.line, sides: .top},
+    children: [label, target],
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.agents,
+      font-size: ts.fontSize.fs13,
+      font-style: "SemiBold"
+    }
+
+    target = frame {
+      width: rhythm.height.androidTouch,
+      height: rhythm.height.androidTouch,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      children: state,
+
+      state = frame : toggle.switchOn {}
+    }
+  }
+
+  explanation = text {
+    width: 100%,
+    fill: colors.ink.muted,
+    contents: copy.chatOptions.agentsHint,
+    font-size: ts.fontSize.fs12,
+    line-height: 1.4
+  }
+}

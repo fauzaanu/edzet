@@ -1,0 +1,173 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/chevron-down.svg" as down
+import "design/controls/Button.elyx" as buttons
+
+metrics = tokens {
+  menuWidth: 168,
+  offset: 6
+}
+
+@variants(
+  dropdownMenuOpen,
+  dropdownMenuHighlighted,
+  dropdownMenuDisabled,
+  dropdownMenuRtl
+)
+export dropdownMenu = frame {
+  doc: "Use for commands. Leave a 12px viewport gutter and scroll long menus. Follow the direction of the trigger.",
+  meta: {code: "frontend/src/lib/ui/DropdownMenu.svelte"},
+  left: 0px,
+  top: 0px,
+  layout: {stack: {direction: .column, item-gap: metrics.offset}},
+  children: [trigger, menu],
+
+  trigger = frame : buttons.button {
+    overrides: [insert(chevron, after = buttons.button.label)],
+
+    label {
+      contents: copy.chatOptions.skills
+    }
+
+    chevron = asset {
+      width: typeScale.fontSize.fs14,
+      height: typeScale.fontSize.fs14,
+      fill: colors.ink.ink,
+      contents: down,
+      sizing: .fit
+    }
+  }
+
+  menu = frame {
+    width: metrics.menuWidth,
+    display: .none,
+    layout: {stack: {direction: .column}},
+    fill: colors.surfaces.elevated,
+    border: {color: colors.lines.bezel, position: .outside},
+    shadow: {
+      drop-shadow: {
+        color: colors.lines.bezel,
+        offset: point(0px, 2px),
+        blur-radius: corners.radius.option
+      }
+    },
+    corner-radius: corners.radius.popup,
+    overflow: .scroll,
+    padding: rhythm.spacing.tight,
+    children: [search, save, cancel],
+
+    search = frame {
+      width: 100%,
+      layout: {stack: {}},
+      corner-radius: corners.radius.chip,
+      padding: [rhythm.spacing.tight, rhythm.spacing.base],
+      children: label,
+
+      label = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: copy.catalog.search,
+        font-size: typeScale.fontSize.fs13,
+        line-height: 1.5
+      }
+    }
+
+    save = frame : search {
+      label {
+        contents: copy.catalog.save
+      }
+    }
+
+    cancel = frame : search {
+      label {
+        contents: copy.catalog.cancel
+      }
+    }
+  }
+}
+
+export dropdownMenuOpen = frame : dropdownMenu {
+  left: 0px,
+  top: 112px,
+
+  menu {
+    display: .visible
+  }
+}
+
+export dropdownMenuHighlighted = frame : dropdownMenu {
+  left: 0px,
+  top: 320px,
+
+  menu {
+    search {
+      fill[0].color: colors.accent.selection,
+
+      label {
+        fill[0].color: colors.accent.accent
+      }
+    }
+
+    display: .visible
+  }
+}
+
+export dropdownMenuDisabled = frame : dropdownMenu {
+  left: 0px,
+  top: 528px,
+
+  menu {
+    save {
+      label {
+        fill[0].color: colors.ink.quiet
+      }
+    }
+
+    display: .visible
+  }
+}
+
+export dropdownMenuRtl = frame : dropdownMenu {
+  left: 0px,
+  top: 736px,
+  layout.stack.align-items: .end,
+
+  trigger {
+    overrides: [
+      move(buttons.button.label, after = dropdownMenu.trigger.chevron)
+    ],
+
+    label {
+      contents: copy.catalog.dhivehi,
+      font-family: "Faruma",
+      font-style: "Regular"
+    }
+  }
+
+  menu {
+    search {
+      label {
+        align: .right
+      }
+    }
+
+    save {
+      label {
+        align: .right
+      }
+    }
+
+    cancel {
+      label {
+        align: .right
+      }
+    }
+
+    display: .visible
+  }
+}

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -364,7 +364,7 @@ function changed(base) {
   return new Set(files.map(file => file.startsWith('frontend/') ? file.slice(9) : '../' + file))
 }
 
-function main() {
+async function main() {
   const { values: { strict, diff, base, prune }, positionals } = parseArgs({ allowPositionals: true, options: {
     strict: { type: 'boolean' }, diff: { type: 'boolean' }, base: { type: 'string' }, prune: { type: 'boolean' },
   } })
@@ -382,7 +382,12 @@ function main() {
       return file
     }))]
   } else {
-    syncAndroid()
+    syncAndroid(false)
+    // Standalone Android/UI lint fixtures have no Elyx project.
+    if (existsSync(resolve(root, '../elyx.json'))) {
+      const { syncElyx } = await import('./sync-elyx-ui.mjs')
+      syncElyx(false)
+    }
     if (diff) {
       const selected = changed(base ?? 'HEAD')
       files = files.filter(file => selected.has(file))
@@ -408,4 +413,4 @@ function main() {
   console.log(`UI lint · ${files.length} files · ${added.length} new · ${findings.length - added.length} legacy`)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

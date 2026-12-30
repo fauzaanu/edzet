@@ -55,13 +55,13 @@ test('global focus rule stays lower specificity and preserves active control sty
   assert.match(css, /\.timeline, \.scroller.*\[tabindex="0"\]:focus-visible/)
 })
 
-test('overlay chat stays inside viewport and escape guards respect open popovers', () => {
+test('docked chat stays inside viewport and escape guards respect open popovers', () => {
   const app = readFileSync(new URL('App.svelte', src), 'utf8')
   const exportToast = readFileSync(new URL('lib/components/ExportToast.svelte', src), 'utf8')
   const followToast = readFileSync(new URL('lib/ai/FollowToast.svelte', src), 'utf8')
   const status = readFileSync(new URL('lib/components/Status.svelte', src), 'utf8')
-  assert.match(app, /\.chat-sidebar\.overlay \{[^}]*max-inline-size: calc\(100% - var\(--rail-width, 0px\)\);/)
-  assert.match(app, /@media \(max-width: 900px\) \{\s*\.chat-sidebar \{[^}]*max-inline-size: calc\(100% - var\(--rail-width, 0px\)\);/)
+  assert.match(app, /\.chat-sidebar \{[^}]*max-inline-size: calc\(100% - var\(--appearance-rail-width, 40px\)\);/)
+  assert.doesNotMatch(app, /\.chat-sidebar\.overlay|\.chat-sidebar \{[^}]*position: absolute/)
   assert.match(app, /event\.key === 'Escape' && voice\.active && !document\.querySelector\('dialog:modal, :popover-open'\)/)
   assert.match(exportToast, /dialog:modal, :popover-open/)
   assert.match(followToast, /dialog:modal, :popover-open/)

@@ -176,11 +176,12 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="bench" aria-labelledby={titleId} bind:this={root} onkeydown={keydown}>
-  <header class="head">
-    <div class="heading">
-      <h1 id={titleId} tabindex="-1" bind:this={heading}><Gauge size={18} strokeWidth={1.75} aria-hidden="true" />{t('benchmarkTitle')}</h1>
-      <p>{suites || 'Run Dhivehi benchmarks across your models'}</p>
-    </div>
+  <header class="studio-header">
+    <h1 id={titleId} tabindex="-1" bind:this={heading}><Gauge size={16} strokeWidth={1.75} aria-hidden="true" />{t('benchmarkTitle')}</h1>
+    <IconButton label="Close" title="Close Benchmark" onclick={leave}><X size={16} /></IconButton>
+  </header>
+  <div class="head">
+    <p>{suites || 'Run Dhivehi benchmarks across your models'}</p>
     <div class="actions">
       {#if runs.length}
         <Select aria-label="Saved runs" value={view === 'results' ? summary?.id ?? '' : ''}
@@ -193,9 +194,8 @@
       {/if}
       <Button variant="primary" title="Set up a new benchmark run" disabled={view === 'setup' || !catalog}
         onclick={() => { view = 'setup'; error = '' }}><Plus size={15} strokeWidth={1.75} />New Run</Button>
-      <IconButton label="Close" title="Close Benchmark" onclick={leave}><X size={16} /></IconButton>
     </div>
-  </header>
+  </div>
 
   {#if error}<p class="alert error" role="alert">{error}</p>{/if}
 
@@ -279,12 +279,10 @@
 </section>
 
 <style>
-  .bench { container: bench / inline-size; flex: 1; min-inline-size: 0; min-block-size: 0; block-size: 100%; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 24px clamp(16px, 4vw, 40px) 40px; }
+  .bench { container: bench / inline-size; flex: 1; min-inline-size: 0; min-block-size: 0; block-size: 100%; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 0 clamp(16px, 4vw, 40px) 40px; }
+  .studio-header { margin-inline: clamp(-40px, -4vw, -16px); }
   .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
-  .heading { display: grid; gap: 2px; min-inline-size: 0; }
-  h1 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-22); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
-  h1:focus-visible { outline: none; }
-  .heading p { color: var(--quiet); font-size: var(--fs-12); font-family: var(--mono-font); }
+  .head p { color: var(--quiet); font-size: var(--fs-12); font-family: var(--mono-font); }
   .actions { min-inline-size: 0; max-inline-size: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .actions :global(select) { block-size: var(--h-control); max-inline-size: min(340px, 60vw, 100%); font-size: var(--fs-13); }
   .actions > :global(button) { block-size: var(--h-control); }

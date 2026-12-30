@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Explicit adb launch only. Keep the normal launcher and pairing flow unchanged. -->
+        <activity
+            android:name=".DesignSystemGalleryActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

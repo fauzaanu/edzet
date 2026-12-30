@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Button, IconButton } from './lib/ui'
+  import { Button, IconButton, PanelFrame } from './lib/ui'
+  import { createChromeShader } from './lib/ui/chromeShader'
   import { Tooltip as BitsTooltip } from 'bits-ui'
   import { t } from './lib/i18n.svelte'
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
-  import { onMount, tick, untrack, type Component } from 'svelte'
+  import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
   import { ArrowLeft, FolderOpen, BookMarked, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
@@ -22,8 +23,8 @@
   import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { appearance } from './lib/appearance/index.svelte'
-  import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldOverlayChat } from './lib/ai/chatLayout'
-  import { focusUnlessInChat, isFocusInChat, isTypingInChat, preserveChatFocusInContainer } from './lib/ai/chatFocus'
+  import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldCompactChat } from './lib/ai/chatLayout'
+  import { focusUnlessInChat, isFocusInChat, preserveChatFocusInContainer } from './lib/ai/chatFocus'
   import WorkingAgentIndicator from './lib/ai/WorkingAgentIndicator.svelte'
   import { chatThreads } from './lib/stores/chatThreads.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
@@ -76,6 +77,7 @@
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
   import { connectAppearance, connectSchedules, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
+  const chromeShader = createChromeShader()
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
   function railPanel(id: PanelId) {
@@ -116,7 +118,7 @@
   const visibleToolWidth = $derived(layout.visible('files') && !layout.isRight('files') ? toolWidth : 0)
   const railWidth = $derived(appearance.value('rail-width'))
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
-  layout.rightOpen = !shouldOverlayChat(window.innerWidth,
+  layout.rightOpen = !shouldCompactChat(window.innerWidth,
     layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline')
       .reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth) + untrack(() => railWidth)))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
@@ -159,7 +161,11 @@
   const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && ((item.id !== 'outline' && item.id !== 'citations') || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
   const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
-  const otherLeftWidth = $derived(leftPanels.reduce((sum, panel) =>
+  const showBrowserSidePane = $derived(
+    browserFeature.enabled && browserStore.sidePaneOpen && !pluginTab && !studioView,
+  )
+
+  const otherLeftWidth = $derived(layout.toolWidth + leftPanels.reduce((sum, panel) =>
     sum + (panel.visible && panel.id !== 'files' ? panel.width : 0), 0))
   const docks = $derived(leftPanels.filter(item => layout.visible(item.id)).map(item => {
     if (!browserWorkspace || item.id !== 'files') return item
@@ -170,9 +176,7 @@
   const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
   const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
   const rightToolWidth = $derived(rightPanel?.id === 'files' ? toolWidth : 0)
-  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, visibleToolWidth) + railWidth + rightToolWidth)
-  // Chat floats over the workspace when the docks would leave the canvas too little room beside it.
-  const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
+  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, visibleToolWidth + layout.toolWidth) + railWidth + rightToolWidth)
   // Budget from preferred panels, independent of the temporary visibility overrides.
   $effect.pre(() => {
     const filesPanel = leftPanels.find(panel => panel.id === 'files')
@@ -181,16 +185,19 @@
     const preferredLeftWidth = otherLeftWidth + preferredFilesWidth + preferredToolsWidth
     const preserveRight = isFocusInChat() || untrack(() => layout.rightOpen && layout.rightActive !== 'chat')
     if (!browserWorkspace) {
-      layout.setCompactPanels(false, shouldOverlayChat(windowWidth, preferredLeftWidth + railWidth), preserveRight)
+      const reserve = showBrowserSidePane ? 600 : 300
+      const compactFiles = !!(layout.tool || showBrowserSidePane) && windowWidth - preferredLeftWidth - railWidth < reserve
+      const budget = (compactFiles ? otherLeftWidth : preferredLeftWidth) + railWidth
+      layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budget + (showBrowserSidePane ? 320 : 0)), preserveRight)
       return
     }
     const remaining = windowWidth - railWidth - preferredLeftWidth - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
     const compactFiles = remaining < BROWSER_COMFORT_MIN
     const budgetDocks = otherLeftWidth + (compactFiles ? 0 : preferredFilesWidth + preferredToolsWidth) + railWidth
-    layout.setCompactPanels(compactFiles, shouldOverlayChat(windowWidth, budgetDocks), preserveRight)
+    layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budgetDocks), preserveRight)
   })
-  // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
-  const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
+  // Preserve 280px for the document and 320px for Browser before scrolling the workspace.
+  const canvasMinWidth = $derived(showBrowserSidePane ? 600 : Math.min(320, Math.max(240, windowWidth - dockWidth)))
   // The rail sits outside the scrolling workspace.
   const workspaceMinWidth = $derived(dockWidth - railWidth - rightToolWidth + canvasMinWidth)
   const workspaceItems = $derived([
@@ -283,10 +290,6 @@
       ? (browserStore.activeFileTitle || pluginTab?.title || 'Browser')
       : (pluginTab?.title ?? ''),
   )
-  const showBrowserSidePane = $derived(
-    browserFeature.enabled && browserStore.sidePaneOpen && !pluginTab && !studioView,
-  )
-
   let triedBrowserOpen = $state('')
 
   function openRecorderStudioTab() {
@@ -395,7 +398,6 @@
 
   function toggleSettings() {
     markUserNavigation()
-    beforeAppearance = undefined
     if (studioView === 'settings') studioView = null
     else openSettings()
   }
@@ -466,7 +468,6 @@
     pluginModalOpen,
     chatOverlayOpen: false,
   }))
-  const hasTopOverlay = $derived(blockingOverlay || (chatOverlay && layout.rightOpen))
   const hasBrowserOverlay = $derived(hasActiveAppOverlay({
     panel,
     paletteOpen,
@@ -474,14 +475,14 @@
     pageStylesOpen,
     contextMenuOpen: contextMenu.occludesBrowser,
     pluginModalOpen,
-    chatOverlayOpen: chatOverlay && layout.rightOpen,
+    chatOverlayOpen: false,
   }))
   $effect(() => {
     if (!browserFeature.enabled || !hasBrowserOverlay) return
     return untrack(() => browserStore.pushOverlay())
   })
   $effect(() => {
-    void [plugins.safeMode.active, plugins.toasts.length, Boolean(plugins.activePublish), Boolean(exported)]
+    void [plugins.safeMode.active, plugins.toasts.length, Boolean(plugins.activePublish), Boolean(exported), dockWidth, layout.rightOpen]
     if (!browserFeature.enabled) return
     untrack(() => browserStore.requestBoundsSync())
   })
@@ -752,7 +753,7 @@
       await tick()
     },
     // A nested editor dialog or a slide show also owns the workspace.
-    blocked: prepareChat => (prepareChat ? blockingOverlay : hasTopOverlay) || !!document.querySelector('dialog[open], [aria-modal="true"]'),
+    blocked: () => blockingOverlay || !!document.querySelector('dialog[open], [aria-modal="true"]'),
     reveal: async () => {
       studioView = null
       followOffer = null
@@ -802,18 +803,12 @@
   const commandPalette = lazy(() => import('./lib/components/CommandPalette.svelte'))
   const pageStyles = lazy(() => import('./lib/modals/PageStyles.svelte'))
   let settingsPanel = $state<{ revealAppearance(control: string): Promise<void>; revealSkills(name?: string): Promise<void>; revealSchedules(id?: string): Promise<void> }>()
-  // An agent can inspect several controls before requesting the underlying workspace.
-  let beforeAppearance: { view: StudioViewId | null; section: SettingsSection } | undefined
   function showAppearance() {
-    if (studioView !== 'settings' || settingsSection !== 'appearance') {
-      beforeAppearance = { view: studioView, section: settingsSection }
-    }
-    openSettings('appearance')
+    void masthead?.revealAppearance('')
   }
 
   onMount(() => connectSchedules(async id => {
     await settingsView.load()
-    if (chatOverlay && chatOpen && !isTypingInChat()) layout.rightOpen = false
     openSettings('schedules')
     await tick()
     await settingsPanel?.revealSchedules(id)
@@ -821,7 +816,6 @@
 
   onMount(() => connectSkills(async name => {
     await settingsView.load()
-    if (chatOverlay && chatOpen && !isTypingInChat()) layout.rightOpen = false
     openSettings('skills')
     await tick()
     await settingsPanel?.revealSkills(name)
@@ -830,18 +824,15 @@
   onMount(() => connectAppearance({
     async open(control) {
       if (!presence.followEnabled) return
-      await settingsView.load()
-      showAppearance()
-      await tick()
-      if (control) await settingsPanel?.revealAppearance(control)
+      if (studioView === 'settings' && settingsSection === 'appearance') {
+        await settingsPanel?.revealAppearance(control ?? '')
+      } else {
+        await masthead?.revealAppearance(control ?? '')
+      }
     },
     async close() {
       if (!presence.followEnabled) return
-      if (studioView === 'settings' && settingsSection === 'appearance') {
-        studioView = beforeAppearance?.view ?? null
-        settingsSection = beforeAppearance?.section ?? 'appearance'
-      }
-      beforeAppearance = undefined
+      if (layout.tool === 'appearance') layout.selectTool(null)
       await tick()
     },
   }))
@@ -871,6 +862,7 @@
     hasObject?(objectId: string): boolean
     focusObject(objectId: string): boolean | void
     openExport(): void
+    exportPanel(): Snippet<[() => void]>
     openInsert?(tab?: string): void
     fitAll?(): void
     toggleObjectList?(): void
@@ -1298,7 +1290,10 @@
     if (hostWorkspaceTab) void hostWorkspaceTabs[hostWorkspaceTab.key].load().catch(loadFailed)
   })
   $effect(() => {
-    if (showBrowserSidePane) void browserSidePaneView.load().catch(loadFailed)
+    if (showBrowserSidePane) void browserSidePaneView.load().then(async () => {
+      await tick()
+      workspaceSurface?.querySelector('.browser-pane-slot')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }).catch(loadFailed)
   })
   $effect(() => {
     if (recorderEnabled && (isRecorderPanelKey(rightPanel?.id) || docks.some(dock => isRecorderPanelKey(dock.id)))) {
@@ -1604,14 +1599,6 @@
   })
 
   let holdToTalkActive = false
-  let chatSidebarWidth = $state(0)
-  let canvasNoticesWidth = $state(0)
-  const overlayChatInset = $derived(
-    chatOverlay && layout.rightOpen && canvasNoticesWidth - chatSidebarWidth >= 260
-      ? chatSidebarWidth
-      : 0,
-  )
-
   $effect(() => {
     if (voice.phase === 'idle') holdToTalkActive = false
   })
@@ -1785,6 +1772,21 @@
   <div class="workspace-region">
     <AppearanceRequests />
     <DesignRenderRequests />
+    <Masthead {shell} bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+      ontogglesettings={toggleSettings}
+      ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
+      active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}
+      deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} canvas={isCanvas && !pluginTab} design={isDesign && !pluginTab} page={mastheadPage}
+      canvasExport={canvasWorkspace?.exportPanel()}
+      oncanvasundo={() => canvasWorkspace?.undo()}
+      oncanvasredo={() => canvasWorkspace?.redo()}
+      onreview={() => { panel = 'conflict' }}
+      onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas) panel = 'mailmerge' }}
+      onopen={value => { panel = value }} onexported={file => { exported = file }} />
+    <canvas class="panel-chrome" aria-hidden="true" use:chromeShader></canvas>
+  </div>
+
+  {#snippet shell(workspaceTools: Snippet, toolDock: Snippet, heading: Snippet)}
     <!-- Docks, the centre column and chat. Studio views show inside the centre column, never over the sidebars. -->
     <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
@@ -1793,14 +1795,17 @@
         }}>
         {#each workspaceItems as item (item.id)}
           {#if item.id === 'canvas'}
-            <!-- Keep access to file tools when Projects is hidden. -->
+            {@render toolDock()}
             <div class="canvas-column" data-recorder-zone="workspace">
-              {#if !layout.visible('files')}{@render workspaceTools()}{/if}
-              <div class="canvas-stage" style:--overlay-chat-inset={overlayChatInset + 'px'}>
-                <WorkingAgentIndicator projectId={studio.projectId}
-                  projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
-                  documentName={id => studio.documents.find(doc => doc.id === id)?.title}
-                  onfocusagent={focusAgent} />
+              <div class="canvas-stage">
+                {#if studioView || pluginTab}
+                  <PanelFrame />
+                  {#if !layout.visible('files')}
+                    {@render workspaceTools()}
+                  {:else if !studioView && (!hostWorkspaceTab || isRecorderTabKey(hostWorkspaceTab.key))}
+                    <header class="document-header">{@render heading()}</header>
+                  {/if}
+                {/if}
                 <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
                 {#if studioView}
                   <div class="studio-stage">
@@ -1824,9 +1829,19 @@
                   {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
                   {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} /></div>{/if}
                 {/if}
+                {#if studioView || pluginTab}{@render agentActivity()}{/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   <div class="canvas-primary">
+                    <PanelFrame />
+                    {#if !studioView && !pluginTab}
+                      {#if !layout.visible('files')}
+                        {@render workspaceTools()}
+                      {:else}
+                        <header class="document-header">{@render heading()}</header>
+                      {/if}
+                      {@render agentActivity()}
+                    {/if}
                     {#if fileEditors.active}
                       {#key fileEditors.active}
                         <PluginFileEditorHost session={fileEditors.active} onplugins={() => { studioView = 'plugins' }} />
@@ -1897,7 +1912,7 @@
                       <div class="item-stage" class:split={itemView?.mode === 'split'}>
                         <div class="item-host" hidden={itemView?.mode === 'replace'}>
                           {#if designView.component}
-                            <designView.component bind:this={designWorkspace} documentId={document.id} inset={overlayChatInset}
+                            <designView.component bind:this={designWorkspace} documentId={document.id}
                               listedVersion={studio.documents.find(doc => doc.id === document.id)?.version ?? document.version}
                               mediaVersion={studio.mediaRevision} readOnly={aiLocked || editor.locked || studio.switching}
                               onhistory={openCanvasHistory} oninspect={inspectDesign} onexported={file => { exported = file }} />
@@ -1921,6 +1936,7 @@
                               mediaVersion={studio.mediaRevision}
                               readOnly={aiLocked || editor.locked || studio.switching}
                               onhistory={openCanvasHistory}
+                              onexport={!studioView && !pluginTab ? () => masthead?.showCanvasExport() : undefined}
                               onopenlink={(action: CanvasLinkAction) => void openCanvasLink(action)}
                               onimported={(docId: string) => void handleCanvasImported(docId)}
                             />
@@ -1982,7 +1998,7 @@
                   {/if}
                 </div>
                 {#if plugins.safeMode.active}
-                  <div class="safe-mode" data-browser-cutout="10" role="status" style:--overlay-chat-inset={overlayChatInset + 'px'}>
+                  <div class="safe-mode" data-browser-cutout="10" role="status">
                     <ShieldAlert size={15} aria-hidden="true" />
                     <span class="safe-mode-label">Safe Mode</span>
                     <span class="safe-mode-text">
@@ -1992,7 +2008,7 @@
                     <Button variant="ghost" size="sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</Button>
                   </div>
                 {/if}
-                <div class="canvas-notices-anchor" bind:clientWidth={canvasNoticesWidth} style:--overlay-chat-inset={overlayChatInset + 'px'}>
+                <div class="canvas-notices-anchor">
                   <div class="canvas-notices">
                     <PluginToasts />
                     {#if exported && exportToast.component}
@@ -2057,10 +2073,10 @@
 
     <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
-    <div class="chat-sidebar" data-recorder-zone="chat" class:open={layout.rightOpen} class:overlay={chatOverlay} bind:clientWidth={chatSidebarWidth} style:--rail-width={railWidth + 'px'}>
+    <div class="chat-sidebar" data-recorder-zone="chat" class:open={layout.rightOpen}>
       {#if rightPanel?.id === 'files'}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
-        canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth + rightToolWidth : dockWidth} overlay={chatOverlay}
+        canvasWidth={browserWorkspace || showBrowserSidePane ? BROWSER_COMFORT_MIN : undefined} reservedWidth={dockWidth}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={inspectorOpen || rightPanel ? rightView : undefined} panelTitle={inspectorOpen ? 'Design Inspector' : rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? vaultHeading : undefined}
@@ -2086,21 +2102,15 @@
         </Button>
       {/each}
     </nav>
-  </div>
-
-  {#snippet workspaceTools()}
-    <Masthead bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
-      ontogglesettings={toggleSettings}
-      ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
-      active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}
-      deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} canvas={isCanvas && !pluginTab} design={isDesign && !pluginTab} page={mastheadPage}
-      oncanvasexport={() => canvasWorkspace?.openExport()}
-      oncanvasundo={() => canvasWorkspace?.undo()}
-      oncanvasredo={() => canvasWorkspace?.redo()}
-      onreview={() => { panel = 'conflict' }}
-      onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas) panel = 'mailmerge' }}
-      onopen={value => { panel = value }} onexported={file => { exported = file }} />
   {/snippet}
+
+  {#snippet agentActivity()}
+    <WorkingAgentIndicator projectId={studio.projectId}
+      projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
+      documentName={id => studio.documents.find(doc => doc.id === id)?.title}
+      onfocusagent={focusAgent} />
+  {/snippet}
+
   {#snippet projectFiles()}
     <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { markUserNavigation(); studioView = null }}
       onselectbrowser={id => void openBrowserFile(id)}
@@ -2186,15 +2196,33 @@
   /* Full-height docks, canvas and chat. */
   .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; block-size: 100%; }
   .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; overflow-y: hidden; }
-  .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
+  .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: calc(100% - var(--appearance-rail-width, 40px)); }
   .chat-sidebar:not(.open) { display: none; }
-  /* Narrow windows, or docks that leave the canvas too little room: chat overlays the workspace instead of squeezing it. */
-  .chat-sidebar.overlay { position: absolute; z-index: var(--z-chat); inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
-  @media (max-width: 900px) {
-    .chat-sidebar { position: absolute; z-index: var(--z-chat); inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
+  .panel-chrome {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    pointer-events: none;
+    z-index: var(--z-rail);
+    border: 0 solid;
+    border-color: var(--chrome-bezel) var(--chrome-ridge) var(--ai-green) var(--ai-teal);
   }
+  .document-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    block-size: var(--h-workspace-header);
+    min-inline-size: 0;
+    padding-inline: 12px;
+    background: var(--chrome);
+    border-block-end: 1px solid var(--line);
+  }
+  @media print { .panel-chrome, .document-header { display: none; } }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
   .right-rail {
+    position: relative;
     flex: none;
     z-index: var(--z-rail);
     display: flex;
@@ -2204,7 +2232,8 @@
     scrollbar-width: none;
     inline-size: var(--appearance-rail-width, 40px);
     block-size: 100%;
-    padding-block: calc((var(--h-workspace-header) - var(--h-primary)) / 2);
+    gap: 4px;
+    padding-block: 6px;
     background: var(--chrome);
     border-inline-start: 1px solid var(--line);
   }
@@ -2213,52 +2242,31 @@
     flex: none;
     display: grid;
     place-items: center;
-    inline-size: 100%;
-    block-size: var(--h-primary);
+    inline-size: min(32px, 100%);
+    aspect-ratio: 1;
+    min-block-size: 0;
     padding: 0;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--muted);
   }
+  .right-rail :global(.rail-button:first-child) { margin-block-end: 8px; }
   .right-rail :global(.rail-button:hover) { background: var(--hover); color: var(--ink); }
-  .right-rail :global(.rail-button[aria-pressed='true']) { background: transparent; color: var(--accent); }
-  .right-rail :global(.rail-button[aria-pressed='true']:hover) { background: var(--hover); }
   .right-rail :global(.rail-button:active) { background: var(--pressed); }
-  .right-rail :global(.rail-button[aria-pressed='true']::before) {
-    content: '';
-    position: absolute;
-    inset-block: 7px;
-    inset-inline-start: 0;
-    inline-size: 2px;
-    background: var(--accent);
-  }
-  .right-rail :global(.rail-button[data-tone='danger']) {
+  .right-rail :global(.rail-button[data-tone='danger']:where([aria-pressed='false'])) {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
-  .right-rail :global(.rail-button[data-tone='danger']:hover) {
-    color: var(--danger);
+  .right-rail :global(.rail-button[data-tone='danger']:where([aria-pressed='false']):hover) {
     background: color-mix(in srgb, var(--danger) 20%, transparent);
   }
-  .right-rail :global(.rail-button[data-tone='danger'][aria-pressed='true']) {
-    color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 14%, transparent);
-  }
-  .right-rail :global(.rail-button[data-tone='danger'][aria-pressed='true']::before) {
-    background: var(--danger);
-  }
-  .right-rail :global(.rail-button[data-tone='accent']) {
+  .right-rail :global(.rail-button[data-tone='accent']:where([aria-pressed='false'])) {
     color: var(--accent);
     background: var(--selection);
   }
-  .right-rail :global(.rail-button[data-tone='accent']:hover) {
-    color: var(--accent);
+  .right-rail :global(.rail-button[data-tone='accent']:where([aria-pressed='false']):hover) {
     background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
-  }
-  .right-rail :global(.rail-button[data-tone='accent'][aria-pressed='true']) {
-    color: var(--accent);
-    background: var(--selection);
   }
   .right-rail :global(.rail-button.indicator-active svg) {
     animation: rail-indicator-pulse 1.8s ease-in-out infinite;
@@ -2283,27 +2291,15 @@
   .tab-slot[hidden] { display: none; }
   .canvas-workspace { position: relative; flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; }
   .canvas-workspace[hidden] { display: none; }
-  .canvas-primary { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
+  .canvas-primary { position: relative; flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
   .browser-pane-slot {
     flex: none;
     display: flex;
     inline-size: min(var(--browser-pane-width, 460px), 55%, calc(100% - 280px));
-    min-inline-size: min(300px, 100%);
+    min-inline-size: 320px;
     min-block-size: 0;
   }
-  @container canvas (max-width: 680px) {
-    .browser-pane-slot {
-      position: absolute;
-      inset-block: 0;
-      inset-inline-end: 0;
-      z-index: var(--z-workspace);
-      inline-size: min(var(--browser-pane-width, 460px), 100%);
-      max-inline-size: 100%;
-      box-shadow: var(--raise-popover);
-    }
-  }
   .writing-pane { flex: 1; min-block-size: 0; overflow-wrap: anywhere; }
-  .writing-pane:has(> :global(.empty-canvas)) { padding-inline-end: var(--overlay-chat-inset, 0px); }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
   .writing-pane.grid-pane { overflow: hidden; }
   .writing-pane.canvas-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
@@ -2313,7 +2309,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding-block: 6px 0; padding-inline: 12px calc(12px + var(--overlay-chat-inset, 0px));
+    padding-block: 6px 0; padding-inline: 12px;
   }
   .canvas-return-bar :global(.canvas-return-pill) {
     display: inline-flex;
@@ -2391,7 +2387,7 @@
   .canvas-notices {
     position: absolute;
     inset-block-end: 12px;
-    inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px));
+    inset-inline: 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2404,10 +2400,10 @@
     display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, 100%); padding-block: 6px; padding-inline: 12px 6px;
     border-radius: var(--ui-popup-radius); background: var(--surface); box-shadow: var(--raise-1); font-size: var(--fs-13); }
   .publish-label { font-weight: 600; }
-  .safe-mode { position: absolute; z-index: var(--z-rail); inset-block-start: 12px; inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px)); margin-inline: auto; inline-size: fit-content;
-    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px - var(--overlay-chat-inset, 0px))); padding-block: 5px; padding-inline: 10px 6px;
+  .safe-mode { position: absolute; z-index: var(--z-rail); inset-block-start: 12px; inset-inline: 12px; margin-inline: auto; inline-size: fit-content;
+    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px)); padding-block: 5px; padding-inline: 10px 6px;
     border-radius: var(--ui-popup-radius); background: var(--surface); box-shadow: var(--raise-1); font-size: var(--fs-13); }
-  .canvas-stage:has(> :global(.agent-space)) .safe-mode { inset-block-start: 62px; }
+  .canvas-stage:has(.canvas-primary :global(.agent-space)) .safe-mode { inset-block-start: calc(var(--h-workspace-header) + 62px); }
   .safe-mode :global(svg) { flex: none; }
   .safe-mode-label { flex: none; font-weight: 600; }
   .safe-mode-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -2416,7 +2412,6 @@
   @media print { .safe-mode, .canvas-notices-anchor { display: none; } }
   .publish-state, .publish-url { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
-  /* DockPanel owns its chrome tone and inner hairline. */
   .dock-slot { display: contents; }
 
   .dock-indicator {

@@ -138,7 +138,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  class="browser-workspace"
+  class="browser-workspace" class:stacked class:resizing={draggingPanel}
   bind:clientWidth={width}
   aria-label="Browser workspace"
   data-browser-surface="workspace"
@@ -187,56 +187,58 @@
       {/if}
     </div>
   {:else}
-    <BrowserToolbar
-      bind:this={toolbar}
-      {store}
-      sidebarOpen={store.workspaceTrailOpen}
-      ontoggle={() => store.toggleTrailPanel('workspace')}
-    />
-    {#if store.activeToolbarBar === 'adblock'}
-      <BrowserAdBlockBar {store} />
-    {:else if store.activeToolbarBar === 'view'}
-      <BrowserViewBar {store} />
-    {/if}
-    {#if store.findOpen}
-      <BrowserFindBar {store} />
-    {/if}
-    <div class="browser-stage" class:stacked class:resizing={draggingPanel}>
-      <BrowserViewport {store} onswitchsurface={onswitchtosidepane} />
-      {#if store.commentsPanelOpen}
-        <aside
-          bind:this={commentsAsideEl}
-          class="docked-panel docked-right"
-          class:dragging={draggingPanel}
-          style:--comments-panel-width={`${store.commentsPanelWidth}px`}
-          aria-label="Page notes"
-        >
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-          <div
-            class="panel-resize-handle handle-start"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize notes panel"
-            aria-valuemin={MIN_COMMENTS_PANEL_WIDTH}
-            aria-valuemax={MAX_COMMENTS_PANEL_WIDTH}
-            aria-valuenow={store.commentsPanelWidth}
-            tabindex="0"
-            data-resize-handle="comments"
-            onpointerdown={event => startPanelResize(event)}
-            onlostpointercapture={event => finishPanelResize(event.pointerId)}
-            ondblclick={() => store.resetCommentsPanelWidth()}
-            onkeydown={event => resizePanelByKey(event)}
-          ></div>
-          <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
-        </aside>
+    <div class="browser-main">
+      <BrowserToolbar
+        bind:this={toolbar}
+        {store}
+        sidebarOpen={store.workspaceTrailOpen}
+        ontoggle={() => store.toggleTrailPanel('workspace')}
+      />
+      {#if store.activeToolbarBar === 'adblock'}
+        <BrowserAdBlockBar {store} />
+      {:else if store.activeToolbarBar === 'view'}
+        <BrowserViewBar {store} />
       {/if}
+      {#if store.findOpen}
+        <BrowserFindBar {store} />
+      {/if}
+      <div class="browser-stage">
+        <BrowserViewport {store} onswitchsurface={onswitchtosidepane} />
+      </div>
     </div>
+    {#if store.commentsPanelOpen}
+      <aside
+        bind:this={commentsAsideEl}
+        class="docked-panel docked-right"
+        class:dragging={draggingPanel}
+        style:--comments-panel-width={`${store.commentsPanelWidth}px`}
+        aria-label="Page notes"
+      >
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="panel-resize-handle handle-start"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize notes panel"
+          aria-valuemin={MIN_COMMENTS_PANEL_WIDTH}
+          aria-valuemax={MAX_COMMENTS_PANEL_WIDTH}
+          aria-valuenow={store.commentsPanelWidth}
+          tabindex="0"
+          data-resize-handle="comments"
+          onpointerdown={event => startPanelResize(event)}
+          onlostpointercapture={event => finishPanelResize(event.pointerId)}
+          ondblclick={() => store.resetCommentsPanelWidth()}
+          onkeydown={event => resizePanelByKey(event)}
+        ></div>
+        <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
+      </aside>
+    {/if}
   {/if}
 </section>
 
 <style>
-  .browser-workspace {
+  .browser-workspace, .browser-main {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -247,6 +249,8 @@
     overflow: hidden;
   }
 
+  .browser-workspace { flex-direction: row; }
+  .browser-main { flex: 1; padding-inline: 2px; padding-block-end: 2px; }
   .browser-stage {
     flex: 1 1 auto;
     min-inline-size: 0;
@@ -255,7 +259,7 @@
     flex-direction: row;
     overflow: hidden;
   }
-  .browser-stage.resizing {
+  .browser-workspace.resizing {
     cursor: col-resize;
     user-select: none;
   }
@@ -278,11 +282,10 @@
   }
 
   /* Keep a usable native viewport even when the workspace sits between two panes. */
-  .browser-stage.stacked {
+  .browser-workspace.stacked {
     flex-direction: column;
   }
   .stacked .docked-panel {
-    order: -1;
     inline-size: 100%;
     max-inline-size: none;
     block-size: 46%;

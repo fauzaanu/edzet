@@ -2,11 +2,61 @@
 
 The same task should look and behave the same in Edzet and Edzet Remote. Review each shared screen in both clients. Compare its hierarchy, copy, action order, selected and disabled states, focus, density, wrapping and error recovery. Keep the writing surface dominant. Use one structural edge per surface, whitespace between groups and a short shadow for elevation. Describe status with text and an icon. Reserve the accent for actions and selection.
 
+## Mandatory mobile-first build order
+
+Follow these steps for every new or changed shared control, block and screen.
+
+1. **Design in Elyx at phone width first.** Start in [design/](../design/) at 360 dp. Check Light and Dark, English and Dhivehi, long labels, keyboard focus, selection, disabled states and empty or error states where relevant.
+2. **Implement Android native first.** Use [StudioUi.kt](../android/app/src/main/java/com/edzet/remote/StudioUi.kt) and [ui/](../android/app/src/main/java/com/edzet/remote/ui/). Add the example to the debug gallery. Capture and inspect a Light and a Dark screenshot for each component before starting desktop work.
+3. **Match Desktop/Web to the reviewed Android component.** Use [the Svelte UI library](../frontend/src/lib/ui/) with the same sample data, labels, action order, dimensions and states. Preserve native input behavior and accessible touch targets.
+4. **Verify side by side in the Unified Web Parity Catalog.** Compare both appearances at default settings, then exercise the live controls. Fix discrepancies in the design and implementations and refresh changed native captures. Record platform-specific behavior explicitly.
+
+## Elyx design source
+
+Start with [the design index](../design/index.elyx). Compose controls into blocks, blocks into screens and screens into flows. [elyx.json](../elyx.json) sets project roots, local fonts, assets, color space and exports. [elyx.collections.json](../elyx.collections.json) organizes the corresponding folders and icons in the editor.
+
+Every default Svelte component re-exported by [the public UI module](../frontend/src/lib/ui/index.ts) needs a matching `design/controls/<ExportName>.elyx`, including desktop-only components. Link the implementation with `meta.code` and its native counterpart with `meta.android` where applicable. Use repository-relative paths and an optional `#symbol`. Document layout and behavior in `doc`.
+
+Run the following from the repository root after installing frontend dependencies. The local CLI is available on the shell path after the first command.
+
+```sh
+export PATH="$PWD/frontend/node_modules/.bin:$PATH"
+npm run sync:ui --prefix frontend
+npm run lint:elyx --prefix frontend
+npm run render:elyx --prefix frontend
+```
+
+- `sync:ui` regenerates Android resources and [Elyx tokens](../design/tokens/) from the shared CSS and Chat options copy. Change the sources and include regenerated files with the change. Hand-authored controls, blocks and screens stay in their own folders.
+- `lint:elyx` checks generated token drift, diagnostics, implementation links, **100% control coverage** and the Android manifest when present. The old `--require-coverage` flag is optional. Both errors and warnings fail lint.
+- `render:elyx` renders all screens and blocks in Light and Dark. To review a specific control and its host, run `npm run render:elyx --prefix frontend -- design/controls/PanelFrame.elyx design/screens/DesktopWorkspace.elyx`. Inspect both PNGs for each file under `agentdocs/_verify_elyx/`.
+
+Normalize edited designs with `elyx normalize --write design/controls/PanelFrame.elyx`, substituting each changed path. For a visual Git diff, run `elyx diff --base HEAD --context appearance=light --output agentdocs/_verify_elyx/light.html` after rendering. Repeat with `appearance=dark` and `dark.html`. The working tree is the comparison target unless you specify `--head <ref>`. For interactive design work with the matching desktop app installed, open the project with `elyx .`. Keep automated verification headless.
+
+## Desktop shell and panel invariants
+
+Use [DesktopWorkspace.elyx](../design/screens/DesktopWorkspace.elyx) as the reference for the docked layout.
+
+- Rail tools always open as docked sidebars. History, Export and Appearance share the tool slot. Browser and Citations dock beside the document. Never float a rail panel above the writing surface.
+- Align the tops and bottom rules of Projects, History, Document, Browser, Citations and every other docked header. Use `--h-workspace-header` (44px) and its Elyx counterpart `height.workspaceHeader`. Put secondary toolbars and filters below that line.
+- Place one [`<PanelFrame />`](../frontend/src/lib/ui/PanelFrame.svelte) inside each positioned panel, including Browser. The pointer-transparent overlay covers all four edges without changing layout. The shell shares one [event-driven WebGL2 context](../frontend/src/lib/ui/chromeShader.ts) across panels. It draws only the 2px bezel, with green and teal reflections on brushed silver in Light and gunmetal in Dark. CSS supplies the fallback for reduced motion or unavailable WebGL. Forced colors use the system border.
+- On **both rails**, give each open panel a solid high-contrast fill across the full square button and an inverse glyph. Avoid blue tints and thin side indicators.
+- Projects is a collapsible IDE-style folder tree. Give each project a flat root row, a disclosure chevron and indented children with vertical guides. Keep the clickable **Edzet**, **Assets** and **All** filters above the tree and scoped to the active project. Do not wrap projects in cards.
+
+## Unified Interactive Web Parity Catalog and Android Gallery
+
+Use [the isolated Android setup](../android/README.md#headless-developer-checks) with the debug and androidTest APKs installed on a dedicated headless emulator. Set `ANDROID_SERIAL` to that emulator. The debug-only [DesignSystemGalleryActivity](../android/app/src/debug/java/com/edzet/remote/DesignSystemGalleryActivity.kt) offers Light/Dark and English/Bilingual switches. Launch it explicitly on that emulator with `adb shell am start -n com.edzet.remote/.DesignSystemGalleryActivity`.
+
+| Command from the repository root | Result |
+| --- | --- |
+| `npm run sync:android-shots --prefix frontend` | Runs [ComponentCatalogShotsTest](../android/app/src/androidTest/java/com/edzet/remote/ComponentCatalogShotsTest.kt), validates both themes and writes the per-component PNGs and [manifest](../frontend/catalog/android/manifest.json) under `frontend/catalog/android/`. |
+| `npm run ui:catalog --prefix frontend` | Starts the standalone [Vite catalog](../frontend/catalog/CatalogApp.svelte). Use the printed local URL and select Parity, Mobile or Desktop. |
+| `npm run build:catalog --prefix frontend` | Builds the standalone site into the ignored `frontend/dist-catalog/` directory, separate from the desktop bundle. |
+
+In Parity view, compare the **360 dp native snapshot** (captured at 3×) with the **live Svelte example**. Changing the theme selects the corresponding PNG. Props, accent, size, density and RTL controls exercise the web example. Verify native interaction and font scaling on Android. Use the parity matrix to check coverage and **Copy link** to reproduce a review state. A desktop-only entry can lack a native example. Every native entry must point to an existing local PNG for each theme.
+
 ## Foundation
 
 Edzet uses [Bits UI](https://bits-ui.com/docs/introduction) 2.24.4 (MIT) for Svelte 5 radio groups, switches, tabs, menus and tooltips. Vite bundles the used code locally. No web fonts, CDN, hosted theme, utility compiler or network request is required. The Chat options dialog remains lazy-loaded. Use direct component imports in startup paths.
-
-The audit found a useful theme and control scale in `frontend/src/app.css`, repeated segmented controls and search fields, and native overlays with desktop-specific focus and browser-view coordination. [Radix Colors](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale) provides a useful reference for surface contrast. [Open Props](https://open-props.style/) offers a broader CSS scale. Both would introduce a second palette or scale alongside Appearance. Bits UI supplies the missing interaction behavior while Edzet retains its colors, typography, native text editing and overlay hosts.
 
 ## Token layers
 
@@ -31,7 +81,7 @@ See [the UI module](../frontend/src/lib/ui/index.ts) for the public exports. Imp
 | Choice | `Switch` binds a boolean. `SegmentedControl` takes a value, options and an onchange callback. Use `Tabs` with a panel snippet when switching content. Give each choice a stable string id. |
 | Feedback | `Badge` for short metadata, `Banner` for a callout with optional actions, `EmptyState` for an empty collection. |
 | Overlays | `Modal` and `Popover` reuse Edzet's native dialog and top-layer hosts. Use `DropdownMenu` for commands, `Tooltip` for a described icon action. Mount one Bits UI tooltip provider around the shell. Pass the surrounding direction to a menu in an RTL region. |
-| Structure | `PanelHeader`, `Section`, `ListRow` and `ScrollArea`. Keep grid tracks in the inner wrapper and the height limit and scroll behavior on the outer region. |
+| Structure | `PanelFrame` draws the dock boundary. Place it alongside the panel content. Use `PanelHeader`, `Section`, `ListRow` and `ScrollArea` for the content. Keep grid tracks in the inner wrapper and the height limit and scroll behavior on the outer region. |
 
 Use `bind:ref` for the underlying button or form element when restoring focus or opening a native file picker. Preserve the caller's state and callbacks. Scope any additional styling under a local parent, as in `.toolbar :global(.ui-button)`. See [Chat options](../frontend/src/lib/components/ChatOptionsModal.svelte), [More tools](../frontend/src/lib/popovers/MoreOptions.svelte) and [import notices](../frontend/src/lib/components/ImportNotice.svelte).
 
@@ -53,7 +103,7 @@ Chat options shares Manual/Auto, All/None, filtering, empty results, Sub-agents 
 
 ## Enforcement
 
-The desktop and Android control migration is complete. At rollout, both lint modes report `UI lint · 302 files · 0 new · 0 legacy`. The [baseline](../frontend/scripts/design-system-baseline.json) is `{}`. Keep it empty. Production sources have no exceptions for `control`, `select` or `android-control`.
+Keep the [UI lint baseline](../frontend/scripts/design-system-baseline.json) empty. Production sources have no exceptions for `control`, `select` or `android-control`. The frontend `check` script runs both UI and Elyx lint before Svelte checks.
 
 Run from the repository root.
 
@@ -65,6 +115,7 @@ Run from the repository root.
 | `npm run lint:ui --prefix frontend -- --strict` | Reject all findings regardless of the baseline. Combine with `--diff` to require entire changed files to be clean. |
 | `npm run lint:ui --prefix frontend -- --prune` | Remove resolved entries only. This command cannot add findings. |
 | `node --test frontend/tests/designSystemLint.test.mjs` | Exercise positive and negative examples and the ratchet. |
+| `node --test frontend/tests/elyxSync.test.mjs` | Test generated tokens, source links, default coverage enforcement and Android PNG checks. |
 
 The Svelte compiler and PostCSS inspect production templates, scoped and standalone CSS, inline declarations and style directives. Rules cover literal colors, sizes, radii, shadows, stacking, physical direction, segmented controls, nested cards, status dots, icon labels, focus rings and grid scrolling. The native scan checks literal colors and type sizes throughout the Remote production Kotlin tree except `EdzetUi.kt` and `Palette.kt`.
 
@@ -100,4 +151,4 @@ do
 done
 ```
 
-Inspect the detached native controls, dialogs, bilingual text, and Chat options states in both themes. Keep screenshots local.
+Inspect the detached native controls, dialogs, bilingual text and Chat options states in both themes. Keep temporary review screenshots under `agentdocs/` local. Include the catalog PNGs and manifest together when updating the shared native examples.

@@ -45,6 +45,8 @@
     mediaVersion?: number
     selectedIds?: ReadonlySet<string>
     theme?: 'light' | 'dark'
+    docked?: boolean
+    prepare?: () => Promise<boolean>
     onclose: () => void
     onexported?: (result: ExportResult) => void
   }
@@ -60,6 +62,8 @@
     mediaVersion = 0,
     selectedIds = new Set<string>(),
     theme = 'light',
+    docked = false,
+    prepare,
     onclose,
     onexported,
   }: Props = $props()
@@ -185,11 +189,16 @@
     return () => clearTimeout(timer)
   })
 
+  async function savePendingChanges() {
+    if (prepare && !await prepare()) throw new Error('Save the board before exporting.')
+  }
+
   async function loadJSONCanvasReport(id: string) {
     jcLoading = true
     jcError = ''
     jcReport = null
     try {
+      await savePendingChanges()
       const inspected = await inspectJSONCanvasExport(id)
       if (id === documentId) jcReport = inspected
     } catch (cause) {
@@ -203,7 +212,7 @@
     mode = 'jsoncanvas'
     error = ''
     exportedResult = null
-    if (!jcReport && !jcLoading) {
+    if ((docked || !jcReport) && !jcLoading) {
       void loadJSONCanvasReport(documentId)
     }
   }
@@ -220,6 +229,7 @@
     error = ''
     exportedResult = null
     try {
+      await savePendingChanges()
       const snapshot = await captureCanvasSnapshot({
         scene,
         canvasId: effectiveCanvasId,
@@ -273,6 +283,7 @@
     exporting = true
     jcError = ''
     try {
+      await savePendingChanges()
       const result = await exportJSONCanvasFile(documentId, true)
       if (result?.cancelled) {
         exporting = false
@@ -296,7 +307,7 @@
   }
 </script>
 
-<Modal title={modalTitle} closable={!exporting} onclose={onclose}>
+{#snippet content()}
   <div class="export-body" dir="ltr">
     {#if mode === 'visual'}
       <!-- Live Thumbnail Preview -->
@@ -583,49 +594,69 @@
     {/if}
   </div>
 
-  {#snippet footer()}
-    {#if exportedResult}
-      <Button variant="primary" onclick={onclose}>Done</Button>
-    {:else if mode === 'visual'}
-      <span class="interchange-link">
-        <Button variant="plain" onclick={openJSONCanvasMode} disabled={exporting}>
-          Need JSON Canvas (.canvas)?
-        </Button>
-      </span>
-      <Button onclick={onclose} disabled={exporting}>Cancel</Button>
-      <Button
-        variant="primary"
-        onclick={handleVisualExport}
-        disabled={exporting}
-      >
-        {#if exporting}
-          <Loader size={14} strokeWidth={1.75} class="spin" />
-          <span>Exporting…</span>
-        {:else}
-          <Download size={14} strokeWidth={1.75} />
-          <span>{primaryCtaLabel}</span>
-        {/if}
+{/snippet}
+
+{#snippet actions()}
+  {#if exportedResult}
+    <Button variant="primary" onclick={onclose}>Done</Button>
+  {:else if mode === 'visual'}
+    <span class="interchange-link">
+      <Button variant="plain" onclick={openJSONCanvasMode} disabled={exporting}>
+        Need JSON Canvas (.canvas)?
       </Button>
-    {:else}
-      <Button onclick={onclose} disabled={exporting}>Cancel</Button>
-      <Button
-        variant="primary"
-        onclick={handleJSONCanvasExport}
-        disabled={jcLoading || exporting || !jcReport}
-      >
-        {#if exporting}
-          <Loader size={14} strokeWidth={1.75} class="spin" />
-          <span>Exporting…</span>
-        {:else}
-          <Download size={14} strokeWidth={1.75} />
-          <span>Export .canvas</span>
-        {/if}
-      </Button>
-    {/if}
-  {/snippet}
-</Modal>
+    </span>
+    <Button onclick={onclose} disabled={exporting}>Cancel</Button>
+    <Button
+      variant="primary"
+      onclick={handleVisualExport}
+      disabled={exporting}
+    >
+      {#if exporting}
+        <Loader size={14} strokeWidth={1.75} class="spin" />
+        <span>Exporting…</span>
+      {:else}
+        <Download size={14} strokeWidth={1.75} />
+        <span>{primaryCtaLabel}</span>
+      {/if}
+    </Button>
+  {:else}
+    <Button onclick={onclose} disabled={exporting}>Cancel</Button>
+    <Button
+      variant="primary"
+      onclick={handleJSONCanvasExport}
+      disabled={jcLoading || exporting || !jcReport}
+    >
+      {#if exporting}
+        <Loader size={14} strokeWidth={1.75} class="spin" />
+        <span>Exporting…</span>
+      {:else}
+        <Download size={14} strokeWidth={1.75} />
+        <span>Export .canvas</span>
+      {/if}
+    </Button>
+  {/if}
+{/snippet}
+
+{#if docked}
+  <div class="docked-export" aria-busy={exporting}>
+    {@render content()}
+    <div class="export-actions">{@render actions()}</div>
+  </div>
+{:else}
+  <Modal title={modalTitle} closable={!exporting} onclose={onclose}>
+    {@render content()}
+    {#snippet footer()}{@render actions()}{/snippet}
+  </Modal>
+{/if}
 
 <style>
+  .docked-export .format-card { padding: 6px; }
+  .docked-export .format-desc { display: none; }
+  .docked-export .option-row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .docked-export .option-control { flex-wrap: wrap; }
+  .export-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; margin-block-start: 10px; }
+  .export-actions .interchange-link { inline-size: 100%; }
+
   .export-body {
     display: flex;
     flex-direction: column;

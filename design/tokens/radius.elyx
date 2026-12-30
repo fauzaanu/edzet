@@ -1,0 +1,15 @@
+// Edzet Design System · run npm run sync:ui from frontend to regenerate.
+export radius = tokens {
+  mark: 2,
+  link: 3,
+  paper: 4,
+  option: 5,
+  chip: 6,
+  small: 7,
+  control: 8,
+  title: 9,
+  popup: 10,
+  card: 12,
+  modal: 14,
+  full: 999
+}

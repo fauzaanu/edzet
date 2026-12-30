@@ -7,7 +7,7 @@ import postcss from 'postcss'
 const frontend = fileURLToPath(new URL('../', import.meta.url))
 const android = resolve(frontend, '../android/app/src/main')
 const read = path => readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
-const notice = 'Edzet Design System · run npm run sync:ui from frontend to regenerate.'
+export const notice = 'Edzet Design System · run npm run sync:ui from frontend to regenerate.'
 
 // Accept only the formats used by Edzet. Unknown CSS must fail the build instead
 // of silently leaving a stale value in one of the native themes.
@@ -16,15 +16,23 @@ function byte(value) {
   return value.toString(16).padStart(2, '0')
 }
 
-export function androidColor(value) {
-  if (/^#[\da-f]{6}$/i.test(value)) return value
-  if (/^#[\da-f]{3}$/i.test(value)) return '#' + [...value.slice(1)].map(c => c + c).join('')
+function colorChannels(value) {
+  if (/^#[\da-f]{6}$/i.test(value)) return { hex: value }
+  if (/^#[\da-f]{3}$/i.test(value)) return { hex: '#' + [...value.slice(1)].map(c => c + c).join('') }
   const rgb = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)%\)$/.exec(value)
-  if (!rgb) throw Error('Unsupported Android color ' + value)
-  return '#' + byte(Math.round(Number(rgb[4]) * 255 / 100)) + rgb.slice(1, 4).map(n => byte(Number(n))).join('')
+  if (!rgb) throw Error('Unsupported Edzet color ' + value)
+  return { hex: '#' + rgb.slice(1, 4).map(n => byte(Number(n))).join(''), alpha: Number(rgb[4]) }
 }
 
-function tokens(css) {
+function argb({ hex, alpha }) {
+  return alpha === undefined ? hex : '#' + byte(Math.round(alpha * 255 / 100)) + hex.slice(1)
+}
+
+export function androidColor(value) {
+  return argb(colorChannels(value))
+}
+
+export function tokens(css) {
   const values = new Map()
   postcss.parse(css).walkDecls(/^--/, decl => {
     if (['.app', ':root'].includes(decl.parent.selector)) values.set(decl.prop.slice(2), decl.value)
@@ -44,16 +52,22 @@ function themeValue(value, dark) {
   return sides[Number(dark)]
 }
 
+// Preserve percentage alpha for Elyx until Android output needs an 8-bit channel.
+export function themeColor(get, name, dark, seen = new Set()) {
+  if (seen.has(name)) throw Error('Recursive --' + name)
+  seen.add(name)
+  const value = themeValue(get(name), dark).replace(/var\(--accent-[\w-]+,\s*(#[\da-f]+)\)/gi, '$1')
+  const alias = /^var\(--([\w-]+)\)$/.exec(value)
+  if (alias) return themeColor(get, alias[1], dark, seen)
+  const tint = /^color-mix\(in srgb, var\(--([\w-]+)\) (\d*\.?\d+)%, transparent\)$/.exec(value)
+  if (!tint) return colorChannels(value)
+  const base = themeColor(get, tint[1], dark, seen)
+  if (base.alpha !== undefined) throw Error('Expected opaque --' + tint[1])
+  return { hex: base.hex, alpha: Number(tint[2]) }
+}
+
 function palette(get, dark) {
-  const resolveColor = name => {
-    const value = themeValue(get(name), dark).replace(/var\(--accent-[\w-]+,\s*(#[\da-f]+)\)/gi, '$1')
-    const tint = /^color-mix\(in srgb, var\(--accent-solid\) (\d*\.?\d+)%, transparent\)$/.exec(value)
-    if (!tint) return androidColor(value)
-    if (name === 'accent-solid') throw Error('Recursive --accent-solid')
-    const base = resolveColor('accent-solid')
-    if (!/^#[\da-f]{6}$/i.test(base)) throw Error('Expected opaque --accent-solid')
-    return '#' + byte(Math.round(Number(tint[1]) * 255 / 100)) + base.slice(1)
-  }
+  const resolveColor = name => argb(themeColor(get, name, dark))
   const names = ['frame', 'warning', 'ai-lime', 'ai-green', 'ai-teal', 'ai-halo', 'accent-tint',
     'chrome', 'paper', 'ink', 'muted', 'accent', 'accent-solid', 'on-accent', 'selection', 'surface',
     'elevated', 'line', 'danger', 'success', 'quiet', 'bezel', 'field-line', 'hover', 'pressed', 'pill',
@@ -85,20 +99,24 @@ ${colors.join('\n')}
 const hardKeywords = new Set(('as break class continue do else false for fun if in interface is null object ' +
   'package return super this throw true try typealias typeof val var when while').split(' '))
 
+export function metric(get, name) {
+  const value = get(name)
+  const match = /^(?:calc\()?([\d.]+)px(?: \* var\(--[\w-]+\))*\)?$/.exec(value)
+  if (!match || !Number.isFinite(Number(match[1]))) throw Error('Unsupported Edzet metric --' + name)
+  for (const [, scale] of value.matchAll(/var\(--([\w-]+)\)/g)) {
+    if (get(scale) !== '1') throw Error('Expected unit scale for --' + scale)
+  }
+  return Number(match[1])
+}
+
 function kotlin(get, copy) {
   const metrics = ['ui-spacing', 'ui-radius', 'radius-chip', 'radius-card', 'radius-modal', 'radius-paper',
     'h-compact', 'h-control', 'h-primary', 'ui-choice-height', 'fs-10', 'fs-badge', 'fs-11', 'fs-11-5', 'fs-12',
     'fs-12-5', 'fs-13', 'fs-control', 'fs-14', 'fs-15', 'fs-16', 'fs-17', 'fs-18', 'fs-20', 'fs-22', 'fs-28']
   const dimensions = metrics.map(name => {
-    const value = get(name)
-    const match = /^(?:calc\()?([\d.]+)px(?: \* var\(--[\w-]+\))*\)?$/.exec(value)
-    if (!match || (!name.startsWith('fs-') && !Number.isInteger(Number(match[1])))) {
-      throw Error('Unsupported Android metric --' + name)
-    }
-    for (const [, scale] of value.matchAll(/var\(--([\w-]+)\)/g)) {
-      if (get(scale) !== '1') throw Error('Expected unit scale for --' + scale)
-    }
-    return '    const val ' + name.toUpperCase().replaceAll('-', '_') + ' = ' + match[1] + (name.startsWith('fs-') ? 'f' : '')
+    const value = metric(get, name)
+    if (!name.startsWith('fs-') && !Number.isInteger(value)) throw Error('Unsupported Android metric --' + name)
+    return '    const val ' + name.toUpperCase().replaceAll('-', '_') + ' = ' + value + (name.startsWith('fs-') ? 'f' : '')
   })
   if (!copy || typeof copy !== 'object' || Array.isArray(copy)) throw Error('Expected Chat options object')
   const labels = Object.entries(copy).map(([name, value]) => {

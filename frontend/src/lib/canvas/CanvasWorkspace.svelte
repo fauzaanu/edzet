@@ -166,6 +166,7 @@
     mediaVersion?: number
     readOnly?: boolean
     onhistory?: () => void
+    onexport?: () => void
     onopenlink?: (action: OpenLinkAction) => void
     onimported?: (docId: string) => void
   }
@@ -178,6 +179,7 @@
     mediaVersion = 0,
     readOnly = false,
     onhistory,
+    onexport,
     onopenlink,
     onimported,
   }: Props = $props()
@@ -1202,8 +1204,11 @@
     if (showObjectList && viewportWidth < 820) showInspector = false
   }
 
+  export function exportPanel() { return exportOptions }
+
   export function openExport(): void {
     spacePanning = false
+    if (onexport) return onexport()
     void flush().finally(() => {
       showExportModal = true
     })
@@ -3834,6 +3839,7 @@
   function handleKeyDown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return
     if (isEditableTarget(event.target)) return
+    if (event.target instanceof Element && event.target.closest('#workspace-tool')) return
     if (showInsertModal || showExportModal || mediaViewerState.open) return
 
     const mod = event.metaKey || event.ctrlKey
@@ -4132,6 +4138,24 @@
     w: 'ew-resize',
   }
 </script>
+
+{#snippet exportOptions(onclose: () => void, docked = true)}
+  <CanvasExportModal
+    {documentId}
+    canvasId={documentId}
+    title={boardTitle || title || 'Canvas'}
+    {scene}
+    {vaultPath}
+    {cardPreviews}
+    cardImages={resolveLodCardImages()}
+    {mediaVersion}
+    {selectedIds}
+    theme={isDark ? 'dark' : 'light'}
+    {onclose}
+    prepare={docked ? flush : undefined}
+    {docked}
+  />
+{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -4710,19 +4734,7 @@
   {/if}
 
   {#if showExportModal}
-    <CanvasExportModal
-      {documentId}
-      canvasId={documentId}
-      title={boardTitle || title || 'Canvas'}
-      {scene}
-      {vaultPath}
-      {cardPreviews}
-      cardImages={resolveLodCardImages()}
-      {mediaVersion}
-      {selectedIds}
-      theme={isDark ? 'dark' : 'light'}
-      onclose={() => { showExportModal = false }}
-    />
+    {@render exportOptions(() => { showExportModal = false }, false)}
   {/if}
 
   <CanvasMediaViewer

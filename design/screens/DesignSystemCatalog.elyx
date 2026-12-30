@@ -1,0 +1,633 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/strings.elyx" as copy
+import "design/controls/PanelHeader.elyx" as headings
+import "design/resources/assets/plus.svg" as plus
+import "design/controls/IconButton.elyx" as icons
+import "design/resources/assets/star.svg" as star
+import "design/controls/Section.elyx" as sections
+import "design/controls/Button.elyx" as buttons
+import "design/controls/Badge.elyx" as badges
+import "design/controls/Tooltip.elyx" as tips
+import "design/controls/DropdownMenu.elyx" as menus
+import "design/controls/Input.elyx" as fields
+import "design/controls/SearchInput.elyx" as search
+import "design/controls/Select.elyx" as options
+import "design/controls/Textarea.elyx" as notes
+import "design/controls/Switch.elyx" as toggle
+import "design/controls/SegmentedControl.elyx" as choices
+import "design/controls/Tabs.elyx" as tabs
+import "design/controls/ListRow.elyx" as rows
+import "design/controls/ScrollArea.elyx" as scroll
+import "design/controls/Banner.elyx" as banners
+import "design/controls/EmptyState.elyx" as empty
+import "design/controls/Checkbox.elyx" as checks
+import "design/controls/Radio.elyx" as radio
+import "design/controls/ColorInput.elyx" as swatches
+import "design/controls/Slider.elyx" as ranges
+import "design/controls/FileInput.elyx" as files
+import "design/controls/Modal.elyx" as dialogs
+import "design/controls/Popover.elyx" as popups
+import "design/blocks/ImportNotice.elyx" as notice
+import "design/blocks/AndroidChatOptionsSheet.elyx" as mobile
+import "design/resources/assets/edzet.svg" as brand
+
+export designSystemCatalog = frame {
+  meta: {code: "frontend/tests/DesignSystem.svelte"},
+  layout: {stack: {direction: .column, item-gap: rhythm.spacing.section}},
+  fill: colors.surfaces.frame,
+  padding: rhythm.height.choice,
+  children: [masthead, importStatus, catalog],
+
+  masthead = frame {
+    layout: {stack: {align-items: .center, item-gap: rhythm.spacing.md}},
+    children: [logo, title],
+
+    logo = asset {
+      width: rhythm.height.control,
+      height: rhythm.height.control,
+      contents: brand,
+      sizing: .fit
+    }
+
+    title = frame : headings.panelHeader {
+      title {
+        font-size: ts.fontSize.fs22
+      }
+    }
+  }
+
+  importStatus = frame : notice.importNotice {
+    width: 100%,
+    fill[0].color: colors.surfaces.paper
+  }
+
+  catalog = frame {
+    layout: {
+      grid: {
+        columns: [.auto, .auto, .auto],
+        rows: [.auto, .auto],
+        column-gap: rhythm.spacing.section,
+        row-gap: rhythm.spacing.section
+      }
+    },
+    children: [actions, fieldsPanel, view, feedback, exportPanel, overlays],
+
+    actions = frame : sections.section {
+      width: mobile.viewport.phone,
+      height: 100%,
+      corner-radius: corners.radius.card,
+      padding-top: rhythm.spacing.section,
+      padding-left: rhythm.spacing.section,
+      padding-bottom: rhythm.spacing.section,
+      padding-right: rhythm.spacing.section,
+      fill[0].color: colors.surfaces.paper,
+      layout.stack.item-gap: rhythm.spacing.md,
+      overrides: [
+        insert(content, after = sections.section.heading),
+        remove(sections.section.body)
+      ],
+
+      heading {
+        title {
+          contents: "Actions",
+          font-size: ts.fontSize.fs16
+        }
+      }
+
+      content = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [commands, shortcuts, layers],
+
+        commands = frame {
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+          children: [create, save, undo, remove],
+
+          create = frame : buttons.buttonPrimary {
+            glyph {
+              fill[0].color: colors.accent.onAccent,
+              contents: plus,
+              display: .visible
+            }
+
+            label {
+              contents: "New file"
+            }
+          }
+
+          save = frame : buttons.button {}
+
+          undo = frame : buttons.buttonDisabled {
+            label {
+              contents: "Undo"
+            }
+          }
+
+          remove = frame : buttons.buttonDanger {
+            label {
+              contents: "Delete"
+            }
+          }
+        }
+
+        shortcuts = frame {
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+          children: [duplicate, pin, menu, status],
+
+          duplicate = frame : icons.iconButton {}
+
+          pin = frame : tips.tooltip {
+            trigger {
+              glyph {
+                contents: star
+              }
+            }
+
+            bubble {
+              hint {
+                contents: "Pin this document"
+              }
+            }
+          }
+
+          menu = frame : menus.dropdownMenu {
+            trigger {
+              label {
+                contents: "File"
+              }
+            }
+          }
+
+          status = frame : badges.badgeAccent {
+            label {
+              contents: "Ready"
+            }
+          }
+        }
+
+        layers = frame {
+          layout: {stack: {item-gap: rhythm.spacing.base}},
+          children: [modal, popover],
+
+          modal = frame : buttons.button {
+            label {
+              contents: "Dialog layers"
+            }
+          }
+
+          popover = frame : buttons.button {
+            label {
+              contents: "Popover layers"
+            }
+          }
+        }
+      }
+    }
+
+    fieldsPanel = frame : sections.section {
+      width: mobile.viewport.phone,
+      height: 100%,
+      corner-radius: corners.radius.card,
+      padding-top: rhythm.spacing.section,
+      padding-left: rhythm.spacing.section,
+      padding-bottom: rhythm.spacing.section,
+      padding-right: rhythm.spacing.section,
+      fill[0].color: colors.surfaces.paper,
+      layout.stack.item-gap: rhythm.spacing.md,
+      overrides: [
+        insert(content, after = sections.section.heading),
+        remove(sections.section.body)
+      ],
+
+      heading {
+        title {
+          contents: "Fields",
+          font-size: ts.fontSize.fs16
+        }
+      }
+
+      content = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [titleLabel, titleInput, query, mode, notesLabel, description],
+
+        titleLabel = text {
+          fill: colors.ink.muted,
+          contents: "Document title",
+          font-size: ts.fontSize.fs12
+        }
+
+        titleInput = frame : fields.input {
+          width: 100%
+        }
+
+        query = frame : search.searchInput {
+          width: 100%,
+
+          value {
+            contents: "Find a file"
+          }
+        }
+
+        mode = frame : options.select {
+          width: 100%,
+
+          value {
+            contents: "Draft"
+          }
+        }
+
+        notesLabel = text {
+          fill: colors.ink.muted,
+          contents: "Notes",
+          font-size: ts.fontSize.fs12
+        }
+
+        description = frame : notes.textarea {
+          width: 100%,
+
+          value {
+            contents: "Notes from the lagoon survey."
+          }
+        }
+      }
+    }
+
+    view = frame : sections.section {
+      width: mobile.viewport.phone,
+      height: 100%,
+      corner-radius: corners.radius.card,
+      padding-top: rhythm.spacing.section,
+      padding-left: rhythm.spacing.section,
+      padding-bottom: rhythm.spacing.section,
+      padding-right: rhythm.spacing.section,
+      fill[0].color: colors.surfaces.paper,
+      layout.stack.item-gap: rhythm.spacing.md,
+      overrides: [
+        insert(content, after = sections.section.heading),
+        remove(sections.section.body)
+      ],
+
+      heading {
+        title {
+          contents: "View",
+          font-size: ts.fontSize.fs16
+        }
+      }
+
+      content = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [pinned, displayMode, preview, recent, working],
+
+        pinned = frame {
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+          children: [label, state],
+
+          label = text {
+            fill: colors.ink.ink,
+            contents: "Pinned",
+            font-size: ts.fontSize.fs13
+          }
+
+          state = frame : toggle.switch {}
+        }
+
+        displayMode = frame : choices.segmentedControl {
+          first {
+            label {
+              contents: "Draft"
+            }
+          }
+
+          second {
+            label {
+              contents: "Reading"
+            }
+          }
+        }
+
+        preview = frame : tabs.tabs {
+          width: 100%,
+
+          list {
+            screens {
+              display: .none
+            }
+
+            layout.grid.columns: [1fr, 1fr],
+
+            controls {
+              label {
+                contents: "Draft"
+              }
+            }
+
+            blocks {
+              label {
+                contents: "Reading"
+              }
+            }
+          }
+
+          panel {
+            display: .none
+          }
+        }
+
+        recent = frame : scroll.scrollArea {
+          width: 100%
+        }
+
+        working = frame : rows.listRow {
+          width: 100%,
+
+          label {
+            contents: "Working notes"
+          }
+        }
+      }
+    }
+
+    feedback = frame : sections.section {
+      width: mobile.viewport.phone,
+      height: 100%,
+      corner-radius: corners.radius.card,
+      padding-top: rhythm.spacing.section,
+      padding-left: rhythm.spacing.section,
+      padding-bottom: rhythm.spacing.section,
+      padding-right: rhythm.spacing.section,
+      fill[0].color: colors.surfaces.paper,
+      layout.stack.item-gap: rhythm.spacing.md,
+      overrides: [
+        insert(content, after = sections.section.heading),
+        remove(sections.section.body)
+      ],
+
+      heading {
+        title {
+          contents: "Feedback",
+          font-size: ts.fontSize.fs16
+        }
+      }
+
+      content = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [status, info, success, warning, danger, archive],
+
+        status = frame {
+          layout: {stack: {item-gap: rhythm.spacing.tight}},
+          children: [local, saved, pending, failed],
+
+          local = frame : badges.badge {
+            label {
+              contents: "Local"
+            }
+          }
+
+          saved = frame : badges.badgeSuccess {
+            label {
+              contents: "Saved"
+            }
+          }
+
+          pending = frame : badges.badgeWarning {
+            label {
+              contents: "Unsaved"
+            }
+          }
+
+          failed = frame : badges.badgeDanger {
+            label {
+              contents: "Failed"
+            }
+          }
+        }
+
+        info = frame : banners.bannerAccent {
+          width: 100%,
+
+          message {
+            contents: copy.catalog.english
+          }
+        }
+
+        success = frame : banners.bannerSuccess {
+          width: 100%,
+
+          message {
+            contents: "Saved on this device"
+          }
+        }
+
+        warning = frame : banners.bannerWarning {
+          width: 100%,
+
+          message {
+            contents: "Changes pending"
+          }
+        }
+
+        danger = frame : banners.bannerDanger {
+          width: 100%,
+
+          message {
+            contents: "File unavailable"
+          }
+        }
+
+        archive = frame : empty.emptyState {
+          width: 100%,
+
+          message {
+            contents: "No archived files"
+          }
+        }
+      }
+    }
+
+    exportPanel = frame : sections.section {
+      width: mobile.viewport.phone,
+      height: 100%,
+      corner-radius: corners.radius.card,
+      padding-top: rhythm.spacing.section,
+      padding-left: rhythm.spacing.section,
+      padding-bottom: rhythm.spacing.section,
+      padding-right: rhythm.spacing.section,
+      fill[0].color: colors.surfaces.paper,
+      layout.stack.item-gap: rhythm.spacing.md,
+      overrides: [
+        insert(content, after = sections.section.heading),
+        remove(sections.section.body)
+      ],
+
+      heading {
+        title {
+          contents: "Export",
+          font-size: ts.fontSize.fs16
+        }
+      }
+
+      content = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [selection, appearance, attachments, focus, state],
+
+        selection = frame {
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+          children: [include, label, plain, plainLabel, html, htmlLabel],
+
+          include = frame : checks.checkboxIndeterminate {}
+
+          label = text {
+            fill: colors.ink.ink,
+            contents: "Include notes",
+            font-size: ts.fontSize.fs13
+          }
+
+          plain = frame : radio.radioChecked {}
+
+          plainLabel = text {
+            fill: colors.ink.ink,
+            contents: "Text",
+            font-size: ts.fontSize.fs13
+          }
+
+          html = frame : radio.radio {}
+
+          htmlLabel = text {
+            fill: colors.ink.ink,
+            contents: "HTML",
+            font-size: ts.fontSize.fs13
+          }
+        }
+
+        appearance = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [.auto, 1fr, .auto],
+              rows: .auto,
+              column-gap: rhythm.spacing.md,
+              align-items: .center
+            }
+          },
+          children: [color, slider, value],
+
+          color = frame : swatches.colorInput {}
+
+          slider = frame : ranges.slider {
+            width: 100%
+          }
+
+          value = text {
+            fill: colors.ink.muted,
+            contents: "60%",
+            font-size: ts.fontSize.fs13
+          }
+        }
+
+        attachments = frame : files.fileInput {
+          width: 100%,
+
+          picker {
+            label {
+              contents: "Choose files"
+            }
+          }
+
+          filename {
+            contents: "No files selected"
+          }
+        }
+
+        focus = frame {
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+          children: [target, back],
+
+          target = frame : buttons.buttonPlain {
+            label {
+              contents: "Focus attachments"
+            }
+          }
+
+          back = frame : buttons.buttonXs {
+            label {
+              contents: "Back"
+            }
+          }
+        }
+
+        state = text {
+          fill: colors.ink.muted,
+          contents: "Some notes   ·   TEXT   ·   0 attached",
+          font-size: ts.fontSize.fs12
+        }
+      }
+    }
+
+    overlays = frame : sections.section {
+      width: mobile.viewport.phone,
+      height: 100%,
+      corner-radius: corners.radius.card,
+      padding-top: rhythm.spacing.section,
+      padding-left: rhythm.spacing.section,
+      padding-bottom: rhythm.spacing.section,
+      padding-right: rhythm.spacing.section,
+      fill[0].color: colors.surfaces.paper,
+      layout.stack.item-gap: rhythm.spacing.md,
+      overrides: [
+        insert(content, after = sections.section.heading),
+        remove(sections.section.body)
+      ],
+
+      heading {
+        title {
+          contents: "Overlays",
+          font-size: ts.fontSize.fs16
+        }
+      }
+
+      content = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [layers, modal],
+
+        layers = frame {
+          layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+          children: [popover, tip, label],
+
+          popover = frame : popups.popover {}
+
+          tip = frame : tips.tooltipHover {
+            trigger {
+              glyph {
+                contents: star
+              }
+            }
+
+            bubble {
+              hint {
+                contents: "Pin this document"
+              }
+            }
+          }
+
+          label = frame : buttons.button {
+            label {
+              contents: "More tools"
+            }
+          }
+        }
+
+        modal = frame : dialogs.modal {
+          width: 100%
+        }
+      }
+    }
+  }
+}

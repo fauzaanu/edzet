@@ -1,0 +1,52 @@
+import "design/screens/AndroidRemoteChat.elyx" as android
+import "design/blocks/AndroidChatOptionsSheet.elyx" as sheet
+import "design/screens/DesktopWorkspace.elyx" as desktop
+import "design/blocks/HistorySidebar.elyx" as history
+import "design/blocks/ChatOptionsModal.elyx" as dialog
+
+file {
+  draw-connections: .true
+}
+
+// Leave routing space on each side of the workspace for independent destinations.
+positions = tokens {
+  chat: 940,
+  sheet: 1580,
+  sheetTop: 64,
+  studio: 500,
+  studioTop: 932,
+  historyTop: 940,
+  modal: 2192,
+  modalTop: 1064
+}
+
+remote = frame : android.androidRemoteChat {
+  left: positions.chat,
+  top: 0px,
+  connections[0].label: "Tap Chat options",
+  connections[0].target: options
+}
+
+options = frame : sheet.androidChatOptionsSheet {
+  left: positions.sheet,
+  top: positions.sheetTop
+}
+
+workspace = frame : desktop.desktopWorkspace {
+  left: positions.studio,
+  top: positions.studioTop,
+  connections[0].label: "Dock History",
+  connections[0].target: revisions,
+  connections[1].label: "Open Chat options",
+  connections[1].target: settings
+}
+
+revisions = frame : history.historySidebar {
+  left: 0px,
+  top: positions.historyTop
+}
+
+settings = frame : dialog.chatOptionsModal {
+  left: positions.modal,
+  top: positions.modalTop
+}

@@ -1,12 +1,14 @@
 import { appearance } from '../appearance/index.svelte'
-import { builtinDockWidthControl, builtinDockWidthId, minPanelWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
-export { minPanelWidth, maxPanelWidth }
+import { builtinDockWidthControl, builtinDockWidthId, minPanelWidth, minToolWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
+export { minPanelWidth, minToolWidth, maxPanelWidth }
 
 export const panelIds = ['files', 'outline', 'dictionary', 'citations'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
 export type PanelId = BuiltinPanelId | PluginPanelId
+// Tools share a transient slot. Never restore another file's tool at launch.
+export type WorkspaceTool = 'history' | 'export' | 'appearance'
 export type DockSide = 'left' | 'right'
 type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
 
@@ -27,7 +29,7 @@ function savedComfortable() {
 
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
 
-function widthId(id: PanelId) {
+function widthId(id: PanelId | 'tools') {
   if (isPluginPanel(id)) return pluginWidthId(id)
   if (id === 'outline' || id === 'dictionary' || id === 'citations') return builtinDockWidthId(id)
   return id + '-width'
@@ -66,7 +68,19 @@ export type RightView = 'chat' | 'design' | PanelId
 class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
   private panels = $state.raw<readonly Dock[]>([])
-  private drag = $state.raw<{ id: PanelId; width: number }>()
+  private drag = $state.raw<{ id: PanelId | 'tools'; width: number }>()
+  tool = $state<WorkspaceTool | null>(null)
+
+  get toolWidth() {
+    if (!this.tool) return 0
+    return this.drag?.id === 'tools' ? this.drag.width : appearance.value('tools-width')
+  }
+
+  selectTool(tool: WorkspaceTool | null) {
+    this.tool = this.tool === tool ? null : tool
+    if (this.drag?.id === 'tools') this.drag = undefined
+  }
+
   /** Whether the one full-height right sidebar is open. */
   rightRequested = $state(true)
   // Temporary browser layout choices never change the saved dock configuration.
@@ -249,9 +263,9 @@ class WorkspaceLayout {
     this.show(id, !this.visible(id))
   }
 
-  resize(id: PanelId, width: number, persist = true) {
-    if (!Number.isFinite(width) || !this.panels.some(panel => panel.id === id && panel.side === 'left')) return
-    const clamped = clampWidth(width)
+  resize(id: PanelId | 'tools', width: number, persist = true) {
+    if (!Number.isFinite(width) || (id !== 'tools' && !this.panels.some(panel => panel.id === id && panel.side === 'left'))) return
+    const clamped = clampWidth(id === 'tools' ? Math.max(minToolWidth, width) : width)
     if (!persist) {
       const current = this.drag?.id === id ? this.drag.width : appearance.value(widthId(id))
       if (clamped === current) return

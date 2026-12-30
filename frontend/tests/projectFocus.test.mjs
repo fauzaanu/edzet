@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { elapsed, projectFiles, projects, loadFocus, saveFocus } from '../src/lib/components/projectFocus.ts'
+import { elapsed, projectBranches, projectFiles, projects, loadFocus, saveFocus } from '../src/lib/components/projectFocus.ts'
 
 const now = 1700000000000, day = 86400000
 const cards = ['old', 'pin', 'new', 'current', 'unknown'].map(path => ({ path, active: path === 'current' }))
@@ -87,4 +87,20 @@ test('project activity distinguishes yesterday from missing and recent visits', 
   const noon = +new Date(2026, 11, 16, 12)
   assert.deepEqual([undefined, 0, noon, noon - 26 * 60000, noon - day, noon - day * 3].map(last => projectAge(noon, last)),
     ['', '', 'Just now', '26m ago', 'Yesterday', '3d ago'])
+})
+
+test('project branches group each file once, preserving empty folders, disk-only directories and loose files', () => {
+  const folders = [{ id: 'f', name: 'Research' }, { id: 'empty', name: 'Empty' }]
+  const docs = [{ id: 'a', folderId: 'f' }, { id: 'b', folderId: null }, { id: 'c', folderId: 'missing' }]
+  const plugin = { path: 'Research/sample.xyz', name: 'sample.xyz' }
+  const source = { folder: 'Research', name: 'Paper.docx' }
+  const external = { dir: 'Images', name: 'Map.png' }
+  const tree = projectBranches(folders, docs, [plugin], [source], [external])
+  assert.deepEqual(tree.root.documents, docs.slice(1))
+  assert.deepEqual(tree.folders.map(row => row.name), ['Research', 'Empty', 'Images'])
+  assert.deepEqual(tree.folders[0], {
+    name: 'Research', folder: folders[0], documents: [docs[0]], plugins: [plugin], imports: [source], external: [],
+  })
+  assert.deepEqual(tree.folders[2].external, [external])
+  assert.equal(tree.folders[2].folder, undefined)
 })

@@ -53,6 +53,30 @@ export function projectFiles<T extends { id: string }>(files: T[], pins: Readonl
   return { pinned, working, remaining }
 }
 
+// Vault folders are one level deep. Imports and plugin files can have a
+// directory on disk before it has a corresponding workspace folder record.
+export function projectBranches<F extends { id: string; name: string }, D extends { folderId: string | null },
+  P extends { path: string; name: string }, I extends { folder: string }, E extends { dir: string }>(
+  folders: F[], documents: D[], plugins: P[], imports: I[], external: E[],
+) {
+  const branch = (name: string, folder?: F) => ({
+    name, folder, documents: [] as D[], plugins: [] as P[], imports: [] as I[], external: [] as E[],
+  })
+  const root = branch('')
+  const byName = new Map(folders.map(folder => [folder.name, branch(folder.name, folder)]))
+  const byId = new Map(folders.map(folder => [folder.id, byName.get(folder.name)!]))
+  function directory(name: string) {
+    if (!name) return root
+    if (!byName.has(name)) byName.set(name, branch(name))
+    return byName.get(name)!
+  }
+  for (const item of documents) (byId.get(item.folderId ?? '') ?? root).documents.push(item)
+  for (const item of plugins) directory(item.path.slice(0, -item.name.length).replace(/\/$/, '')).plugins.push(item)
+  for (const item of imports) directory(item.folder).imports.push(item)
+  for (const item of external) directory(item.dir).external.push(item)
+  return { root, folders: [...byName.values()] }
+}
+
 export function savedAge(now: number, timestamp: string) {
   const start = Date.parse(timestamp)
   if (!Number.isFinite(start) || start > now) return ''

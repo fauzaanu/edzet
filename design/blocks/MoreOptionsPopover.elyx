@@ -1,0 +1,152 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/controls/Popover.elyx" as popups
+import "design/resources/assets/copy.svg" as duplicate
+import "design/controls/ListRow.elyx" as rows
+import "design/resources/assets/file-text.svg" as documentIcon
+import "design/resources/assets/sparkles.svg" as ai
+import "design/controls/Input.elyx" as fields
+import "design/resources/assets/more-horizontal.svg" as more
+import "design/resources/assets/search.svg" as find
+import "design/resources/assets/paperclip.svg" as link
+
+export moreOptionsPopover = frame : popups.popoverOpen {
+  meta: {code: "frontend/src/lib/popovers/MoreOptions.svelte"},
+  left: 0px,
+  top: 0px,
+
+  surface {
+    overrides: [
+      insert(commands, after = .nil),
+      remove(popups.popover.surface.content)
+    ],
+    width: fields.fieldMetrics.column
+  }
+
+  trigger {
+    glyph {
+      contents: more
+    }
+  }
+
+  commands = frame {
+    width: 100%,
+    layout: {stack: {direction: .column}},
+    children: [
+      palette,
+      workspace,
+      setup,
+      connect,
+      plugins,
+      save,
+      panels,
+      outline
+    ],
+
+    palette = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: find
+      }
+
+      label {
+        contents: "Command Palette"
+      }
+    }
+
+    workspace = frame {
+      width: 100%,
+      layout: {stack: {}},
+      border: {color: colors.lines.line, sides: .top},
+      padding: [rhythm.spacing.base, rhythm.spacing.base, rhythm.spacing.tight],
+      children: title,
+
+      title = text {
+        fill: colors.ink.muted,
+        contents: "Workspace",
+        font-size: ts.fontSize.fs11,
+        font-style: "SemiBold"
+      }
+    }
+
+    plugins = frame {
+      width: 100%,
+      layout: {stack: {}},
+      border: {color: colors.lines.line, sides: .top},
+      padding: [rhythm.spacing.base, rhythm.spacing.base, rhythm.spacing.tight],
+      children: title,
+
+      title = text {
+        fill: colors.ink.muted,
+        contents: "Plugin actions",
+        font-size: ts.fontSize.fs11,
+        font-style: "SemiBold"
+      }
+    }
+
+    panels = frame {
+      width: 100%,
+      layout: {stack: {}},
+      border: {color: colors.lines.line, sides: .top},
+      padding: [rhythm.spacing.base, rhythm.spacing.base, rhythm.spacing.tight],
+      children: title,
+
+      title = text {
+        fill: colors.ink.muted,
+        contents: "Panels",
+        font-size: ts.fontSize.fs11,
+        font-style: "SemiBold"
+      }
+    }
+
+    setup = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: ai
+      }
+
+      label {
+        contents: "AI Setup"
+      }
+    }
+
+    connect = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: link
+      }
+
+      label {
+        contents: "Connect via MCP"
+      }
+    }
+
+    save = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: duplicate
+      }
+
+      label {
+        contents: "Save notes"
+      }
+    }
+
+    outline = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: documentIcon
+      }
+
+      label {
+        contents: "Outline"
+      }
+    }
+  }
+}

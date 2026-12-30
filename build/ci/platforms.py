@@ -19,7 +19,10 @@ def matrix(paths=None, *, event_name=None, ref=None):
     # GitHub Actions runs Linux and Windows only (no hosted macOS runners).
     # macOS Go tests, local builds, and release uploads run locally on macOS
     # (see AGENTS.md / docs/DELIVERY.md).
-    if event_name != "schedule" and paths and all(path.startswith("android/") for path in paths):
+    if event_name != "schedule" and paths and all(
+        path.startswith(("android/", "design/")) or path in ("elyx.json", "elyx.collections.json")
+        for path in paths
+    ):
         return {"include": []}
     if event_name == "schedule" or is_main_push(event_name, ref):
         paths = None

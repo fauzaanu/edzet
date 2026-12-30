@@ -1,0 +1,83 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/sliders.svg" as adjust
+
+metrics = tokens {
+  column: 288
+}
+
+@variants(emptyStateNoMatch, emptyStateAction)
+export emptyState = frame {
+  doc: "Center the status in the available column and keep at most one recovery action below it.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/BottomSheetViews.kt",
+    code: "frontend/src/lib/ui/EmptyState.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  layout: {
+    stack: {
+      direction: .column,
+      align-items: .center,
+      item-gap: rhythm.spacing.base
+    }
+  },
+  padding: [rhythm.spacing.section, 0px],
+  children: [message, action],
+
+  message = text {
+    width: 100%,
+    fill: colors.ink.muted,
+    contents: copy.chatOptions.empty,
+    font-size: typeScale.fontSize.fs13,
+    line-height: 1.5,
+    align: .center
+  }
+
+  action = frame {
+    height: rhythm.height.control,
+    display: .none,
+    layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+    fill: colors.surfaces.surface,
+    corner-radius: corners.radius.control,
+    padding: [0px, rhythm.spacing.md],
+    children: [glyph, label],
+
+    glyph = asset {
+      width: typeScale.fontSize.icon,
+      height: typeScale.fontSize.icon,
+      fill: colors.ink.ink,
+      contents: adjust,
+      sizing: .fit
+    }
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: copy.chatOptions.skills,
+      font-size: typeScale.fontSize.control,
+      font-style: "Medium"
+    }
+  }
+}
+
+export emptyStateNoMatch = frame : emptyState {
+  left: 0px,
+  top: 144px,
+
+  message {
+    contents: copy.chatOptions.noMatch
+  }
+}
+
+export emptyStateAction = frame : emptyState {
+  left: 0px,
+  top: 256px,
+
+  action {
+    display: .visible
+  }
+}

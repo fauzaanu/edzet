@@ -1,24 +1,26 @@
 <script lang="ts">
-  import { IconButton } from '../ui'
+  import { IconButton, PanelFrame, PanelHeader } from '../ui'
   import { ArrowLeftToLine, ArrowRightToLine, X } from '@lucide/svelte'
   import { onDestroy, tick, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
+  import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, minToolWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
-  let { id, side, width, label, heading, ondrag, ondragend, children }: {
-    id: PanelId
+  let { id, side, width, label, heading, onclose, ondrag, ondragend, children }: {
+    id: PanelId | 'tools'
     side: DockSide
     width: number
     /** The title of a plugin panel. Built-in panels use their translated name. */
     label?: string
     /** Replaces the eyebrow title with a control, such as the Files vault switcher. The aside keeps the title as its name. */
     heading?: Snippet
-    ondrag: (id: PanelId, event: DragEvent) => void
-    ondragend: () => void
+    onclose?: () => void
+    ondrag?: (id: PanelId, event: DragEvent) => void
+    ondragend?: () => void
     children: Snippet
   } = $props()
 
-  const title = $derived(label ?? (isPluginPanel(id) ? '' : t(panelLabels[id])))
+  const title = $derived(label ?? (id === 'tools' || isPluginPanel(id) ? '' : t(panelLabels[id])))
+  const minimum = $derived(id === 'tools' ? minToolWidth : minPanelWidth)
   const contentId = $props.id()
   let resizing: { pointer: number; x: number; width: number } | undefined
   let resizeRaf = 0
@@ -62,6 +64,7 @@
   })
 
   async function move(next: DockSide) {
+    if (id === 'tools') return
     layout.dock(id, next)
     await tick()
     const button = (next === 'left' ? rightButton : leftButton)
@@ -69,6 +72,7 @@
   }
 
   async function closePanel() {
+    if (id === 'tools') return
     layout.show(id, false)
     await tick()
     // Files reopens from its button in the top bar; the outline and plugin panels from the More menu.
@@ -80,39 +84,46 @@
   function resizeKey(event: KeyboardEvent) {
     const step = event.shiftKey ? 1 : 16
     const next = { ArrowLeft: width - sign * step, ArrowRight: width + sign * step,
-      Home: minPanelWidth, End: maxPanelWidth }[event.key]
+      Home: minimum, End: maxPanelWidth }[event.key]
     if (next === undefined) return
     event.preventDefault()
     layout.resize(id, next)
   }
 </script>
 
-<aside class="dock-panel" aria-label={title} data-dock={id} data-side={side} style:width={width + 'px'}>
-  <div class="dock-header" class:has-heading={!!heading} role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
-    {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
-    {#if id !== 'files'}
-      <div class="dock-controls">
-        <IconButton disabled={side === 'left'} label={t('dockLeft')} title={t('dockLeft')}
-          bind:ref={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></IconButton>
-        <IconButton disabled={side === 'right'} label={t('dockRight')} title={t('dockRight')}
-          bind:ref={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></IconButton>
-        <IconButton label={t('closePanel')} title={t('closePanel')}
-          onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></IconButton>
-      </div>
-    {/if}
-  </div>
+<aside class="dock-panel" aria-label={title} id={id === 'tools' ? 'workspace-tool' : undefined}
+  data-dock={id === 'tools' ? layout.tool : id} data-side={id === 'tools' ? undefined : side} class:tools={id === 'tools'} style:width={width + 'px'}>
+  <PanelFrame />
+  {#if id === 'tools'}
+    <PanelHeader {title} class="tool-header">
+      <IconButton label={'Close ' + title} onclick={onclose}><X size={15} /></IconButton>
+    </PanelHeader>
+  {:else}
+    <div class="dock-header" class:has-heading={!!heading} role="group" draggable="true" ondragstart={event => ondrag?.(id, event)} {ondragend}>
+      {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
+      {#if id !== 'files'}
+        <div class="dock-controls">
+          <IconButton disabled={side === 'left'} label={t('dockLeft')} title={t('dockLeft')}
+            bind:ref={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></IconButton>
+          <IconButton disabled={side === 'right'} label={t('dockRight')} title={t('dockRight')}
+            bind:ref={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></IconButton>
+          <IconButton label={t('closePanel')} title={t('closePanel')}
+            onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></IconButton>
+        </div>
+      {/if}
+    </div>
+  {/if}
   <div class="dock-content" id={contentId}>
     {@render children()}
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The WAI-ARIA Window Splitter pattern uses a focusable separator.) -->
   <div class="resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label={t('resizePanel') + ' · ' + title}
-    aria-controls={contentId} aria-valuemin={minPanelWidth} aria-valuemax={maxPanelWidth} aria-valuenow={width}
+    aria-controls={contentId} aria-valuemin={minimum} aria-valuemax={maxPanelWidth} aria-valuenow={width}
     onkeydown={resizeKey} onpointerdown={startResize} onpointermove={resize}
     onpointerup={finishResize} onpointercancel={finishResize} onlostpointercapture={finishResize}></div>
 </aside>
 
 <style>
-  /* A recessed, borderless dock: flat chrome separated from the desk by one hairline. */
   .dock-panel {
     position: relative;
     flex: none;
@@ -125,8 +136,17 @@
     border-radius: 0;
     box-shadow: none;
   }
-  .dock-panel[data-side="left"] { border-inline-end: 1px solid var(--line); }
-  .dock-panel[data-side="right"] { border-inline-start: 1px solid var(--line); }
+  .tools :global(.tool-header) {
+    flex: none;
+    flex-wrap: nowrap;
+    block-size: var(--h-workspace-header);
+    border-block-end: 1px solid var(--line);
+    padding-inline: 14px 8px;
+  }
+  .tools :global(.tool-header h2) { font-size: var(--fs-14); }
+  .tools .dock-content { padding: 10px 10px 14px; }
+  .tools[data-dock="appearance"] .dock-content { container: preferences / inline-size; background: var(--frame); }
+  .tools[data-dock="export"] .dock-content > :global(*) { flex: none; }
   .dock-header {
     flex: none;
     display: flex;
@@ -186,7 +206,7 @@
     touch-action: none;
   }
   [data-dock="files"] .resize { z-index: var(--z-chat); }
-  [data-side="left"] .resize { inset-inline-end: -5px; }
+  .tools .resize, [data-side="left"] .resize { inset-inline-end: -5px; }
   [data-side="right"] .resize { inset-inline-start: -5px; }
   /* The separator shows a slim bar, never a focus outline box. */
   .resize:focus, .resize:focus-visible { outline: none; }

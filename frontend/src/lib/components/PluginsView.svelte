@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, IconButton, Input, SegmentedControl, Select, Switch, Textarea } from '../ui'
   import {
-    BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
+    BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench, X,
     type LucideIconNode,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, type Snippet } from 'svelte'
@@ -645,6 +645,10 @@
     // Escape clears a filled search field first.
     if (event.target instanceof HTMLInputElement && event.target.value) return
     event.preventDefault()
+    leave()
+  }
+
+  function leave() {
     // The view's DOM is gone before its teardown runs, so return focus to the masthead toggle here.
     const restore = view.contains(document.activeElement)
     onclose()
@@ -654,12 +658,13 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="plugins-view" class:comfortable={layout.comfortable} aria-labelledby={titleId} bind:this={view} onkeydown={keydown}>
+  <header class="studio-header">
+    <h1 id={titleId} tabindex="-1" bind:this={heading}>{t('plugins')}</h1>
+    <IconButton label="Close Plugins" onclick={leave}><X size={16} /></IconButton>
+  </header>
   <div class="page">
-    <header class="head">
-      <div class="heading">
-        <h1 id={titleId} tabindex="-1" bind:this={heading}>{t('plugins')}</h1>
-        <p>Manage plugins and tools.</p>
-      </div>
+    <div class="head">
+      <p>Manage plugins and tools.</p>
       <div class="actions">
         <Button variant="primary" title={t('pluginBuildTitle')} aria-label={t('pluginBuild')} onclick={onbuild}>
           <Sparkles size={15} strokeWidth={1.75} /><span class="build-label">{t('pluginBuild')}</span>
@@ -713,7 +718,7 @@
           <RefreshCw size={16} strokeWidth={1.75} />
         </IconButton>
       </div>
-    </header>
+    </div>
 
     <div class="bar">
       <SegmentedControl label={t('pluginTabs')} options={tabs} value={tab} onchange={next => { tab = next }} />
@@ -1107,10 +1112,7 @@
 
   /* Header: title block left, one row of 32px controls right. */
   .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; }
-  .heading { display: grid; gap: 1px; min-inline-size: 0; }
-  h1 { font-size: var(--fs-17); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
-  h1:focus-visible { outline: none; }
-  .heading p { color: var(--muted); font-size: var(--fs-12); line-height: 1.4; }
+  .head p { color: var(--muted); font-size: var(--fs-12); line-height: 1.4; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-inline-size: 0; }
   .actions > :global(button), .anchor > :global(button) { block-size: var(--h-control); min-block-size: var(--h-control); }
   .actions > :global(button:not(.icon)), .anchor > :global(button) { padding-inline: 9px; font-size: var(--fs-13); }
@@ -1461,7 +1463,6 @@
     .head { position: relative; }
     .anchor { position: static; }
     .install { inset-inline: 0; margin-inline: auto; inline-size: min(320px, 100%); }
-    .heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
     .actions { inline-size: 100%; }
     .theme-pick { margin-inline-start: auto; }
     .bar :global(.ui-choices > button) { padding-inline: 8px; }

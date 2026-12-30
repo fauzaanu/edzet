@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { shouldOverlayChat } from '../src/lib/ai/chatLayout.ts'
+import { shouldCompactChat } from '../src/lib/ai/chatLayout.ts'
 import { loadFileView, saveFileView } from '../src/lib/components/fileView.ts'
 import { loadTab, saveTab, scrollEdges, tabStep } from '../src/lib/components/toolbarTabs.ts'
 
@@ -20,7 +20,6 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(css, /\.masthead \{[^}]*block-size: var\(--h-workspace-header\);/)
   // The fallback row appears only when Projects is hidden.
   assert.equal(app.match(/<Masthead /g).length, 1)
-  assert.match(app, /<div class="canvas-column"[^>]*>\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage" style:--overlay-chat-inset=[^>]+>/)
   assert.match(app, /<\/DockPanel>\s*\{#if item.id === 'files'\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /\{#if rightPanel\?\.id === 'files'\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /let toolsExpanded = \$state\(false\)/)
@@ -29,7 +28,8 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
   // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
-  assert.match(app, /<div class="canvas-stage" style:--overlay-chat-inset=[^>]+>\s*<WorkingAgentIndicator\b[^]*?\/>\s*<!--[^]*?-->\s*\{#if studioView\}\s*<div class="studio-stage">/)
+  assert.match(app, /<div class="canvas-primary">[^]*?\{#if !layout.visible\('files'\)\}\s*\{@render workspaceTools\(\)\}[^]*?class="document-header"/)
+  assert.match(app, /<div class="canvas-stage">[^]*?\{#if studioView\}\s*<div class="studio-stage">/)
   // Both dock headers align with the browser across the full workspace.
   assert.match(read('../src/lib/browser/BrowserToolbar.svelte'), /\.browser-toolbar-wrap:not\(\.compact\) \{[^}]*block-size: var\(--h-workspace-header\);/)
   assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-header \{[^}]*min-block-size: var\(--h-workspace-header\);/)
@@ -53,41 +53,71 @@ test('Appearance owns file browser positioning on both sides', () => {
   assert.doesNotMatch(read('../src/App.svelte'), /t\('dock(?:Left|Right)'\)/)
 })
 
-test('the active project always shows its files and only inactive headers switch projects', () => {
+test('project and folder disclosures control the tree and keep inactive project switching', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  assert.match(tree, /\{#if card.active\}\s*<div class="card-title" role="heading"[^>]*aria-current="location"/)
-  assert.match(tree, /\{:else\}\s*<Button variant="plain" class="ft-item card-title"[^]*?onclick=\{\(\) => switchTo\(card\)\}/)
-  assert.match(tree, /\{#if card.active && studio.project\}[^]*?<FileListPane/)
-  assert.doesNotMatch(tree, /other-projects|Other projects/)
+  assert.match(tree, /aria-current=\{card.active \? 'location' : undefined\}\s*aria-expanded=\{expanded\}/)
+  assert.match(tree, /if \(card.active\) projectCollapsed = !projectCollapsed; else switchTo\(card\)/)
+  assert.match(tree, /\{#if expanded\}\s*<FileListPane/)
+  assert.match(tree, /aria-expanded=\{expanded\} onclick=\{\(\) => toggleFolder\(branch.name\)\}/)
+  assert.match(tree, /\{#if expanded && count\}\s*<ul class="ft-branch folder-children">/)
+  assert.match(tree, /\.project \.ft-branch \{ border-inline-start: 1px solid var\(--line\)/)
+  assert.doesNotMatch(tree, /class="card"|class="project-card"|other-projects|Other projects/)
+})
+
+test('one keyboard-accessible filter above the tree follows the active project', () => {
+  const tree = read('../src/lib/components/DocumentTree.svelte')
+  const header = tree.slice(tree.indexOf('<div class="ft-header">'), tree.indexOf('<div class="tree-scroll"'))
+  assert.equal(tree.match(/<div class="folder-tabs" role="tablist"/g)?.length, 1)
+  assert.match(header, /visible\[0\]\?\.active && studio.project/)
+  assert.match(header, /label: 'Edzet'[^]*label: 'Assets'[^]*label: 'All'[^]*role="tablist" aria-label=\{nameOf\(visible\[0\]\)/)
+  assert.match(header, /activeFolderMode === tab.id[^]*tabindex=\{selected \? 0 : -1\}/)
+  assert.match(header, /selectFolderMode\(path, tab.id\)[^]*onFolderTabKeydown\(event, path, tab.id\)/)
+  assert.match(tree, /getFolderViewMode\(folderModes, path\)/)
+})
+
+test('both rails fill the active square with neutral colors and leave no side indicator', () => {
+  const css = read('../src/app.css')
+  const app = read('../src/App.svelte')
+  assert.match(css, /--rail-active-bg: light-dark\(#1d2229, #e6ebf2\)/)
+  assert.match(css, /--rail-active-ink: light-dark\(#ffffff, #14171c\)/)
+  const rails = css.slice(css.indexOf('.app :is(.masthead .masthead-group > button'), css.indexOf('.masthead.docked .masthead-group > button > svg'))
+  assert.match(rails, /\.right-rail > \.rail-button\):is\(\[aria-pressed="true"\], \[aria-expanded="true"\], \.active\)/)
+  assert.match(rails, /color: var\(--rail-active-ink\);\s*background: var\(--rail-active-bg\);\s*border-radius: var\(--r-control\)/)
+  assert.match(rails, /:hover \{\s*background-color: var\(--rail-active-hover\)/)
+  assert.match(rails, /:focus-visible \{\s*background-image: linear-gradient\(currentColor/)
+  assert.doesNotMatch(rails, /--selection|--accent|::before|border-inline/)
+  assert.match(app, /\.right-rail :global\(\.rail-button\) \{[^}]*aspect-ratio: 1;/)
+  assert.doesNotMatch(app, /\.rail-button[^{}]*::before/)
 })
 
 test('chat opens by default beside the workspace on desktop widths', () => {
   const app = read('../src/App.svelte')
-  assert.match(app, /layout\.rightOpen = !shouldOverlayChat\(window\.innerWidth,/)
-  // Startup chat visibility must include railWidth so it never disagrees with chatOverlay at 1080px.
-  assert.match(app, /layout\.rightOpen = !shouldOverlayChat\(window\.innerWidth,[^;]*untrack\(\(\) => visibleToolWidth\) \+ untrack\(\(\) => railWidth\)\)\)/)
+  assert.match(app, /layout\.rightOpen = !shouldCompactChat\(window\.innerWidth,/)
+  // Startup chat visibility must include railWidth so it never disagrees with compact mode at 1080px.
+  assert.match(app, /layout\.rightOpen = !shouldCompactChat\(window\.innerWidth,[^;]*untrack\(\(\) => visibleToolWidth\) \+ untrack\(\(\) => railWidth\)\)\)/)
   // Files (244px) open with chat docked leaves a comfortable canvas on common desktop widths.
-  for (const width of [1080, 1280, 1366, 1440, 1680]) assert.equal(shouldOverlayChat(width, 244), false, `${width} opens chat`)
-  // With default left docks + vertical tools + right rail (244 + 44 + 40 = 328px), 1080px overlays (starts closed) while 1280px+ docks.
-  assert.equal(shouldOverlayChat(1080, 244 + 44 + 40), true, '1080px with full chrome starts with overlay chat closed')
-  for (const width of [1280, 1366, 1440, 1680]) assert.equal(shouldOverlayChat(width, 244 + 44 + 40), false, `${width} with full chrome docks chat`)
+  for (const width of [1080, 1280, 1366, 1440, 1680]) assert.equal(shouldCompactChat(width, 244), false, `${width} opens chat`)
+  // With default left docks + vertical tools + right rail (244 + 44 + 40 = 328px), 1080px folds (starts closed) while 1280px+ docks.
+  assert.equal(shouldCompactChat(1080, 244 + 44 + 40), true, '1080px with full chrome starts with chat closed')
+  for (const width of [1280, 1366, 1440, 1680]) assert.equal(shouldCompactChat(width, 244 + 44 + 40), false, `${width} with full chrome docks chat`)
   // Narrow windows start with chat closed instead of covering the canvas.
-  for (const width of [720, 900]) assert.equal(shouldOverlayChat(width, 244), true, `${width} keeps chat closed`)
+  for (const width of [720, 900]) assert.equal(shouldCompactChat(width, 244), true, `${width} keeps chat closed`)
 })
 
-test('shell layout aligns docked vertical tools, empty canvas under overlay chat, and pane overflow', () => {
+test('shell layout aligns docked vertical tools, docked Browser and Chat, and pane overflow', () => {
   const app = read('../src/App.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
   const dock = read('../src/lib/components/DockPanel.svelte')
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const pane = read('../src/lib/components/FileListPane.svelte')
 
-  // Compact panel budgeting uses preferred panel widths (no circular dependency on chatOverlay) and folds overlay chat when resizing narrow.
+  // Compact panel budgeting uses preferred panel widths (no circular dependency on compact mode) and folds chat when resizing narrow.
   assert.match(app, /const preferredFilesWidth = filesPanel\?\.visible \? filesPanel\.width : 0/)
-  assert.doesNotMatch(app, /layout\.setCompactPanels\(remaining < BROWSER_COMFORT_MIN, chatOverlay/)
   assert.match(app, /\.workspace-scroll \{[^}]*overflow-x: auto; overflow-y: hidden;/)
-  assert.match(app, /\.writing-pane:has\(> :global\(\.empty-canvas\)\) \{ padding-inline-end: var\(--overlay-chat-inset, 0px\); \}/)
 
+  assert.doesNotMatch(app, /\.(?:chat-sidebar|browser-pane-slot)[^{]*\{[^}]*position:\s*absolute/)
+  assert.doesNotMatch(app, /class:overlay=|overlay-chat-inset/)
+  assert.match(app, /showBrowserSidePane \? 600/)
   // Docked Masthead buttons (including Browser and plugin triggers) align identically collapsed and expanded.
   assert.match(masthead, /\.masthead\.docked \.masthead-group > :global\(button\.labelled:has\(svg\)\)/)
   assert.match(masthead, /\.masthead\.docked\.expanded \.masthead-group > :global\(button\.labelled:has\(svg\)\)/)
@@ -97,7 +127,7 @@ test('shell layout aligns docked vertical tools, empty canvas under overlay chat
   assert.match(dock, /onpointercancel=\{finishResize\}/)
 
   // DocumentTree and FileListPane prevent horizontal blow-out on narrow sidebars.
-  assert.match(tree, /\.card-head :global\(\.card-title > span\) \{ min-inline-size: 0; \}/)
+  assert.match(tree, /\.project-name \{ min-inline-size: 0; overflow: hidden; text-overflow: ellipsis;/)
   assert.match(pane, /overflow-x: hidden;\s*overflow-y: auto;/)
 })
 
@@ -145,15 +175,13 @@ test('the Files view shows project counts by default and restores only valid pre
   }
 })
 
-test('only the active project has a monogram and Add menu, inactive projects show a switch and file total', () => {
+test('project rows retain counts and actions with Add scoped to the active project', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project}'))
-  assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if card.active && view.summary/)
-  assert.match(head, /\{#if card.active\}[^]*?class="monogram"[^]*?class="card-side"[^]*?<Popover label=\{'Add to '/)
-  assert.match(head, /\{:else\}\s*<Button variant="plain" class="ft-item card-title"[^]*?<ArrowLeftRight[^]*?view.summary && !card.missing[^]*?class="tab-count"[^]*?>\{count\}/)
-  assert.match(head, /<Popover label=\{'Add to '/)
-  assert.doesNotMatch(head, /moreButton|<Plus /)
-  assert.match(head, /triggerClass="ghost card-new"[^]*trigger\(\)\}Add/)
+  const head = tree.slice(tree.indexOf('<div class="project-head"'), tree.indexOf('<FileListPane'))
+  assert.match(head, /class="monogram"[^]*class="project-name" dir="auto"/)
+  assert.match(head, /card.missing[^]*folderMissing[^]*view.summary[^]*class="item-count"[^]*>\{count\}/)
+  assert.match(head, /\{#if card.active\}\s*<Popover label=\{'Add to '[^]*trigger\(\)\}<Plus /)
+  assert.match(head, /\{\/if\}\s*\{@render moreButton\(name, event => cardMenu\(event, card\)\)\}/)
 })
 
 test('tab strips move with the arrow keys and remember the last tab', () => {
@@ -229,4 +257,44 @@ test('Slides uses the same tabbed toolbar and its format bar never wraps', () =>
     'label="Masters"', 'label="Transition"', 'Duplicate slide', 'Delete slide', 'label="New slide"']) assert.ok(deck.includes(name), name)
   assert.match(deck, /\.format-bar \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/)
   assert.doesNotMatch(deck, /<div class="deck-toolbar" role="toolbar"/)
+})
+
+test('workspace tools use one in-flow dock with a header, Escape and focus return', () => {
+  const app = read('../src/App.svelte')
+  const masthead = read('../src/lib/components/Masthead.svelte')
+  const dock = read('../src/lib/components/DockPanel.svelte')
+  assert.match(app, /\{@render toolDock\(\)\}\s*<div class="canvas-column"/)
+  assert.match(masthead, /<DockPanel id="tools" side="left" width=\{layout.toolWidth\}/)
+  assert.match(dock, /<PanelHeader \{title\} class="tool-header">\s*<IconButton label=\{'Close ' \+ title\}/)
+  for (const tool of ['history', 'export', 'appearance']) {
+    assert.ok(masthead.includes('data-tool="' + tool + '"'))
+    assert.ok(masthead.includes("selectTool('" + tool + "', event.currentTarget)"))
+  }
+  assert.doesNotMatch(masthead, /<Popover label=\{t\('(?:history|export|appearance)'\)/)
+  assert.match(masthead, /\{:else if canvasOpen\}\s*\{@render canvasExport\?\.\(closeTool\)\}/)
+  assert.match(app, /canvasExport=\{canvasWorkspace\?\.exportPanel\(\)\}/)
+  assert.match(masthead, /event\.isComposing .*event\.key !== 'Escape'/)
+  assert.match(masthead, /trigger\?\.isConnected \? trigger/)
+})
+
+test('one shader enhances CSS frames without adding layout or hit targets', () => {
+  const app = read('../src/App.svelte')
+  const frame = read('../src/lib/ui/PanelFrame.svelte')
+  const shader = read('../src/lib/ui/chromeShader.ts')
+  assert.equal(app.match(/use:chromeShader/g)?.length, 1)
+  assert.equal(shader.match(/\.getContext\('webgl2'/g)?.length, 1)
+  assert.match(frame, /aria-hidden="true"/)
+  assert.match(frame, /pointer-events: none/)
+  assert.match(frame, /border-image: var\(--chrome-edge\)/)
+  assert.match(frame, /forced-colors: active/)
+  assert.doesNotMatch(frame, /<canvas/)
+  for (const path of ['components/DockPanel', 'browser/BrowserSidePane', 'ai/BottomChat']) {
+    assert.match(read('../src/lib/' + path + '.svelte'), /<PanelFrame \/>/)
+  }
+  for (const [source, selector] of [[app, '.document-header'], [read('../src/lib/browser/BrowserSidePane.svelte'), '.pane-header'],
+    [read('../src/lib/ai/BottomChat.svelte'), '.chat-header'], [read('../src/lib/components/DockPanel.svelte'), '.tools :global(.tool-header)']]) {
+    const rule = source.split(selector + ' {')[1].split('}')[0]
+    assert.match(rule, /block-size: var\(--h-workspace-header\)/)
+    assert.match(rule, /border-block-end: 1px solid var\(--line\)/)
+  }
 })

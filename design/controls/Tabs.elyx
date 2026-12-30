@@ -1,0 +1,195 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/search.svg" as search
+import "design/resources/assets/sliders.svg" as settings
+import "design/controls/ListRow.elyx" as rows
+
+metrics = tokens {
+  column: 288,
+  underline: 2
+}
+
+@variants(
+  tabsSelected,
+  tabsHover,
+  tabsPressed,
+  tabsFocus,
+  tabsDisabled,
+  tabsPanelFocus
+)
+export tabs = frame {
+  doc: "Keep the active underline under its label. Wrap long labels and render only the current panel below.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/BottomSheetViews.kt",
+    code: "frontend/src/lib/ui/Tabs.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+  children: [list, panel],
+
+  list = frame {
+    width: 100%,
+    layout: {
+      grid: {
+        columns: [1fr, 1fr, 1fr],
+        rows: .auto,
+        column-gap: rhythm.spacing.tight
+      }
+    },
+    border: {color: colors.lines.line, sides: .bottom},
+    children: [controls, blocks, screens],
+
+    controls = frame {
+      width: 100%,
+      min-height: rhythm.height.control,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      border: {
+        color: colors.accent.accent,
+        width: metrics.underline,
+        sides: .bottom
+      },
+      children: label,
+
+      label = text {
+        width: 100%,
+        fill: colors.accent.accent,
+        contents: copy.catalog.controls,
+        font-size: typeScale.fontSize.fs13,
+        font-style: "Medium",
+        align: .center
+      }
+    }
+
+    blocks = frame : controls {
+      border[0].visible: .false,
+
+      label {
+        fill[0].color: colors.ink.muted,
+        contents: copy.catalog.blocks
+      }
+    }
+
+    screens = frame : controls {
+      border[0].visible: .false,
+
+      label {
+        fill[0].color: colors.ink.muted,
+        contents: copy.catalog.screens
+      }
+    }
+  }
+
+  panel = frame {
+    width: 100%,
+    layout: {stack: {direction: .column}},
+    children: item,
+
+    item = frame : rows.listRow {
+      width: 100%,
+
+      glyph {
+        contents: search
+      }
+
+      label {
+        contents: copy.catalog.search
+      }
+    }
+  }
+}
+
+export tabsSelected = frame : tabs {
+  left: 0px,
+  top: 136px,
+
+  list {
+    controls {
+      label {
+        fill[0].color: colors.ink.muted
+      }
+
+      border[0].visible: .false
+    }
+
+    blocks {
+      label {
+        fill[0].color: colors.accent.accent
+      }
+
+      border[0].visible: .true
+    }
+  }
+
+  panel {
+    item {
+      glyph {
+        contents: settings
+      }
+
+      label {
+        contents: copy.chatOptions.title
+      }
+    }
+  }
+}
+
+export tabsHover = frame : tabs {
+  left: 0px,
+  top: 272px,
+
+  list {
+    blocks {
+      fill[0].color: colors.lines.hover
+    }
+  }
+}
+
+export tabsPressed = frame : tabs {
+  left: 0px,
+  top: 408px,
+
+  list {
+    blocks {
+      fill[0].color: colors.lines.pressed
+    }
+  }
+}
+
+export tabsFocus = frame : tabs {
+  left: 0px,
+  top: 544px,
+
+  list {
+    controls {
+      label {
+        underline: .single
+      }
+    }
+  }
+}
+
+export tabsDisabled = frame : tabs {
+  left: 0px,
+  top: 680px,
+
+  list {
+    screens {
+      label {
+        fill[0].color: colors.ink.quiet
+      }
+    }
+  }
+}
+
+export tabsPanelFocus = frame : tabs {
+  left: 0px,
+  top: 816px,
+
+  panel {
+    fill[0].color: colors.accent.accentTint
+  }
+}

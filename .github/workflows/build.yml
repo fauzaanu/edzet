@@ -11,6 +11,9 @@ on:
       - "internal/**"
       - "frontend/**"
       - "android/**"
+      - "design/**"
+      - "elyx.json"
+      - "elyx.collections.json"
       - "packages/**"
       - "build/**"
       - "go.mod"
@@ -27,6 +30,9 @@ on:
       - "internal/**"
       - "frontend/**"
       - "android/**"
+      - "design/**"
+      - "elyx.json"
+      - "elyx.collections.json"
       - "packages/**"
       - "build/**"
       - "go.mod"
@@ -59,7 +65,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      # Android-only changes need the frontend token checks but no Go matrix.
+      # Android and Elyx changes need frontend token checks but no Go matrix.
       - name: Select test platforms
         id: tests
         env:
@@ -95,7 +101,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       # Every job's commands live in build/ci/jobs.sh.

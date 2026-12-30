@@ -1,0 +1,66 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+
+@variants(radioChecked, radioFocused, radioDisabled, radioCheckedDisabled)
+export radio = frame {
+  doc: "Group related options by name. Make the entire 48dp single-choice row tappable.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/WorkbookReader.kt#buildWorkbookChrome",
+    code: "frontend/src/lib/ui/Radio.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  width: typeScale.fontSize.icon,
+  height: typeScale.fontSize.icon,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  fill: colors.surfaces.surface,
+  border: colors.lines.fieldLine,
+  corner-radius: corners.radius.full,
+  children: dot,
+
+  dot = frame {
+    width: rhythm.spacing.base,
+    height: rhythm.spacing.base,
+    display: .none,
+    fill: colors.accent.onAccent,
+    corner-radius: corners.radius.full
+  }
+}
+
+export radioChecked = frame : radio {
+  left: 275px,
+  top: 40px,
+  border[0].visible: .false,
+  fill[0].color: colors.accent.accentSolid,
+
+  dot {
+    display: .visible
+  }
+}
+
+export radioFocused = frame : radio {
+  left: 510px,
+  top: 40px,
+  border[0].color: colors.accent.accent,
+  fill[0].color: colors.accent.selection
+}
+
+export radioDisabled = frame : radio {
+  left: 40px,
+  top: 136px,
+  opacity: 0.55
+}
+
+export radioCheckedDisabled = frame : radio {
+  left: 275px,
+  top: 136px,
+  opacity: 0.55,
+  border[0].visible: .false,
+  fill[0].color: colors.ink.quiet,
+
+  dot {
+    display: .visible
+  }
+}

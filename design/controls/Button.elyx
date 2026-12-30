@@ -1,0 +1,271 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as typeScale
+import "design/tokens/strings.elyx" as copy
+import "design/resources/assets/check.svg" as checkGlyph
+
+// controls.css and StudioButton leave three quarters of a base space before the label.
+buttonMetrics = tokens {
+  glyphGap: 6
+}
+
+@variants(
+  buttonPrimary,
+  buttonGhost,
+  buttonDanger,
+  buttonDangerSolid,
+  buttonPlain,
+  buttonSmall,
+  buttonXs,
+  buttonLarge,
+  buttonHover,
+  buttonPressed,
+  buttonSelected,
+  buttonDisabled,
+  buttonFocused,
+  buttonPrimaryFocused,
+  buttonPrimaryHover,
+  buttonPrimaryPressed,
+  buttonWithIcon
+)
+export button = frame {
+  doc: "Keep labels short. Reserve 48dp for touch around the standard or taller primary face.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt#StudioButton",
+    code: "frontend/src/lib/ui/Button.svelte"
+  },
+  left: 40px,
+  top: 40px,
+  height: rhythm.height.control,
+  layout: {
+    stack: {
+      justify-content: .center,
+      align-items: .center,
+      item-gap: buttonMetrics.glyphGap
+    }
+  },
+  fill: colors.surfaces.surface,
+  corner-radius: corners.radius.control,
+  padding: [0px, rhythm.spacing.md],
+  children: [glyph, label],
+
+  glyph = asset {
+    width: typeScale.fontSize.icon,
+    height: typeScale.fontSize.icon,
+    display: .none,
+    fill: colors.ink.ink,
+    contents: checkGlyph,
+    sizing: .fit
+  }
+
+  label = text {
+    fill: colors.ink.ink,
+    contents: copy.catalog.save,
+    font-size: typeScale.fontSize.control,
+    font-style: "Medium",
+    line-height: 1.35
+  }
+}
+
+export buttonPrimary = frame : button {
+  left: 270px,
+  top: 40px,
+  height: rhythm.height.primary,
+  padding-top: 0px,
+  padding-left: rhythm.spacing.section,
+  padding-bottom: 0px,
+  padding-right: rhythm.spacing.section,
+  fill[0].color: colors.accent.primary,
+
+  label {
+    fill[0].color: colors.accent.onAccent
+  }
+}
+
+export buttonGhost = frame : button {
+  left: 500px,
+  top: 40px,
+  fill[0].visible: .false,
+
+  label {
+    contents: copy.catalog.cancel
+  }
+}
+
+export buttonDanger = frame : button {
+  left: 40px,
+  top: 144px,
+
+  label {
+    fill[0].color: colors.semantic.danger,
+    contents: copy.catalog.cancel
+  }
+}
+
+export buttonDangerSolid = frame : button {
+  left: 270px,
+  top: 144px,
+  fill[0].color: colors.semantic.dangerSolid,
+
+  label {
+    fill[0].color: colors.controls.controlWhite,
+    contents: copy.catalog.cancel
+  }
+}
+
+export buttonPlain = frame : button {
+  left: 500px,
+  top: 144px,
+  height: .auto,
+  corner-radius: 0px,
+  padding-top: 0px,
+  padding-left: 0px,
+  padding-bottom: 0px,
+  padding-right: 0px,
+  fill[0].visible: .false,
+
+  label {
+    font-size: typeScale.fontSize.fs14,
+    font-style: "Regular",
+    line-height: 0
+  }
+}
+
+export buttonSmall = frame : button {
+  left: 40px,
+  top: 248px,
+  height: rhythm.height.compact,
+  corner-radius: corners.radius.chip,
+  padding-top: 0px,
+  padding-left: rhythm.spacing.base,
+  padding-bottom: 0px,
+  padding-right: rhythm.spacing.base,
+
+  label {
+    font-size: typeScale.fontSize.fs13
+  }
+}
+
+export buttonXs = frame : button {
+  left: 270px,
+  top: 248px,
+  height: rhythm.height.choice,
+  corner-radius: corners.radius.chip,
+  padding-top: 0px,
+  padding-left: rhythm.spacing.tight,
+  padding-bottom: 0px,
+  padding-right: rhythm.spacing.tight,
+
+  label {
+    font-size: typeScale.fontSize.fs12
+  }
+}
+
+export buttonLarge = frame : button {
+  left: 500px,
+  top: 248px,
+  height: rhythm.height.primary,
+  padding-top: 0px,
+  padding-left: rhythm.spacing.section,
+  padding-bottom: 0px,
+  padding-right: rhythm.spacing.section
+}
+
+export buttonHover = frame : button {
+  left: 40px,
+  top: 352px,
+  fill[1].color: opacity(colors.ink.ink, 7%)
+}
+
+export buttonPressed = frame : button {
+  left: 270px,
+  top: 352px,
+  fill[1].color: opacity(colors.ink.ink, 11%)
+}
+
+export buttonSelected = frame : button {
+  left: 500px,
+  top: 352px,
+  fill[0].color: colors.accent.selection,
+
+  label {
+    fill[0].color: colors.accent.accent
+  }
+}
+
+export buttonDisabled = frame : button {
+  left: 40px,
+  top: 456px,
+
+  label {
+    fill[0].color: colors.ink.quiet
+  }
+}
+
+export buttonFocused = frame : button {
+  left: 270px,
+  top: 456px,
+  fill[0].color: colors.accent.selection,
+
+  label {
+    fill[0].color: colors.accent.accent
+  }
+}
+
+export buttonPrimaryFocused = frame : button {
+  left: 500px,
+  top: 456px,
+  height: rhythm.height.primary,
+  padding-left: rhythm.spacing.section,
+  padding-right: rhythm.spacing.section,
+  border[0].color: colors.ink.ink,
+  fill[0].color: colors.accent.primary,
+  fill[1].color: opacity(colors.controls.shade, 15%),
+
+  label {
+    fill[0].color: colors.accent.onAccent,
+    underline: .single
+  }
+}
+
+export buttonPrimaryHover = frame : button {
+  left: 40px,
+  top: 560px,
+  height: rhythm.height.primary,
+  padding-left: rhythm.spacing.section,
+  padding-right: rhythm.spacing.section,
+  fill[0].color: colors.accent.primary,
+  fill[1].color: opacity(colors.controls.shade, 10%),
+
+  label {
+    fill[0].color: colors.accent.onAccent
+  }
+}
+
+export buttonPrimaryPressed = frame : button {
+  left: 270px,
+  top: 560px,
+  height: rhythm.height.primary,
+  padding-left: rhythm.spacing.section,
+  padding-right: rhythm.spacing.section,
+  fill[0].color: colors.accent.primary,
+  fill[1].color: opacity(colors.controls.shade, 18%),
+
+  label {
+    fill[0].color: colors.accent.onAccent
+  }
+}
+
+export buttonWithIcon = frame : button {
+  left: 500px,
+  top: 560px,
+
+  label {
+    contents: copy.chatOptions.done
+  }
+
+  glyph {
+    display: .visible
+  }
+}

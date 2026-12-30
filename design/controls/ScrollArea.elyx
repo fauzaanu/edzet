@@ -1,0 +1,101 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/strings.elyx" as copy
+import "design/controls/ListRow.elyx" as rows
+
+metrics = tokens {
+  column: 288,
+  twoRows: 68
+}
+
+@variants(scrollAreaOverflow, scrollAreaFocus)
+export scrollArea = frame {
+  doc: "Limit the outer viewport only. Rows retain their natural heights. Focus the region when it overflows.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
+    code: "frontend/src/lib/ui/ScrollArea.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: metrics.column,
+  layout: {stack: {direction: .column}},
+  overflow: .scroll,
+  children: [content, thumb],
+
+  content = frame {
+    width: 100%,
+    layout: {stack: {direction: .column}},
+    children: [english, dhivehi, extra],
+
+    english = frame : rows.listRow {
+      width: 100%
+    }
+
+    dhivehi = frame : rows.listRow {
+      width: 100%,
+
+      label {
+        contents: copy.catalog.dhivehi,
+        font-family: "Faruma",
+        font-style: "Regular",
+        align: .right
+      }
+    }
+
+    extra = frame : rows.listRow {
+      width: 100%,
+      display: .none,
+
+      label {
+        contents: copy.catalog.title
+      }
+    }
+  }
+
+  thumb = frame {
+    top: 0px,
+    right: 0px,
+    width: rhythm.spacing.tight,
+    height: 66.667%,
+    display: .none,
+    ignore-stack: .true,
+    fill: colors.lines.fieldLine,
+    corner-radius: corners.radius.full
+  }
+}
+
+export scrollAreaOverflow = frame : scrollArea {
+  left: 0px,
+  top: 160px,
+  height: metrics.twoRows,
+
+  thumb {
+    display: .visible
+  }
+
+  content {
+    extra {
+      display: .visible
+    }
+  }
+}
+
+export scrollAreaFocus = frame : scrollArea {
+  left: 0px,
+  top: 320px,
+  height: metrics.twoRows,
+  fill[0].color: colors.accent.accentTint,
+
+  thumb {
+    display: .visible
+  }
+
+  content {
+    extra {
+      display: .visible
+    }
+  }
+}

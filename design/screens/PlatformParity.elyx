@@ -1,0 +1,159 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/radius.elyx" as corners
+import "design/tokens/typography.elyx" as ts
+import "design/blocks/AndroidChatOptionsSheet.elyx" as phone
+import "design/controls/AndroidControls.elyx" as native
+import "design/resources/assets/edzet.svg" as logo
+import "design/controls/Input.elyx" as fields
+import "design/blocks/ChatOptionsModal.elyx" as desktop
+import "design/controls/Button.elyx" as buttons
+import "design/controls/Badge.elyx" as badges
+
+metrics = tokens {
+  preview: 64
+}
+
+export platformParity = frame {
+  layout: {stack: {direction: .column, item-gap: rhythm.height.choice}},
+  fill: colors.surfaces.frame,
+  padding: rhythm.height.control,
+  children: [title, platforms],
+
+  title = frame {
+    layout: {stack: {align-items: .center, item-gap: rhythm.spacing.md}},
+    children: [mark, label],
+
+    mark = asset {
+      width: rhythm.height.control,
+      height: rhythm.height.control,
+      contents: logo,
+      sizing: .fit
+    }
+
+    label = text {
+      fill: colors.ink.ink,
+      contents: "Mobile-first parity",
+      font-size: ts.fontSize.fs22,
+      font-style: "SemiBold"
+    }
+  }
+
+  platforms = frame {
+    layout: {stack: {item-gap: rhythm.height.control}},
+    children: [android, studio],
+
+    android = frame {
+      width: phone.viewport.phone,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.section}},
+      children: [platform, controls, dialog],
+
+      platform = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        children: [label, size],
+
+        label = text {
+          fill: colors.ink.ink,
+          contents: "Android",
+          font-size: ts.fontSize.fs17,
+          font-style: "SemiBold"
+        }
+
+        size = frame : badges.badgeAccent {
+          label {
+            contents: "360 dp"
+          }
+        }
+      }
+
+      controls = frame {
+        width: 100%,
+        height: metrics.preview,
+        layout: {
+          grid: {
+            columns: [1fr, .auto],
+            rows: 1fr,
+            column-gap: rhythm.spacing.base,
+            align-items: .center
+          }
+        },
+        fill: colors.surfaces.paper,
+        corner-radius: corners.radius.card,
+        padding: [rhythm.spacing.base, rhythm.spacing.section],
+        children: [field, save],
+
+        field = frame : native.androidFieldValue {
+          width: 100%
+        }
+
+        save = frame : native.androidButtonPrimary {}
+      }
+
+      dialog = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        children: options,
+
+        options = frame : phone.androidChatOptionsSheet {}
+      }
+    }
+
+    studio = frame {
+      width: phone.viewport.phone,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.section}},
+      children: [platform, controls, dialog],
+
+      platform = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        children: [label, size],
+
+        label = text {
+          fill: colors.ink.ink,
+          contents: "Desktop",
+          font-size: ts.fontSize.fs17,
+          font-style: "SemiBold"
+        }
+
+        size = frame : badges.badgeAccent {
+          label {
+            contents: "360 px"
+          }
+        }
+      }
+
+      controls = frame {
+        width: 100%,
+        height: metrics.preview,
+        layout: {
+          grid: {
+            columns: [1fr, .auto],
+            rows: 1fr,
+            column-gap: rhythm.spacing.base,
+            align-items: .center
+          }
+        },
+        fill: colors.surfaces.paper,
+        corner-radius: corners.radius.card,
+        padding: [rhythm.spacing.base, rhythm.spacing.section],
+        children: [field, save],
+
+        field = frame : fields.input {
+          width: 100%
+        }
+
+        save = frame : buttons.buttonPrimary {}
+      }
+
+      dialog = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        padding-top: rhythm.spacing.section,
+        children: options,
+
+        options = frame : desktop.chatOptionsModal {}
+      }
+    }
+  }
+}
