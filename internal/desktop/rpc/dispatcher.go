@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"reflect"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,58 @@ var (
 	errorType   = reflect.TypeFor[error]()
 )
 
+// TypedHandler invokes a single RPC method using compile-time typed argument
+// decoding and direct Go method dispatch (no runtime reflection).
+type TypedHandler func(ctx context.Context, args []json.RawMessage) (any, error)
+
+// ArgError marks an argument-count or JSON decoding failure returned by a
+// TypedHandler so the dispatcher maps it to HTTP 400 / TypeError without
+// running MarshalError or counting it as a service invocation.
+type ArgError struct {
+	Err error
+}
+
+func (e *ArgError) Error() string {
+	if e == nil || e.Err == nil {
+		return "invalid RPC argument"
+	}
+	return e.Err.Error()
+}
+
+func (e *ArgError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// CheckMaxArgs verifies that len(rawArgs) <= maxArgs, returning an *ArgError
+// with the exact dispatcher message format otherwise.
+func CheckMaxArgs(rawArgs []json.RawMessage, maxArgs int, serviceName, methodName string) error {
+	if len(rawArgs) > maxArgs {
+		return &ArgError{Err: fmt.Errorf("too many arguments for %s.%s: got %d, want at most %d", serviceName, methodName, len(rawArgs), maxArgs)}
+	}
+	return nil
+}
+
+// DecodeArg unmarshals rawArgs[index] into a value of type T. Omitted or
+// whitespace-only arguments evaluate to the zero value of T. Decode failures
+// return an *ArgError matching the reflect dispatcher's exact error message.
+func DecodeArg[T any](rawArgs []json.RawMessage, index int, serviceName, methodName string) (T, error) {
+	var v T
+	if index >= len(rawArgs) {
+		return v, nil
+	}
+	trimmed := bytes.TrimSpace(rawArgs[index])
+	if len(trimmed) == 0 {
+		return v, nil
+	}
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return v, &ArgError{Err: fmt.Errorf("invalid argument %d for %s.%s: %w", index, serviceName, methodName, err)}
+	}
+	return v, nil
+}
+
 type boundMethod struct {
 	method       reflect.Method
 	takesContext bool
@@ -41,9 +94,10 @@ type boundMethod struct {
 }
 
 type registeredService struct {
-	name     string
-	receiver reflect.Value
-	methods  map[string]*boundMethod
+	name         string
+	receiver     reflect.Value
+	methods      map[string]*boundMethod
+	typedMethods map[string]TypedHandler
 }
 
 type callRequest struct {
@@ -52,11 +106,16 @@ type callRequest struct {
 	Args    []json.RawMessage `json:"args"`
 }
 
-type rpcErrorResponse struct {
+// RPCError represents a structured RPC error envelope shared by HTTP POST
+// /edzet-rpc/call and multiplexed WebSocket rpc_res frames.
+type RPCError struct {
+	Status  int             `json:"-"`
 	Kind    string          `json:"kind"`
 	Message string          `json:"message"`
 	Cause   json.RawMessage `json:"cause,omitempty"`
 }
+
+type rpcErrorResponse = RPCError
 
 // DispatcherStats reports diagnostic counters for RPC method invocations.
 type DispatcherStats struct {
@@ -173,6 +232,201 @@ func (d *Dispatcher) RegisterNamedService(name string, svc any) error {
 	return nil
 }
 
+// RegisterTypedMethod registers a compile-time typed handler for serviceName.methodName,
+// bypassing runtime reflection on the call hot path.
+func (d *Dispatcher) RegisterTypedMethod(serviceName, methodName string, handler TypedHandler) error {
+	serviceName = strings.TrimSpace(serviceName)
+	methodName = strings.TrimSpace(methodName)
+	if serviceName == "" {
+		return errors.New("rpc: service name cannot be empty")
+	}
+	if methodName == "" {
+		return errors.New("rpc: method name cannot be empty")
+	}
+	if handler == nil {
+		return errors.New("rpc: typed handler cannot be nil")
+	}
+
+	d.mu.Lock()
+	svc, ok := d.services[serviceName]
+	if !ok {
+		svc = &registeredService{
+			name:         serviceName,
+			typedMethods: make(map[string]TypedHandler),
+		}
+		d.services[serviceName] = svc
+	} else if svc.typedMethods == nil {
+		svc.typedMethods = make(map[string]TypedHandler)
+	}
+	svc.typedMethods[methodName] = handler
+	d.mu.Unlock()
+	return nil
+}
+
+// RegisterTypedService registers a map of compile-time typed handlers under serviceName.
+func (d *Dispatcher) RegisterTypedService(serviceName string, methods map[string]TypedHandler) error {
+	serviceName = strings.TrimSpace(serviceName)
+	if serviceName == "" {
+		return errors.New("rpc: service name cannot be empty")
+	}
+	if len(methods) == 0 {
+		return errors.New("rpc: typed service must register at least one method")
+	}
+	copied := make(map[string]TypedHandler, len(methods))
+	for methodName, handler := range methods {
+		trimmed := strings.TrimSpace(methodName)
+		if trimmed == "" {
+			return errors.New("rpc: method name cannot be empty")
+		}
+		if handler == nil {
+			return fmt.Errorf("rpc: typed handler for %s.%s cannot be nil", serviceName, trimmed)
+		}
+		copied[trimmed] = handler
+	}
+
+	d.mu.Lock()
+	d.services[serviceName] = &registeredService{
+		name:         serviceName,
+		typedMethods: copied,
+	}
+	d.mu.Unlock()
+	return nil
+}
+
+// HasTypedMethod reports whether serviceName.methodName is registered on the
+// compile-time typed fast path.
+func (d *Dispatcher) HasTypedMethod(serviceName, methodName string) bool {
+	d.mu.RLock()
+	svc, ok := d.services[serviceName]
+	var exists bool
+	if ok && svc.typedMethods != nil {
+		_, exists = svc.typedMethods[methodName]
+	}
+	d.mu.RUnlock()
+	return exists
+}
+
+// TypedMethods returns the sorted names of all typed methods registered for serviceName.
+func (d *Dispatcher) TypedMethods(serviceName string) []string {
+	d.mu.RLock()
+	svc, ok := d.services[serviceName]
+	var out []string
+	if ok && len(svc.typedMethods) > 0 {
+		out = make([]string, 0, len(svc.typedMethods))
+		for name := range svc.typedMethods {
+			out = append(out, name)
+		}
+	}
+	d.mu.RUnlock()
+	sort.Strings(out)
+	return out
+}
+
+// Call invokes a registered RPC method (preferring the compile-time typed handler
+// when registered, and falling back to reflection otherwise) and returns either
+// the serialized JSON result payload or a structured RPCError.
+func (d *Dispatcher) Call(ctx context.Context, service, method string, rawArgs []json.RawMessage) (json.RawMessage, *RPCError) {
+	if strings.TrimSpace(service) == "" || strings.TrimSpace(method) == "" {
+		return nil, &RPCError{
+			Status:  http.StatusBadRequest,
+			Kind:    "TypeError",
+			Message: "RPC request must specify service and method",
+		}
+	}
+
+	d.mu.RLock()
+	svc, ok := d.services[service]
+	var (
+		th       TypedHandler
+		bm       *boundMethod
+		receiver reflect.Value
+	)
+	if ok {
+		if svc.typedMethods != nil {
+			th = svc.typedMethods[method]
+		}
+		if th == nil && svc.methods != nil {
+			bm = svc.methods[method]
+			receiver = svc.receiver
+		}
+	}
+	d.mu.RUnlock()
+
+	if !ok {
+		return nil, &RPCError{
+			Status:  http.StatusNotFound,
+			Kind:    "ReferenceError",
+			Message: fmt.Sprintf("unknown service %q", service),
+		}
+	}
+	if th == nil && bm == nil {
+		return nil, &RPCError{
+			Status:  http.StatusNotFound,
+			Kind:    "ReferenceError",
+			Message: fmt.Sprintf("unknown method %s.%s", service, method),
+		}
+	}
+
+	if th != nil {
+		callStart := time.Now()
+		result, invokeErr := d.invokeTyped(service, method, th, ctx, rawArgs)
+		var argErr *ArgError
+		if errors.As(invokeErr, &argErr) {
+			return nil, &RPCError{
+				Status:  http.StatusBadRequest,
+				Kind:    "TypeError",
+				Message: argErr.Error(),
+			}
+		}
+		d.totalCalls.Add(1)
+		elapsed := time.Since(callStart)
+		if threshold := time.Duration(d.slowThresholdNs.Load()); threshold > 0 && elapsed > threshold {
+			d.slowCalls.Add(1)
+			slog.Warn("slow RPC call", "service", service, "method", method, "duration", elapsed)
+		}
+		if invokeErr != nil {
+			return nil, d.buildMethodError(invokeErr)
+		}
+		if result == nil {
+			return json.RawMessage("null"), nil
+		}
+		payload, err := json.Marshal(result)
+		if err != nil {
+			return nil, d.buildMethodError(fmt.Errorf("marshal RPC response: %w", err))
+		}
+		return json.RawMessage(payload), nil
+	}
+
+	callArgs, argErr := buildCallArgs(ctx, receiver, bm, rawArgs, service)
+	if argErr != nil {
+		return nil, &RPCError{
+			Status:  http.StatusBadRequest,
+			Kind:    "TypeError",
+			Message: argErr.Error(),
+		}
+	}
+
+	d.totalCalls.Add(1)
+	callStart := time.Now()
+	result, hasResult, invokeErr := d.invokeMethod(service, bm, callArgs)
+	elapsed := time.Since(callStart)
+	if threshold := time.Duration(d.slowThresholdNs.Load()); threshold > 0 && elapsed > threshold {
+		d.slowCalls.Add(1)
+		slog.Warn("slow RPC call", "service", service, "method", method, "duration", elapsed)
+	}
+	if invokeErr != nil {
+		return nil, d.buildMethodError(invokeErr)
+	}
+	if !hasResult {
+		return json.RawMessage("null"), nil
+	}
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return nil, d.buildMethodError(fmt.Errorf("marshal RPC response: %w", err))
+	}
+	return json.RawMessage(payload), nil
+}
+
 // ServeHTTP handles POST /edzet-rpc/call requests.
 func (d *Dispatcher) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -198,59 +452,19 @@ func (d *Dispatcher) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		writeRPCError(rw, http.StatusBadRequest, "TypeError", "invalid RPC request JSON: "+err.Error(), nil)
 		return
 	}
-	if strings.TrimSpace(req.Service) == "" || strings.TrimSpace(req.Method) == "" {
-		writeRPCError(rw, http.StatusBadRequest, "TypeError", "RPC request must specify service and method", nil)
-		return
-	}
 
-	d.mu.RLock()
-	svc, ok := d.services[req.Service]
-	var bm *boundMethod
-	if ok {
-		bm = svc.methods[req.Method]
-	}
-	d.mu.RUnlock()
-
-	if !ok {
-		writeRPCError(rw, http.StatusNotFound, "ReferenceError", fmt.Sprintf("unknown service %q", req.Service), nil)
-		return
-	}
-	if bm == nil {
-		writeRPCError(rw, http.StatusNotFound, "ReferenceError", fmt.Sprintf("unknown method %s.%s", req.Service, req.Method), nil)
-		return
-	}
-
-	callArgs, argErr := buildCallArgs(r.Context(), svc.receiver, bm, req.Args, req.Service)
-	if argErr != nil {
-		writeRPCError(rw, http.StatusBadRequest, "TypeError", argErr.Error(), nil)
-		return
-	}
-
-	d.totalCalls.Add(1)
-	callStart := time.Now()
-	result, hasResult, invokeErr := d.invokeMethod(req.Service, bm, callArgs)
-	elapsed := time.Since(callStart)
-	if threshold := time.Duration(d.slowThresholdNs.Load()); threshold > 0 && elapsed > threshold {
-		d.slowCalls.Add(1)
-		slog.Warn("slow RPC call", "service", req.Service, "method", req.Method, "duration", elapsed)
-	}
-	if invokeErr != nil {
-		d.writeMethodError(rw, invokeErr)
+	payload, rpcErr := d.Call(r.Context(), req.Service, req.Method, req.Args)
+	if rpcErr != nil {
+		status := rpcErr.Status
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		writeRPCError(rw, status, rpcErr.Kind, rpcErr.Message, rpcErr.Cause)
 		return
 	}
 
 	rw.Header().Set("Content-Type", "application/json")
 	rw.Header().Set("Cache-Control", "no-store")
-	if !hasResult {
-		rw.WriteHeader(http.StatusOK)
-		_, _ = rw.Write([]byte("null"))
-		return
-	}
-	payload, err := json.Marshal(result)
-	if err != nil {
-		d.writeMethodError(rw, fmt.Errorf("marshal RPC response: %w", err))
-		return
-	}
 	rw.WriteHeader(http.StatusOK)
 	_, _ = rw.Write(payload)
 }
@@ -319,6 +533,26 @@ func unmarshalArg(rawArgs []json.RawMessage, index int, targetType reflect.Type,
 	return ptr.Elem(), nil
 }
 
+func (d *Dispatcher) invokeTyped(serviceName, methodName string, handler TypedHandler, ctx context.Context, rawArgs []json.RawMessage) (result any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			d.panics.Add(1)
+			slog.Error("rpc method panicked",
+				"service", serviceName,
+				"method", methodName,
+				"panic", r,
+				"stack", string(debug.Stack()),
+			)
+			result = nil
+			err = &model.Error{
+				Code:    model.ErrUnavailable,
+				Message: fmt.Sprintf("internal error invoking %s", methodName),
+			}
+		}
+	}()
+	return handler(ctx, rawArgs)
+}
+
 func (d *Dispatcher) invokeMethod(serviceName string, bm *boundMethod, callArgs []reflect.Value) (result any, hasResult bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -384,7 +618,7 @@ func (d *Dispatcher) invokeMethod(serviceName string, bm *boundMethod, callArgs 
 	return nil, false, nil
 }
 
-func (d *Dispatcher) writeMethodError(rw http.ResponseWriter, err error) {
+func (d *Dispatcher) buildMethodError(err error) *RPCError {
 	var causeBytes []byte
 	if d.marshalError != nil {
 		causeBytes = d.marshalError(err)
@@ -394,7 +628,12 @@ func (d *Dispatcher) writeMethodError(rw http.ResponseWriter, err error) {
 	}
 
 	message := extractErrorMessage(causeBytes, err.Error())
-	writeRPCError(rw, http.StatusInternalServerError, "RuntimeError", message, json.RawMessage(causeBytes))
+	return &RPCError{
+		Status:  http.StatusInternalServerError,
+		Kind:    "RuntimeError",
+		Message: message,
+		Cause:   json.RawMessage(causeBytes),
+	}
 }
 
 func defaultMarshalError(err error) []byte {

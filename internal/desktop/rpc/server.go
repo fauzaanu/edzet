@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"net"
 	"net/http"
 	"path"
@@ -98,6 +97,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if events == nil {
 		events = NewEventHub(cfg.CoreGate)
 	}
+	events.SetDispatcher(dispatcher)
 	shell := cfg.Shell
 	if shell == nil {
 		var err error
@@ -127,7 +127,7 @@ func NewServer(cfg Config) (*Server, error) {
 				writeRPCError(rw, http.StatusForbidden, "Error", "invalid core capability", nil)
 				return
 			}
-			events.serveHeaderAuthenticated(rw, r)
+			events.serveHeaderAuthenticated(rw, r, verifier)
 			return
 		}
 		events.ServeHTTP(rw, r)
@@ -217,7 +217,7 @@ func (s *Server) Handshake() Handshake {
 // serveHeaderAuthenticated handles a GET /edzet-rpc/events WebSocket upgrade
 // whose HTTP request was already authenticated via CoreCapabilityHeader
 // (injected by Electron main via webRequest.onBeforeSendHeaders).
-func (h *EventHub) serveHeaderAuthenticated(rw http.ResponseWriter, r *http.Request) {
+func (h *EventHub) serveHeaderAuthenticated(rw http.ResponseWriter, r *http.Request, verifier TokenVerifier) {
 	conn, err := websocket.Accept(rw, r, &websocket.AcceptOptions{
 		OriginPatterns: []string{
 			"127.0.0.1:*",
@@ -244,118 +244,7 @@ func (h *EventHub) serveHeaderAuthenticated(rw http.ResponseWriter, r *http.Requ
 		windowName = "main"
 	}
 
-	writeBaseCtx, cancelWrite := context.WithCancel(r.Context())
-	client := &eventClient{
-		id:          h.nextID.Add(1),
-		windowName:  windowName,
-		conn:        conn,
-		hub:         h,
-		priority:    newByteRing(eventPriorityQueueSize),
-		stream:      newByteRing(eventStreamQueueSize),
-		wake:        make(chan struct{}, 1),
-		done:        make(chan struct{}),
-		cancelWrite: cancelWrite,
-	}
-
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		cancelWrite()
-		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
-		return
-	}
-	h.clients[client.id] = client
-	h.mu.Unlock()
-
-	defer func() {
-		h.mu.Lock()
-		delete(h.clients, client.id)
-		h.mu.Unlock()
-		client.closeDone()
-		_ = conn.CloseNow()
-	}()
-
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		for {
-			msg, ok := client.nextFrame()
-			if !ok {
-				select {
-				case <-client.done:
-					return
-				case <-client.wake:
-					continue
-				}
-			}
-			select {
-			case <-client.done:
-				return
-			default:
-			}
-			wCtx, cancel := context.WithTimeout(writeBaseCtx, eventWriteTimeout)
-			writeErr := conn.Write(wCtx, websocket.MessageText, msg)
-			cancel()
-			if writeErr != nil {
-				_ = conn.Close(websocket.StatusGoingAway, "write failed")
-				return
-			}
-		}
-	}()
-
-	inboundCh := make(chan Event, eventInboundQueueSize)
-	inboundDone := make(chan struct{})
-	go func() {
-		defer close(inboundDone)
-		for ev := range inboundCh {
-			h.dispatchListeners(ev)
-		}
-	}()
-
-	for {
-		_, data, err := conn.Read(r.Context())
-		if err != nil {
-			break
-		}
-		var frame eventInboundFrame
-		if err := json.Unmarshal(data, &frame); err != nil {
-			continue
-		}
-		if frame.Type == "emit" && strings.TrimSpace(frame.Name) != "" {
-			ev := Event{
-				Name:   frame.Name,
-				Data:   frame.Data,
-				Sender: client.windowName,
-			}
-			select {
-			case inboundCh <- ev:
-				qLen := len(inboundCh)
-				if qLen == 0 {
-					qLen = 1
-				}
-				updateHighWater(&h.inboundQueueHighWater, uint64(qLen))
-			default:
-				updateHighWater(&h.inboundQueueHighWater, uint64(cap(inboundCh)))
-				total := h.droppedInbound.Add(1)
-				if h.inboundDropWarn.allow(dropWarnInterval) {
-					slog.Warn("rpc event hub dropped inbound event: queue full",
-						"event", ev.Name,
-						"window", client.windowName,
-						"dropped_total", total,
-						"queue_cap", cap(inboundCh),
-					)
-				}
-			}
-		}
-	}
-
-	client.closeDone()
-	close(inboundCh)
-	<-writerDone
-	select {
-	case <-inboundDone:
-	case <-time.After(eventShutdownGrace):
-	}
+	h.serveAuthenticatedClient(r, conn, windowName, verifier)
 }
 
 // Shutdown closes active WebSocket connections and gracefully shuts down the HTTP server.

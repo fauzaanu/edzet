@@ -963,8 +963,12 @@ func runDesktop() error {
 		recorderService,
 	}
 	for _, svc := range services {
-		if err := server.RegisterService(svc); err != nil {
+		registered, err := desktop.RegisterTypedService(server.Dispatcher(), svc)
+		if err != nil {
 			return err
+		}
+		if !registered {
+			return fmt.Errorf("desktop: service %T missing from generated typed RPC dispatcher (run go generate ./internal/desktop/...)", svc)
 		}
 	}
 

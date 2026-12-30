@@ -15,14 +15,22 @@ import (
 )
 
 const (
-	// RPCEventsPath is the WebSocket endpoint for bidirectional frontend/Go events.
+	// RPCEventsPath is the WebSocket endpoint for bidirectional frontend/Go events
+	// and multiplexed small RPC calls.
 	RPCEventsPath = "/edzet-rpc/events"
+
+	// MaxWSRPCFrameBytes caps inbound WebSocket rpc_req frames at 256 KiB.
+	// Larger RPC payloads automatically travel over HTTP POST /edzet-rpc/call.
+	MaxWSRPCFrameBytes = 256 << 10
 
 	eventAuthTimeout       = 5 * time.Second
 	eventWriteTimeout      = 5 * time.Second
+	eventRPCResQueueSize   = 1024
 	eventPriorityQueueSize = 2048
 	eventStreamQueueSize   = 2048
 	eventInboundQueueSize  = 256
+	wsRPCMaxWorkers        = 64
+	wsRPCQueueSize         = 256
 	eventShutdownGrace     = 2 * time.Second
 	maxEventMessageBytes   = 16 << 20
 	dropWarnInterval       = 5 * time.Second
@@ -74,6 +82,13 @@ type TokenVerifier interface {
 	VerifyToken(presented string) bool
 }
 
+// coreContextProvider is optionally implemented by TokenVerifier (specifically
+// *desktop.CoreGate) so authenticated WebSocket RPC calls receive the same
+// core-verified context as HTTP POST /edzet-rpc/call.
+type coreContextProvider interface {
+	WithCore(context.Context) context.Context
+}
+
 // EventStreamClassifier reports whether an outbound event is a high-frequency
 // non-terminal streaming frame that should use the lower-priority stream lane
 // so it can never head-of-line block or drop critical lifecycle/control events.
@@ -93,10 +108,25 @@ type eventAuthFrame struct {
 	WindowName string `json:"windowName"`
 }
 
-type eventInboundFrame struct {
+type wsInboundHeader struct {
 	Type string `json:"type"`
-	Name string `json:"name"`
-	Data any    `json:"data"`
+	ID   string `json:"id"`
+}
+
+type wsInboundFrame struct {
+	Type   string            `json:"type"`
+	Name   string            `json:"name"`
+	Data   any               `json:"data"`
+	ID     string            `json:"id"`
+	Method string            `json:"method"`
+	Args   []json.RawMessage `json:"args"`
+}
+
+type wsRPCResponseFrame struct {
+	Type   string          `json:"type"`
+	ID     string          `json:"id"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *RPCError       `json:"error,omitempty"`
 }
 
 type eventOutboundFrame struct {
@@ -168,6 +198,7 @@ type eventClient struct {
 	hub        *EventHub
 
 	qMu      sync.Mutex
+	rpcRes   byteRing
 	priority byteRing
 	stream   byteRing
 	qClosed  bool
@@ -176,6 +207,21 @@ type eventClient struct {
 	done        chan struct{}
 	cancelWrite context.CancelFunc
 	closeOnce   sync.Once
+}
+
+func (c *eventClient) enqueueRPCResponse(frame []byte) {
+	c.qMu.Lock()
+	if c.qClosed {
+		c.qMu.Unlock()
+		return
+	}
+	c.rpcRes.push(frame, false)
+	c.qMu.Unlock()
+
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (c *eventClient) enqueue(name string, frame []byte, isStream bool) {
@@ -241,6 +287,9 @@ func (c *eventClient) enqueue(name string, frame []byte, isStream bool) {
 func (c *eventClient) nextFrame() ([]byte, bool) {
 	c.qMu.Lock()
 	defer c.qMu.Unlock()
+	if msg, ok := c.rpcRes.pop(); ok {
+		return msg, true
+	}
 	if msg, ok := c.priority.pop(); ok {
 		return msg, true
 	}
@@ -267,10 +316,12 @@ type eventListener struct {
 	fn func(Event)
 }
 
-// EventHub broadcasts Go events to authenticated renderer WebSocket clients
-// and dispatches inbound renderer events to Go-side On subscribers.
+// EventHub broadcasts Go events to authenticated renderer WebSocket clients,
+// dispatches inbound renderer events to Go-side On subscribers, and optionally
+// multiplexes small RPC calls over the same authenticated WebSocket.
 type EventHub struct {
-	verifier TokenVerifier
+	verifier   TokenVerifier
+	dispatcher atomic.Pointer[Dispatcher]
 
 	nextID atomic.Uint64
 
@@ -312,6 +363,12 @@ func NewEventHub(verifier TokenVerifier) *EventHub {
 		listeners:  make(map[string][]eventListener),
 		classifier: defaultEventStreamClassifier,
 	}
+}
+
+// SetDispatcher attaches an RPC Dispatcher so authenticated WebSocket clients
+// can multiplex rpc_req / rpc_res / rpc_cancel frames on /edzet-rpc/events.
+func (h *EventHub) SetDispatcher(d *Dispatcher) {
+	h.dispatcher.Store(d)
 }
 
 // SetStreamClassifier installs a custom predicate identifying high-frequency
@@ -486,12 +543,26 @@ func (h *EventHub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	cancelReady()
 
+	h.serveAuthenticatedClient(r, conn, auth.WindowName, h.verifier)
+}
+
+type wsRPCJob struct {
+	id      string
+	service string
+	method  string
+	args    []json.RawMessage
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+func (h *EventHub) serveAuthenticatedClient(r *http.Request, conn *websocket.Conn, windowName string, verifier TokenVerifier) {
 	writeBaseCtx, cancelWrite := context.WithCancel(r.Context())
 	client := &eventClient{
 		id:          h.nextID.Add(1),
-		windowName:  auth.WindowName,
+		windowName:  windowName,
 		conn:        conn,
 		hub:         h,
+		rpcRes:      newByteRing(eventRPCResQueueSize),
 		priority:    newByteRing(eventPriorityQueueSize),
 		stream:      newByteRing(eventStreamQueueSize),
 		wake:        make(chan struct{}, 1),
@@ -556,16 +627,118 @@ func (h *EventHub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Bounded concurrent worker pool for multiplexed WS RPC calls.
+	// Workers are spawned lazily on demand so idle connections keep zero RPC goroutines.
+	rpcBaseCtx, cancelRPCs := context.WithCancel(r.Context())
+	if provider, ok := verifier.(coreContextProvider); ok {
+		rpcBaseCtx = provider.WithCore(rpcBaseCtx)
+	}
+	rpcQueue := make(chan wsRPCJob, wsRPCQueueSize)
+	var (
+		rpcWG        sync.WaitGroup
+		poolMu       sync.Mutex
+		idleWorkers  int
+		totalWorkers int
+		inFlightMu   sync.Mutex
+		inFlight     = make(map[string]context.CancelFunc)
+	)
+
+	sendRPCError := func(id, kind, message string) {
+		if id == "" {
+			return
+		}
+		if raw, err := json.Marshal(wsRPCResponseFrame{
+			Type: "rpc_res",
+			ID:   id,
+			Error: &RPCError{
+				Kind:    kind,
+				Message: message,
+			},
+		}); err == nil {
+			client.enqueueRPCResponse(raw)
+		}
+	}
+
+	runRPCWorker := func() {
+		defer rpcWG.Done()
+		for {
+			poolMu.Lock()
+			idleWorkers++
+			poolMu.Unlock()
+			job, ok := <-rpcQueue
+			poolMu.Lock()
+			idleWorkers--
+			poolMu.Unlock()
+			if !ok {
+				return
+			}
+
+			func(j wsRPCJob) {
+				defer func() {
+					inFlightMu.Lock()
+					delete(inFlight, j.id)
+					inFlightMu.Unlock()
+					j.cancel()
+				}()
+				if rpcBaseCtx.Err() != nil {
+					return
+				}
+				disp := h.dispatcher.Load()
+				res := wsRPCResponseFrame{
+					Type: "rpc_res",
+					ID:   j.id,
+				}
+				if disp == nil {
+					res.Error = &RPCError{Kind: "Error", Message: "RPC dispatcher is not configured"}
+				} else if j.ctx.Err() != nil {
+					res.Error = disp.buildMethodError(j.ctx.Err())
+				} else {
+					payload, rpcErr := disp.Call(j.ctx, j.service, j.method, j.args)
+					if rpcErr != nil {
+						res.Error = rpcErr
+					} else {
+						res.Result = payload
+					}
+				}
+				if rpcBaseCtx.Err() != nil {
+					return
+				}
+				if raw, err := json.Marshal(res); err == nil {
+					client.enqueueRPCResponse(raw)
+				}
+			}(job)
+		}
+	}
+
 	for {
 		_, data, err := conn.Read(r.Context())
 		if err != nil {
 			break
 		}
-		var frame eventInboundFrame
+
+		// Enforce the 256 KiB cap on inbound WS RPC requests before decoding args,
+		// while preserving the 16 MiB limit for event emit frames.
+		if len(data) > MaxWSRPCFrameBytes {
+			var hdr wsInboundHeader
+			if err := json.Unmarshal(data, &hdr); err != nil {
+				continue
+			}
+			if hdr.Type == "rpc_req" {
+				sendRPCError(hdr.ID, "Error", "WS RPC request exceeds 256 KiB limit")
+				continue
+			}
+		}
+
+		var frame wsInboundFrame
 		if err := json.Unmarshal(data, &frame); err != nil {
 			continue
 		}
-		if frame.Type == "emit" && strings.TrimSpace(frame.Name) != "" {
+
+		switch frame.Type {
+		case "emit":
+			if strings.TrimSpace(frame.Name) == "" {
+				continue
+			}
 			ev := Event{
 				Name:   frame.Name,
 				Data:   frame.Data,
@@ -590,14 +763,89 @@ func (h *EventHub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 					)
 				}
 			}
+
+		case "rpc_req":
+			id := strings.TrimSpace(frame.ID)
+			if id == "" {
+				continue
+			}
+			service, method, hasDot := strings.Cut(frame.Method, ".")
+			service = strings.TrimSpace(service)
+			method = strings.TrimSpace(method)
+			if !hasDot || service == "" || method == "" {
+				sendRPCError(id, "TypeError", "RPC request must specify service and method")
+				continue
+			}
+			if h.dispatcher.Load() == nil {
+				sendRPCError(id, "Error", "RPC dispatcher is not configured")
+				continue
+			}
+
+			inFlightMu.Lock()
+			if _, exists := inFlight[id]; exists {
+				inFlightMu.Unlock()
+				sendRPCError(id, "TypeError", "duplicate in-flight RPC request id")
+				continue
+			}
+			reqCtx, reqCancel := context.WithCancel(rpcBaseCtx)
+			inFlight[id] = reqCancel
+			inFlightMu.Unlock()
+
+			job := wsRPCJob{
+				id:      id,
+				service: service,
+				method:  method,
+				args:    frame.Args,
+				ctx:     reqCtx,
+				cancel:  reqCancel,
+			}
+			select {
+			case rpcQueue <- job:
+				poolMu.Lock()
+				if idleWorkers == 0 && totalWorkers < wsRPCMaxWorkers {
+					totalWorkers++
+					rpcWG.Add(1)
+					go runRPCWorker()
+				}
+				poolMu.Unlock()
+			default:
+				inFlightMu.Lock()
+				delete(inFlight, id)
+				inFlightMu.Unlock()
+				reqCancel()
+				sendRPCError(id, "Error", "too many concurrent WS RPC requests")
+			}
+
+		case "rpc_cancel":
+			id := strings.TrimSpace(frame.ID)
+			if id == "" {
+				continue
+			}
+			inFlightMu.Lock()
+			cancelFn := inFlight[id]
+			inFlightMu.Unlock()
+			if cancelFn != nil {
+				cancelFn()
+			}
 		}
 	}
 
+	cancelRPCs()
+	close(rpcQueue)
 	client.closeDone()
 	close(inboundCh)
 	<-writerDone
+	rpcDone := make(chan struct{})
+	go func() {
+		rpcWG.Wait()
+		close(rpcDone)
+	}()
 	select {
 	case <-inboundDone:
+	case <-time.After(eventShutdownGrace):
+	}
+	select {
+	case <-rpcDone:
 	case <-time.After(eventShutdownGrace):
 	}
 }

@@ -11,6 +11,47 @@ import {
 
 export { RuntimeError }
 
+const stringify = JSON.stringify
+const parseJson = JSON.parse
+const utf8Encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null
+
+// Small RPC payloads (<= 64 KiB UTF-8) multiplex over the already-authenticated
+// /edzet-rpc/events WebSocket when it is open and ready. Larger payloads (base64
+// media uploads, exports, etc.) automatically use HTTP POST /edzet-rpc/call.
+const WS_RPC_MAX_BYTES = 64 * 1024
+
+function makeAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason
+  const err = new Error(typeof reason === 'string' && reason ? reason : 'The operation was aborted.')
+  err.name = 'AbortError'
+  return err
+}
+
+function exceedsUtf8ByteLimit(text: string, limit: number): boolean {
+  if (text.length > limit) return true
+  // Maximum UTF-8 expansion per UTF-16 code unit is 3 bytes (BMP 3-byte chars;
+  // surrogate pairs are 2 code units -> 4 bytes = 2 bytes/unit).
+  if (text.length * 3 <= limit) return false
+  if (utf8Encoder) return utf8Encoder.encode(text).byteLength > limit
+  return text.length * 3 > limit
+}
+
+interface WsRpcErrorPayload {
+  kind?: unknown
+  message?: unknown
+  cause?: unknown
+}
+
+function mapRpcError(payload: WsRpcErrorPayload): Error {
+  const message = typeof payload?.message === 'string' ? payload.message : 'RPC call failed'
+  const error = payload?.kind === 'ReferenceError' ? new ReferenceError(message)
+    : payload?.kind === 'TypeError' ? new TypeError(message)
+      : payload?.kind === 'RuntimeError' ? new RuntimeError(message)
+        : new Error(message)
+  ;(error as Error & { cause?: unknown }).cause = payload?.cause
+  return error
+}
+
 /**
  * A Promise that exposes a `.cancel()` method to abort the underlying Go RPC
  * request when supported.
@@ -52,7 +93,7 @@ function makeCancellable<T>(fn: (signal?: AbortSignal) => Promise<T>): Cancellab
 export const Call = {
   RuntimeError,
   ByName<T = any>(service: string, method: string, ...args: unknown[]): CancellablePromise<T> {
-    return makeCancellable<T>(signal => callGo(service, method, args, signal) as Promise<T>)
+    return makeCancellable<T>(signal => callRpc(service, method, args, signal) as Promise<T>)
   },
 }
 
@@ -73,19 +114,126 @@ const BASE_RECONNECT_MS = 250
 const MAX_RECONNECT_MS = 5000
 const HANDSHAKE_TIMEOUT_MS = 10_000
 
+interface PendingWsRpc {
+  resolve: (value: unknown) => void
+  reject: (reason?: unknown) => void
+  cleanup: () => void
+}
+
 const listeners = new Map<string, Set<EventCallback>>()
 const pendingEmits: Array<{ payload: string; resolve: (ok: boolean) => void }> = []
+const pendingRpcs = new Map<string, PendingWsRpc>()
 
 let conn: EventsConnection | null = null
 let connecting = false
 let ready = false
 let connectionSeq = 0
+let rpcSeq = 0
 let reconnectAttempt = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let handshakeTimer: ReturnType<typeof setTimeout> | undefined
 
+function rejectPendingRpcs(reason: Error) {
+  if (pendingRpcs.size === 0) return
+  const entries = [...pendingRpcs.values()]
+  pendingRpcs.clear()
+  for (const entry of entries) {
+    entry.cleanup()
+    entry.reject(reason)
+  }
+}
+
+function callRpc(
+  service: string,
+  method: string,
+  args: unknown[],
+  signal?: AbortSignal,
+): Promise<unknown> {
+  if (signal?.aborted) {
+    return Promise.reject(makeAbortError(signal.reason))
+  }
+  if (!ready || !conn) {
+    return callGo(service, method, args, signal)
+  }
+
+  const id = 'r' + (++rpcSeq)
+  let payload: string
+  try {
+    payload = stringify({
+      type: 'rpc_req',
+      id,
+      method: `${service}.${method}`,
+      args,
+    })
+  } catch {
+    return callGo(service, method, args, signal)
+  }
+
+  if (exceedsUtf8ByteLimit(payload, WS_RPC_MAX_BYTES)) {
+    return callGo(service, method, args, signal)
+  }
+
+  const activeConn = conn
+  return new Promise<unknown>((resolve, reject) => {
+    let onAbort: (() => void) | undefined
+    const cleanup = () => {
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort)
+        onAbort = undefined
+      }
+    }
+
+    pendingRpcs.set(id, { resolve, reject, cleanup })
+
+    let sent: boolean | void = false
+    try {
+      sent = activeConn.send(payload)
+    } catch {
+      sent = false
+    }
+
+    if (sent === false) {
+      // Frame never left the client: remove pending entry, tear down dead socket,
+      // and safely fall back to HTTP POST /edzet-rpc/call.
+      pendingRpcs.delete(id)
+      cleanup()
+      dropDeadConnection()
+      scheduleReconnect()
+      callGo(service, method, args, signal).then(resolve, reject)
+      return
+    }
+
+    if (signal) {
+      onAbort = () => {
+        if (!pendingRpcs.delete(id)) return
+        cleanup()
+        if (ready && conn === activeConn) {
+          try {
+            activeConn.send(stringify({ type: 'rpc_cancel', id }))
+          } catch {
+            // Best-effort cancellation frame.
+          }
+        }
+        reject(makeAbortError(signal.reason))
+      }
+      if (signal.aborted) {
+        onAbort()
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+    }
+  })
+}
+
 function canOpenSocket(): boolean {
   return typeof globalThis.WebSocket === 'function' && Boolean(globalThis.location?.origin)
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer !== undefined) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+  }
 }
 
 function clearHandshakeTimer() {
@@ -101,6 +249,7 @@ function dropDeadConnection() {
   conn = null
   ready = false
   connecting = false
+  rejectPendingRpcs(new Error('WebSocket RPC connection closed before response.'))
   if (stale) {
     try {
       stale.close()
@@ -182,10 +331,7 @@ function ensureConnected() {
 
 function connectNow() {
   if (conn || connecting || !canOpenSocket()) return
-  if (reconnectTimer !== undefined) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = undefined
-  }
+  clearReconnectTimer()
   clearHandshakeTimer()
   connecting = true
   ready = false
@@ -195,9 +341,17 @@ function connectNow() {
   connectEvents({
     onMessage(raw: string) {
       if (attemptClosed || gen !== connectionSeq) return
-      let msg: { type?: unknown; name?: unknown; data?: unknown; sender?: unknown }
+      let msg: {
+        type?: unknown
+        name?: unknown
+        data?: unknown
+        sender?: unknown
+        id?: unknown
+        result?: unknown
+        error?: unknown
+      }
       try {
-        msg = JSON.parse(raw)
+        msg = parseJson(raw)
       } catch {
         return
       }
@@ -206,6 +360,18 @@ function connectNow() {
         ready = true
         reconnectAttempt = 0
         flushPending(true)
+        return
+      }
+      if (msg?.type === 'rpc_res' && typeof msg.id === 'string') {
+        const pending = pendingRpcs.get(msg.id)
+        if (!pending) return
+        pendingRpcs.delete(msg.id)
+        pending.cleanup()
+        if (msg.error && typeof msg.error === 'object') {
+          pending.reject(mapRpcError(msg.error as WsRpcErrorPayload))
+        } else {
+          pending.resolve(msg.result)
+        }
         return
       }
       if (msg?.type === 'event' && typeof msg.name === 'string') {
@@ -224,6 +390,7 @@ function connectNow() {
       conn = null
       ready = false
       connecting = false
+      rejectPendingRpcs(new Error('WebSocket RPC connection closed before response.'))
       scheduleReconnect()
     },
     onError() {
@@ -281,6 +448,7 @@ export const Events = {
       if (!current) return
       current.delete(fn)
       if (current.size === 0) listeners.delete(name)
+      if (!hasDemand()) clearReconnectTimer()
     }
   },
 
@@ -298,6 +466,7 @@ export const Events = {
     for (const extra of additionalNames) {
       listeners.delete(extra)
     }
+    if (!hasDemand()) clearReconnectTimer()
   },
 
   Emit(name: string, data?: unknown): Promise<boolean> {

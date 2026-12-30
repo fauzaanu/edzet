@@ -1664,3 +1664,451 @@ func TestShellBridgeFullQueueDropsAndHighWaterWithoutUnboundedGoroutines(t *test
 		t.Fatalf("expected rate-limited slog.Warn for dropped shell inbound notification")
 	}
 }
+
+type wsTestFrame struct {
+	Type   string          `json:"type"`
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Data   json.RawMessage `json:"data"`
+	Result json.RawMessage `json:"result"`
+	Error  *rpc.RPCError   `json:"error"`
+}
+
+func dialAuthenticatedEventsWS(t *testing.T, srv *rpc.Server, token string) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + rpc.RPCEventsPath
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial events ws: %v", err)
+	}
+	authFrame, _ := json.Marshal(map[string]string{
+		"type":       "auth",
+		"token":      token,
+		"windowName": "main",
+	})
+	if err := conn.Write(ctx, websocket.MessageText, authFrame); err != nil {
+		_ = conn.CloseNow()
+		t.Fatalf("write auth: %v", err)
+	}
+	_, readyRaw, err := conn.Read(ctx)
+	if err != nil {
+		_ = conn.CloseNow()
+		t.Fatalf("read ready: %v", err)
+	}
+	var ready wsTestFrame
+	if err := json.Unmarshal(readyRaw, &ready); err != nil || ready.Type != "ready" {
+		_ = conn.CloseNow()
+		t.Fatalf("expected ready frame, got %s", readyRaw)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn
+}
+
+func TestWSRPCMultiplexingConcurrentAndInterleavedEvents(t *testing.T) {
+	srv, gate, token := startTestServer(t)
+	bsvc := &blockingService{
+		gate:    gate,
+		release: make(chan struct{}),
+		entered: make(chan struct{}, 8),
+	}
+	if err := srv.RegisterService(bsvc); err != nil {
+		t.Fatal(err)
+	}
+
+	conn := dialAuthenticatedEventsWS(t, srv, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Reader goroutine demultiplexes rpc_res and event frames concurrently.
+	resCh := make(chan wsTestFrame, 32)
+	evCh := make(chan wsTestFrame, 32)
+	readErrCh := make(chan error, 1)
+	go func() {
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				readErrCh <- err
+				return
+			}
+			var f wsTestFrame
+			if err := json.Unmarshal(raw, &f); err != nil {
+				continue
+			}
+			switch f.Type {
+			case "rpc_res":
+				resCh <- f
+			case "event":
+				evCh <- f
+			}
+		}
+	}()
+
+	// 1. Start a blocking RPC over WS.
+	slowReq, _ := json.Marshal(map[string]any{
+		"type":   "rpc_req",
+		"id":     "slow-1",
+		"method": "blockingService.Slow",
+		"args":   []any{},
+	})
+	if err := conn.Write(ctx, websocket.MessageText, slowReq); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-bsvc.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow WS RPC did not enter handler")
+	}
+
+	// 2. While Slow is blocked, fire multiple fast concurrent RPCs AND emit Go events!
+	const fastCount = 8
+	for i := range fastCount {
+		fastReq, _ := json.Marshal(map[string]any{
+			"type":   "rpc_req",
+			"id":     "fast-" + string(rune('a'+i)),
+			"method": "sampleService.Echo",
+			"args":   []any{"x", i + 1, "!"},
+		})
+		if err := conn.Write(ctx, websocket.MessageText, fastReq); err != nil {
+			t.Fatal(err)
+		}
+		srv.Events().Emit("interleaved:tick", map[string]int{"i": i})
+	}
+
+	// Collect all fast RPC responses BEFORE Slow is released.
+	gotFast := make(map[string]samplePayload, fastCount)
+	for len(gotFast) < fastCount {
+		select {
+		case f := <-resCh:
+			if f.ID == "slow-1" {
+				t.Fatal("slow-1 completed before release")
+			}
+			if f.Error != nil {
+				t.Fatalf("unexpected WS RPC error for %s: %+v", f.ID, f.Error)
+			}
+			var p samplePayload
+			if err := json.Unmarshal(f.Result, &p); err != nil {
+				t.Fatalf("unmarshal result for %s: %v (%s)", f.ID, err, f.Result)
+			}
+			gotFast[f.ID] = p
+		case <-time.After(3 * time.Second):
+			close(bsvc.release)
+			t.Fatalf("timed out waiting for fast WS RPCs while Slow was blocked (got %d/%d)", len(gotFast), fastCount)
+		}
+	}
+	for i := range fastCount {
+		id := "fast-" + string(rune('a'+i))
+		want := strings.Repeat("x", i+1) + "!"
+		if gotFast[id].Text != want {
+			t.Fatalf("WS RPC %s text = %q, want %q", id, gotFast[id].Text, want)
+		}
+	}
+
+	// Verify interleaved events were delivered without corruption or racing.
+	evCount := 0
+	for evCount < fastCount {
+		select {
+		case f := <-evCh:
+			if f.Name == "interleaved:tick" {
+				evCount++
+			}
+		case <-time.After(3 * time.Second):
+			close(bsvc.release)
+			t.Fatalf("timed out waiting for interleaved events (got %d/%d)", evCount, fastCount)
+		}
+	}
+
+	// 3. Release Slow and verify its response arrives cleanly.
+	close(bsvc.release)
+	select {
+	case f := <-resCh:
+		if f.ID != "slow-1" || f.Error != nil || string(f.Result) != `"slow-done"` {
+			t.Fatalf("unexpected slow-1 response: %+v (result=%s)", f, f.Result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for slow-1 WS RPC response")
+	}
+}
+
+func TestWSRPCErrorMarshalingPanicRecoveryAndSizeLimit(t *testing.T) {
+	logs := installTestLogCapture(t)
+	srv, _, token := startTestServer(t)
+	if err := srv.RegisterService(&observabilityService{}); err != nil {
+		t.Fatal(err)
+	}
+
+	conn := dialAuthenticatedEventsWS(t, srv, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sendAndRecv := func(req map[string]any) wsTestFrame {
+		t.Helper()
+		raw, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+			t.Fatal(err)
+		}
+		_, respRaw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f wsTestFrame
+		if err := json.Unmarshal(respRaw, &f); err != nil {
+			t.Fatalf("unmarshal rpc_res: %v (%s)", err, respRaw)
+		}
+		return f
+	}
+
+	// 1. Domain *model.Error preserves kind, message, and structured cause.
+	f := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e1", "method": "sampleService.FailDomain", "args": []any{}})
+	if f.Type != "rpc_res" || f.ID != "e1" || f.Error == nil || f.Error.Kind != "RuntimeError" || f.Error.Message != "document not found" {
+		t.Fatalf("unexpected FailDomain WS response: %+v", f)
+	}
+	var cause struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(f.Error.Cause, &cause); err != nil || cause.Code != string(model.ErrNotFound) {
+		t.Fatalf("unexpected FailDomain cause: %s", f.Error.Cause)
+	}
+
+	// 2. Internal error is sanitized by MarshalError.
+	f2 := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e2", "method": "sampleService.FailInternal", "args": []any{}})
+	if f2.Error == nil || strings.Contains(string(f2.Error.Cause), "/secret/path") || f2.Error.Message != "workspace operation failed" {
+		t.Fatalf("unexpected FailInternal WS response: %+v", f2)
+	}
+
+	// 3. Unknown method returns ReferenceError.
+	f3 := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e3", "method": "sampleService.Nope", "args": []any{}})
+	if f3.Error == nil || f3.Error.Kind != "ReferenceError" {
+		t.Fatalf("expected ReferenceError for unknown method, got %+v", f3)
+	}
+
+	// 4. Malformed method name (missing dot) returns TypeError.
+	f4 := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e4", "method": "NoDotHere", "args": []any{}})
+	if f4.Error == nil || f4.Error.Kind != "TypeError" {
+		t.Fatalf("expected TypeError for missing dot, got %+v", f4)
+	}
+
+	// 5. Panic recovery logs stack trace, increments panics counter, returns sanitized error, and keeps WS alive.
+	f5 := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e5", "method": "observabilityService.Boom", "args": []any{"secret-val"}})
+	if f5.Error == nil || f5.Error.Kind != "RuntimeError" || strings.Contains(f5.Error.Message, "secret-val") {
+		t.Fatalf("unexpected panic WS response: %+v", f5)
+	}
+	if srv.Dispatcher().Stats().Panics != 1 {
+		t.Fatalf("expected Panics=1, got %+v", srv.Dispatcher().Stats())
+	}
+	sawPanicLog := false
+	for _, entry := range logs.snapshot() {
+		if entry.level == slog.LevelError && strings.Contains(entry.message, "panicked") {
+			sawPanicLog = true
+		}
+	}
+	if !sawPanicLog {
+		t.Fatal("expected slog.Error panic log for WS RPC panic")
+	}
+
+	// 6. Oversized WS RPC frame (> 256 KiB) is rejected cleanly without killing WS.
+	huge := strings.Repeat("a", rpc.MaxWSRPCFrameBytes+1024)
+	f6 := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e6", "method": "sampleService.Echo", "args": []any{huge, 1, nil}})
+	if f6.Error == nil || f6.Error.Kind != "Error" || !strings.Contains(f6.Error.Message, "256 KiB") {
+		t.Fatalf("expected 256 KiB limit error, got %+v", f6)
+	}
+
+	// 7. Subsequent normal WS RPC and void RPC still succeed on the same connection.
+	f7 := sendAndRecv(map[string]any{"type": "rpc_req", "id": "e7", "method": "sampleService.VoidMethod", "args": []any{}})
+	if f7.Error != nil || string(f7.Result) != "null" {
+		t.Fatalf("expected null result for VoidMethod, got %+v (result=%s)", f7, f7.Result)
+	}
+}
+
+func TestWSRPCCancelAndDisconnectCancellation(t *testing.T) {
+	srv, gate, token := startTestServer(t)
+	bsvc := &blockingService{
+		gate:    gate,
+		release: make(chan struct{}),
+		entered: make(chan struct{}, 4),
+	}
+	defer close(bsvc.release)
+	if err := srv.RegisterService(bsvc); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Explicit rpc_cancel cancels the in-flight handler's ctx.
+	conn := dialAuthenticatedEventsWS(t, srv, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	reqBytes, _ := json.Marshal(map[string]any{"type": "rpc_req", "id": "c1", "method": "blockingService.Slow", "args": []any{}})
+	if err := conn.Write(ctx, websocket.MessageText, reqBytes); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-bsvc.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Slow did not enter handler")
+	}
+	cancelBytes, _ := json.Marshal(map[string]any{"type": "rpc_cancel", "id": "c1"})
+	if err := conn.Write(ctx, websocket.MessageText, cancelBytes); err != nil {
+		t.Fatal(err)
+	}
+	_, respRaw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f wsTestFrame
+	if err := json.Unmarshal(respRaw, &f); err != nil || f.ID != "c1" || f.Error == nil {
+		t.Fatalf("expected cancelled rpc_res error for c1, got %s", respRaw)
+	}
+
+	// 2. Closing the WebSocket cancels in-flight RPC contexts immediately.
+	cancelledCh := make(chan struct{}, 1)
+	if err := srv.Dispatcher().RegisterTypedMethod("cancelProbe", "Wait", func(reqCtx context.Context, _ []json.RawMessage) (any, error) {
+		<-reqCtx.Done()
+		select {
+		case cancelledCh <- struct{}{}:
+		default:
+		}
+		return nil, reqCtx.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitReq, _ := json.Marshal(map[string]any{"type": "rpc_req", "id": "c2", "method": "cancelProbe.Wait", "args": []any{}})
+	if err := conn.Write(ctx, websocket.MessageText, waitReq); err != nil {
+		t.Fatal(err)
+	}
+	// Give server a moment to start Wait, then close the client socket.
+	time.Sleep(25 * time.Millisecond)
+	_ = conn.Close(websocket.StatusNormalClosure, "bye")
+
+	select {
+	case <-cancelledCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closing WebSocket did not cancel in-flight WS RPC context")
+	}
+}
+
+func TestWSRPCHeaderAuthenticatedElectronMode(t *testing.T) {
+	gate, err := desktop.NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate.DisableBootstrap()
+
+	srv, err := rpc.NewServer(rpc.Config{
+		CoreGate:     gate,
+		MarshalError: marshalTestWorkspaceError,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+	if err := srv.RegisterService(&sampleService{gate: gate}); err != nil {
+		t.Fatal(err)
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + rpc.RPCEventsPath
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.CoreCapabilityHeader: {srv.Handshake().CoreCapability}},
+	})
+	if err != nil {
+		t.Fatalf("header-auth WS dial failed: %v", err)
+	}
+	defer conn.CloseNow()
+
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read ready: %v", err)
+	}
+
+	reqBytes, _ := json.Marshal(map[string]any{
+		"type":   "rpc_req",
+		"id":     "hdr-1",
+		"method": "sampleService.Echo",
+		"args":   []any{"ok", 2, "!"},
+	})
+	if err := conn.Write(ctx, websocket.MessageText, reqBytes); err != nil {
+		t.Fatal(err)
+	}
+	_, respRaw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f wsTestFrame
+	if err := json.Unmarshal(respRaw, &f); err != nil || f.Error != nil {
+		t.Fatalf("header-auth WS RPC failed: %s", respRaw)
+	}
+	var got samplePayload
+	if err := json.Unmarshal(f.Result, &got); err != nil || got.Text != "okok!" {
+		t.Fatalf("unexpected header-auth WS RPC result: %s", f.Result)
+	}
+}
+
+type benchService struct{}
+
+func (b *benchService) Add(ctx context.Context, x, y int, label string) (samplePayload, error) {
+	return samplePayload{ID: label, Text: "ok"}, nil
+}
+
+func BenchmarkDispatchTyped(b *testing.B) {
+	svc := &benchService{}
+	disp := rpc.NewDispatcher(nil)
+	disp.SetSlowThreshold(0)
+	if err := disp.RegisterTypedMethod("benchService", "Add", func(ctx context.Context, args []json.RawMessage) (any, error) {
+		if err := rpc.CheckMaxArgs(args, 3, "benchService", "Add"); err != nil {
+			return nil, err
+		}
+		a0, err := rpc.DecodeArg[int](args, 0, "benchService", "Add")
+		if err != nil {
+			return nil, err
+		}
+		a1, err := rpc.DecodeArg[int](args, 1, "benchService", "Add")
+		if err != nil {
+			return nil, err
+		}
+		a2, err := rpc.DecodeArg[string](args, 2, "benchService", "Add")
+		if err != nil {
+			return nil, err
+		}
+		return svc.Add(ctx, a0, a1, a2)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	rawArgs := []json.RawMessage{json.RawMessage("19"), json.RawMessage("23"), json.RawMessage(`"sum"`)}
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, rpcErr := disp.Call(ctx, "benchService", "Add", rawArgs); rpcErr != nil {
+			b.Fatal(rpcErr)
+		}
+	}
+}
+
+func BenchmarkDispatchReflect(b *testing.B) {
+	svc := &benchService{}
+	disp := rpc.NewDispatcher(nil)
+	disp.SetSlowThreshold(0)
+	if err := disp.RegisterService(svc); err != nil {
+		b.Fatal(err)
+	}
+	rawArgs := []json.RawMessage{json.RawMessage("19"), json.RawMessage("23"), json.RawMessage(`"sum"`)}
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, rpcErr := disp.Call(ctx, "benchService", "Add", rawArgs); rpcErr != nil {
+			b.Fatal(rpcErr)
+		}
+	}
+}
