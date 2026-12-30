@@ -1,38 +1,53 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { RotateCcw, Search } from '@lucide/svelte'
-  import { appearance, loadAppearanceCatalog } from '../appearance/index.svelte'
+  import { appearance, type Control } from '../appearance/index.svelte'
+  import { primaryCssVar } from '../appearance/tokens'
   import { settings } from '../stores/settings.svelte'
   import AppearanceBasics from './AppearanceBasics.svelte'
 
   let { onscrolltop }: { onscrolltop: () => void } = $props()
   const prefix = $props.id()
-  const batch = 50
+  const all = 'All'
   const general = 'General'
-  const changed = 'Modified sizes'
+  const changed = 'Modified'
   const controls = $derived(appearance.controls)
-  type Control = typeof controls[number]
-  const category = (control: Control) => control.group.split(' · ')[0]
-  const categories = $derived([general, changed, ...new Set(controls.map(category))])
-  const index = $derived(controls.map(c => (c.group + ' ' + c.label + ' ' + c.id).toLowerCase()))
-  let section = $state(general)
-  let group = $state('')
+  const groupNames = $derived([...new Set(controls.map(control => control.group))])
+  const categories = $derived([all, general, ...groupNames, changed])
+  const index = $derived(controls.map(c => (c.group + ' ' + c.label + ' ' + c.id + ' ' + primaryCssVar(c.id)).toLowerCase()))
+  let section = $state(all)
   let query = $state('')
-  let limit = $state(batch)
   let confirming = $state(false)
   let target = $state('')
   let content: HTMLDivElement
+
   const search = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean))
   const modified = $derived(appearance.modifiedControls)
-  const available = $derived(controls.filter(c => category(c) === section))
-  const groups = $derived([...new Set(available.map(c => c.group))].sort())
   const matches = $derived(search.length
     ? controls.filter((_, i) => search.every(term => index[i].includes(term)))
-    : section === changed ? modified : group ? available.filter(c => c.group === group) : available)
-  const visible = $derived(matches.slice(0, limit))
-  const basics = $derived(!search.length ? section === general
+    : section === all ? controls
+    : section === changed ? modified
+    : section === general ? []
+    : controls.filter(c => c.group === section))
+
+  const grouped = $derived.by(() => {
+    const groups: { name: string; items: Control[] }[] = []
+    const byName = new Map<string, Control[]>()
+    for (const control of matches) {
+      let items = byName.get(control.group)
+      if (!items) {
+        items = []
+        byName.set(control.group, items)
+        groups.push({ name: control.group, items })
+      }
+      items.push(control)
+    }
+    return groups
+  })
+
+  const basics = $derived(!search.length ? (section === all || section === general)
     : search.every(word => 'theme color accent accentcolor interface font uifontfamily activeprojectcolor inactiveprojectcolor light dark system file browser files projects active inactive cards sidebar position left right dock comfortable width content column full studio plugins'.includes(word)))
-  const writing = $derived(!search.length ? section === general
+  const writing = $derived(!search.length ? (section === all || section === general)
     : search.every(word => 'writing editor font size english dhivehi line height fontsize lineheight englishfontfamily dhivehifontfamily'.includes(word)))
 
   let sliderRaf = 0
@@ -66,31 +81,23 @@
     appearance.set(id, value)
   }
 
-  onMount(() => {
-    void loadAppearanceCatalog()
-  })
-
   onDestroy(() => {
     flushSlider(true)
   })
 
-  function select(next: string, text = '', area = '') {
-    group = area
+  function select(next: string, text = '') {
     section = next
     query = text
     confirming = false
     target = ''
-    limit = batch
     onscrolltop()
   }
 
   // Follow an agent's change without moving keyboard focus out of chat.
   export async function reveal(id: string) {
-    await loadAppearanceCatalog()
     if (!content) return
     const control = controls.find(c => c.id === id)
-    select(control ? category(control) : general, '', control?.group)
-    if (control) limit = Math.max(batch, matches.indexOf(control) + 1)
+    select(control ? control.group : general)
     target = id
     await tick()
     content?.querySelector('[data-preference="' + CSS.escape(id) + '"]')?.scrollIntoView({ block: 'center' })
@@ -107,6 +114,13 @@
     if (input.value && input.validity.valid) appearance.set(control.id, input.valueAsNumber)
     input.value = String(appearance.value(control.id))
   }
+
+  function groupHeading(name: string): string {
+    if (name === 'Interface') return 'Design tokens'
+    if (name === 'Document') return 'Document layout'
+    if (name === 'Layout') return 'Workspace layout'
+    return name
+  }
 </script>
 
 <div class="preferences" bind:this={content}>
@@ -122,32 +136,37 @@
         <option value={name}>{name}{name === changed ? ' (' + modified.length + ')' : ''}</option>
       {/each}
     </select>
+    {#if modified.length && section !== changed}
+      {#if confirming}
+        <button type="button" class="ghost sm" onclick={() => { confirming = false }}>Cancel</button>
+        <button type="button" class="danger sm" onclick={() => { appearance.reset(); confirming = false }}>Confirm reset</button>
+      {:else}
+        <button type="button" class="sm reset-all" onclick={() => { confirming = true }} title="Reset all modified design tokens and widths">
+          <RotateCcw size={13} />Reset ({modified.length})
+        </button>
+      {/if}
+    {/if}
   </div>
   {#if search.length}
     {#if matches.length || (!basics && !writing)}
-      <p role="status">{matches.length} size {matches.length === 1 ? 'control' : 'controls'} found</p>
+      <p role="status">{matches.length} {matches.length === 1 ? 'control' : 'controls'} found</p>
     {/if}
-  {:else if groups.length > 1}
-    <select class="group-select" aria-label="Filter by component" value={group} onchange={event => select(section, '', event.currentTarget.value)}>
-      <option value="">All components</option>
-      {#each groups as name}<option value={name}>{name.split(' · ').at(-1)}</option>{/each}
-    </select>
   {:else if section === changed}
     <div class="summary">
-      <h3>Modified sizes</h3>
+      <h3>Modified controls</h3>
       {#if modified.length}
         {#if confirming}
           <button type="button" class="ghost sm" onclick={() => { confirming = false }}>Cancel</button>
           <button type="button" class="danger sm" onclick={() => { appearance.reset(); confirming = false }}>Confirm reset</button>
         {:else}
-          <button type="button" class="sm" onclick={() => { confirming = true }}><RotateCcw size={13} />Reset all sizes</button>
+          <button type="button" class="sm" onclick={() => { confirming = true }}><RotateCcw size={13} />Reset all</button>
         {/if}
       {/if}
     </div>
-    {#if !modified.length}<p>All sizes are at their defaults.</p>{/if}
+    {#if !modified.length}<p>All design tokens and layout sizes are at their defaults.</p>{/if}
   {/if}
   {#if basics}
-    <h3>Interface</h3>
+    <h3>Theme &amp; interface</h3>
     <AppearanceBasics {target} />
   {/if}
   {#if writing}
@@ -155,33 +174,38 @@
     <AppearanceBasics writing {target} />
   {/if}
   {#if settings.fontsError && (writing || basics)}<p class="error" role="alert">{settings.fontsError}</p>{/if}
-  {#each visible as control, i (control.id)}
-    {@const value = appearance.value(control.id)}
-    {@const label = control.group + ' · ' + control.label}
-    {#if visible[i - 1]?.group !== control.group}<h3>{control.group}</h3>{/if}
-    <div class="control" data-preference={control.id} class:focused={target === control.id}>
-      <label for={prefix + control.id} title={control.id}>{control.label}</label>
-      <input type="range" aria-label={label} min={control.min} max={control.max} step={control.step}
-        {value} oninput={event => onSliderInput(control.id, event.currentTarget.valueAsNumber)}
-        onchange={event => onSliderCommit(control.id, event.currentTarget.valueAsNumber)} />
-      <div class="number">
-        <input id={prefix + control.id} type="number" min={control.min} max={control.max} step={control.step}
-          {value} onchange={event => commit(event.currentTarget, control)}
-          onkeydown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-        <span>{control.unit}</span>
-      </div>
-      <button type="button" class="ghost icon sm" aria-label={'Reset ' + label}
-        title={'Reset to ' + control.defaultValue + control.unit} disabled={!appearance.modified(control.id)}
-        onclick={() => appearance.reset(control.id)}><RotateCcw size={14} /></button>
+  {#each grouped as group (group.name)}
+    <h3>{groupHeading(group.name)}</h3>
+    <div class="control-group">
+      {#each group.items as control (control.id)}
+        {@const value = appearance.value(control.id)}
+        {@const label = control.group + ' · ' + control.label}
+        {@const tokenVar = primaryCssVar(control.id)}
+        <div class="control" data-preference={control.id} class:focused={target === control.id}>
+          <div class="control-meta">
+            <label for={prefix + control.id} title={tokenVar}>{control.label}</label>
+            <code class="token-var">{tokenVar}</code>
+          </div>
+          <input type="range" aria-label={label} min={control.min} max={control.max} step={control.step}
+            {value} oninput={event => onSliderInput(control.id, event.currentTarget.valueAsNumber)}
+            onchange={event => onSliderCommit(control.id, event.currentTarget.valueAsNumber)} />
+          <div class="number">
+            <input id={prefix + control.id} type="number" min={control.min} max={control.max} step={control.step}
+              {value} onchange={event => commit(event.currentTarget, control)}
+              onkeydown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+            <span class="unit">{control.unit}</span>
+          </div>
+          <button type="button" class="ghost icon sm" aria-label={'Reset ' + label}
+            title={'Reset to ' + control.defaultValue + control.unit} disabled={!appearance.modified(control.id)}
+            onclick={() => appearance.reset(control.id)}><RotateCcw size={14} /></button>
+        </div>
+      {/each}
     </div>
   {:else}
     {#if search.length && !basics && !writing}
-      <button type="button" onclick={() => select(general)}>Clear search</button>
+      <button type="button" onclick={() => select(all)}>Clear search</button>
     {/if}
   {/each}
-  {#if visible.length < matches.length}
-    <button class="more" type="button" onclick={() => { limit += batch }}>Show more</button>
-  {/if}
 </div>
 
 <style>
@@ -190,36 +214,60 @@
   .search { position: relative; flex: 1 1 190px; min-inline-size: 0; color: var(--quiet); }
   .search :global(svg) { position: absolute; inset-inline-start: 10px; inset-block-start: 50%; transform: translateY(-50%); }
   .search input { inline-size: 100%; padding-inline-start: 32px; background: var(--paper); }
-  .group-select { inline-size: 100%; background-color: var(--paper); }
-  .section-select { flex: 0 1 190px; max-inline-size: 100%; background-color: var(--paper); }
-  h3 { font-size: 14px; font-weight: 600; margin: 22px 0 8px; }
+  .section-select { flex: 0 1 170px; max-inline-size: 100%; background-color: var(--paper); }
+  .reset-all { background: var(--paper); box-shadow: var(--raise-1); color: var(--muted); }
+  .reset-all:hover:not(:disabled) { color: var(--ink); }
+  h3 { font-size: var(--fs-13); font-weight: 600; color: var(--ink); margin: 22px 0 8px; }
   .tools + h3 { margin-block-start: 4px; }
   .summary h3 { margin: 0 auto 0 0; }
   p { margin: 0 0 10px; color: var(--muted); font-size: var(--fs-13); }
   .summary + p { margin-top: 12px; }
   p.error { color: var(--danger); margin-block-start: 12px; }
+  .control-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--raise-1);
+    overflow: hidden;
+  }
   .control {
     display: grid;
-    grid-template-columns: minmax(120px, 1fr) minmax(70px, .7fr) 88px 26px;
+    grid-template-columns: minmax(140px, 1fr) minmax(80px, .7fr) 92px 28px;
     align-items: center;
-    background: var(--paper);
-    padding: 9px 12px;
-    gap: 9px;
-    box-shadow: 0 0 0 1px var(--line);
+    padding: 10px 14px;
+    gap: 10px;
   }
-  h3 + .control { border-start-start-radius: var(--r-card); border-start-end-radius: var(--r-card); }
-  .control:not(:has(+ .control)) { border-end-start-radius: var(--r-card); border-end-end-radius: var(--r-card); }
+  .control + .control { border-block-start: 1px solid var(--line); }
   .control.focused { background: var(--selection); }
-  .control label { font-size: var(--fs-13); font-weight: 500; overflow-wrap: anywhere; }
+  .control-meta {
+    display: grid;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+  .control-meta label {
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .token-var {
+    color: var(--quiet);
+    font-size: var(--fs-11);
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   input[type="range"] { width: 100%; margin: 0; padding: 0; }
   .number { display: flex; align-items: center; gap: 5px; color: var(--quiet); font-size: var(--fs-12); }
-  input[type="number"] { width: 65px; padding-inline: 4px; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
-  .more { margin-block-start: 14px; }
+  input[type="number"] { width: 66px; padding-inline: 4px; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .unit { min-inline-size: 16px; }
   @container preferences (max-width: 400px) {
     .section-select { flex: 1 1 100%; }
   }
-  @container preferences (max-width: 440px) {
-    .control { grid-template-columns: minmax(0, 1fr) 88px 26px; gap: 6px; }
-    .control label { grid-column: 1 / -1; }
+  @container preferences (max-width: 460px) {
+    .control { grid-template-columns: minmax(0, 1fr) 92px 28px; gap: 6px; }
+    .control-meta { grid-column: 1 / -1; }
   }
 </style>

@@ -1,4 +1,5 @@
 import { CHAT_MIN_WIDTH } from '../ai/chatLayout'
+import type { AppearanceControl } from './tokens'
 
 export const minPanelWidth = 200
 export const maxPanelWidth = 480
@@ -11,8 +12,15 @@ export const MIN_COMMENTS_PANEL_WIDTH = 260
 export const MAX_COMMENTS_PANEL_WIDTH = 520
 export const DEFAULT_COMMENTS_PANEL_WIDTH = 320
 
-function length(id: string, label: string, defaultValue: number, min: number, max: number) {
-  return { id, group: 'Layout', label, defaultValue, min, max, step: 1, unit: 'px' }
+function length(
+  id: string,
+  label: string,
+  defaultValue: number,
+  min: number,
+  max: number,
+  group: 'Layout' | 'Document' = 'Layout',
+): AppearanceControl {
+  return { id, group, label, defaultValue, min, max, step: 1, unit: 'px' }
 }
 
 // Both identifiers are limited to 64 characters by the plugin API. Include
@@ -42,19 +50,19 @@ export function builtinDockWidthControl(id: 'outline' | 'dictionary') {
 
 // Store preferred sizes. A narrow workspace may temporarily fit them to the
 // available space without overwriting the user's choices.
-export const layoutControls = [
-  length('files-width', 'Projects sidebar width', 244, minPanelWidth, maxPanelWidth),
-  length('chat-width', 'Chat and right sidebar width', 400, CHAT_MIN_WIDTH, maxSidebarWidth),
-  length('document-width', 'Document width', 816, 320, 3840),
-  length('document-gutter', 'Document outer side space', 24, 0, 160),
-  length('document-top', 'Document outer top space', 24, 0, 160),
-  length('document-bottom', 'Document outer bottom space', 48, 0, 240),
-  length('document-padding', 'Plain document side padding', 68, 28, 160),
-  length('document-padding-top', 'Plain document top padding', 72, 0, 200),
-  length('document-padding-bottom', 'Plain document bottom padding', 96, 0, 240),
-  length('rail-width', 'Right icon rail width', 40, 32, 96),
-  length('browser-width', 'Browser side pane width', DEFAULT_SIDE_PANE_WIDTH, MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH),
-  length('notes-width', 'Browser notes width', DEFAULT_COMMENTS_PANEL_WIDTH, MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH),
+export const layoutControls: AppearanceControl[] = [
+  length('files-width', 'Projects sidebar width', 244, minPanelWidth, maxPanelWidth, 'Layout'),
+  length('chat-width', 'Chat and right sidebar width', 400, CHAT_MIN_WIDTH, maxSidebarWidth, 'Layout'),
+  length('rail-width', 'Right icon rail width', 40, 32, 96, 'Layout'),
+  length('browser-width', 'Browser side pane width', DEFAULT_SIDE_PANE_WIDTH, MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH, 'Layout'),
+  length('notes-width', 'Browser notes width', DEFAULT_COMMENTS_PANEL_WIDTH, MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH, 'Layout'),
+  length('document-width', 'Document width', 816, 320, 3840, 'Document'),
+  length('document-gutter', 'Document outer side space', 24, 0, 160, 'Document'),
+  length('document-top', 'Document outer top space', 24, 0, 160, 'Document'),
+  length('document-bottom', 'Document outer bottom space', 48, 0, 240, 'Document'),
+  length('document-padding', 'Plain document side padding', 68, 28, 160, 'Document'),
+  length('document-padding-top', 'Plain document top padding', 72, 0, 200, 'Document'),
+  length('document-padding-bottom', 'Plain document bottom padding', 96, 0, 240, 'Document'),
 ]
 
 /** Import the previous drag sizes once, before Appearance owns these widths. */

@@ -42,7 +42,7 @@ export async function handleAppearance(request: Request) {
   const { action, background, keys = [], values = {}, query = '', offset = 0, limit = 40 } = request
   const controls = catalog()
   if (action === 'get') {
-    const words = query.toLowerCase().trim().split(/[\s-]+/)
+    const words = query.toLowerCase().trim().split(/[\s-]+/).filter(Boolean)
     const matches = controls.filter(c => {
       const text = (c.group + ' ' + c.label + ' ' + c.id).toLowerCase()
       return words.every(word => text.includes(word))
