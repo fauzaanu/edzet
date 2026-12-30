@@ -1,0 +1,1336 @@
+{
+  "version": 1,
+  "library": {
+    "version": 1,
+    "items": [
+      {
+        "id": "smith2024coral",
+        "type": "article-journal",
+        "title": "Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis",
+        "short-title": "Coral Reef Resilience",
+        "author": [
+          {
+            "family": "Smith",
+            "given": "Jane Anne"
+          },
+          {
+            "family": "Jones",
+            "given": "Bob"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024,
+              3,
+              15
+            ]
+          ]
+        },
+        "container-title": "Marine Ecology Progress",
+        "volume": "12",
+        "issue": "3",
+        "page": "45-52",
+        "DOI": "10.1000/coral.2024.01"
+      },
+      {
+        "id": "smith2024atolls",
+        "type": "article-journal",
+        "title": "Atoll Sediment Dynamics and AI Modeling",
+        "short-title": "Atoll Sediment Dynamics",
+        "author": [
+          {
+            "family": "Smith",
+            "given": "Jane Anne"
+          },
+          {
+            "family": "Jones",
+            "given": "Bob"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024,
+              8,
+              1
+            ]
+          ]
+        },
+        "container-title": "Coastal Systems Review",
+        "volume": "8",
+        "issue": "1",
+        "page": "10-22",
+        "DOI": "https://doi.org/10.1000/atoll.2024.02"
+      },
+      {
+        "id": "ali2023reef",
+        "type": "book",
+        "title": "Island Ecosystems of the Indian Ocean",
+        "short-title": "Island Ecosystems",
+        "author": [
+          {
+            "family": "Ali",
+            "given": "Ahmed"
+          },
+          {
+            "family": "Lee",
+            "given": "Sara"
+          },
+          {
+            "family": "Kim",
+            "given": "David"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2023
+            ]
+          ]
+        },
+        "publisher": "Atoll Academic Press",
+        "publisher-place": "London",
+        "edition": "2nd"
+      },
+      {
+        "id": "chen2022four",
+        "type": "article-journal",
+        "title": "Thermal Bleaching Thresholds Across Shallow Lagoons",
+        "author": [
+          {
+            "family": "Chen",
+            "given": "Wei"
+          },
+          {
+            "family": "Diaz",
+            "given": "Ana"
+          },
+          {
+            "family": "Farooq",
+            "given": "Omar"
+          },
+          {
+            "family": "Patel",
+            "given": "Maya"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2022
+            ]
+          ]
+        },
+        "container-title": "Ocean Science Letters",
+        "volume": "19",
+        "issue": "4",
+        "page": "101-118",
+        "DOI": "10.1000/bleach.2022.04"
+      },
+      {
+        "id": "who_nd",
+        "type": "webpage",
+        "title": "Global Coastal Health Guidelines",
+        "author": [
+          {
+            "literal": "World Health Organization"
+          }
+        ],
+        "accessed": {
+          "date-parts": [
+            [
+              2025,
+              1,
+              15
+            ]
+          ]
+        },
+        "container-title": "WHO Technical Portal",
+        "URL": "https://www.who.int/coastal-guidelines"
+      },
+      {
+        "id": "hassan2024book",
+        "type": "book",
+        "title": "Deep Sea Cartography",
+        "author": [
+          {
+            "family": "Hassan",
+            "given": "Ibrahim"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024
+            ]
+          ]
+        },
+        "publisher": "Maritime Press",
+        "publisher-place": "Oxford"
+      },
+      {
+        "id": "dv_single",
+        "type": "book",
+        "title": "ދިވެހި ކަނޑުތަކުގެ ދިރުން",
+        "author": [
+          {
+            "family": "އަޙްމަދު",
+            "given": "މުޙައްމަދު"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024
+            ]
+          ]
+        },
+        "publisher": "މާލެ ޕްރެސް",
+        "language": "dv"
+      },
+      {
+        "id": "dv_two",
+        "type": "article-journal",
+        "title": "މުރަކަ ފަރުތަކުގެ ދިރާސާ",
+        "author": [
+          {
+            "family": "އަޙްމަދު",
+            "given": "މުޙައްމަދު"
+          },
+          {
+            "family": "ޙަސަން",
+            "given": "ޢަލީ"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2023
+            ]
+          ]
+        },
+        "container-title": "ދިވެހި ސައިންސް މަޖައްލާ",
+        "volume": "4",
+        "issue": "2",
+        "page": "12-28",
+        "language": "dv"
+      },
+      {
+        "id": "dv_three",
+        "type": "report",
+        "title": "ރަށްގިރުމުގެ މައްސަލައާއި ހައްލު",
+        "author": [
+          {
+            "family": "ފާޠިމަތު",
+            "given": "އާމިނަތު"
+          },
+          {
+            "family": "އިބްރާހީމް",
+            "given": "ޙުސައިން"
+          },
+          {
+            "family": "މޫސާ",
+            "given": "ޒައިދު"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2022
+            ]
+          ]
+        },
+        "publisher": "ތިމާވެށި މަރުކަޒު",
+        "language": "dv"
+      },
+      {
+        "id": "chapter2021",
+        "type": "chapter",
+        "title": "Reef Acoustic Monitoring",
+        "author": [
+          {
+            "family": "Nadia",
+            "given": "Laila"
+          }
+        ],
+        "editor": [
+          {
+            "family": "Keller",
+            "given": "Martin"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2021
+            ]
+          ]
+        },
+        "container-title": "Handbook of Marine Sensors",
+        "publisher": "Springer",
+        "publisher-place": "Berlin",
+        "page": "210-235"
+      },
+      {
+        "id": "conf2023",
+        "type": "paper-conference",
+        "title": "Low-Power Reef Telemetry",
+        "author": [
+          {
+            "family": "Okafor",
+            "given": "Chidi"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2023
+            ]
+          ]
+        },
+        "container-title": "IEEE Oceans Symposium",
+        "publisher": "IEEE",
+        "page": "77-84"
+      }
+    ]
+  },
+  "syntaxCases": [
+    {
+      "name": "basic_single",
+      "text": "Coral reefs are recovering [@smith2024coral].",
+      "expected": [
+        {
+          "raw": "[@smith2024coral]",
+          "items": [
+            {
+              "key": "smith2024coral"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "locator_page",
+      "text": "As shown previously [@smith2024coral, p. 42].",
+      "expected": [
+        {
+          "raw": "[@smith2024coral, p. 42]",
+          "items": [
+            {
+              "key": "smith2024coral",
+              "locator": "42",
+              "label": "p."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "suppress_and_narrative",
+      "text": "Smith [-@smith2024coral, p. 48] agrees with [+@ali2023reef, ch. 3].",
+      "expected": [
+        {
+          "raw": "[-@smith2024coral, p. 48]",
+          "items": [
+            {
+              "key": "smith2024coral",
+              "locator": "48",
+              "label": "p.",
+              "suppressAuthor": true
+            }
+          ]
+        },
+        {
+          "raw": "[+@ali2023reef, ch. 3]",
+          "items": [
+            {
+              "key": "ali2023reef",
+              "locator": "3",
+              "label": "ch.",
+              "narrative": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "complex_multi_prefix_suffix",
+      "text": "Evidence mounts [see @smith2024coral, pp. 12–15, for details; @ali2023reef, ch. 3; cf. @who_nd, sec. 2.1].",
+      "expected": [
+        {
+          "raw": "[see @smith2024coral, pp. 12–15, for details; @ali2023reef, ch. 3; cf. @who_nd, sec. 2.1]",
+          "items": [
+            {
+              "key": "smith2024coral",
+              "prefix": "see",
+              "suffix": "for details",
+              "locator": "12–15",
+              "label": "pp."
+            },
+            {
+              "key": "ali2023reef",
+              "locator": "3",
+              "label": "ch."
+            },
+            {
+              "key": "who_nd",
+              "prefix": "cf.",
+              "locator": "2.1",
+              "label": "sec."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "all_locator_labels",
+      "text": "[@a, para. 4; @b, fig. 2; @c, vol. 3; @d, no. 7; @e, l. 12; @f, ll. 14-18; @g, 55]",
+      "expected": [
+        {
+          "raw": "[@a, para. 4; @b, fig. 2; @c, vol. 3; @d, no. 7; @e, l. 12; @f, ll. 14-18; @g, 55]",
+          "items": [
+            {
+              "key": "a",
+              "locator": "4",
+              "label": "para."
+            },
+            {
+              "key": "b",
+              "locator": "2",
+              "label": "fig."
+            },
+            {
+              "key": "c",
+              "locator": "3",
+              "label": "vol."
+            },
+            {
+              "key": "d",
+              "locator": "7",
+              "label": "no."
+            },
+            {
+              "key": "e",
+              "locator": "12",
+              "label": "l."
+            },
+            {
+              "key": "f",
+              "locator": "14-18",
+              "label": "ll."
+            },
+            {
+              "key": "g",
+              "locator": "55"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "no_false_positives",
+      "text": "Visit [Edzet](https://edzet.com) or [ref link][id] or footnote [^1] or email [foo@bar.com] or [user-name@bar.com] or code `[@ignored2024]` and real [@smith2024coral].",
+      "expected": [
+        {
+          "raw": "[@smith2024coral]",
+          "items": [
+            {
+              "key": "smith2024coral"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "citeKeyCases": [
+    {
+      "name": "latin_basic",
+      "ref": {
+        "id": "",
+        "type": "article-journal",
+        "title": "The Coral Reef Recovery",
+        "author": [
+          {
+            "family": "Smith",
+            "given": "Jane"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024
+            ]
+          ]
+        }
+      },
+      "expected": "smith2024coral"
+    },
+    {
+      "name": "latin_accent_and_collision",
+      "ref": {
+        "id": "",
+        "type": "article-journal",
+        "title": "A Study of Oceans",
+        "author": [
+          {
+            "family": "Müller",
+            "given": "René"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024
+            ]
+          ]
+        }
+      },
+      "existing": [
+        "muller2024study",
+        "muller2024studya"
+      ],
+      "expected": "muller2024studyb"
+    },
+    {
+      "name": "thaana_translit",
+      "ref": {
+        "id": "",
+        "type": "book",
+        "title": "މުރަކަ ފަރުތައް",
+        "author": [
+          {
+            "family": "އަޙްމަދު",
+            "given": "މުޙައްމަދު"
+          }
+        ],
+        "issued": {
+          "date-parts": [
+            [
+              2024
+            ]
+          ]
+        },
+        "language": "dv"
+      },
+      "expected": "aahhmadhu2024muraka"
+    },
+    {
+      "name": "undated_anon",
+      "ref": {
+        "id": "",
+        "type": "webpage",
+        "title": "An Overview of Atolls"
+      },
+      "expected": "anonndoverview"
+    }
+  ],
+  "formatCases": [
+    {
+      "name": "apa7_full",
+      "options": {
+        "style": "apa7",
+        "locale": "en"
+      },
+      "texts": [
+        "Initial finding [@smith2024coral].",
+        "Second work same authors and year [@smith2024atolls].",
+        "Narrative cite [+@smith2024coral, p. 48].",
+        "Suppress author [-@smith2024coral, pp. 45-47].",
+        "Three authors [see @ali2023reef, ch. 3, for background; @who_nd].",
+        "Chapter and missing [@chapter2021; @missing_ref]."
+      ],
+      "expected": {
+        "style": "apa7",
+        "heading": "References",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(Smith & Jones, 2024b)",
+            "html": "<bdi dir=\"ltr\">(Smith &amp; Jones, 2024b)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 1,
+            "text": "(Smith & Jones, 2024a)",
+            "html": "<bdi dir=\"ltr\">(Smith &amp; Jones, 2024a)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 2,
+            "text": "Smith and Jones (2024b, p. 48)",
+            "html": "<bdi dir=\"ltr\">Smith and Jones (2024b, p. 48)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 3,
+            "text": "(2024b, pp. 45–47)",
+            "html": "<bdi dir=\"ltr\">(2024b, pp. 45–47)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 4,
+            "text": "(see Ali et al., 2023, ch. 3, for background; World Health Organization, n.d.)",
+            "html": "<bdi dir=\"ltr\">(see Ali et al., 2023, ch. 3, for background; World Health Organization, n.d.)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 5,
+            "text": "(Nadia, 2021; [?missing_ref])",
+            "html": "<bdi dir=\"ltr\">(Nadia, 2021; [?missing_ref])</bdi>",
+            "dir": "ltr",
+            "missingKeys": [
+              "missing_ref"
+            ]
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "ali2023reef",
+            "text": "Ali, A., Lee, S., & Kim, D. (2023). Island ecosystems of the indian ocean (2nd ed.). Atoll Academic Press.",
+            "html": "Ali, A., Lee, S., &amp; Kim, D. (2023). <em>Island ecosystems of the indian ocean</em> (2nd ed.). Atoll Academic Press.",
+            "dir": "ltr",
+            "sortKey": "ali ahmed; lee sara; kim david|2023|island ecosystems of the indian ocean|ali2023reef"
+          },
+          {
+            "id": "chapter2021",
+            "text": "Nadia, L. (2021). Reef acoustic monitoring. In M. Keller (Ed.), Handbook of marine sensors (pp. 210–235). Springer.",
+            "html": "Nadia, L. (2021). Reef acoustic monitoring. In M. Keller (Ed.), <em>Handbook of marine sensors</em> (pp. 210–235). Springer.",
+            "dir": "ltr",
+            "sortKey": "nadia laila|2021|reef acoustic monitoring|chapter2021"
+          },
+          {
+            "id": "smith2024atolls",
+            "text": "Smith, J. A., & Jones, B. (2024a). Atoll sediment dynamics and AI modeling. Coastal Systems Review, 8(1), 10–22. https://doi.org/10.1000/atoll.2024.02",
+            "html": "Smith, J. A., &amp; Jones, B. (2024a). Atoll sediment dynamics and AI modeling. <em>Coastal Systems Review</em>, <em>8</em>(1), 10–22. <a href=\"https://doi.org/10.1000/atoll.2024.02\">https://doi.org/10.1000/atoll.2024.02</a>",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024a|atoll sediment dynamics and ai modeling|smith2024atolls"
+          },
+          {
+            "id": "smith2024coral",
+            "text": "Smith, J. A., & Jones, B. (2024b). Coral reef resilience in warming oceans: A global meta-analysis. Marine Ecology Progress, 12(3), 45–52. https://doi.org/10.1000/coral.2024.01",
+            "html": "Smith, J. A., &amp; Jones, B. (2024b). Coral reef resilience in warming oceans: A global meta-analysis. <em>Marine Ecology Progress</em>, <em>12</em>(3), 45–52. <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024b|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          },
+          {
+            "id": "who_nd",
+            "text": "World Health Organization. (n.d.). Global coastal health guidelines. WHO Technical Portal. https://www.who.int/coastal-guidelines",
+            "html": "World Health Organization. (n.d.). <em>Global coastal health guidelines</em>. WHO Technical Portal. <a href=\"https://www.who.int/coastal-guidelines\">https://www.who.int/coastal-guidelines</a>",
+            "dir": "ltr",
+            "sortKey": "world health organization |9999|global coastal health guidelines|who_nd"
+          }
+        ],
+        "missingKeys": [
+          "missing_ref"
+        ]
+      }
+    },
+    {
+      "name": "mla9_full",
+      "options": {
+        "style": "mla9",
+        "locale": "en"
+      },
+      "texts": [
+        "Direct point [@hassan2024book, p. 42].",
+        "Two authors [@smith2024coral, pp. 45-48].",
+        "Three authors [@ali2023reef, ch. 3].",
+        "Suppress author [-@hassan2024book, p. 99] and narrative [+@smith2024coral, p. 50].",
+        "Webpage [@who_nd]."
+      ],
+      "expected": {
+        "style": "mla9",
+        "heading": "Works Cited",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(Hassan 42)",
+            "html": "<bdi dir=\"ltr\">(Hassan 42)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 1,
+            "text": "(Smith and Jones 45–48)",
+            "html": "<bdi dir=\"ltr\">(Smith and Jones 45–48)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 2,
+            "text": "(Ali et al., ch. 3)",
+            "html": "<bdi dir=\"ltr\">(Ali et al., ch. 3)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 3,
+            "text": "(99)",
+            "html": "<bdi dir=\"ltr\">(99)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 4,
+            "text": "Smith and Jones (50)",
+            "html": "<bdi dir=\"ltr\">Smith and Jones (50)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 5,
+            "text": "(World Health Organization)",
+            "html": "<bdi dir=\"ltr\">(World Health Organization)</bdi>",
+            "dir": "ltr"
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "ali2023reef",
+            "text": "Ali, Ahmed, et al. Island Ecosystems of the Indian Ocean. 2nd ed., Atoll Academic Press, 2023.",
+            "html": "Ali, Ahmed, et al. <em>Island Ecosystems of the Indian Ocean</em>. 2nd ed., Atoll Academic Press, 2023.",
+            "dir": "ltr",
+            "sortKey": "ali ahmed; lee sara; kim david|2023|island ecosystems of the indian ocean|ali2023reef"
+          },
+          {
+            "id": "hassan2024book",
+            "text": "Hassan, Ibrahim. Deep Sea Cartography. Maritime Press, 2024.",
+            "html": "Hassan, Ibrahim. <em>Deep Sea Cartography</em>. Maritime Press, 2024.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          },
+          {
+            "id": "smith2024coral",
+            "text": "Smith, Jane Anne, and Bob Jones. \"Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis.\" Marine Ecology Progress, vol. 12, no. 3, 2024, pp. 45–52. https://doi.org/10.1000/coral.2024.01.",
+            "html": "Smith, Jane Anne, and Bob Jones. &quot;Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis.&quot; <em>Marine Ecology Progress</em>, vol. 12, no. 3, 2024, pp. 45–52. <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          },
+          {
+            "id": "who_nd",
+            "text": "World Health Organization. \"Global Coastal Health Guidelines.\" WHO Technical Portal, https://www.who.int/coastal-guidelines.",
+            "html": "World Health Organization. &quot;Global Coastal Health Guidelines.&quot; <em>WHO Technical Portal</em>, <a href=\"https://www.who.int/coastal-guidelines\">https://www.who.int/coastal-guidelines</a>.",
+            "dir": "ltr",
+            "sortKey": "world health organization |9999|global coastal health guidelines|who_nd"
+          }
+        ]
+      }
+    },
+    {
+      "name": "chicago17_author_date_full",
+      "options": {
+        "style": "chicago17-author-date",
+        "locale": "en"
+      },
+      "texts": [
+        "Single author [@hassan2024book, p. 42].",
+        "Three authors listed [@ali2023reef].",
+        "Four authors use et al [@chen2022four, p. 105].",
+        "Disambiguation [@smith2024coral; @smith2024atolls].",
+        "Narrative [+@hassan2024book, p. 18]."
+      ],
+      "expected": {
+        "style": "chicago17-author-date",
+        "heading": "References",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(Hassan 2024, 42)",
+            "html": "<bdi dir=\"ltr\">(Hassan 2024, 42)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 1,
+            "text": "(Ali, Lee, and Kim 2023)",
+            "html": "<bdi dir=\"ltr\">(Ali, Lee, and Kim 2023)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 2,
+            "text": "(Chen et al. 2022, 105)",
+            "html": "<bdi dir=\"ltr\">(Chen et al. 2022, 105)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 3,
+            "text": "(Smith and Jones 2024b; Smith and Jones 2024a)",
+            "html": "<bdi dir=\"ltr\">(Smith and Jones 2024b; Smith and Jones 2024a)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 4,
+            "text": "Hassan (2024, 18)",
+            "html": "<bdi dir=\"ltr\">Hassan (2024, 18)</bdi>",
+            "dir": "ltr"
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "ali2023reef",
+            "text": "Ali, Ahmed, Sara Lee, and David Kim. 2023. Island Ecosystems of the Indian Ocean. London: Atoll Academic Press.",
+            "html": "Ali, Ahmed, Sara Lee, and David Kim. 2023. <em>Island Ecosystems of the Indian Ocean</em>. London: Atoll Academic Press.",
+            "dir": "ltr",
+            "sortKey": "ali ahmed; lee sara; kim david|2023|island ecosystems of the indian ocean|ali2023reef"
+          },
+          {
+            "id": "chen2022four",
+            "text": "Chen, Wei, Ana Diaz, Omar Farooq, and Maya Patel. 2022. \"Thermal Bleaching Thresholds Across Shallow Lagoons.\" Ocean Science Letters 19 (4): 101–118. https://doi.org/10.1000/bleach.2022.04.",
+            "html": "Chen, Wei, Ana Diaz, Omar Farooq, and Maya Patel. 2022. &quot;Thermal Bleaching Thresholds Across Shallow Lagoons.&quot; <em>Ocean Science Letters</em> 19 (4): 101–118. <a href=\"https://doi.org/10.1000/bleach.2022.04\">https://doi.org/10.1000/bleach.2022.04</a>.",
+            "dir": "ltr",
+            "sortKey": "chen wei; diaz ana; farooq omar; patel maya|2022|thermal bleaching thresholds across shallow lagoons|chen2022four"
+          },
+          {
+            "id": "hassan2024book",
+            "text": "Hassan, Ibrahim. 2024. Deep Sea Cartography. Oxford: Maritime Press.",
+            "html": "Hassan, Ibrahim. 2024. <em>Deep Sea Cartography</em>. Oxford: Maritime Press.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          },
+          {
+            "id": "smith2024atolls",
+            "text": "Smith, Jane Anne, and Bob Jones. 2024a. \"Atoll Sediment Dynamics and AI Modeling.\" Coastal Systems Review 8 (1): 10–22. https://doi.org/10.1000/atoll.2024.02.",
+            "html": "Smith, Jane Anne, and Bob Jones. 2024a. &quot;Atoll Sediment Dynamics and AI Modeling.&quot; <em>Coastal Systems Review</em> 8 (1): 10–22. <a href=\"https://doi.org/10.1000/atoll.2024.02\">https://doi.org/10.1000/atoll.2024.02</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024a|atoll sediment dynamics and ai modeling|smith2024atolls"
+          },
+          {
+            "id": "smith2024coral",
+            "text": "Smith, Jane Anne, and Bob Jones. 2024b. \"Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis.\" Marine Ecology Progress 12 (3): 45–52. https://doi.org/10.1000/coral.2024.01.",
+            "html": "Smith, Jane Anne, and Bob Jones. 2024b. &quot;Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis.&quot; <em>Marine Ecology Progress</em> 12 (3): 45–52. <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024b|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          }
+        ]
+      }
+    },
+    {
+      "name": "chicago17_notes_full",
+      "options": {
+        "style": "chicago17-notes",
+        "locale": "en"
+      },
+      "texts": [
+        "First book cite [@hassan2024book, p. 42].",
+        "First journal cite [@smith2024coral, p. 48].",
+        "Second book cite [@hassan2024book, p. 45].",
+        "Second journal cite [@smith2024coral, p. 51].",
+        "First chapter cite [@chapter2021, p. 220]."
+      ],
+      "expected": {
+        "style": "chicago17-notes",
+        "heading": "Bibliography",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "Ibrahim Hassan, Deep Sea Cartography (Oxford: Maritime Press, 2024), 42.",
+            "html": "Ibrahim Hassan, <em>Deep Sea Cartography</em> (Oxford: Maritime Press, 2024), 42.",
+            "dir": "ltr",
+            "isNote": true,
+            "noteNumber": 1
+          },
+          {
+            "index": 1,
+            "text": "Jane Anne Smith and Bob Jones, \"Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis,\" Marine Ecology Progress 12, no. 3 (2024): 48, https://doi.org/10.1000/coral.2024.01.",
+            "html": "Jane Anne Smith and Bob Jones, &quot;Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis,&quot; <em>Marine Ecology Progress</em> 12, no. 3 (2024): 48, <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>.",
+            "dir": "ltr",
+            "isNote": true,
+            "noteNumber": 2
+          },
+          {
+            "index": 2,
+            "text": "Hassan, Deep Sea Cartography, 45.",
+            "html": "Hassan, <em>Deep Sea Cartography</em>, 45.",
+            "dir": "ltr",
+            "isNote": true,
+            "noteNumber": 3
+          },
+          {
+            "index": 3,
+            "text": "Smith and Jones, \"Coral Reef Resilience,\" 51.",
+            "html": "Smith and Jones, &quot;Coral Reef Resilience,&quot; 51.",
+            "dir": "ltr",
+            "isNote": true,
+            "noteNumber": 4
+          },
+          {
+            "index": 4,
+            "text": "Laila Nadia, \"Reef Acoustic Monitoring,\" in Handbook of Marine Sensors, ed. Martin Keller (Berlin: Springer, 2021), 220.",
+            "html": "Laila Nadia, &quot;Reef Acoustic Monitoring,&quot; in <em>Handbook of Marine Sensors</em>, ed. Martin Keller (Berlin: Springer, 2021), 220.",
+            "dir": "ltr",
+            "isNote": true,
+            "noteNumber": 5
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "hassan2024book",
+            "text": "Hassan, Ibrahim. Deep Sea Cartography. Oxford: Maritime Press, 2024.",
+            "html": "Hassan, Ibrahim. <em>Deep Sea Cartography</em>. Oxford: Maritime Press, 2024.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          },
+          {
+            "id": "chapter2021",
+            "text": "Nadia, Laila. \"Reef Acoustic Monitoring.\" In Handbook of Marine Sensors, edited by Martin Keller, 210–235. Berlin: Springer, 2021.",
+            "html": "Nadia, Laila. &quot;Reef Acoustic Monitoring.&quot; In <em>Handbook of Marine Sensors</em>, edited by Martin Keller, 210–235. Berlin: Springer, 2021.",
+            "dir": "ltr",
+            "sortKey": "nadia laila|2021|reef acoustic monitoring|chapter2021"
+          },
+          {
+            "id": "smith2024coral",
+            "text": "Smith, Jane Anne, and Bob Jones. \"Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis.\" Marine Ecology Progress 12, no. 3 (2024): 45–52. https://doi.org/10.1000/coral.2024.01.",
+            "html": "Smith, Jane Anne, and Bob Jones. &quot;Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis.&quot; <em>Marine Ecology Progress</em> 12, no. 3 (2024): 45–52. <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          }
+        ]
+      }
+    },
+    {
+      "name": "harvard_full",
+      "options": {
+        "style": "harvard",
+        "locale": "en"
+      },
+      "texts": [
+        "Two authors [@smith2024coral, p. 42].",
+        "Disambiguation [@smith2024atolls].",
+        "Webpage with access date [@who_nd].",
+        "Book [@hassan2024book] and three authors [@ali2023reef]."
+      ],
+      "expected": {
+        "style": "harvard",
+        "heading": "Reference List",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(Smith and Jones, 2024b, p. 42)",
+            "html": "<bdi dir=\"ltr\">(Smith and Jones, 2024b, p. 42)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 1,
+            "text": "(Smith and Jones, 2024a)",
+            "html": "<bdi dir=\"ltr\">(Smith and Jones, 2024a)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 2,
+            "text": "(World Health Organization, n.d.)",
+            "html": "<bdi dir=\"ltr\">(World Health Organization, n.d.)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 3,
+            "text": "(Hassan, 2024)",
+            "html": "<bdi dir=\"ltr\">(Hassan, 2024)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 4,
+            "text": "(Ali et al., 2023)",
+            "html": "<bdi dir=\"ltr\">(Ali et al., 2023)</bdi>",
+            "dir": "ltr"
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "ali2023reef",
+            "text": "Ali, A., Lee, S. and Kim, D. (2023) Island Ecosystems of the Indian Ocean. 2nd edn. London: Atoll Academic Press.",
+            "html": "Ali, A., Lee, S. and Kim, D. (2023) <em>Island Ecosystems of the Indian Ocean</em>. 2nd edn. London: Atoll Academic Press.",
+            "dir": "ltr",
+            "sortKey": "ali ahmed; lee sara; kim david|2023|island ecosystems of the indian ocean|ali2023reef"
+          },
+          {
+            "id": "hassan2024book",
+            "text": "Hassan, I. (2024) Deep Sea Cartography. Oxford: Maritime Press.",
+            "html": "Hassan, I. (2024) <em>Deep Sea Cartography</em>. Oxford: Maritime Press.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          },
+          {
+            "id": "smith2024atolls",
+            "text": "Smith, J.A. and Jones, B. (2024a) 'Atoll Sediment Dynamics and AI Modeling', Coastal Systems Review, 8(1), pp. 10–22. Available at: https://doi.org/10.1000/atoll.2024.02.",
+            "html": "Smith, J.A. and Jones, B. (2024a) 'Atoll Sediment Dynamics and AI Modeling', <em>Coastal Systems Review</em>, 8(1), pp. 10–22. Available at: <a href=\"https://doi.org/10.1000/atoll.2024.02\">https://doi.org/10.1000/atoll.2024.02</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024a|atoll sediment dynamics and ai modeling|smith2024atolls"
+          },
+          {
+            "id": "smith2024coral",
+            "text": "Smith, J.A. and Jones, B. (2024b) 'Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis', Marine Ecology Progress, 12(3), pp. 45–52. Available at: https://doi.org/10.1000/coral.2024.01.",
+            "html": "Smith, J.A. and Jones, B. (2024b) 'Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis', <em>Marine Ecology Progress</em>, 12(3), pp. 45–52. Available at: <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024b|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          },
+          {
+            "id": "who_nd",
+            "text": "World Health Organization (n.d.) Global Coastal Health Guidelines. Available at: https://www.who.int/coastal-guidelines (Accessed: 15 January 2025).",
+            "html": "World Health Organization (n.d.) <em>Global Coastal Health Guidelines</em>. Available at: <a href=\"https://www.who.int/coastal-guidelines\">https://www.who.int/coastal-guidelines</a> (Accessed: 15 January 2025).",
+            "dir": "ltr",
+            "sortKey": "world health organization |9999|global coastal health guidelines|who_nd"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ieee_full",
+      "options": {
+        "style": "ieee",
+        "locale": "en"
+      },
+      "texts": [
+        "First [@smith2024coral].",
+        "Two adjacent [@smith2024coral; @ali2023reef].",
+        "Three consecutive [@smith2024coral; @ali2023reef; @chen2022four].",
+        "With locator [@smith2024coral, p. 42].",
+        "Non-consecutive range plus single [@smith2024coral; @ali2023reef; @chen2022four; @conf2023; @hassan2024book].",
+        "Disjoint range [@smith2024coral; @ali2023reef; @chen2022four; @hassan2024book].",
+        "Narrative [+@conf2023] and missing [@unknown_ieee]."
+      ],
+      "expected": {
+        "style": "ieee",
+        "heading": "References",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "[1]",
+            "html": "<bdi dir=\"ltr\">[1]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 1,
+            "text": "[1], [2]",
+            "html": "<bdi dir=\"ltr\">[1], [2]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 2,
+            "text": "[1]–[3]",
+            "html": "<bdi dir=\"ltr\">[1]–[3]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 3,
+            "text": "[1, p. 42]",
+            "html": "<bdi dir=\"ltr\">[1, p. 42]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 4,
+            "text": "[1]–[5]",
+            "html": "<bdi dir=\"ltr\">[1]–[5]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 5,
+            "text": "[1]–[3], [5]",
+            "html": "<bdi dir=\"ltr\">[1]–[3], [5]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 6,
+            "text": "Okafor [4]",
+            "html": "<bdi dir=\"ltr\">Okafor [4]</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 7,
+            "text": "[?unknown_ieee]",
+            "html": "<bdi dir=\"ltr\">[?unknown_ieee]</bdi>",
+            "dir": "ltr",
+            "missingKeys": [
+              "unknown_ieee"
+            ]
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "smith2024coral",
+            "number": 1,
+            "text": "[1] J. A. Smith and B. Jones, \"Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis,\" Marine Ecology Progress, vol. 12, no. 3, pp. 45–52, 2024. doi: 10.1000/coral.2024.01.",
+            "html": "[1] J. A. Smith and B. Jones, &quot;Coral Reef Resilience in Warming Oceans: A Global Meta-Analysis,&quot; <em>Marine Ecology Progress</em>, vol. 12, no. 3, pp. 45–52, 2024. doi: <a href=\"https://doi.org/10.1000/coral.2024.01\">10.1000/coral.2024.01</a>.",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          },
+          {
+            "id": "ali2023reef",
+            "number": 2,
+            "text": "[2] A. Ali, S. Lee, and D. Kim, Island Ecosystems of the Indian Ocean. London: Atoll Academic Press, 2023.",
+            "html": "[2] A. Ali, S. Lee, and D. Kim, <em>Island Ecosystems of the Indian Ocean</em>. London: Atoll Academic Press, 2023.",
+            "dir": "ltr",
+            "sortKey": "ali ahmed; lee sara; kim david|2023|island ecosystems of the indian ocean|ali2023reef"
+          },
+          {
+            "id": "chen2022four",
+            "number": 3,
+            "text": "[3] W. Chen, A. Diaz, O. Farooq, and M. Patel, \"Thermal Bleaching Thresholds Across Shallow Lagoons,\" Ocean Science Letters, vol. 19, no. 4, pp. 101–118, 2022. doi: 10.1000/bleach.2022.04.",
+            "html": "[3] W. Chen, A. Diaz, O. Farooq, and M. Patel, &quot;Thermal Bleaching Thresholds Across Shallow Lagoons,&quot; <em>Ocean Science Letters</em>, vol. 19, no. 4, pp. 101–118, 2022. doi: <a href=\"https://doi.org/10.1000/bleach.2022.04\">10.1000/bleach.2022.04</a>.",
+            "dir": "ltr",
+            "sortKey": "chen wei; diaz ana; farooq omar; patel maya|2022|thermal bleaching thresholds across shallow lagoons|chen2022four"
+          },
+          {
+            "id": "conf2023",
+            "number": 4,
+            "text": "[4] C. Okafor, \"Low-Power Reef Telemetry,\" in IEEE Oceans Symposium, 2023, pp. 77–84.",
+            "html": "[4] C. Okafor, &quot;Low-Power Reef Telemetry,&quot; in <em>IEEE Oceans Symposium</em>, 2023, pp. 77–84.",
+            "dir": "ltr",
+            "sortKey": "okafor chidi|2023|low-power reef telemetry|conf2023"
+          },
+          {
+            "id": "hassan2024book",
+            "number": 5,
+            "text": "[5] I. Hassan, Deep Sea Cartography. Oxford: Maritime Press, 2024.",
+            "html": "[5] I. Hassan, <em>Deep Sea Cartography</em>. Oxford: Maritime Press, 2024.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          }
+        ],
+        "missingKeys": [
+          "unknown_ieee"
+        ]
+      }
+    },
+    {
+      "name": "vancouver_full",
+      "options": {
+        "style": "vancouver",
+        "locale": "en"
+      },
+      "texts": [
+        "First [@smith2024coral].",
+        "Two adjacent [@smith2024coral; @ali2023reef].",
+        "Three consecutive [@smith2024coral; @ali2023reef; @chen2022four].",
+        "With locator [@smith2024coral, p. 42].",
+        "Webpage [@who_nd] and narrative [+@hassan2024book].",
+        "Disjoint range [@smith2024coral; @ali2023reef; @chen2022four; @hassan2024book]."
+      ],
+      "expected": {
+        "style": "vancouver",
+        "heading": "References",
+        "dir": "ltr",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(1)",
+            "html": "<bdi dir=\"ltr\">(1)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 1,
+            "text": "(1, 2)",
+            "html": "<bdi dir=\"ltr\">(1, 2)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 2,
+            "text": "(1–3)",
+            "html": "<bdi dir=\"ltr\">(1–3)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 3,
+            "text": "(1, p. 42)",
+            "html": "<bdi dir=\"ltr\">(1, p. 42)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 4,
+            "text": "(4)",
+            "html": "<bdi dir=\"ltr\">(4)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 5,
+            "text": "Hassan (5)",
+            "html": "<bdi dir=\"ltr\">Hassan (5)</bdi>",
+            "dir": "ltr"
+          },
+          {
+            "index": 6,
+            "text": "(1–3, 5)",
+            "html": "<bdi dir=\"ltr\">(1–3, 5)</bdi>",
+            "dir": "ltr"
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "smith2024coral",
+            "number": 1,
+            "text": "1. Smith JA, Jones B. Coral reef resilience in warming oceans: A global meta-analysis. Marine Ecology Progress. 2024;12(3):45-52. doi:10.1000/coral.2024.01",
+            "html": "1. Smith JA, Jones B. Coral reef resilience in warming oceans: A global meta-analysis. Marine Ecology Progress. 2024;12(3):45-52. doi:<a href=\"https://doi.org/10.1000/coral.2024.01\">10.1000/coral.2024.01</a>",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          },
+          {
+            "id": "ali2023reef",
+            "number": 2,
+            "text": "2. Ali A, Lee S, Kim D. Island ecosystems of the indian ocean. London: Atoll Academic Press; 2023.",
+            "html": "2. Ali A, Lee S, Kim D. Island ecosystems of the indian ocean. London: Atoll Academic Press; 2023.",
+            "dir": "ltr",
+            "sortKey": "ali ahmed; lee sara; kim david|2023|island ecosystems of the indian ocean|ali2023reef"
+          },
+          {
+            "id": "chen2022four",
+            "number": 3,
+            "text": "3. Chen W, Diaz A, Farooq O, Patel M. Thermal bleaching thresholds across shallow lagoons. Ocean Science Letters. 2022;19(4):101-118. doi:10.1000/bleach.2022.04",
+            "html": "3. Chen W, Diaz A, Farooq O, Patel M. Thermal bleaching thresholds across shallow lagoons. Ocean Science Letters. 2022;19(4):101-118. doi:<a href=\"https://doi.org/10.1000/bleach.2022.04\">10.1000/bleach.2022.04</a>",
+            "dir": "ltr",
+            "sortKey": "chen wei; diaz ana; farooq omar; patel maya|2022|thermal bleaching thresholds across shallow lagoons|chen2022four"
+          },
+          {
+            "id": "who_nd",
+            "number": 4,
+            "text": "4. World Health Organization. Global coastal health guidelines [Internet]. WHO Technical Portal. [cited 15 January 2025]. Available from: https://www.who.int/coastal-guidelines",
+            "html": "4. World Health Organization. Global coastal health guidelines [Internet]. WHO Technical Portal. [cited 15 January 2025]. Available from: <a href=\"https://www.who.int/coastal-guidelines\">https://www.who.int/coastal-guidelines</a>",
+            "dir": "ltr",
+            "sortKey": "world health organization |9999|global coastal health guidelines|who_nd"
+          },
+          {
+            "id": "hassan2024book",
+            "number": 5,
+            "text": "5. Hassan I. Deep sea cartography. Oxford: Maritime Press; 2024.",
+            "html": "5. Hassan I. Deep sea cartography. Oxford: Maritime Press; 2024.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          }
+        ]
+      }
+    },
+    {
+      "name": "dhivehi_rtl_bilingual_apa7",
+      "options": {
+        "style": "apa7",
+        "locale": "dv"
+      },
+      "texts": [
+        "ދިވެހި ފޮތް [@dv_single].",
+        "ދެ ލިޔުންތެރިން [@dv_two].",
+        "ތިން ލިޔުންތެރިން [@dv_three].",
+        "އިނގިރޭސި މަޞްދަރު [@smith2024coral, p. 46]."
+      ],
+      "expected": {
+        "style": "apa7",
+        "heading": "މަޞްދަރުތައް",
+        "dir": "rtl",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(އަޙްމަދު، 2024)",
+            "html": "<bdi dir=\"rtl\">(އަޙްމަދު، 2024)</bdi>",
+            "dir": "rtl"
+          },
+          {
+            "index": 1,
+            "text": "(އަޙްމަދު އަދި ޙަސަން، 2023)",
+            "html": "<bdi dir=\"rtl\">(އަޙްމަދު އަދި ޙަސަން، 2023)</bdi>",
+            "dir": "rtl"
+          },
+          {
+            "index": 2,
+            "text": "(ފާޠިމަތު އަދި އެހެން ބޭފުޅުން، 2022)",
+            "html": "<bdi dir=\"rtl\">(ފާޠިމަތު އަދި އެހެން ބޭފުޅުން، 2022)</bdi>",
+            "dir": "rtl"
+          },
+          {
+            "index": 3,
+            "text": "(Smith & Jones, 2024, p. 46)",
+            "html": "<bdi dir=\"ltr\">(Smith &amp; Jones, 2024, p. 46)</bdi>",
+            "dir": "ltr"
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "smith2024coral",
+            "text": "Smith, J. A., & Jones, B. (2024). Coral reef resilience in warming oceans: A global meta-analysis. Marine Ecology Progress, 12(3), 45–52. https://doi.org/10.1000/coral.2024.01",
+            "html": "Smith, J. A., &amp; Jones, B. (2024). Coral reef resilience in warming oceans: A global meta-analysis. <em>Marine Ecology Progress</em>, <em>12</em>(3), 45–52. <a href=\"https://doi.org/10.1000/coral.2024.01\">https://doi.org/10.1000/coral.2024.01</a>",
+            "dir": "ltr",
+            "sortKey": "smith jane anne; jones bob|2024|coral reef resilience in warming oceans: a global meta-analysis|smith2024coral"
+          },
+          {
+            "id": "dv_two",
+            "text": "މުޙައްމަދު އަޙްމަދު އަދި ޢަލީ ޙަސަން (2023). މުރަކަ ފަރުތަކުގެ ދިރާސާ. ދިވެހި ސައިންސް މަޖައްލާ, 4(2), 12–28.",
+            "html": "މުޙައްމަދު އަޙްމަދު އަދި ޢަލީ ޙަސަން (2023). މުރަކަ ފަރުތަކުގެ ދިރާސާ. <em>ދިވެހި ސައިންސް މަޖައްލާ</em>, <em>4</em>(2), 12–28.",
+            "dir": "rtl",
+            "sortKey": "އަޙްމަދު މުޙައްމަދު; ޙަސަން ޢަލީ|2023|މުރަކަ ފަރުތަކުގެ ދިރާސާ|dv_two"
+          },
+          {
+            "id": "dv_single",
+            "text": "މުޙައްމަދު އަޙްމަދު (2024). ދިވެހި ކަނޑުތަކުގެ ދިރުން. މާލެ ޕްރެސް.",
+            "html": "މުޙައްމަދު އަޙްމަދު (2024). <em>ދިވެހި ކަނޑުތަކުގެ ދިރުން</em>. މާލެ ޕްރެސް.",
+            "dir": "rtl",
+            "sortKey": "އަޙްމަދު މުޙައްމަދު|2024|ދިވެހި ކަނޑުތަކުގެ ދިރުން|dv_single"
+          },
+          {
+            "id": "dv_three",
+            "text": "އާމިނަތު ފާޠިމަތު، ޙުސައިން އިބްރާހީމް އަދި ޒައިދު މޫސާ (2022). ރަށްގިރުމުގެ މައްސަލައާއި ހައްލު. ތިމާވެށި މަރުކަޒު.",
+            "html": "އާމިނަތު ފާޠިމަތު، ޙުސައިން އިބްރާހީމް އަދި ޒައިދު މޫސާ (2022). <em>ރަށްގިރުމުގެ މައްސަލައާއި ހައްލު</em>. ތިމާވެށި މަރުކަޒު.",
+            "dir": "rtl",
+            "sortKey": "ފާޠިމަތު އާމިނަތު; އިބްރާހީމް ޙުސައިން; މޫސާ ޒައިދު|2022|ރަށްގިރުމުގެ މައްސަލައާއި ހައްލު|dv_three"
+          }
+        ]
+      }
+    },
+    {
+      "name": "auto_locale_thaana_majority",
+      "options": {
+        "style": "harvard",
+        "locale": "auto"
+      },
+      "texts": [
+        "[@dv_single]",
+        "[@dv_two]",
+        "[@hassan2024book]"
+      ],
+      "expected": {
+        "style": "harvard",
+        "heading": "މަޞްދަރުތައް",
+        "dir": "rtl",
+        "citations": [
+          {
+            "index": 0,
+            "text": "(އަޙްމަދު، 2024)",
+            "html": "<bdi dir=\"rtl\">(އަޙްމަދު، 2024)</bdi>",
+            "dir": "rtl"
+          },
+          {
+            "index": 1,
+            "text": "(އަޙްމަދު އަދި ޙަސަން، 2023)",
+            "html": "<bdi dir=\"rtl\">(އަޙްމަދު އަދި ޙަސަން، 2023)</bdi>",
+            "dir": "rtl"
+          },
+          {
+            "index": 2,
+            "text": "(Hassan, 2024)",
+            "html": "<bdi dir=\"ltr\">(Hassan, 2024)</bdi>",
+            "dir": "ltr"
+          }
+        ],
+        "bibliography": [
+          {
+            "id": "hassan2024book",
+            "text": "Hassan, I. (2024) Deep Sea Cartography. Oxford: Maritime Press.",
+            "html": "Hassan, I. (2024) <em>Deep Sea Cartography</em>. Oxford: Maritime Press.",
+            "dir": "ltr",
+            "sortKey": "hassan ibrahim|2024|deep sea cartography|hassan2024book"
+          },
+          {
+            "id": "dv_two",
+            "text": "މުޙައްމަދު އަޙްމަދު އަދި ޢަލީ ޙަސަން (2023) 'މުރަކަ ފަރުތަކުގެ ދިރާސާ', ދިވެހި ސައިންސް މަޖައްލާ, 4(2), pp. 12–28.",
+            "html": "މުޙައްމަދު އަޙްމަދު އަދި ޢަލީ ޙަސަން (2023) 'މުރަކަ ފަރުތަކުގެ ދިރާސާ', <em>ދިވެހި ސައިންސް މަޖައްލާ</em>, 4(2), pp. 12–28.",
+            "dir": "rtl",
+            "sortKey": "އަޙްމަދު މުޙައްމަދު; ޙަސަން ޢަލީ|2023|މުރަކަ ފަރުތަކުގެ ދިރާސާ|dv_two"
+          },
+          {
+            "id": "dv_single",
+            "text": "މުޙައްމަދު އަޙްމަދު (2024) ދިވެހި ކަނޑުތަކުގެ ދިރުން. މާލެ ޕްރެސް.",
+            "html": "މުޙައްމަދު އަޙްމަދު (2024) <em>ދިވެހި ކަނޑުތަކުގެ ދިރުން</em>. މާލެ ޕްރެސް.",
+            "dir": "rtl",
+            "sortKey": "އަޙްމަދު މުޙައްމަދު|2024|ދިވެހި ކަނޑުތަކުގެ ދިރުން|dv_single"
+          }
+        ]
+      }
+    }
+  ]
+}
