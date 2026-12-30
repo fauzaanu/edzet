@@ -70,8 +70,11 @@ var performanceIndexesMigration string
 //go:embed migrations/019_chat_schedules_v2.sql
 var chatSchedulesV2Migration string
 
+//go:embed migrations/020_unlinked_chats.sql
+var unlinkedChatsMigration string
+
 const (
-	schemaVersion = 19
+	schemaVersion = 20
 	databaseName  = "workspace.sqlite"
 )
 
@@ -445,6 +448,14 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if err := ensureScheduleV2Columns(ctx, tx); err != nil {
+			return err
+		}
+		fallthrough
+	case 19:
+		if err := ensureScheduleV2Columns(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, unlinkedChatsMigration); err != nil {
 			return err
 		}
 	default:

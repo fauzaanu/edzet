@@ -3,7 +3,7 @@
 // Edzet stores every message of a thread turn itself; this store reads them
 // back, follows chat:changed and chat:subagent, and shows a turn at once while
 // its stored copy is on the way.
-import { chat, Relation, onChatChanged, onChatSubagent, type ChatChanged, type Message, type MessagePage, type Subagent, type SubagentChanged, type Thread, type ThreadSettings } from '../api/chat'
+import { chat, Relation, onChatChanged, onChatSubagent, type ChatChanged, type EditableMessage, type Message, type MessagePage, type Subagent, type SubagentChanged, type Thread, type ThreadSettings } from '../api/chat'
 import { errorMessage } from '../api/errors'
 import { ai, type ChatRequest, type ChatAttachment, type ChatMessage } from '../api/ai'
 import { hooks } from '../plugins/core.svelte'
@@ -19,6 +19,9 @@ import { skillsManager } from './skillsManager.svelte'
 import { studio } from './workspace.svelte'
 
 export interface ChatScope { projectId: string; documentId: string }
+
+/** Scope shared by all unlinked (cross-folder / standalone) chat threads. */
+export const UNLINKED_SCOPE: ChatScope = { projectId: '', documentId: '' }
 
 /** One message as the chat shows it. */
 export interface ChatEntry {
@@ -78,6 +81,10 @@ const localPrefix = 'local:'
 
 export function isChildThread(thread: Thread) {
   return thread.relation === Relation.RelationSubagent || !!thread.parentThreadId
+}
+
+export function isUnlinkedThread(thread: Pick<Thread, 'id' | 'projectId'> | undefined) {
+  return !!thread && !thread.projectId && !isLocalThread(thread.id)
 }
 
 // Reuse the old folder key. A file is context for one turn, never part of chat identity.
@@ -213,12 +220,15 @@ class ChatThreads {
   chatView = $state<'thread' | 'child'>('thread')
   inspectedChildId = $state('')
   inspectedTaskId = $state('')
+  /** Whether the chat sidebar is viewing an unlinked (cross-folder) chat. */
+  unlinkedActive = $state(false)
   /** Counts every stored change, so open lists know to read again. */
   revision = $state(0)
 
   private connections = 0
   private disconnect: (() => void) | undefined
   private scopeLoads = new Map<string, number>()
+  private freshDrafts = new Set<string>()
   private imports = new Map<string, Promise<void>>()
   private finishing = new Set<string>()
   /** Single-flight `refreshLatest` promises per thread so `chat:changed` and `finishRun` never double-fetch. */
@@ -228,7 +238,7 @@ class ChatThreads {
   private subagentsLoaded = new Set<string>()
   /** Cached parsed entries keyed by `threadId` -> (`message.id` -> raw signature + entry) to avoid re-parsing unchanged activity JSON. */
   private parsedEntries = new Map<string, Map<string, {
-    seq: number; text: string; activity: unknown; thoughts: unknown; error: string; status: string; entry: ChatEntry
+    seq: number; role: string; text: string; origin: string; activity: unknown; thoughts: unknown; error: string; status: string; entry: ChatEntry
   }>>()
   /** What a user message looked like when it was sent with plugin context, by run id. */
   private sent = new Map<string, { text: string; contexts: string[] }>()
@@ -283,7 +293,7 @@ class ChatThreads {
     return { ...newDraft(scope), ...this.scopes[scopeKey(scope)]?.draft }
   }
 
-  /** Reads the threads of a scope and picks the chat to show. Safe to call on every scope change. */
+  /** Reads the threads of a scope (folder or unlinked) and picks the chat to show. Safe to call on every scope change. */
   async loadScope(scope: ChatScope) {
     const key = scopeKey(scope)
     const state = this.scopeState(scope)
@@ -291,18 +301,15 @@ class ChatThreads {
       if (state.activeThreadId) void this.openThread(state.activeThreadId)
       return
     }
-    if (!scope.projectId) {
-      state.loaded = true
-      return
-    }
+    const unlinked = !scope.projectId
     const token = (this.scopeLoads.get(key) ?? 0) + 1
     this.scopeLoads.set(key, token)
     state.loading = true
     state.error = ''
     try {
-      await this.importLegacy(scope.projectId)
+      if (!unlinked) await this.importLegacy(scope.projectId)
       const page = await chat.ListThreads({
-        projectId: scope.projectId, documentId: '', allDocuments: true, query: '',
+        projectId: scope.projectId, documentId: '', unlinked, allDocuments: true, query: '',
         includeSubagents: false, includeArchived: false, cursor: '', limit: PAGE,
       })
       if (this.scopeLoads.get(key) !== token) return
@@ -317,14 +324,16 @@ class ChatThreads {
         } catch { /* Deleted or unavailable: pick the newest chat below. */ }
       }
       const restored = this.threads[remembered]
-      if (!state.activeThreadId && restored?.projectId === scope.projectId && !restored.archivedAt && isChildThread(restored)) {
+      if (!state.activeThreadId && !this.freshDrafts.has(key) && restored?.projectId === scope.projectId && !restored.archivedAt && isChildThread(restored)) {
         state.loaded = true
         this.setActive(restored)
         return
       }
       const listed = this.threadsFor(scope)
-      // A chat started while the list was loading stays the active one.
-      if (!state.activeThreadId) state.activeThreadId = (listed.find(thread => thread.id === remembered) ?? listed[0])?.id ?? ''
+      // A chat started while the list was loading (or an explicit fresh draft) stays active.
+      if (!state.activeThreadId && !this.freshDrafts.has(key)) {
+        state.activeThreadId = (listed.find(thread => thread.id === remembered) ?? listed[0])?.id ?? ''
+      }
       state.loaded = true
       if (state.activeThreadId) void this.openThread(state.activeThreadId)
     } catch (cause) {
@@ -347,6 +356,7 @@ class ChatThreads {
   setActive(thread: Thread) {
     const scope = { projectId: thread.projectId, documentId: thread.documentId }
     const state = this.scopeState(scope)
+    this.freshDrafts.delete(scopeKey(scope))
     this.threads[thread.id] = thread
     this.closeInspector()
     if (isChildThread(thread)) {
@@ -378,10 +388,11 @@ class ChatThreads {
     }
   }
 
-  /** Starts a new chat in a scope. Its thread is created with the first message. */
+  /** Starts a new chat in a scope. Its thread is created with the first message or saved history edit. */
   newChat(scope: ChatScope) {
+    const key = scopeKey(scope)
     const state = this.scopeState(scope)
-    state.loaded = state.loaded || !scope.projectId
+    this.freshDrafts.add(key)
     // When leaving an active thread, carry its skills and sub-agent choices
     // forward. For a brand-new draft, preserve only explicit user overrides so
     // default skills are not prematurely frozen to [] before skills load.
@@ -399,6 +410,17 @@ class ChatThreads {
     this.remember(scope, '')
   }
 
+  /** Enters unlinked (cross-folder / standalone) mode with a fresh draft chat. */
+  startUnlinkedChat() {
+    this.unlinkedActive = true
+    this.newChat(UNLINKED_SCOPE)
+  }
+
+  /** Returns from unlinked mode to the currently open folder's chat. */
+  exitUnlinked() {
+    this.unlinkedActive = false
+  }
+
   /** The thread a message goes to, creating it from the scope's draft settings when there is none. */
   async ensureThread(scope: ChatScope, run: { harness: string; model: string; effort: string }): Promise<Thread> {
     const key = scopeKey(scope)
@@ -406,20 +428,12 @@ class ChatThreads {
     const active = state.activeThreadId ? this.threads[state.activeThreadId] : undefined
     if (active) return active
     const draft = this.settings(scope)
-    let thread: Thread
-    if (scope.projectId) {
-      thread = await chat.CreateThread({
-        projectId: scope.projectId, documentId: '', title: '', skillMode: draft.skillMode,
-        skillNames: draft.skills, subagentsEnabled: draft.subagentsEnabled, ...run,
-      })
-    } else {
-      const at = new Date().toISOString()
-      thread = {
-        id: localPrefix + key, projectId: '', documentId: scope.documentId, parentThreadId: '', relation: Relation.RelationChat,
-        rootThreadId: '', depth: 0, title: '', skillMode: draft.skillMode, skillNames: draft.skills,
-        subagentsEnabled: false, ...run, messageCount: 0, createdAt: at, updatedAt: at,
-      }
-    }
+    const unlinked = !scope.projectId
+    const thread = await chat.CreateThread({
+      projectId: scope.projectId, documentId: '', unlinked, title: '', skillMode: draft.skillMode,
+      skillNames: draft.skills, subagentsEnabled: draft.subagentsEnabled, ...run,
+    })
+    this.freshDrafts.delete(key)
     this.threads[thread.id] = thread
     this.messages[thread.id] = { ...emptyMessages(), loaded: true }
     this.subagents[thread.id] ??= []
@@ -428,6 +442,26 @@ class ChatThreads {
     state.activeThreadId = thread.id
     this.remember(scope, thread.id)
     return thread
+  }
+
+  /** Replaces a thread's conversation history with human-authored turns and resets provider sessions. */
+  async replaceHistory(threadId: string, messages: EditableMessage[]): Promise<Message[]> {
+    const stored = await chat.ReplaceHistory(threadId, messages) ?? []
+    this.parsedEntries.delete(threadId)
+    this.messages[threadId] = {
+      items: stored.map(message => this.entry(message, threadId)),
+      nextCursor: '',
+      loaded: true,
+      loading: false,
+      loadingOlder: false,
+      error: '',
+    }
+    try {
+      const updated = await chat.GetThread(threadId)
+      this.threads[threadId] = updated
+    } catch { /* chat:changed will sync metadata if GetThread is unavailable. */ }
+    this.revision++
+    return stored
   }
 
   /** Changes the skills or sub-agent setting of a scope's chat, or of the chat it has not started yet. */
@@ -524,7 +558,9 @@ class ChatThreads {
     const cached = cache?.get(message.id)
     const rawError = message.error ?? ''
     const rawStatus = message.status ?? ''
-    if (cached && cached.seq === message.seq && cached.text === message.text
+    const rawOrigin = message.origin ?? ''
+    if (cached && cached.seq === message.seq && cached.role === message.role && cached.text === message.text
+      && cached.origin === rawOrigin
       && cached.activity === message.activity && cached.thoughts === message.thoughts
       && cached.error === rawError && cached.status === rawStatus) {
       return cached.entry
@@ -546,13 +582,13 @@ class ChatThreads {
       ...(message.model && { model: message.model }),
       ...(Number.isFinite(at) && { at }),
       ...(message.runId && { runId: message.runId }),
-      ...(message.origin && { origin: message.origin }),
+      ...(rawOrigin && { origin: rawOrigin }),
     }
     if (threadId) {
       let threadCache = cache
       if (!threadCache) this.parsedEntries.set(threadId, threadCache = new Map())
       threadCache.set(message.id, {
-        seq: message.seq, text: message.text, activity: message.activity,
+        seq: message.seq, role: message.role, text: message.text, origin: rawOrigin, activity: message.activity,
         thoughts: message.thoughts, error: rawError, status: rawStatus, entry: result,
       })
     }
@@ -560,10 +596,16 @@ class ChatThreads {
   }
 
   /** Puts the newest stored page over what is loaded, keeping older pages and unsent local turns. */
-  private merge(threadId: string, page: MessagePage) {
+  private merge(threadId: string, page: MessagePage, replace = false) {
     this.messages[threadId] ??= emptyMessages()
     const state = this.messages[threadId]
     const fresh = (page.items ?? []).map(message => this.entry(message, threadId)).reverse()
+    if (replace) {
+      state.items = fresh
+      state.nextCursor = page.nextCursor ?? ''
+      state.loaded = true
+      return
+    }
     // A slower initial read must not replace a newer terminal reply.
     const lastSeq = fresh.at(-1)?.seq ?? 0
     if (state.items.some(entry => !entry.local && entry.seq > lastSeq)) return
@@ -608,7 +650,7 @@ class ChatThreads {
   }
 
   /** Reads the newest page again after Edzet stored a message, coalescing overlapping calls. */
-  async refreshLatest(threadId: string, queueIfBusy = false) {
+  async refreshLatest(threadId: string, queueIfBusy = false, replace = false) {
     const state = this.messages[threadId]
     if (!state || isLocalThread(threadId)) return
     const inFlight = this.refreshing.get(threadId)
@@ -618,7 +660,7 @@ class ChatThreads {
     }
     const run = (async () => {
       try {
-        this.merge(threadId, await chat.ListMessages(threadId, '', PAGE))
+        this.merge(threadId, await chat.ListMessages(threadId, '', PAGE), replace)
         state.error = ''
         const activeRunId = this.runs[threadId]
         if (activeRunId && state.items.some(entry => !entry.local && entry.role === 'assistant' && entry.runId === activeRunId)) {
@@ -629,7 +671,7 @@ class ChatThreads {
       } finally {
         this.refreshing.delete(threadId)
         if (this.refreshQueued.delete(threadId) && this.messages[threadId]) {
-          void this.refreshLatest(threadId, false)
+          void this.refreshLatest(threadId, false, replace)
         }
       }
     })()
@@ -1105,7 +1147,7 @@ class ChatThreads {
     this.threads[thread.id] = thread
     if (archivedNow) this.leave(thread.id)
     if (event.operation === 'messages') {
-      void this.refreshLatest(thread.id, true)
+      void this.refreshLatest(thread.id, true, !event.runId)
     } else if ((event.operation === 'wake' || event.operation === 'remote') && event.runId
       && thread.relation === Relation.RelationChat && thread.projectId === event.projectId && !thread.archivedAt) {
       // Attach even when Chat was collapsed. GetRun recovers events emitted before this notification.

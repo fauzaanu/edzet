@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const chatThreadQuery = `t.id, t.project_id, t.document_id, COALESCE(t.parent_thread_id, ''), t.relation, t.root_thread_id, t.depth,
+const chatThreadQuery = `t.id, COALESCE(t.project_id, ''), t.document_id, COALESCE(t.parent_thread_id, ''), t.relation, t.root_thread_id, t.depth,
 	t.title, t.skill_mode, t.skill_names, t.subagents_enabled, t.harness, t.model, t.effort,
 	(SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id),
 	t.created_at, t.updated_at, COALESCE(t.last_message_at, ''), COALESCE(t.archived_at, ''), t.scheduled_chain_depth,
@@ -75,6 +75,10 @@ func (s *Store) CreateChatThread(ctx context.Context, t chat.Thread) (chat.Threa
 	if err != nil {
 		return t, err
 	}
+	var projectID any
+	if t.ProjectID != "" {
+		projectID = t.ProjectID
+	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		if parent != nil {
 			if err := tx.QueryRowContext(ctx, "SELECT root_thread_id FROM chat_threads WHERE id = ?", t.ParentThreadID).Scan(&t.RootThreadID); err != nil {
@@ -85,7 +89,7 @@ func (s *Store) CreateChatThread(ctx context.Context, t chat.Thread) (chat.Threa
 			(id, project_id, document_id, parent_thread_id, relation, root_thread_id, depth, title, skill_mode, skill_names,
 			 subagents_enabled, harness, model, effort, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.ProjectID, t.DocumentID, parent, t.Relation, t.RootThreadID, t.Depth, t.Title, t.SkillMode, skills,
+			t.ID, projectID, t.DocumentID, parent, t.Relation, t.RootThreadID, t.Depth, t.Title, t.SkillMode, skills,
 			t.SubagentsOn, t.Harness, t.Model, t.Effort, now, now)
 		return err
 	})
@@ -130,11 +134,18 @@ func errorCode(err error) model.ErrorCode {
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// ListChatThreads pages threads of a project, most recently updated first.
-// The request is already validated: Limit is set.
+// ListChatThreads pages threads of a project (or unlinked standalone threads
+// when req.Unlinked is true and req.ProjectID is empty), most recently updated
+// first. The request is already validated: Limit is set.
 func (s *Store) ListChatThreads(ctx context.Context, req chat.ListThreadsRequest) (chat.ThreadPage, error) {
-	where, args := []string{"t.project_id = ?"}, []any{req.ProjectID}
-	if !req.AllDocuments {
+	var where []string
+	var args []any
+	if req.Unlinked && req.ProjectID == "" {
+		where = []string{"t.project_id IS NULL"}
+	} else {
+		where, args = []string{"t.project_id = ?"}, []any{req.ProjectID}
+	}
+	if !req.AllDocuments && !(req.Unlinked && req.ProjectID == "") {
 		where, args = append(where, "t.document_id = ?"), append(args, req.DocumentID)
 	}
 	if !req.IncludeSubagents {
@@ -354,6 +365,127 @@ func (s *Store) SetChatSession(ctx context.Context, threadID, harness, sessionID
 			threadID, harness, sessionID, timestamp())
 		return err
 	})
+}
+
+// ReplaceChatHistory replaces all messages of a chat thread inside a single
+// transaction and clears every cached provider session for the thread so the
+// next turn transmits the edited history on a fresh provider session.
+func (s *Store) ReplaceChatHistory(ctx context.Context, threadID string, messages []chat.EditableMessage) ([]chat.Message, error) {
+	cleaned, err := chat.CleanEditableMessages(messages)
+	if err != nil {
+		return nil, err
+	}
+	stored := make([]chat.Message, 0, len(cleaned))
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		var (
+			title    string
+			relation chat.Relation
+		)
+		if err := tx.QueryRowContext(ctx, "SELECT title, relation FROM chat_threads WHERE id = ?", threadID).Scan(&title, &relation); err != nil {
+			err = classify(err)
+			if errorCode(err) == model.ErrNotFound {
+				return failure(model.ErrNotFound, "chat thread not found")
+			}
+			return err
+		}
+		if relation != chat.RelationChat {
+			return failure(model.ErrValidation, "a sub-agent thread's history cannot be edited")
+		}
+
+		existingRows, err := tx.QueryContext(ctx, "SELECT "+chatMessageColumns+" FROM chat_messages WHERE thread_id = ? ORDER BY seq ASC", threadID)
+		if err != nil {
+			return classify(err)
+		}
+		existingByID := map[string]chat.Message{}
+		for existingRows.Next() {
+			m, err := scanChatMessage(existingRows)
+			if err != nil {
+				_ = existingRows.Close()
+				return err
+			}
+			existingByID[m.ID] = m
+		}
+		if err := existingRows.Err(); err != nil {
+			_ = existingRows.Close()
+			return classify(err)
+		}
+		_ = existingRows.Close()
+
+		if _, err := tx.ExecContext(ctx, "DELETE FROM chat_messages WHERE thread_id = ?", threadID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM chat_thread_sessions WHERE thread_id = ?", threadID); err != nil {
+			return err
+		}
+
+		now := timestamp()
+		usedIDs := map[string]bool{}
+		var lastAt any
+		for i, item := range cleaned {
+			seq := i + 1
+			var m chat.Message
+			if item.ID != "" && !usedIDs[item.ID] {
+				if prev, ok := existingByID[item.ID]; ok && prev.Role == item.Role && prev.Text == item.Text {
+					usedIDs[item.ID] = true
+					m = prev
+					m.Seq = seq
+				}
+			}
+			if m.ID == "" {
+				m = chat.Message{
+					ID:          uuid.NewString(),
+					ThreadID:    threadID,
+					Seq:         seq,
+					Role:        item.Role,
+					Text:        item.Text,
+					Status:      chat.StatusDone,
+					Origin:      chat.OriginSynthetic,
+					Attachments: []chat.AttachmentRef{},
+					Activity:    json.RawMessage("[]"),
+					Thoughts:    json.RawMessage("[]"),
+					CreatedAt:   now,
+				}
+			}
+			if m.Attachments == nil {
+				m.Attachments = []chat.AttachmentRef{}
+			}
+			attachments, err := json.Marshal(m.Attachments)
+			if err != nil {
+				return err
+			}
+			m.Activity, m.Thoughts = json.RawMessage(jsonArray(m.Activity)), json.RawMessage(jsonArray(m.Thoughts))
+			if _, err := tx.ExecContext(ctx, `INSERT INTO chat_messages
+				(id, thread_id, seq, role, text, harness, model, effort, run_id, status, origin, error,
+				 attachments_json, activity_json, thoughts_json, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				m.ID, m.ThreadID, m.Seq, m.Role, m.Text, m.Harness, m.Model, m.Effort, m.RunID, m.Status, m.Origin, m.Error,
+				string(attachments), string(m.Activity), string(m.Thoughts), m.CreatedAt); err != nil {
+				return err
+			}
+			if lastStr, ok := lastAt.(string); !ok || m.CreatedAt > lastStr {
+				lastAt = m.CreatedAt
+			}
+			stored = append(stored, m)
+		}
+
+		nextTitle := title
+		if (nextTitle == "" || nextTitle == "New chat") && len(stored) > 0 {
+			for _, m := range stored {
+				if m.Role == "user" {
+					nextTitle = chat.TitleFromMessage(m.Text)
+					break
+				}
+			}
+			if nextTitle == "" || nextTitle == "New chat" {
+				nextTitle = chat.TitleFromMessage(stored[0].Text)
+			}
+		}
+		result, err := tx.ExecContext(ctx,
+			"UPDATE chat_threads SET title = ?, last_message_at = ?, updated_at = ?, scheduled_chain_depth = 0 WHERE id = ?",
+			nextTitle, lastAt, now, threadID)
+		return oneRow(result, err, "chat thread not found")
+	})
+	return stored, err
 }
 
 func (s *Store) GetThreadChainDepth(ctx context.Context, threadID string) (int, error) {

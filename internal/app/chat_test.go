@@ -504,3 +504,157 @@ func TestStoredDelegationTimeline(t *testing.T) {
 		t.Fatalf("stored activity = %+v, %v", items, err)
 	}
 }
+
+func TestUnlinkedChatCrossFolderOperationAndSubagents(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	second, err := b.w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject invalid unlinked thread creation/listing combinations.
+	doc, err := b.w.CreateDocument(ctx, model.Document{ProjectID: b.folder.Workspace.ID, Title: "Memo", Kind: model.DocumentNote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]chat.CreateThreadRequest{
+		"unlinked with document": {Unlinked: true, DocumentID: doc.ID},
+		"unlinked with project":  {Unlinked: true, ProjectID: b.folder.Workspace.ID},
+	} {
+		if _, err := b.chats.CreateThread(ctx, req); !errors.Is(err, model.ErrValidation) {
+			t.Errorf("%s: got %v, want ErrValidation", name, err)
+		}
+	}
+	if _, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{Unlinked: true, ProjectID: b.folder.Workspace.ID}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("unlinked list with projectId: got %v", err)
+	}
+
+	unlinked, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{Unlinked: true, Harness: "fake"})
+	if err != nil || unlinked.ProjectID != "" || unlinked.DocumentID != "" || !unlinked.SubagentsOn {
+		t.Fatalf("unlinked thread = %+v, %v", unlinked, err)
+	}
+	page, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{Unlinked: true})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != unlinked.ID {
+		t.Fatalf("list unlinked = %+v, %v", page, err)
+	}
+
+	// Send a turn: scope stays empty while prompt lists all visible folders.
+	runID, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: unlinked.ID, Harness: "fake", Message: "Summarize both folders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.end(runID)
+	reqs := b.driver.requests()
+	last := reqs[len(reqs)-1]
+	if last.Scope.ProjectID != "" || last.Scope.DocumentID != "" || last.ThreadID != unlinked.ID || !last.Delegation {
+		t.Fatalf("unlinked run = %+v", last)
+	}
+	for _, want := range []string{
+		"This chat is unlinked (not tied to one folder)",
+		"projectId=" + b.folder.Workspace.ID,
+		"projectId=" + second.Workspace.ID,
+	} {
+		if !strings.Contains(last.Prompt, want) {
+			t.Errorf("unlinked run prompt missing %q:\n%s", want, last.Prompt)
+		}
+	}
+
+	// Sub-agents work cleanly from an unlinked chat.
+	sub := b.delegate(unlinked.ID, DelegateRequest{Task: "Compare notes", Role: "research", Mode: chat.ModeWait, TimeoutMs: 20000})
+	if sub.Status != chat.StatusDone {
+		t.Fatalf("unlinked subagent = %+v", sub)
+	}
+
+	// Schedules cleanly reject unlinked chats while live.
+	release := b.driver.hold("unlinked-sched")
+	defer release()
+	liveRun := b.send(unlinked.ID, "HOLD:unlinked-sched")
+	if _, err := b.ai.Schedule(ctx, unlinked.ID, liveRun, ScheduleRequest{Task: "Check later", DelaySeconds: 60}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("schedule on unlinked chat: got %v, want ErrValidation", err)
+	}
+	release()
+	b.end(liveRun)
+}
+
+func TestReplaceHistoryResetsSessionSeedsNextTurnAndBlocksWhileBusy(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	// Turn 1 establishes a provider session.
+	b.end(b.send(thread.ID, "First real turn"))
+	stored, err := b.chats.GetThread(ctx, thread.ID)
+	if err != nil || stored.Sessions["fake"] != "sess-fake" {
+		t.Fatalf("expected stored session before edit, got %+v, %v", stored.Sessions, err)
+	}
+
+	// Drain earlier chat:changed events.
+	for len(b.changed) > 0 {
+		<-b.changed
+	}
+
+	// Replace history with human-crafted turns (English + Dhivehi RTL).
+	crafted, err := b.chats.ReplaceHistory(ctx, thread.ID, []chat.EditableMessage{
+		{Role: "user", Text: "Use a crisp journalistic tone."},
+		{Role: "assistant", Text: "Understood — I will write in a crisp journalistic tone."},
+		{Role: "user", Text: "ދިވެހިން ޚުލާޞާ ލިޔެދީ"},
+	})
+	if err != nil || len(crafted) != 3 {
+		t.Fatalf("ReplaceHistory = %+v, %v", crafted, err)
+	}
+	for i, m := range crafted {
+		if m.Seq != i+1 || m.Origin != chat.OriginSynthetic || m.Status != chat.StatusDone {
+			t.Fatalf("crafted[%d] = %+v", i, m)
+		}
+	}
+	select {
+	case ev := <-b.changed:
+		if ev.Operation != "messages" || ev.ThreadID != thread.ID || ev.RunID != "" {
+			t.Fatalf("unexpected change event: %+v", ev)
+		}
+	default:
+		t.Fatal("ReplaceHistory did not emit chat:changed")
+	}
+
+	// Cached provider sessions must be cleared and History() must return crafted turns in order.
+	afterEdit, err := b.chats.GetThread(ctx, thread.ID)
+	if err != nil || len(afterEdit.Sessions) != 0 {
+		t.Fatalf("sessions not cleared after ReplaceHistory: %+v, %v", afterEdit.Sessions, err)
+	}
+	hist, err := b.chats.History(ctx, thread.ID)
+	if err != nil || len(hist) != 3 || hist[0].Role != "user" || hist[1].Role != "assistant" || hist[2].Text != "ދިވެހި ޚުލާޞާ ލިޔެދީ" {
+		if len(hist) != 3 || hist[2].Text != "ދިވެހިން ޚުލާޞާ ލިޔެދީ" {
+			t.Fatalf("History() = %+v, %v", hist, err)
+		}
+	}
+
+	// Next turn MUST start with an empty SessionID and pass the exact crafted history.
+	b.end(b.send(thread.ID, "Now write the opening paragraph"))
+	reqs := b.driver.requests()
+	next := reqs[len(reqs)-1]
+	if next.SessionID != "" {
+		t.Fatalf("next turn reused stale SessionID %q after ReplaceHistory", next.SessionID)
+	}
+	if len(next.History) != 3 || next.History[0].Text != "Use a crisp journalistic tone." ||
+		next.History[1].Text != "Understood — I will write in a crisp journalistic tone." ||
+		next.History[2].Text != "ދިވެހިން ޚުލާޞާ ލިޔެދީ" {
+		t.Fatalf("next turn history = %+v", next.History)
+	}
+
+	// Reject editing while a turn is actively running.
+	release := b.driver.hold("busy-edit")
+	defer release()
+	busyRun := b.send(thread.ID, "HOLD:busy-edit")
+	if _, err := b.chats.ReplaceHistory(ctx, thread.ID, []chat.EditableMessage{{Role: "user", Text: "Blocked"}}); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("ReplaceHistory while busy: got %v, want ErrConflict", err)
+	}
+	release()
+	b.end(busyRun)
+
+	// Reject editing a sub-agent thread.
+	task := b.delegate(thread.ID, DelegateRequest{Task: "child", Mode: chat.ModeWait, TimeoutMs: 20000})
+	if _, err := b.chats.ReplaceHistory(ctx, b.task(task.TaskID).ChildThreadID, []chat.EditableMessage{{Role: "user", Text: "No"}}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ReplaceHistory on subagent: got %v, want ErrValidation", err)
+	}
+}

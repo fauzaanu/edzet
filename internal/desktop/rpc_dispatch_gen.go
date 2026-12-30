@@ -1094,7 +1094,7 @@ func RegisterCanvasServiceTyped(d *rpc.Dispatcher, s *CanvasService) error {
 	})
 }
 
-// RegisterChatServiceTyped registers all 14 exported RPC methods of *ChatService without runtime reflection.
+// RegisterChatServiceTyped registers all 15 exported RPC methods of *ChatService without runtime reflection.
 func RegisterChatServiceTyped(d *rpc.Dispatcher, s *ChatService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
@@ -1239,6 +1239,20 @@ func RegisterChatServiceTyped(d *rpc.Dispatcher, s *ChatService) error {
 				return nil, err
 			}
 			return s.RenameThread(ctx, a0, a1)
+		},
+		"ReplaceHistory": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 2, "ChatService", "ReplaceHistory"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "ChatService", "ReplaceHistory")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[[]chat.EditableMessage](args, 1, "ChatService", "ReplaceHistory")
+			if err != nil {
+				return nil, err
+			}
+			return s.ReplaceHistory(ctx, a0, a1)
 		},
 		"SchedulesReady": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 0, "ChatService", "SchedulesReady"); err != nil {
@@ -4594,7 +4608,7 @@ func RegisterUpdateServiceTyped(d *rpc.Dispatcher, s *UpdateService) error {
 	})
 }
 
-// RegisterWorkspaceServiceTyped registers all 36 exported RPC methods of *WorkspaceService without runtime reflection.
+// RegisterWorkspaceServiceTyped registers all 41 exported RPC methods of *WorkspaceService without runtime reflection.
 func RegisterWorkspaceServiceTyped(d *rpc.Dispatcher, s *WorkspaceService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
@@ -4653,6 +4667,16 @@ func RegisterWorkspaceServiceTyped(d *rpc.Dispatcher, s *WorkspaceService) error
 				return nil, err
 			}
 			return nil, s.DeleteMedia(ctx, a0, a1)
+		},
+		"DeleteVaultAsset": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "WorkspaceService", "DeleteVaultAsset"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "WorkspaceService", "DeleteVaultAsset")
+			if err != nil {
+				return nil, err
+			}
+			return nil, s.DeleteVaultAsset(ctx, a0)
 		},
 		"FileChatCounts": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 1, "WorkspaceService", "FileChatCounts"); err != nil {
@@ -4768,6 +4792,18 @@ func RegisterWorkspaceServiceTyped(d *rpc.Dispatcher, s *WorkspaceService) error
 			}
 			return s.ImportProjectFile(ctx, a0, a1)
 		},
+		"ListAllFolderFiles": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 0, "WorkspaceService", "ListAllFolderFiles"); err != nil {
+				return nil, err
+			}
+			return s.ListAllFolderFiles(ctx)
+		},
+		"ListFolderAssets": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 0, "WorkspaceService", "ListFolderAssets"); err != nil {
+				return nil, err
+			}
+			return s.ListFolderAssets(ctx)
+		},
 		"ListFolderCards": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 0, "WorkspaceService", "ListFolderCards"); err != nil {
 				return nil, err
@@ -4850,6 +4886,16 @@ func RegisterWorkspaceServiceTyped(d *rpc.Dispatcher, s *WorkspaceService) error
 			}
 			return s.OpenFolder(ctx, a0)
 		},
+		"OpenVaultFile": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "WorkspaceService", "OpenVaultFile"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "WorkspaceService", "OpenVaultFile")
+			if err != nil {
+				return nil, err
+			}
+			return nil, s.OpenVaultFile(ctx, a0)
+		},
 		"PickMedia": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 1, "WorkspaceService", "PickMedia"); err != nil {
 				return nil, err
@@ -4913,6 +4959,16 @@ func RegisterWorkspaceServiceTyped(d *rpc.Dispatcher, s *WorkspaceService) error
 				return nil, err
 			}
 			return nil, s.ResolveAppearance(ctx, a0, a1, a2)
+		},
+		"RevealVaultFile": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "WorkspaceService", "RevealVaultFile"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "WorkspaceService", "RevealVaultFile")
+			if err != nil {
+				return nil, err
+			}
+			return nil, s.RevealVaultFile(ctx, a0)
 		},
 		"SetPluginFileOpen": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 1, "WorkspaceService", "SetPluginFileOpen"); err != nil {

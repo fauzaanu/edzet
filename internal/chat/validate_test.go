@@ -98,3 +98,40 @@ func TestErrorKeepsCodeAndReason(t *testing.T) {
 		t.Fatal("oversized page accepted")
 	}
 }
+
+func TestCleanEditableMessages(t *testing.T) {
+	cleaned, err := CleanEditableMessages([]EditableMessage{
+		{ID: "  msg-1 ", Role: "user", Text: "  Hello  "},
+		{Role: "assistant", Text: "  ސަލާމް  "},
+	})
+	if err != nil || len(cleaned) != 2 || cleaned[0].ID != "msg-1" || cleaned[0].Text != "Hello" || cleaned[1].Text != "ސަލާމް" {
+		t.Fatalf("cleaned = %+v, %v", cleaned, err)
+	}
+	if empty, err := CleanEditableMessages(nil); err != nil || len(empty) != 0 {
+		t.Fatalf("empty = %+v, %v", empty, err)
+	}
+	for name, bad := range map[string][]EditableMessage{
+		"bad role":    {{Role: "system", Text: "hi"}},
+		"empty text":  {{Role: "user", Text: "   \n\t  "}},
+		"bad utf8":    {{Role: "assistant", Text: "bad\xffutf8"}},
+		"too big msg": {{Role: "user", Text: strings.Repeat("a", MaxEditableMessageBytes+1)}},
+		"too many":    make([]EditableMessage, MaxEditableMessages+1),
+	} {
+		if name == "too many" {
+			for i := range bad {
+				bad[i] = EditableMessage{Role: "user", Text: "ok"}
+			}
+		}
+		if _, err := CleanEditableMessages(bad); !errors.Is(err, model.ErrValidation) {
+			t.Errorf("%s: got %v, want ErrValidation", name, err)
+		}
+	}
+	var huge []EditableMessage
+	chunk := strings.Repeat("x", MaxEditableMessageBytes)
+	for range 17 {
+		huge = append(huge, EditableMessage{Role: "user", Text: chunk})
+	}
+	if _, err := CleanEditableMessages(huge); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("total over 1 MiB: got %v, want ErrValidation", err)
+	}
+}

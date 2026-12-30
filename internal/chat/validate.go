@@ -182,3 +182,38 @@ func DecodeCursor(cursor string, parts int) ([]string, error) {
 	}
 	return values, nil
 }
+
+// CleanEditableMessages validates a human-authored conversation history before
+// replacing a thread's stored messages.
+func CleanEditableMessages(messages []EditableMessage) ([]EditableMessage, error) {
+	if len(messages) > MaxEditableMessages {
+		return nil, invalid("conversation history can contain at most 200 messages")
+	}
+	cleaned := make([]EditableMessage, 0, len(messages))
+	total := 0
+	for _, msg := range messages {
+		if msg.Role != "user" && msg.Role != "assistant" {
+			return nil, invalid("each message role must be user or assistant")
+		}
+		if !utf8.ValidString(msg.Text) {
+			return nil, invalid("message text must be valid UTF-8")
+		}
+		text := strings.TrimSpace(msg.Text)
+		if text == "" {
+			return nil, invalid("each message must contain text")
+		}
+		if len(text) > MaxEditableMessageBytes {
+			return nil, invalid("each message can be at most 64 KiB")
+		}
+		total += len(text)
+		if total > MaxMessageBytes {
+			return nil, invalid("edited conversation history exceeds 1 MiB")
+		}
+		cleaned = append(cleaned, EditableMessage{
+			ID:   strings.TrimSpace(msg.ID),
+			Role: msg.Role,
+			Text: text,
+		})
+	}
+	return cleaned, nil
+}

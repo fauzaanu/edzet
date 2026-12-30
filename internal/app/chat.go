@@ -32,6 +32,8 @@ type Chats struct {
 	defaultSkillsForKind func(kind string) []string
 	// onScheduleCancelled notifies AI when a pending schedule is explicitly cancelled.
 	onScheduleCancelled func(threadID string)
+	// isThreadBusy reports whether a thread currently has an active, starting, or steering turn.
+	isThreadBusy func(threadID string) bool
 }
 
 // NewChats returns the chat service of a workspace. emit may be nil.
@@ -81,7 +83,14 @@ func (c *Chats) CreateThread(ctx context.Context, req chat.CreateThreadRequest) 
 // (nil) in manual mode, preselects enabled skills whose DefaultFor matches
 // either the scoped document's kind or scopeKind (for folder-scoped chats).
 func (c *Chats) CreateThreadForKind(ctx context.Context, req chat.CreateThreadRequest, scopeKind string) (chat.Thread, error) {
-	if err := c.visibleProject(ctx, req.ProjectID); err != nil {
+	if req.Unlinked {
+		if req.ProjectID != "" {
+			return chat.Thread{}, invalid("unlinked chats cannot specify a projectId")
+		}
+		if req.DocumentID != "" {
+			return chat.Thread{}, invalid("unlinked chats cannot be tied to a document")
+		}
+	} else if err := c.visibleProject(ctx, req.ProjectID); err != nil {
 		return chat.Thread{}, err
 	}
 	kind := strings.TrimSpace(scopeKind)
@@ -133,10 +142,15 @@ func (c *Chats) GetThread(ctx context.Context, id string) (chat.Thread, error) {
 	return c.store().GetChatThread(ctx, id)
 }
 
-// ListThreads pages a project's conversations with AllDocuments. Callers
-// can also filter by the most recent document or an empty folder context.
+// ListThreads pages a project's conversations with AllDocuments, or unlinked
+// standalone conversations when req.Unlinked is true. Callers can also filter
+// by the most recent document or an empty folder context.
 func (c *Chats) ListThreads(ctx context.Context, req chat.ListThreadsRequest) (chat.ThreadPage, error) {
-	if req.ProjectID == "" {
+	if req.Unlinked {
+		if req.ProjectID != "" {
+			return chat.ThreadPage{}, invalid("unlinked list cannot specify a projectId")
+		}
+	} else if req.ProjectID == "" {
 		return chat.ThreadPage{}, invalid("projectId is required")
 	}
 	var err error
@@ -317,6 +331,30 @@ func (c *Chats) ArchiveThread(ctx context.Context, threadID string, archived boo
 		}
 		return nil
 	})
+}
+
+// ReplaceHistory replaces a chat thread's stored messages with human-authored
+// or edited turns and clears all cached provider sessions so the next turn
+// transmits the edited history cleanly.
+func (c *Chats) ReplaceHistory(ctx context.Context, threadID string, messages []chat.EditableMessage) ([]chat.Message, error) {
+	thread, err := c.store().GetChatThread(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	if err := topLevel(thread); err != nil {
+		return nil, err
+	}
+	if c.isThreadBusy != nil && c.isThreadBusy(threadID) {
+		return nil, &model.Error{Code: model.ErrConflict, Message: "stop the active reply before editing conversation history"}
+	}
+	stored, err := c.store().ReplaceChatHistory(ctx, threadID, messages)
+	if err != nil {
+		return nil, err
+	}
+	if updated, err := c.store().GetChatThread(ctx, threadID); err == nil {
+		c.changed(updated, "messages", "")
+	}
+	return stored, nil
 }
 
 // DeleteThread removes a chat with its messages and its sub-agent threads,

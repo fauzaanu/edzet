@@ -81,6 +81,15 @@ func (s *ChatService) UpdateSettings(ctx context.Context, threadID string, setti
 	return s.chats.UpdateSettings(ctx, threadID, settings)
 }
 
+// ReplaceHistory replaces a thread's stored conversation messages with
+// human-authored or edited turns and clears all cached provider sessions.
+func (s *ChatService) ReplaceHistory(ctx context.Context, threadID string, messages []chat.EditableMessage) ([]chat.Message, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.chats.ReplaceHistory(ctx, threadID, messages)
+}
+
 // ImportLegacyChats stores chats saved in localStorage by earlier versions,
 // once per storage key and up to 50 per call.
 func (s *ChatService) ImportLegacyChats(ctx context.Context, items []chat.LegacyConversation) (chat.ImportResult, error) {

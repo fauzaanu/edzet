@@ -198,3 +198,48 @@ func TestSchedulingGuidanceDiscouragesSubagentWaitsAndVerbosity(t *testing.T) {
 		t.Errorf("prompt advertised edzet_schedule_task while scheduling is off:\n%s", disabled)
 	}
 }
+
+func TestUnlinkedChatPromptListsAvailableFolders(t *testing.T) {
+	ctx := WritingContext{
+		Unlinked: true,
+		AvailableFolders: []AvailableFolder{
+			{ProjectID: "proj-a", Name: "Research", Path: "/tmp/research"},
+			{ProjectID: "proj-b", Name: "Reports", Path: "/tmp/reports"},
+		},
+	}
+	prompt := ChatPrompt(ctx, Scope{}, "Compare notes across both folders")
+	for _, want := range []string{
+		"Scope: project=unlinked document=none",
+		"This chat is unlinked (not tied to one folder). You can work across any listed folder by passing its projectId to Edzet tools (or call edzet_list_folders).",
+		`"Research" (projectId=proj-a, path="/tmp/research")`,
+		`"Reports" (projectId=proj-b, path="/tmp/reports")`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("unlinked chat prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "Active folder:") {
+		t.Errorf("unlinked prompt should not claim a single Active folder:\n%s", prompt)
+	}
+
+	sub := SubagentPrompt(ctx, Scope{}, "research", "Scan both folders")
+	if !strings.Contains(sub, "unlinked Edzet chat") || !strings.Contains(sub, "projectId=proj-a") || !strings.Contains(sub, "projectId=proj-b") {
+		t.Errorf("unlinked subagent prompt missing folder list:\n%s", sub)
+	}
+}
+
+func TestHistoryPromptFormatsPrecedingTurns(t *testing.T) {
+	if unchanged := HistoryPrompt(nil, "Current prompt"); unchanged != "Current prompt" {
+		t.Fatalf("empty history modified prompt: %q", unchanged)
+	}
+	prompt := HistoryPrompt([]ChatMessage{
+		{Role: "user", Text: "Draft a brief intro"},
+		{Role: "assistant", Text: "Here is a brief intro."},
+	}, "User message:\nMake it shorter")
+	uIdx := strings.Index(prompt, "[User]:\nDraft a brief intro")
+	aIdx := strings.Index(prompt, "[Assistant]:\nHere is a brief intro.")
+	cIdx := strings.Index(prompt, "User message:\nMake it shorter")
+	if uIdx < 0 || aIdx < 0 || cIdx < 0 || !(uIdx < aIdx && aIdx < cIdx) {
+		t.Fatalf("unexpected history prompt order:\n%s", prompt)
+	}
+}

@@ -192,6 +192,11 @@ func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
 			}
 			a.mu.Unlock()
 		}
+		chats.isThreadBusy = func(threadID string) bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.active[threadID] != "" || a.starting[threadID] || a.steering[threadID]
+		}
 	}
 	a.runner.OnTerminal(a.threadRunEnded)
 	if subagents != nil {
@@ -378,16 +383,22 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 			a.mu.Unlock()
 		}
 	}()
-	// The conversation belongs to the project. An explicit project with no
-	// document means the folder itself. Older callers and sub-agent wake-ups
-	// omit the scope and continue with the thread's most recent file.
-	if request.Scope.ProjectID != "" && request.Scope.ProjectID != thread.ProjectID {
-		return "", invalid("the chat thread belongs to a different project")
+	unlinked := thread.ProjectID == ""
+	if unlinked {
+		// Unlinked threads are never tied to a single project or document.
+		request.Scope = ai.Scope{}
+	} else {
+		// The conversation belongs to the project. An explicit project with no
+		// document means the folder itself. Older callers and sub-agent wake-ups
+		// omit the scope and continue with the thread's most recent file.
+		if request.Scope.ProjectID != "" && request.Scope.ProjectID != thread.ProjectID {
+			return "", invalid("the chat thread belongs to a different project")
+		}
+		if request.Scope.ProjectID == "" && request.Scope.DocumentID == "" {
+			request.Scope.DocumentID = thread.DocumentID
+		}
+		request.Scope.ProjectID = thread.ProjectID
 	}
-	if request.Scope.ProjectID == "" && request.Scope.DocumentID == "" {
-		request.Scope.DocumentID = thread.DocumentID
-	}
-	request.Scope.ProjectID = thread.ProjectID
 	if origin == "" && request.SubagentsEnabled != nil {
 		thread.SubagentsOn = *request.SubagentsEnabled
 	}
@@ -399,7 +410,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if request.SessionID == "" {
 		request.SessionID = thread.Sessions[request.Harness]
 	}
-	turn := threadTurn{threadID: thread.ID, delegation: a.subagents != nil && thread.SubagentsOn, origin: origin}
+	turn := threadTurn{threadID: thread.ID, delegation: a.subagents != nil && thread.SubagentsOn, origin: origin, unlinked: unlinked}
 	var pending []chat.Subagent
 	if a.subagents != nil {
 		if pending, err = a.subagents.pending(ctx, thread.ID); err != nil {
@@ -582,10 +593,22 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 		return ai.Request{}, err
 	}
 	writing.SkillMode = ai.SkillModeManual
-	folder, folderErr := a.workspace.SidebarFolder(ctx, scope.ProjectID)
-	if folderErr == nil {
-		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
+	unlinked := scope.ProjectID == ""
+	var (
+		folder    model.OpenFolder
+		folderErr error
+	)
+	if unlinked {
+		writing.Unlinked = true
+		writing.AvailableFolders = a.availableFolders(ctx)
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
+		folderErr = model.ErrNotFound
+	} else {
+		folder, folderErr = a.workspace.SidebarFolder(ctx, scope.ProjectID)
+		if folderErr == nil {
+			writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
+			writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
+		}
 	}
 	readOnly := role == "research" || role == "review"
 	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
@@ -606,7 +629,13 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 				harness.ID+" cannot generate images; pick a provider whose capabilities list image")
 		}
 	}
-	a.useVault(ctx, &run)
+	if unlinked {
+		if dir := a.unlinkedRunDir(ctx); dir != "" {
+			run.Dir = dir
+		}
+	} else {
+		a.useVault(ctx, &run)
+	}
 	return run, nil
 }
 
@@ -615,8 +644,47 @@ type threadTurn struct {
 	threadID   string
 	delegation bool
 	origin     string
+	unlinked   bool
 	// results is the block of sub-agent results the turn delivers.
 	results string
+}
+
+// availableFolders collects visible configured sidebar folders for an unlinked chat.
+func (a *AI) availableFolders(ctx context.Context) []ai.AvailableFolder {
+	if a.workspace == nil {
+		return nil
+	}
+	cards, err := a.workspace.ListFolderCards(ctx)
+	if err != nil || len(cards) == 0 {
+		return nil
+	}
+	out := make([]ai.AvailableFolder, 0, len(cards))
+	for _, card := range cards {
+		if card.Missing || card.ProjectID == "" || card.Path == "" {
+			continue
+		}
+		out = append(out, ai.AvailableFolder{
+			ProjectID: card.ProjectID,
+			Name:      card.Name,
+			Path:      card.Path,
+		})
+	}
+	return out
+}
+
+// unlinkedRunDir resolves a safe working directory for an unlinked CLI harness
+// turn: the active opened folder if one exists on disk, otherwise empty so the
+// runner falls back to its isolated temporary run directory.
+func (a *AI) unlinkedRunDir(ctx context.Context) string {
+	if a.workspace == nil {
+		return ""
+	}
+	if open, err := a.workspace.GetOpenFolder(ctx); err == nil && open.Path != "" {
+		if info, err := os.Stat(open.Path); err == nil && info.IsDir() {
+			return open.Path
+		}
+	}
+	return ""
 }
 
 // chatRun builds a chat turn. A chat sent without a project works in the open
@@ -635,7 +703,7 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 		selected = &[]string{}
 	}
 	scope := request.Scope
-	if scope.ProjectID == "" {
+	if scope.ProjectID == "" && !turn.unlinked {
 		if scope.DocumentID != "" {
 			doc, err := a.workspace.GetDocument(ctx, scope.DocumentID)
 			if err != nil {
@@ -665,12 +733,23 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 			return ai.Request{}, err
 		}
 	}
-	folder, folderErr := a.workspace.SidebarFolder(ctx, scope.ProjectID)
-	if folderErr == nil {
-		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
+	var (
+		folder    model.OpenFolder
+		folderErr error
+	)
+	if turn.unlinked {
+		writing.Unlinked = true
+		writing.AvailableFolders = a.availableFolders(ctx)
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
+		folderErr = model.ErrNotFound
+	} else {
+		folder, folderErr = a.workspace.SidebarFolder(ctx, scope.ProjectID)
+		if folderErr == nil {
+			writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
+			writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
+		}
 	}
-	writing.Scheduling = turn.threadID != ""
+	writing.Scheduling = turn.threadID != "" && !turn.unlinked
 	writing.Delegation, writing.SubagentResults = turn.delegation, turn.results
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
 		BrowserAccess: writing.BrowserAccess, SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
@@ -678,6 +757,10 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
 	if folderErr == nil {
 		a.applyVault(&run, folder)
+	} else if turn.unlinked {
+		if dir := a.unlinkedRunDir(ctx); dir != "" {
+			run.Dir = dir
+		}
 	}
 	return run, nil
 }

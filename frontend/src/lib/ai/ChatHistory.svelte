@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Archive, ArchiveRestore, Clock3, Check, FileText, Folder, Globe, MessageSquarePlus, Pencil, Presentation, Search, Sheet, Trash2, X } from '@lucide/svelte'
-  import { tick } from 'svelte'
+  import { Archive, ArchiveRestore, Clock3, Check, FileText, Folder, Globe, Layers, MessageSquarePlus, Pencil, Presentation, Search, Sheet, Trash2, X } from '@lucide/svelte'
+  import { tick, untrack } from 'svelte'
   import { chat, type Thread } from '../api/chat'
   import { errorMessage } from '../api/errors'
   import { deleteAnchor, type DeleteAnchor } from '../components/deleteAnchor'
@@ -11,18 +11,22 @@
   import { studio } from '../stores/workspace.svelte'
   import { chatScopeKind, type ChatScopeKind } from './chatScope'
 
-  /** The chats of the current project: search, switch, rename, archive and delete. */
-  let { projectId, activeThreadId, onclose, onopen, onnew }: {
+  /** The chats of the current project (or standalone unlinked chats): search, switch, rename, archive and delete. */
+  let { projectId, activeThreadId, unlinked = false, onclose, onopen, onnew, onnewunlinked }: {
     projectId: string
     activeThreadId: string
+    unlinked?: boolean
     onclose: () => void
     onopen: (thread: Thread) => void
     onnew: () => void
+    onnewunlinked?: () => void
   } = $props()
 
   const PAGE = 30
   let query = $state('')
   let archived = $state(false)
+  let showUnlinked = $state(untrack(() => unlinked || !projectId))
+  const listingUnlinked = $derived(showUnlinked || !projectId)
   let items = $state<Thread[]>([])
   let nextCursor = $state('')
   let loading = $state(true)
@@ -37,6 +41,12 @@
   let request = 0
 
   function listRequest(cursor: string) {
+    if (listingUnlinked) {
+      return {
+        projectId: '', documentId: '', unlinked: true, allDocuments: true, query: query.trim(),
+        includeSubagents: false, includeArchived: archived, cursor, limit: PAGE,
+      }
+    }
     return {
       projectId, documentId: '', allDocuments: true, query: query.trim(),
       includeSubagents: false, includeArchived: archived, cursor, limit: PAGE,
@@ -45,12 +55,6 @@
 
   async function load() {
     const token = ++request
-    if (!projectId) {
-      items = []
-      nextCursor = ''
-      loading = false
-      return
-    }
     loading = true
     try {
       const page = await chat.ListThreads(listRequest(''))
@@ -85,7 +89,7 @@
   // Typing waits a moment; a filter change or a stored change reads at once.
   let typed = ''
   $effect(() => {
-    void [projectId, archived, chatThreads.revision]
+    void [projectId, listingUnlinked, archived, chatThreads.revision]
     const text = query
     if (text === typed) {
       void load()
@@ -209,7 +213,8 @@
 
 <Modal title="Chat history" {onclose}>
   {#snippet actions()}
-    <button type="button" class="ghost sm new-chat" title="Start a new chat here" onclick={onnew}>
+    <button type="button" class="ghost sm new-chat" title={projectId ? 'Start a new chat in this folder' : 'Start a new unlinked chat'}
+      onclick={projectId ? onnew : (onnewunlinked ?? onnew)}>
       <MessageSquarePlus size={14} strokeWidth={1.9} aria-hidden="true" /> New chat
     </button>
   {/snippet}
@@ -218,8 +223,13 @@
     <div class="filters">
       <label class="search">
         <Search size={14} strokeWidth={1.9} aria-hidden="true" />
-        <input type="search" bind:value={query} dir="auto" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false" />
+        <input type="search" bind:value={query} dir="auto" placeholder={listingUnlinked ? 'Search unlinked chats' : 'Search chats'} aria-label="Search chats" autocomplete="off" spellcheck="false" />
       </label>
+      {#if projectId}
+        <button type="button" class="ghost sm" aria-pressed={showUnlinked} title="Show standalone chats not linked to a folder" onclick={() => { showUnlinked = !showUnlinked }}>
+          <Layers size={13} strokeWidth={1.9} aria-hidden="true" /> Unlinked
+        </button>
+      {/if}
       <button type="button" class="ghost sm" aria-pressed={archived} title="Also list archived chats" onclick={() => { archived = !archived }}>
         <Archive size={13} strokeWidth={1.9} aria-hidden="true" /> Show archived
       </button>
@@ -250,7 +260,12 @@
                     <span class="provider" aria-hidden="true"><ProviderIcon provider={thread.harness} size={13} /></span>
                     <span class="model" dir="auto">{modelLabel(thread.harness, thread.model)}</span>
                   {/if}
-                  {#if thread.documentId}
+                  {#if !thread.projectId}
+                    <span class="where" title="Standalone chat not linked to a folder">
+                      <Layers size={11} strokeWidth={1.9} aria-hidden="true" />
+                      <span>Unlinked</span>
+                    </span>
+                  {:else if thread.documentId}
                     {@const kind = documentKind(thread)}
                     <span class="where" data-kind={kind} title={'Last file: ' + documentLabel(thread)}>
                       {#if kind === 'browser'}<Globe size={11} strokeWidth={1.9} aria-hidden="true" />
@@ -296,7 +311,18 @@
     {:else if loading}
       <p class="note">Loading chats…</p>
     {:else if !error}
-      <p class="note">{query.trim() ? 'No chats match this search.' : archived ? 'No chats here yet.' : 'No chats here yet. Archived chats are hidden.'}</p>
+      <p class="note">{query.trim() ? 'No chats match this search.' : listingUnlinked ? (archived ? 'No unlinked chats yet.' : 'No unlinked chats yet. Archived chats are hidden.') : archived ? 'No chats here yet.' : 'No chats here yet. Archived chats are hidden.'}</p>
+    {/if}
+
+    {#if onnewunlinked}
+      <div class="unlinked-foot">
+        <span class="unlinked-hint">{listingUnlinked ? 'Standalone chats can work across folders. Folder-linked chats are recommended.' : 'Need a cross-folder chat?'}</span>
+        <button type="button" class="ghost sm unlinked-new"
+          title="Start a standalone chat that can work across folders (folder-linked chats are recommended)"
+          onclick={onnewunlinked}>
+          <Layers size={13} strokeWidth={1.9} aria-hidden="true" /> New unlinked chat
+        </button>
+      </div>
     {/if}
   </div>
 </Modal>
@@ -414,6 +440,27 @@
   .rename { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; min-inline-size: 0; padding: 4px 4px 4px 8px; }
   .rename input { flex: 1 1 auto; background: var(--elevated); border-color: var(--field-line); min-inline-size: 0; font-size: var(--fs-13); }
   .more { justify-self: center; color: var(--muted); }
+  .unlinked-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block-start: 8px;
+    border-block-start: 1px solid var(--line);
+  }
+  .unlinked-hint {
+    color: var(--quiet);
+    font-size: var(--fs-12);
+    line-height: 1.4;
+  }
+  .unlinked-new {
+    gap: 5px;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    white-space: nowrap;
+  }
+  .unlinked-new:hover:not(:disabled) { color: var(--ink); }
   .note { margin: 0; color: var(--muted); font-size: var(--fs-13); }
   .error { margin: 0; font-size: var(--fs-13); }
   .confirm { display: grid; gap: 8px; padding-block-start: 8px; }

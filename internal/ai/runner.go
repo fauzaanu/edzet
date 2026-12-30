@@ -123,7 +123,7 @@ type sessionOwner struct {
 
 func (req Request) sessionOwner() sessionOwner {
 	scope := req.Scope
-	if req.ThreadID != "" && scope.ProjectID != "" && req.Depth == 0 {
+	if req.ThreadID != "" && req.Depth == 0 {
 		scope.DocumentID = ""
 	}
 	return sessionOwner{threadID: req.ThreadID, scope: scope}
@@ -757,6 +757,9 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		defer revoke()
 	}
 	input := attachmentPrompt(req.Prompt, req.attachmentFiles)
+	if req.SessionID == "" && len(req.History) > 0 && req.SaveImage == nil {
+		input = HistoryPrompt(req.History, input)
+	}
 	// temp holds the token-bearing configuration, never the vault.
 	temp, err := os.MkdirTemp(r.dir, ".ai-run-")
 	if err != nil {

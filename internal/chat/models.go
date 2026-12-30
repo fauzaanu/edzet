@@ -35,6 +35,8 @@ const (
 	// OriginWake marks the reply of a turn that finished sub-agents started.
 	OriginWake      = "wake"
 	OriginScheduled = "scheduled"
+	// OriginSynthetic marks a human-crafted or edited historical turn.
+	OriginSynthetic = "synthetic"
 )
 
 // Sub-agent limits. They are constants, not settings.
@@ -49,9 +51,11 @@ const (
 	MaxSummaryBytes       = 2 << 10
 	// HistoryWindow is how many stored messages a turn sends as history. The
 	// database keeps every message.
-	HistoryWindow    = 50
-	MaxMessageBytes  = 1 << 20
-	MaxActivityBytes = 64 << 10
+	HistoryWindow           = 50
+	MaxMessageBytes         = 1 << 20
+	MaxActivityBytes        = 64 << 10
+	MaxEditableMessages     = 200
+	MaxEditableMessageBytes = 64 << 10
 )
 
 var Roles = []string{"general", "research", "review", "image"}
@@ -236,6 +240,8 @@ func (s Subagent) Live() bool { return s.Status == StatusQueued || s.Status == S
 type ListThreadsRequest struct {
 	ProjectID  string `json:"projectId"`
 	DocumentID string `json:"documentId"`
+	// Unlinked lists standalone chats not tied to a single project folder.
+	Unlinked bool `json:"unlinked,omitempty"`
 	// AllDocuments lists the whole project instead of one document scope.
 	AllDocuments     bool   `json:"allDocuments,omitempty"`
 	Query            string `json:"query"`
@@ -259,6 +265,7 @@ type MessagePage struct {
 type CreateThreadRequest struct {
 	ProjectID   string    `json:"projectId"`
 	DocumentID  string    `json:"documentId"`
+	Unlinked    bool      `json:"unlinked,omitempty"`
 	Title       string    `json:"title"`
 	SkillMode   string    `json:"skillMode"`
 	SkillNames  *[]string `json:"skillNames"`
@@ -266,6 +273,13 @@ type CreateThreadRequest struct {
 	Harness     string    `json:"harness"`
 	Model       string    `json:"model"`
 	Effort      string    `json:"effort"`
+}
+
+// EditableMessage is one turn in History Edit Mode.
+type EditableMessage struct {
+	ID   string `json:"id,omitempty"`
+	Role string `json:"role"`
+	Text string `json:"text"`
 }
 
 // ThreadSettings patches a thread. A nil field is left as it is. SkillNames

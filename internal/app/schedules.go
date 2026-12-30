@@ -99,6 +99,9 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	if t.ArchivedAt != "" || t.Relation != chat.RelationChat {
 		return chat.Schedule{}, invalid("chat unavailable or already scheduled")
 	}
+	if t.ProjectID == "" {
+		return chat.Schedule{}, invalid("scheduled follow-ups require a folder-linked chat")
+	}
 	// Limit autonomous chains between user messages, including across restarts
 	// and new-thread transitions.
 	count, err := a.chats.store().ScheduledRepliesSinceUser(ctx, threadID)

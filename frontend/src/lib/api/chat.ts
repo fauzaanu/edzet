@@ -1,13 +1,45 @@
-import { Events } from '../core/runtime'
-import * as chat from '../../../bindings/edzet/internal/desktop/chatservice'
-import type { Subagent } from '../../../bindings/edzet/internal/chat/models'
+import { Call, Events } from '../core/runtime'
+import * as rawChat from '../../../bindings/edzet/internal/desktop/chatservice'
+import type {
+  CreateThreadRequest as RawCreateThreadRequest,
+  ListThreadsRequest as RawListThreadsRequest,
+  Message, Subagent, Thread, ThreadPage,
+} from '../../../bindings/edzet/internal/chat/models'
+
+export interface EditableMessage {
+  id?: string
+  role: 'user' | 'assistant'
+  text: string
+}
+
+export interface CreateThreadRequest extends RawCreateThreadRequest {
+  unlinked?: boolean
+}
+
+export interface ListThreadsRequest extends RawListThreadsRequest {
+  unlinked?: boolean
+}
 
 /** Stored chat threads, their messages and their sub-agent tasks. */
-export { chat }
+export const chat = {
+  ...rawChat,
+  CreateThread(request: CreateThreadRequest) {
+    return rawChat.CreateThread(request as RawCreateThreadRequest)
+  },
+  ListThreads(request: ListThreadsRequest) {
+    return rawChat.ListThreads(request as RawListThreadsRequest)
+  },
+  ReplaceHistory(threadID: string, messages: EditableMessage[]) {
+    const fn = (rawChat as Record<string, unknown>).ReplaceHistory
+    if (typeof fn === 'function') return fn(threadID, messages) as Promise<Message[]>
+    return Call.ByName<Message[]>('ChatService', 'ReplaceHistory', threadID, messages)
+  },
+}
+
 export { Relation } from '../../../bindings/edzet/internal/chat/models'
 export type {
-  AttachmentRef, CreateThreadRequest, DeleteResult, ImportResult, ImportedChat, LegacyConversation, LegacyMessage,
-  ListThreadsRequest, Message, MessagePage, Subagent, Thread, ThreadPage, ThreadSettings,
+  AttachmentRef, DeleteResult, ImportResult, ImportedChat, LegacyConversation, LegacyMessage,
+  Message, MessagePage, Subagent, Thread, ThreadPage, ThreadSettings,
 } from '../../../bindings/edzet/internal/chat/models'
 
 export type ChatOperation = 'created' | 'updated' | 'deleted' | 'messages' | 'wake' | 'remote'

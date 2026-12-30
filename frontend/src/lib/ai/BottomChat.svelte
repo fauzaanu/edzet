@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, Layers, MessageSquarePlus, Mic, Paperclip, PenLine, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type Scope } from '../api/ai'
-  import type { Thread } from '../api/chat'
+  import type { EditableMessage, Thread } from '../api/chat'
   import { onWorkspaceChanged } from '../api/workspace'
   import { writing } from '../api/writing'
   import { groupByParentRun } from '../chat/subagentState'
@@ -23,7 +23,7 @@
   import { assistant } from '../stores/assistant.svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
-  import { chatThreads, isChildThread, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
+  import { chatThreads, isChildThread, modelLabel, scopeKey, UNLINKED_SCOPE, type ChatEntry } from '../stores/chatThreads.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -31,6 +31,7 @@
   import { providers, type HarnessId } from './providers'
   import QueuedMessages from './QueuedMessages.svelte'
   import ScheduledFollowup from './ScheduledFollowup.svelte'
+  import HistoryEditor from './HistoryEditor.svelte'
   import { delegationFor } from './toolActivity'
   import RunActivity from './RunActivity.svelte'
   import SubagentInspector from './SubagentInspector.svelte'
@@ -94,19 +95,24 @@
   const chatOptionsModal = lazy(() => import('../components/ChatOptionsModal.svelte'))
   let historyOpen = $state(false)
   let optionsOpen = $state(false)
+  let editingHistory = $state(false)
+  let savingHistory = $state(false)
+  let historyEditError = $state('')
   let composerWidth = $state(0)
   let modelWidth = $state(0)
   const compactComposer = $derived(composerWidth < 490)
 
   // The project owns the conversation. Only the context of the next turn follows the canvas.
+  // When unlinked mode is active (or no folder is open), chat operates independently across folders.
   const resolvedScope = $derived(resolveChatScope({
     browserModeActive: browserFeature.enabled && browserFeature.workspaceTabOpen,
     activeBrowserFile: browserStore.activeFile,
     editorDocument: studio.document,
     projectId: studio.projectId,
   }))
-  const scope: Scope = $derived(resolvedScope.scope)
-  const scopeKind = $derived(resolvedScope.kind)
+  const unlinkedMode = $derived(chatThreads.unlinkedActive || !resolvedScope.scope.projectId)
+  const scope: Scope = $derived(unlinkedMode ? UNLINKED_SCOPE : resolvedScope.scope)
+  const scopeKind = $derived(unlinkedMode ? 'vault' : resolvedScope.kind)
   const key = $derived(scopeKey(scope))
   // Make the draft available on the first render, even before project history loads.
   const conversation = $derived.by(() => {
@@ -119,6 +125,7 @@
   const scopeState = $derived(chatThreads.scopes[key])
   const thread = $derived(chatThreads.activeThread(scope))
   const threadId = $derived(thread?.id ?? '')
+  const isUnlinked = $derived(unlinkedMode || (!!thread && !thread.projectId))
   const threadMessages = $derived(threadId ? chatThreads.messages[threadId] : undefined)
   const entries = $derived(threadMessages?.items ?? [])
   const settings = $derived(chatThreads.settings(scope))
@@ -127,9 +134,7 @@
     : skillsManager.available.length
       ? `${loadedSkills(skillsManager.available, settings.skills ?? []).length}/${skillsManager.available.length}`
       : 'None')
-  const optionsTitle = $derived(scope.projectId
-    ? `Chat options — Skills ${skillSummary} · Sub-agents ${settings.subagentsEnabled ? 'On' : 'Off'}`
-    : `Chat options — Skills ${skillSummary}`)
+  const optionsTitle = $derived(`Chat options — Skills ${skillSummary} · Sub-agents ${settings.subagentsEnabled ? 'On' : 'Off'}`)
   const tasksByRun = $derived(groupByParentRun(threadId ? chatThreads.subagents[threadId] ?? [] : []))
   const runId = $derived(threadId ? chatThreads.runs[threadId] ?? '' : '')
   const liveRun = $derived(runId ? assistant.runs[runId] : undefined)
@@ -162,7 +167,7 @@
     return delegationFor(activity ?? [], tasksByRun.get(parentRunId) ?? [], taskId)
   })
   const scopeLabel = $derived(studio.folder?.name || studio.project?.name || '')
-  const placeholder = $derived(scope.projectId ? 'Ask about this project…' : 'Ask a question…')
+  const placeholder = $derived(isUnlinked ? 'Ask across folders…' : scope.projectId ? 'Ask about this project…' : 'Ask a question…')
   const busy = $derived((!!scopeState?.loading && !threadId) || !!chatThreads.starting[threadId] || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
   let voicePicker = $state<ReturnType<typeof VoicePicker>>()
@@ -358,6 +363,14 @@
   }
 
   $effect(() => {
+    void [key, threadId]
+    untrack(() => {
+      editingHistory = false
+      historyEditError = ''
+    })
+  })
+
+  $effect(() => {
     void key
     // Only a project change resets the inspector and scroll position.
     untrack(() => {
@@ -492,12 +505,19 @@
     void chatThreads.updateSettings(scope, { subagentsEnabled: next }).catch(reportError)
   }
 
-  /** Starts a new chat in this scope. The chat before it stays in Chat history. */
+  /** Starts a new chat in the active folder (default) or unlinked when no folder is open. */
   function newChat() {
     historyOpen = false
+    editingHistory = false
+    historyEditError = ''
     // A turn still running in the chat before it keeps going there.
     if (!conversation || conversation.pending || conversation.staging) return
-    chatThreads.newChat(scope)
+    if (chatThreads.unlinkedActive && resolvedScope.scope.projectId) {
+      chatThreads.exitUnlinked()
+      chatThreads.newChat(resolvedScope.scope)
+    } else {
+      chatThreads.newChat(scope)
+    }
     conversation.text = ''
     conversation.files = []
     conversation.contexts = []
@@ -506,13 +526,77 @@
     void focusComposer()
   }
 
+  /** Starts a new standalone unlinked chat that can work across folders. */
+  function newUnlinkedChat() {
+    historyOpen = false
+    editingHistory = false
+    historyEditError = ''
+    if (conversation?.pending || conversation?.staging) return
+    chatThreads.startUnlinkedChat()
+    follow = true
+    void focusComposer()
+  }
+
+  function returnToFolder() {
+    if (!resolvedScope.scope.projectId) return
+    editingHistory = false
+    historyEditError = ''
+    chatThreads.exitUnlinked()
+    follow = true
+    void focusComposer()
+  }
+
   /** Switching conversations leaves the open file alone. */
   function openThread(next: Thread) {
     historyOpen = false
-    if (next.projectId !== scope.projectId) return
+    editingHistory = false
+    historyEditError = ''
+    if (!next.projectId) {
+      chatThreads.unlinkedActive = true
+      chatThreads.setActive(next)
+      follow = true
+      void focusComposer()
+      return
+    }
+    if (next.projectId !== resolvedScope.scope.projectId) return
+    chatThreads.exitUnlinked()
     chatThreads.setActive(next)
     follow = true
     void focusComposer()
+  }
+
+  const editableInitial = $derived<EditableMessage[]>(
+    entries.map(entry => ({
+      ...(entry.local ? {} : { id: entry.id }),
+      role: entry.role,
+      text: entry.text,
+    })),
+  )
+
+  function toggleHistoryEdit() {
+    if (run || chatThreads.starting[threadId] || conversation?.pending || loadingChat) return
+    historyEditError = ''
+    editingHistory = !editingHistory
+  }
+
+  async function saveHistoryEdit(items: EditableMessage[]) {
+    if (savingHistory || run || chatThreads.starting[threadId]) return
+    savingHistory = true
+    historyEditError = ''
+    try {
+      const harness = assistant.defaultProvider ?? ''
+      const model = harness ? assistant.selectedModel(harness) : ''
+      const effort = harness ? modelPicker.effortFor(harness, model) : ''
+      const target = await chatThreads.ensureThread(scope, { harness, model, effort })
+      await chatThreads.replaceHistory(target.id, items)
+      editingHistory = false
+      follow = true
+      void focusComposer()
+    } catch (cause) {
+      historyEditError = errorMessage(cause)
+    } finally {
+      savingHistory = false
+    }
   }
 
   /** Prepends the page of messages before the oldest one shown, keeping the place in the timeline. */
@@ -890,7 +974,22 @@
   <header class="chat-header">
     <div class="heading">
       <h2>Chat</h2>
-      {#if scopeLabel}
+      {#if isUnlinked}
+        {#if resolvedScope.scope.projectId && scopeLabel}
+          <button type="button" class="scope unlinked" data-scope-kind="unlinked"
+            title={'Not linked to a folder — can work across multiple folders. Folder-linked chats are recommended. Click to return to ' + scopeLabel + '.'}
+            onclick={returnToFolder}>
+            <Layers size={12} strokeWidth={1.9} aria-hidden="true" />
+            <span>Unlinked</span>
+          </button>
+        {:else}
+          <span class="scope unlinked" data-scope-kind="unlinked"
+            title="Not linked to a folder — can work across multiple folders. Folder-linked chats are recommended.">
+            <Layers size={12} strokeWidth={1.9} aria-hidden="true" />
+            <span>Unlinked</span>
+          </span>
+        {/if}
+      {:else if scopeLabel}
         <span class="scope" data-scope-kind="project" title={'Project: ' + scopeLabel}>
           <Folder size={12} strokeWidth={1.9} aria-hidden="true" />
           <bdi dir="auto">{scopeLabel}</bdi>
@@ -898,13 +997,19 @@
       {/if}
     </div>
     <div class="header-actions">
+      <button type="button" class="ghost sm icon" title={editingHistory ? 'Close history editor' : 'Edit conversation history'}
+        aria-label={editingHistory ? 'Close history editor' : 'Edit conversation history'} aria-pressed={editingHistory}
+        disabled={!!run || !!chatThreads.starting[threadId] || !!conversation?.pending || loadingChat}
+        onclick={toggleHistoryEdit}>
+        <PenLine size={15} strokeWidth={1.9} aria-hidden="true" />
+      </button>
       <button type="button" class="ghost sm icon" title="Chat history" aria-label="Chat history" aria-haspopup="dialog"
-        disabled={!scope.projectId} onpointerenter={() => void chatHistoryModal.load()} onfocus={() => void chatHistoryModal.load()}
+        onpointerenter={() => void chatHistoryModal.load()} onfocus={() => void chatHistoryModal.load()}
         onclick={() => { historyOpen = true }}>
         <History size={16} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button type="button" class="ghost sm icon" title="New chat" aria-label="New chat"
-        disabled={!!conversation?.pending || !!conversation?.staging || (!threadId && !entries.length)}
+        disabled={!!conversation?.pending || !!conversation?.staging || (!isUnlinked && !threadId && !entries.length)}
         onclick={newChat}>
         <MessageSquarePlus size={16} strokeWidth={1.9} aria-hidden="true" />
       </button>
@@ -917,6 +1022,10 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keep the scrollable timeline keyboard reachable in WebKit.) -->
   <div class="timeline" bind:this={timeline} role="log" aria-label="Conversation" aria-live="off" tabindex="0"
     onscroll={() => { if (timeline) follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48 }}>
+    {#if editingHistory}
+      <HistoryEditor initial={editableInitial} saving={savingHistory} error={historyEditError}
+        onsave={saveHistoryEdit} oncancel={() => { editingHistory = false; historyEditError = '' }} />
+    {:else}
     <div class="thread">
       {#if !entries.length && !shownRun}
         {#if loadingChat}
@@ -924,8 +1033,10 @@
         {:else}
           <div class="empty">
             <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
-            <p>{scope.projectId ? 'Ask about this project' : 'Ask a question'}</p>
-            {#if scope.documentId}
+            <p>{isUnlinked ? 'Unlinked chat' : scope.projectId ? 'Ask about this project' : 'Ask a question'}</p>
+            {#if isUnlinked}
+              <span>Can work across folders. Folder-linked chats are recommended.</span>
+            {:else if scope.documentId}
               <span>The open file is included as context for each message.</span>
             {:else if scope.projectId}
               <span>You can start chatting without opening a file.</span>
@@ -940,6 +1051,9 @@
       {#each entries as message (message.id)}
         {#if message.role === 'user'}
           <article class="message user" aria-label="You">
+            {#if message.origin === 'synthetic'}
+              <span class="user-crafted" title="Human-crafted historical turn">Crafted</span>
+            {/if}
             <div class="bubble" title={fullTime(message.at)}>
               {#if message.files?.length}
                 <div class="files">{#each message.files as file}{@render fileLabel(file)}{/each}</div>
@@ -985,8 +1099,10 @@
         <p role="alert" class="error" dir="auto">{scopeState?.error || threadMessages?.error || checkpointError}</p>
       {/if}
     </div>
+    {/if}
   </div>
 
+  {#if !editingHistory}
   {#key key}
     {#if chatThreads.queues[threadId]?.length}
       {#key threadId}<QueuedMessages {threadId} />{/key}
@@ -1071,9 +1187,7 @@
           {:else}
             <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!run}
               onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
-            {#if scope.projectId}
-              <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!run} onchange={setSubagents} />
-            {/if}
+            <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!run} onchange={setSubagents} />
           {/if}
         </div>
         <div class="composer-end">
@@ -1115,14 +1229,15 @@
       </div>
     </form>
   {/key}
+  {/if}
   </div>
   </div>
 </section>
 
 {#if historyOpen && chatHistoryModal.component}
   {@const ChatHistory = chatHistoryModal.component}
-  <ChatHistory projectId={scope.projectId} activeThreadId={threadId} onclose={() => { historyOpen = false }}
-    onopen={openThread} onnew={newChat} />
+  <ChatHistory projectId={resolvedScope.scope.projectId} activeThreadId={threadId} unlinked={isUnlinked} onclose={() => { historyOpen = false }}
+    onopen={openThread} onnew={newChat} onnewunlinked={newUnlinkedChat} />
 {/if}
 
 {#if optionsOpen && chatOptionsModal.component}
@@ -1131,7 +1246,7 @@
     mode={settings.skillMode}
     selection={settings.skills}
     subagentsEnabled={settings.subagentsEnabled}
-    showSubagents={!!scope.projectId}
+    showSubagents={true}
     disabled={conversation?.pending || !!run}
     onskillschange={setSkills}
     onskillmodechange={setSkillMode}
@@ -1149,7 +1264,8 @@
     <span class="model" dir="auto">{label}</span>
     {#if at}<time datetime={new Date(at).toISOString()} title={fullTime(at)}>{relative(at, now)}</time>{/if}
     {#if origin === 'scheduled'}<span class="woke">Scheduled</span>
-    {:else if origin === 'wake'}<span class="woke" title="Edzet continued this chat when its sub-agents finished">After sub-agents</span>{/if}
+    {:else if origin === 'wake'}<span class="woke" title="Edzet continued this chat when its sub-agents finished">After sub-agents</span>
+    {:else if origin === 'synthetic'}<span class="woke" title="Human-crafted historical turn">Crafted</span>{/if}
   </div>
 {/snippet}
 
@@ -1302,9 +1418,24 @@
   }
   .scope :global(svg) { flex: none; color: var(--quiet); }
   .scope bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.scope.unlinked {
+    min-block-size: 24px;
+    border: 0;
+    cursor: pointer;
+  }
+  button.scope.unlinked:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  button.scope.unlinked:focus-visible {
+    outline: none;
+    background: var(--hover);
+    color: var(--ink);
+  }
   .header-actions { flex: none; gap: 2px; }
   .header-actions button { color: var(--muted); }
   .header-actions button:hover:not(:disabled) { color: var(--ink); }
+  .header-actions button[aria-pressed='true'] { background: var(--selection); color: var(--accent); }
   .header-actions button:last-child:not(:only-child) { position: relative; margin-inline-start: 9px; }
   .header-actions button:last-child:not(:only-child)::before {
     content: '';
@@ -1339,7 +1470,13 @@
   }
   .thread:has(> .empty:only-child) { align-content: center; }
   .message { min-inline-size: 0; overflow-wrap: anywhere; }
-  .message.user { display: flex; flex-direction: column; align-items: flex-end; }
+  .message.user { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  .user-crafted {
+    padding-inline-end: 4px;
+    color: var(--quiet);
+    font-size: var(--fs-11);
+    line-height: 1.2;
+  }
   .bubble {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

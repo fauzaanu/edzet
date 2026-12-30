@@ -83,10 +83,10 @@ func (s *Store) ScheduleChat(ctx context.Context, threadID, task string, due tim
 		result, err := tx.ExecContext(ctx, `INSERT INTO chat_schedules
 			(id, project_id, thread_id, target_mode, document_id, title, task, due_at, paused,
 			 harness, model, effort, skill_mode, skill_names, subagents_enabled, created_at, updated_at)
-			SELECT ?, project_id, id, ?, document_id, title, ?, ?, 0,
+			SELECT ?, COALESCE(project_id, ''), id, ?, document_id, title, ?, ?, 0,
 			       '', '', '', skill_mode, skill_names, subagents_enabled, ?, ?
 			FROM chat_threads
-			WHERE id = ? AND archived_at IS NULL AND relation = 'chat'
+			WHERE id = ? AND project_id IS NOT NULL AND archived_at IS NULL AND relation = 'chat'
 			  AND NOT EXISTS (
 			      SELECT 1 FROM chat_schedules
 			      WHERE thread_id = chat_threads.id AND paused = 0 AND target_mode = 'existing_thread'

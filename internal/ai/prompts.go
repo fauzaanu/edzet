@@ -41,6 +41,10 @@ type WritingContext struct {
 	Open *OpenItem
 	// Folder is the Edzet folder the chat works in, when the user has one.
 	Folder *ActiveFolder
+	// Unlinked marks a standalone chat that is not tied to a single folder.
+	Unlinked bool
+	// AvailableFolders lists configured sidebar folders reachable from an unlinked chat.
+	AvailableFolders []AvailableFolder
 	// HTMLDesign reports whether the HTML Design tools exist.
 	HTMLDesign    bool
 	BrowserAccess BrowserAccess
@@ -87,7 +91,11 @@ func SubagentResultsBlock(results []SubagentResult) string {
 // works, and the task. It carries no history of the chat that started it.
 func SubagentPrompt(c WritingContext, scope Scope, role, task string) string {
 	var b strings.Builder
-	b.WriteString("You are a sub-agent started by an Edzet chat. Do the task below and reply with the result only. You have Edzet tools for this folder. You cannot start other agents.\n")
+	if c.Unlinked && scope.ProjectID == "" {
+		b.WriteString("You are a sub-agent started by an unlinked Edzet chat. Do the task below and reply with the result only. You have Edzet tools across the user's folders. You cannot start other agents.\n")
+	} else {
+		b.WriteString("You are a sub-agent started by an Edzet chat. Do the task below and reply with the result only. You have Edzet tools for this folder. You cannot start other agents.\n")
+	}
 	switch role {
 	case "research":
 		b.WriteString("Role: research. Read and report; do not change documents.\n")
@@ -96,7 +104,11 @@ func SubagentPrompt(c WritingContext, scope Scope, role, task string) string {
 	case "image":
 		b.WriteString("Role: image. Generate the image, save it in the folder's assets/ directory, and reply with its Markdown image line.\n")
 	}
-	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
+	if c.Unlinked && scope.ProjectID == "" {
+		b.WriteString("Scope: project=unlinked document=none\n")
+	} else {
+		fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
+	}
 	c.Delegation, c.Scheduling, c.SubagentResults = false, false, ""
 	b.WriteString(folderBlock(c, scope))
 	b.WriteString(openLine(c))
@@ -115,6 +127,13 @@ func SubagentPrompt(c WritingContext, scope Scope, role, task string) string {
 type ActiveFolder struct {
 	Name string
 	Path string
+}
+
+// AvailableFolder is one configured sidebar folder visible to an unlinked chat.
+type AvailableFolder struct {
+	ProjectID string
+	Name      string
+	Path      string
 }
 
 // OpenBrowserPage summarizes one page in an open browser workspace's Trail.
@@ -190,7 +209,11 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	}
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
-	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
+	if c.Unlinked && scope.ProjectID == "" {
+		b.WriteString("Scope: project=unlinked document=none\n")
+	} else {
+		fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
+	}
 	b.WriteString(folderBlock(c, scope))
 	b.WriteString(openLine(c))
 	b.WriteString(toolsLine(c))
@@ -287,6 +310,28 @@ func activeSkillsBlock(list []SkillSummary) string {
 // folderBlock states where the chat is working and keeps its output where the
 // user can see it. Every provider receives it with every chat turn.
 func folderBlock(c WritingContext, scope Scope) string {
+	if scope.ProjectID == "" && (c.Unlinked || len(c.AvailableFolders) > 0) {
+		var b strings.Builder
+		b.WriteString("This chat is unlinked (not tied to one folder). You can work across any listed folder by passing its projectId to Edzet tools (or call edzet_list_folders).\n")
+		if len(c.AvailableFolders) > 0 {
+			b.WriteString("Available folders:\n")
+			for _, f := range c.AvailableFolders {
+				fmt.Fprintf(&b, "- %q (projectId=%s, path=%q)\n", oneLine(f.Name), oneLine(f.ProjectID), oneLine(f.Path))
+			}
+		} else {
+			b.WriteString("Available folders: none currently open in the sidebar.\n")
+		}
+		design := ""
+		if c.HTMLDesign {
+			design = " Design a page by saving CSS on its document with edzet_update_document_design."
+		}
+		b.WriteString("Workspace rules (mandatory):\n")
+		fmt.Fprintf(&b, "- Pass an explicit projectId when creating or updating documents, presentations, spreadsheets, canvases, or designs with Edzet MCP tools.%s\n", design)
+		b.WriteString("- Live workspace pacing (mandatory): You are working live inside Edzet, and the UI automatically opens and follows every file, section, slide, sheet, canvas item, design layer, and browser tab as you act. Act early and work progressively in fast, visible steps so the user watches the work take shape in real time.\n")
+		b.WriteString("- NEVER write standalone .html, .md, .docx or other document files to disk in place of an Edzet document: the user cannot see them in Edzet.\n")
+		b.WriteString("- NEVER create folders or write files outside the user's Edzet folders.\n")
+		return b.String()
+	}
 	if c.Folder == nil {
 		return ""
 	}
@@ -546,4 +591,25 @@ func skillsBlock(list []SkillSummary) string {
 		fmt.Fprintf(&b, "- %s: %s\n", item.Name, desc)
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// HistoryPrompt prepends prior conversation turns when a session-backed CLI
+// harness starts a fresh session (for example after editing conversation
+// history or switching providers) so the model receives the exact prior turns.
+func HistoryPrompt(history []ChatMessage, prompt string) string {
+	if len(history) == 0 {
+		return prompt
+	}
+	var b strings.Builder
+	b.WriteString("Prior conversation history (exact preceding turns of this chat):\n")
+	for _, msg := range history {
+		role := "User"
+		if msg.Role == "assistant" {
+			role = "Assistant"
+		}
+		fmt.Fprintf(&b, "\n[%s]:\n%s\n", role, msg.Text)
+	}
+	b.WriteString("\n---\n\n")
+	b.WriteString(prompt)
+	return b.String()
 }

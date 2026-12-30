@@ -289,3 +289,104 @@ func TestListChatThreadsMatchesMessageBody(t *testing.T) {
 		t.Fatalf("expected message body match for %s, got %+v", t1.ID, page.Items)
 	}
 }
+
+func TestUnlinkedChatThreadsAndProjectCascade(t *testing.T) {
+	s, project := chatFixture(t)
+	ctx := t.Context()
+
+	linked := newThread(t, s, chat.Thread{ProjectID: project.ID, Title: "Linked chat"})
+	unlinked := newThread(t, s, chat.Thread{Title: "Cross-folder chat", SubagentsOn: true})
+	if unlinked.ProjectID != "" || unlinked.DocumentID != "" || unlinked.Relation != chat.RelationChat {
+		t.Fatalf("unlinked = %+v", unlinked)
+	}
+	child := newThread(t, s, chat.Thread{ParentThreadID: unlinked.ID, Title: "Unlinked child"})
+	if child.ProjectID != "" || child.Relation != chat.RelationSubagent || child.RootThreadID != unlinked.ID {
+		t.Fatalf("unlinked child = %+v", child)
+	}
+
+	// Project list returns only linked threads; unlinked list returns only unlinked top-level threads.
+	projPage, err := s.ListChatThreads(ctx, chat.ListThreadsRequest{ProjectID: project.ID, AllDocuments: true, Limit: 50})
+	if err != nil || len(projPage.Items) != 1 || projPage.Items[0].ID != linked.ID {
+		t.Fatalf("project threads = %+v, %v", projPage, err)
+	}
+	unlinkedPage, err := s.ListChatThreads(ctx, chat.ListThreadsRequest{Unlinked: true, Limit: 50})
+	if err != nil || len(unlinkedPage.Items) != 1 || unlinkedPage.Items[0].ID != unlinked.ID {
+		t.Fatalf("unlinked threads = %+v, %v", unlinkedPage, err)
+	}
+	withChildren, err := s.ListChatThreads(ctx, chat.ListThreadsRequest{Unlinked: true, IncludeSubagents: true, Limit: 50})
+	if err != nil || len(withChildren.Items) != 2 {
+		t.Fatalf("unlinked with children = %+v, %v", withChildren, err)
+	}
+
+	// Deleting the project cascades to linked threads but leaves unlinked threads untouched.
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetChatThread(ctx, linked.ID); errorCode(err) != model.ErrNotFound {
+		t.Fatalf("linked thread survived project delete: %v", err)
+	}
+	if got, err := s.GetChatThread(ctx, unlinked.ID); err != nil || got.ProjectID != "" {
+		t.Fatalf("unlinked thread lost on project delete: %+v, %v", got, err)
+	}
+}
+
+func TestReplaceChatHistoryResetsSessionsAndPreservesUnchanged(t *testing.T) {
+	s, project := chatFixture(t)
+	ctx := t.Context()
+
+	thread := newThread(t, s, chat.Thread{ProjectID: project.ID, Title: "New chat"})
+	orig, err := s.AppendChatMessages(ctx, thread.ID, []chat.Message{
+		{Role: "user", Text: "Original question", RunID: "run-1"},
+		{Role: "assistant", Text: "Original answer", Harness: "claude", Model: "sonnet", RunID: "run-1", Status: chat.StatusDone},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChatSession(ctx, thread.ID, "claude", "sess-claude-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChatSession(ctx, thread.ID, "codex", "sess-codex-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep the first message unchanged, edit the second, and append a synthetic pair.
+	replaced, err := s.ReplaceChatHistory(ctx, thread.ID, []chat.EditableMessage{
+		{ID: orig[0].ID, Role: "user", Text: "Original question"},
+		{ID: orig[1].ID, Role: "assistant", Text: "Hand-edited answer"},
+		{Role: "user", Text: "ދިވެހި ސުވާލު"},
+		{Role: "assistant", Text: "ދިވެހި ޖަވާބު"},
+	})
+	if err != nil || len(replaced) != 4 {
+		t.Fatalf("replaced = %+v, %v", replaced, err)
+	}
+	if replaced[0].ID != orig[0].ID || replaced[0].Seq != 1 || replaced[0].Origin != "" || replaced[0].RunID != "run-1" {
+		t.Fatalf("unchanged message lost metadata: %+v", replaced[0])
+	}
+	if replaced[1].ID == orig[1].ID || replaced[1].Seq != 2 || replaced[1].Origin != chat.OriginSynthetic || replaced[1].Status != chat.StatusDone {
+		t.Fatalf("edited message not marked synthetic: %+v", replaced[1])
+	}
+	if replaced[2].Seq != 3 || replaced[2].Origin != chat.OriginSynthetic || replaced[3].Seq != 4 || replaced[3].Origin != chat.OriginSynthetic {
+		t.Fatalf("new messages = %+v %+v", replaced[2], replaced[3])
+	}
+
+	got, err := s.GetChatThread(ctx, thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Sessions) != 0 {
+		t.Fatalf("cached sessions were not cleared: %+v", got.Sessions)
+	}
+	if got.MessageCount != 4 || got.Title != "Original question" {
+		t.Fatalf("thread after replace = %+v", got)
+	}
+
+	// Clearing all messages leaves an empty history.
+	cleared, err := s.ReplaceChatHistory(ctx, thread.ID, nil)
+	if err != nil || len(cleared) != 0 {
+		t.Fatalf("cleared = %+v, %v", cleared, err)
+	}
+	got, err = s.GetChatThread(ctx, thread.ID)
+	if err != nil || got.MessageCount != 0 || got.LastMessageAt != "" {
+		t.Fatalf("thread after clear = %+v, %v", got, err)
+	}
+}
