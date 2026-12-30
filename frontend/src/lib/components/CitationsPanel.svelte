@@ -577,19 +577,21 @@
     {/if}
 
     {#if tab === 'references'}
-      <div class="search-wrap">
-        <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-        <input
-          type="search"
-          class="search-input"
-          dir="auto"
-          placeholder="Filter by key, author, title…"
-          aria-label="Filter references"
-          bind:value={search}
-        />
+      <div class="search-bar">
+        <div class="search-wrap">
+          <Search size={14} strokeWidth={1.75} aria-hidden="true" />
+          <input
+            type="search"
+            class="search-input"
+            dir="auto"
+            placeholder="Filter by key, author, title…"
+            aria-label="Filter references"
+            bind:value={search}
+          />
+        </div>
       </div>
 
-      <div class="panel-scroll">
+      <div class="refs-scroll panel-scroll">
         {#if loading && !data}
           <div class="empty-list">
             <LoaderCircle size={16} class="spin" aria-hidden="true" />
@@ -897,11 +899,14 @@
 
 <style>
   .citations-panel {
+    flex: 1 1 0;
     display: flex;
     flex-direction: column;
     block-size: 100%;
+    max-block-size: 100%;
     min-block-size: 0;
     min-inline-size: 0;
+    overflow: hidden;
     background: var(--chrome);
     color: var(--ink);
     font-family: var(--ui-font, inherit);
@@ -1000,36 +1005,49 @@
     color: var(--danger, #c43e3e);
   }
 
-  .search-wrap {
+  .search-bar {
     flex: none;
+    position: relative;
+    z-index: 1;
+    padding: 10px 12px;
+    border-block-end: 1px solid var(--line);
+    background: var(--chrome);
+  }
+  .search-wrap {
     display: flex;
     align-items: center;
     gap: 7px;
-    margin: 10px 12px 0;
     padding-inline: 9px;
     min-block-size: 32px;
     border-radius: var(--r-control);
     border: 1px solid var(--line);
     background: var(--paper);
     color: var(--muted);
+    transition: border-color 120ms var(--ease);
+  }
+  .search-wrap:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
   }
   .search-wrap :global(svg) { flex: none; }
   .search-input {
     flex: 1 1 auto;
     min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 30px;
     border: 0;
     padding: 0;
     background: transparent;
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .search-input:focus-visible { outline: none; }
+  .search-input:focus-visible { outline: none; border-color: transparent; }
 
   .panel-scroll {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-block-size: 0;
     min-inline-size: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     padding: 10px 12px 16px;
   }

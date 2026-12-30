@@ -1,5 +1,6 @@
-import { formatDocument, type Library } from '../citations'
-import { bibliographyCitationStyle, bibliographyHeading, resolveDocumentCitations, type DocumentCitations } from './citations'
+import { formatDocument, normalizeStyle, validStyle, type Library, type StyleID } from '../citations'
+import { bibliographyCitationStyle, bibliographyHeading, collectCitations, documentCitationOptions, resolveDocumentCitations, type DocumentCitations } from './citations'
+import type { Document } from './parse'
 import { formatDate, escapeHTML, safeHref, safeImagePath } from './safety'
 import { blockState } from './parse'
 import { eachInlines, isThaana } from './numbering'
@@ -27,6 +28,40 @@ export interface HTMLOptions {
   warnUnresolvedMerge?: boolean
   /** Resolves [@key] citations and :::bibliography blocks when provided. */
   citations?: Library
+  /** Pre-resolved document-wide citations for single-block rendering (preserves numbering/disambiguation/bibliography). */
+  resolvedCitations?: DocumentCitations | null
+  /** Optional citation style override (e.g. from document meta.citations). */
+  citationStyle?: StyleID | string
+  /** Optional citation locale override (e.g. 'auto' | 'en' | 'dv'). */
+  citationLocale?: string
+  /** Adds hover title tooltips with formatted reference text on inline citations (used in Editing canvas). */
+  citationTooltips?: boolean
+  /** Suppresses auto-appending a bibliography at the end of renderHTML (used when rendering a single block). */
+  skipAutoBibliography?: boolean
+}
+
+/** Resolves all citations in doc against lib with optional style/locale overrides. */
+export function resolveHTMLCitations(
+  doc: Document | null | undefined,
+  lib: Library | null | undefined,
+  styleOverride?: StyleID | string,
+  localeOverride?: string,
+): DocumentCitations | null {
+  if (!doc || !lib) return null
+  const { groups, indices } = collectCitations(doc)
+  if (!groups.length) return null
+  const base = documentCitationOptions(doc)
+  const style = styleOverride && validStyle(styleOverride) ? styleOverride : normalizeStyle(base.style)
+  const locale = localeOverride !== undefined && localeOverride !== ''
+    ? (localeOverride === 'auto' ? '' : localeOverride)
+    : (base.locale ?? '')
+  const options = { style, locale }
+  const result = formatDocument(lib, groups, options)
+  let hasBib = false
+  eachBlock(doc.blocks, (b) => {
+    if (b.kind === 'bibliography') hasBib = true
+  })
+  return { groups, indices, result, options, hasBib }
 }
 
 const languagePattern = /^[A-Za-z0-9_+.#-]{1,32}$/
@@ -242,11 +277,20 @@ class HTMLWriter {
   thStyle: string[] = []
   ids = new Set<string>()
   cites: DocumentCitations | null = null
+  bibByKey: Map<string, string> | null = null
 
   constructor(r: Resolved, opts: HTMLOptions) {
     this.r = r
     this.opts = opts
-    this.cites = resolveDocumentCitations(r.doc, opts.citations)
+    if (opts.resolvedCitations !== undefined) {
+      this.cites = opts.resolvedCitations
+    } else if (opts.citations) {
+      this.cites = opts.citationStyle || opts.citationLocale
+        ? resolveHTMLCitations(r.doc, opts.citations, opts.citationStyle, opts.citationLocale)
+        : resolveDocumentCitations(r.doc, opts.citations)
+    } else {
+      this.cites = null
+    }
   }
 
   id(id: string | undefined): string {
@@ -705,13 +749,27 @@ class HTMLWriter {
   }
 
   bibliography(b: Block | null, id: string, dir: string) {
-    if (!this.cites || !this.opts.citations) return
-    let res = this.cites.result
-    const override = bibliographyCitationStyle(b)
-    if (override && override !== res.style) {
-      res = formatDocument(this.opts.citations, this.cites.groups, { ...this.cites.options, style: override })
+    const lib = this.opts.citations
+    let res = this.cites?.result ?? null
+    if (res && lib) {
+      const override = bibliographyCitationStyle(b)
+      if (override && override !== res.style && this.cites) {
+        res = formatDocument(lib, this.cites.groups, { ...this.cites.options, style: override })
+      }
     }
-    if (!res.bibliography.length) return
+    if (!res || !res.bibliography.length) {
+      if (b && this.opts.citationTooltips) {
+        let secDir = dir
+        if (!secDir && (this.r.doc.direction === 'rtl' || this.r.doc.direction === 'ltr')) secDir = this.r.doc.direction
+        const title = typeof b.attrs?.title === 'string' && b.attrs.title !== ''
+          ? b.attrs.title
+          : this.r.doc.layout.citations?.bibliographyTitle || 'References'
+        this.out += openTag('section', [['class', 'ez-bibliography ez-bibliography-empty'], ['role', 'doc-bibliography'], ['id', id], ['dir', secDir]]) + '\n'
+        if (title) this.out += `<h2 class="ez-bib-title">${this.text(title)}</h2>\n`
+        this.out += '<p class="ez-bib-empty">Cited references will appear here.</p>\n</section>\n'
+      }
+      return
+    }
     let secDir = dir
     if (!secDir) {
       if (this.r.doc.direction === 'rtl' || this.r.doc.direction === 'ltr') secDir = this.r.doc.direction
@@ -876,6 +934,28 @@ class HTMLWriter {
     }
   }
 
+  citeTooltip(idx: number, rcText: string, isNote: boolean): string {
+    if (!this.opts.citationTooltips || !this.cites) return ''
+    if (isNote) return rcText
+    if (!this.bibByKey) {
+      this.bibByKey = new Map()
+      for (const entry of this.cites.result.bibliography) {
+        this.bibByKey.set(entry.id, entry.text)
+      }
+    }
+    const group = this.cites.groups[idx]
+    if (!group) return ''
+    const seen = new Set<string>()
+    const lines: string[] = []
+    for (const item of group.items) {
+      if (!item.key || seen.has(item.key)) continue
+      seen.add(item.key)
+      const formatted = this.bibByKey.get(item.key)
+      lines.push(formatted || `Missing reference: @${item.key}`)
+    }
+    return lines.join('\n')
+  }
+
   citation(n: Inline) {
     const keys = n.arg ?? ''
     if (this.cites) {
@@ -886,20 +966,26 @@ class HTMLWriter {
           const num = rc.noteNumber ?? idx + 1
           const noteID = 'cite-' + num
           const label = String(num)
+          const tooltip = this.citeTooltip(idx, rc.text, true)
           this.notes.push({ id: noteID, label, endnote: false, html: rc.html, dir: rc.dir })
+          const attrs: Attr[] = [['class', 'ez-fnref ez-cite-fnref'], ['id', 'ez-fnref-' + noteID], ['data-ez-keys', keys]]
+          if (tooltip) attrs.push(['title', tooltip])
           this.out +=
-            openTag('sup', [['class', 'ez-fnref ez-cite-fnref'], ['id', 'ez-fnref-' + noteID], ['data-ez-keys', keys]]) +
+            openTag('sup', attrs) +
             openTag('a', [['href', '#ez-fn-' + noteID]]) +
             this.text(label) +
             '</a></sup>'
           return
         }
         const cls = rc.missingKeys?.length ? 'ez-cite ez-cite-missing' : 'ez-cite'
-        this.out += openTag('span', [['class', cls], ['data-ez-keys', keys], ['dir', rc.dir]]) + rc.html + '</span>'
+        const tooltip = this.citeTooltip(idx, rc.text, false)
+        const attrs: Attr[] = [['class', cls], ['data-ez-keys', keys], ['dir', rc.dir]]
+        if (tooltip) attrs.push(['title', tooltip])
+        this.out += openTag('span', attrs) + rc.html + '</span>'
         return
       }
     }
-    this.out += openTag('span', [['class', 'ez-cite'], ['data-ez-keys', keys], ['dir', 'ltr']]) + '<bdi>' + this.text(n.text) + '</bdi></span>'
+    this.out += openTag('span', [['class', 'ez-cite'], ['data-ez-keys', keys], ['dir', 'ltr']]) + '<bdi dir="ltr">' + this.text(n.text) + '</bdi></span>'
   }
 
   span(n: Inline, line: number) {
@@ -983,7 +1069,7 @@ export function renderHTML(r: Resolved, opts: HTMLOptions = {}): { html: string;
   w.out += openTag('div', [['class', 'ez-doc'], ['dir', dir]]) + '\n'
   if (opts.bands) w.band(doc.layout.headers, 'header')
   w.blocks(doc.blocks, '')
-  if (w.cites && !w.cites.hasBib && doc.layout.citations?.autoBibliography && w.cites.result.bibliography.length > 0) {
+  if (!opts.skipAutoBibliography && w.cites && !w.cites.hasBib && doc.layout.citations?.autoBibliography && w.cites.result.bibliography.length > 0) {
     w.bibliography(null, '', '')
   }
   w.footnotes()

@@ -4,7 +4,9 @@ import { detectBlockDirection } from './editor/direction'
 import { dialectOf, parseLayout, type Layout } from './docmodel/layout'
 import { parse, type Document } from './docmodel/parse'
 import { resolve, type Resolved, type ResolveBase } from './docmodel/resolve'
-import { renderContentsBlock, renderHTML } from './docmodel/html'
+import { formatDocument, normalizeStyle, parseCitations, validStyle, type CiteGroup, type FormatResult, type Library, type StyleID } from './citations'
+import type { DocumentCitations } from './docmodel/citations'
+import { renderContentsBlock, renderHTML, resolveHTMLCitations, type HTMLOptions } from './docmodel/html'
 import { isMathEngineLoaded, mathEngineVersion } from './docmodel/math'
 import type { Block } from './docmodel/types'
 
@@ -350,22 +352,82 @@ function vaultImages(html: string) {
   })
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
-const CONTENTS = new Set(['toc', 'listOf', 'index'])
-const richBlockCache = new WeakMap<RichDocument, WeakMap<Block, { key: string; html: string }>>()
+/** Citation library + formatting config passed into editor block rendering. */
+export interface CitationRenderConfig {
+  library: Library
+  style?: StyleID | string
+  locale?: string
+  /** Optional precomputed cache key (busts cache when library, style, or locale changes). */
+  key?: string
+}
 
-/** The HTML of one block of a parsed rich document, with vault images resolved. */
-export function renderRichBlock(parsed: RichDocument, block: Block, title = ''): string {
+interface NormalizedCitations {
+  library: Library
+  style?: StyleID | string
+  locale?: string
+  key: string
+}
+
+function normalizeCitationInput(
+  citations?: Library | CitationRenderConfig | null,
+  citationStyle?: StyleID | string,
+  citationLocale?: string,
+): NormalizedCitations | null {
+  if (!citations) return null
+  const isConfig = 'library' in citations
+  const library = isConfig ? citations.library : citations
+  if (!library || !Array.isArray(library.items) || library.items.length === 0) return null
+  const style = (isConfig ? citations.style : undefined) ?? citationStyle
+  const locale = (isConfig ? citations.locale : undefined) ?? citationLocale
+  const rawKey = isConfig && citations.key ? citations.key : JSON.stringify(library)
+  const key = `${style ?? ''}\u0000${locale ?? ''}\u0000${rawKey}`
+  return { library, style, locale, key }
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+const CONTENTS = new Set(['toc', 'listOf', 'index', 'bibliography'])
+const richBlockCache = new WeakMap<RichDocument, WeakMap<Block, { key: string; html: string }>>()
+const richCitationsCache = new WeakMap<RichDocument, { key: string; resolved: DocumentCitations | null }>()
+
+function resolveRichCitations(parsed: RichDocument, cites: NormalizedCitations): DocumentCitations | null {
+  const hit = richCitationsCache.get(parsed)
+  if (hit && hit.key === cites.key) return hit.resolved
+  const resolved = resolveHTMLCitations(parsed.doc, cites.library, cites.style, cites.locale)
+  richCitationsCache.set(parsed, { key: cites.key, resolved })
+  return resolved
+}
+
+/** The HTML of one block of a parsed rich document, with vault images and document-wide citations resolved. */
+export function renderRichBlock(
+  parsed: RichDocument,
+  block: Block,
+  title = '',
+  citations?: Library | CitationRenderConfig | null,
+  citationStyle?: StyleID | string,
+  citationLocale?: string,
+): string {
   const date = today()
-  const key = `${title}\u0000${date}\u0000${mathEngineVersion()}`
+  const cites = normalizeCitationInput(citations, citationStyle, citationLocale)
+  const citeKey = cites?.key ?? ''
+  const key = `${title}\u0000${date}\u0000${mathEngineVersion()}\u0000${citeKey}`
   let byBlock = richBlockCache.get(parsed)
   const cached = byBlock?.get(block)
   if (cached && cached.key === key) return cached.html
 
-  const options = { title, date }
+  const resolvedCitations = cites ? resolveRichCitations(parsed, cites) : null
+  const options: HTMLOptions = {
+    title,
+    date,
+    citations: cites?.library,
+    resolvedCitations,
+    citationStyle: cites?.style,
+    citationLocale: cites?.locale,
+    citationTooltips: true,
+    skipAutoBibliography: true,
+  }
   let html: string
   if (CONTENTS.has(block.kind)) {
-    // Contents lists inspect document headings/figures/index terms without rendering every block.
+    // Contents & bibliography blocks inspect the whole document without rendering every block.
     html = vaultImages(renderContentsBlock(parsed.resolved, block, options).html)
   } else {
     const doc = { ...parsed.doc, blocks: [block] }
@@ -380,9 +442,187 @@ export function renderRichBlock(parsed: RichDocument, block: Block, title = ''):
 }
 
 /** A whole rich document as the canvas shows it. */
-export function renderRichDocument(text: string, context: RichContext): string {
+export function renderRichDocument(
+  text: string,
+  context: RichContext,
+  citations?: Library | CitationRenderConfig | null,
+  citationStyle?: StyleID | string,
+  citationLocale?: string,
+): string {
   const parsed = richParse(text, context)
-  return vaultImages(renderHTML(parsed.resolved, { title: context.title, date: today(), bands: false }).html)
+  const cites = normalizeCitationInput(citations, citationStyle, citationLocale)
+  return vaultImages(renderHTML(parsed.resolved, {
+    title: context.title,
+    date: today(),
+    bands: false,
+    citations: cites?.library,
+    citationStyle: cites?.style,
+    citationLocale: cites?.locale,
+  }).html)
+}
+
+interface ClassicCitationResolution {
+  groups: CiteGroup[]
+  result: FormatResult
+  bibByKey: Map<string, string>
+}
+
+const classicCitationsCache = new Map<string, ClassicCitationResolution>()
+const CLASSIC_BIB_BLOCK = /^ {0,3}:::bibliography(?:\{([^}\n]*)\})?[ \t]*(?:\n[ \t]*:::[ \t]*)?$/
+const HTML_SKIP_SEGMENTS = /(<pre\b[^>]*>[\s\S]*?<\/pre>|<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>)/gi
+
+function resolveClassicCitations(fullBody: string, cites: NormalizedCitations): ClassicCitationResolution {
+  const cacheKey = `${cites.key}\u0000${fullBody}`
+  const hit = classicCitationsCache.get(cacheKey)
+  if (hit) {
+    classicCitationsCache.delete(cacheKey)
+    classicCitationsCache.set(cacheKey, hit)
+    return hit
+  }
+  const groups = parseCitations(fullBody)
+  const style = normalizeStyle(cites.style)
+  const locale = cites.locale === 'auto' ? '' : (cites.locale ?? '')
+  const result = formatDocument(cites.library, groups, { style, locale })
+  const bibByKey = new Map<string, string>()
+  for (const entry of result.bibliography) bibByKey.set(entry.id, entry.text)
+  const resolved: ClassicCitationResolution = { groups, result, bibByKey }
+  classicCitationsCache.set(cacheKey, resolved)
+  if (classicCitationsCache.size > 6) {
+    const oldest = classicCitationsCache.keys().next().value
+    if (oldest !== undefined) classicCitationsCache.delete(oldest)
+  }
+  return resolved
+}
+
+function classicCiteTooltip(group: CiteGroup, bibByKey: Map<string, string>): string {
+  const seen = new Set<string>()
+  const lines: string[] = []
+  for (const item of group.items) {
+    if (!item.key || seen.has(item.key)) continue
+    seen.add(item.key)
+    lines.push(bibByKey.get(item.key) || `Missing reference: @${item.key}`)
+  }
+  return lines.join('\n')
+}
+
+function renderClassicBibliography(
+  attrText: string,
+  resolved: ClassicCitationResolution,
+  cites: NormalizedCitations,
+  direction: MarkdownDirection,
+): string {
+  const titleMatch = /\btitle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/.exec(attrText)
+  const styleMatch = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/.exec(attrText)
+  const explicitTitle = titleMatch ? (titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] ?? '') : ''
+  const overrideStyle = styleMatch ? (styleMatch[1] ?? styleMatch[2] ?? styleMatch[3] ?? '') : ''
+
+  let res = resolved.result
+  if (overrideStyle && validStyle(overrideStyle) && overrideStyle !== res.style) {
+    const locale = cites.locale === 'auto' ? '' : (cites.locale ?? '')
+    res = formatDocument(cites.library, resolved.groups, { style: overrideStyle, locale })
+  }
+  const heading = explicitTitle || res.heading || 'References'
+  const secDir = direction === 'rtl' || direction === 'ltr' ? direction : res.dir
+  if (!res.bibliography.length) {
+    return `<section class="ez-bibliography ez-bibliography-empty" role="doc-bibliography" dir="${escapeHtml(secDir)}"><h2 class="ez-bib-title">${escapeHtml(heading)}</h2><p class="ez-bib-empty">Cited references will appear here.</p></section>\n`
+  }
+  let out = `<section class="ez-bibliography" role="doc-bibliography" dir="${escapeHtml(secDir)}">\n`
+  if (heading) out += `<h2 class="ez-bib-title">${escapeHtml(heading)}</h2>\n`
+  out += '<div class="ez-bib-list">\n'
+  for (const entry of res.bibliography) {
+    out += `<p class="ez-bib-entry ez-style-Bibliography" id="ez-ref-${escapeHtml(entry.id)}" data-ez-cite-key="${escapeHtml(entry.id)}" dir="${escapeHtml(entry.dir)}">${entry.html}</p>\n`
+  }
+  out += '</div>\n</section>\n'
+  return out
+}
+
+/**
+ * Renders a classic (dialect 1) Markdown block with live formatted citations
+ * and :::bibliography support, or returns undefined when the block has no citations.
+ */
+export function renderClassicBlockWithCitations(
+  fullBody: string,
+  blockRaw: string,
+  blockStart: number,
+  direction: MarkdownDirection,
+  vaultMedia = false,
+  token?: Token,
+  citations?: Library | CitationRenderConfig | null,
+  citationStyle?: StyleID | string,
+  citationLocale?: string,
+): string | undefined {
+  const cites = normalizeCitationInput(citations, citationStyle, citationLocale)
+  if (!cites) return undefined
+  const trimmed = blockRaw.trim()
+  const bibMatch = CLASSIC_BIB_BLOCK.exec(trimmed)
+  if (!bibMatch && !blockRaw.includes('@')) return undefined
+
+  const resolved = resolveClassicCitations(fullBody, cites)
+  if (bibMatch) {
+    return renderClassicBibliography(bibMatch[1] ?? '', resolved, cites, direction)
+  }
+
+  const blockEnd = blockStart + blockRaw.length
+  const targets: { index: number; group: CiteGroup }[] = []
+  for (let i = 0; i < resolved.groups.length; i++) {
+    const g = resolved.groups[i]!
+    if (g.start >= blockStart && g.end <= blockEnd) {
+      targets.push({ index: i, group: g })
+    }
+  }
+  if (!targets.length) return undefined
+
+  const baseHtml = renderMarkdown(blockRaw, direction, vaultMedia, token)
+  let cursor = 0
+  const notes: { id: string; label: string; html: string; dir: string }[] = []
+  const parts = baseHtml.split(HTML_SKIP_SEGMENTS)
+  for (let p = 0; p < parts.length && cursor < targets.length; p++) {
+    // Odd indexes are <pre>, <code>, or HTML tags matched by the capturing group.
+    if (p % 2 === 1) continue
+    let segment = parts[p]!
+    let out = ''
+    let pos = 0
+    while (cursor < targets.length) {
+      const target = targets[cursor]!
+      const needleRaw = target.group.raw
+      const needleEsc = escapeHtml(needleRaw)
+      let at = segment.indexOf(needleEsc, pos)
+      let needleLen = needleEsc.length
+      if (at < 0 && needleEsc !== needleRaw) {
+        at = segment.indexOf(needleRaw, pos)
+        needleLen = needleRaw.length
+      }
+      if (at < 0) break
+      const rc = resolved.result.citations[target.index]
+      if (!rc) break
+      out += segment.slice(pos, at)
+      const keys = target.group.items.map(item => item.key).join(',')
+      if (rc.isNote) {
+        const num = rc.noteNumber ?? target.index + 1
+        const noteID = 'cite-' + num
+        const label = String(num)
+        notes.push({ id: noteID, label, html: rc.html, dir: rc.dir })
+        out += `<sup class="ez-fnref ez-cite-fnref" id="ez-fnref-${escapeHtml(noteID)}" data-ez-keys="${escapeHtml(keys)}" title="${escapeHtml(rc.text)}"><a href="#ez-fn-${escapeHtml(noteID)}">${escapeHtml(label)}</a></sup>`
+      } else {
+        const cls = rc.missingKeys?.length ? 'ez-cite ez-cite-missing' : 'ez-cite'
+        const tooltip = classicCiteTooltip(target.group, resolved.bibByKey)
+        out += `<span class="${cls}" data-ez-keys="${escapeHtml(keys)}" dir="${escapeHtml(rc.dir)}"${tooltip ? ` title="${escapeHtml(tooltip)}"` : ''}>${rc.html}</span>`
+      }
+      pos = at + needleLen
+      cursor++
+    }
+    if (pos > 0) parts[p] = out + segment.slice(pos)
+  }
+
+  let html = parts.join('')
+  if (notes.length) {
+    html += '<section class="ez-footnotes" role="doc-endnotes">\n<ol>\n'
+    for (const n of notes) {
+      html += `<li id="ez-fn-${escapeHtml(n.id)}"><span class="ez-note-label">${escapeHtml(n.label)}</span>\n<p class="ez-p" dir="${escapeHtml(n.dir)}">${n.html}</p>\n<a class="ez-backref" href="#ez-fnref-${escapeHtml(n.id)}" aria-label="Back to reference">↩</a></li>\n`
+    }
+    html += '</ol>\n</section>\n'
+  }
+  return html
 }
 
 const richFence = /<pre[^>]*><code class="language-([^"\s]+)"[^>]*>([\s\S]*?)<\/code><\/pre>\n?/g

@@ -4,7 +4,7 @@
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
-  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderMarkdown, renderRichDocument, renderRichBlock, richContext, richParse, type MarkdownBlock, type OutlineHeading } from '../markdown'
+  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderClassicBlockWithCitations, renderMarkdown, renderRichDocument, renderRichBlock, richContext, richParse, type CitationRenderConfig, type MarkdownBlock, type OutlineHeading } from '../markdown'
   import type { Token, Tokens } from 'marked'
   import { onWorkspaceChanged, workspace } from '../api/workspace'
   import { inspectMailMerge } from '../api/exports'
@@ -43,7 +43,7 @@
     type CitationTrigger,
   } from './CitationSuggester.svelte'
   import { getDocumentCitations } from '../api/citations'
-  import type { Reference } from '../citations'
+  import type { Library, Reference, StyleID } from '../citations'
   import PluginHoverCard, { type HoverCardBadge, type HoverCardData, type HoverCardPhraseAlt } from './PluginHoverCard.svelte'
   import { editorBridge, type EditorBlock, type EditorSelection } from '../plugins/editorBridge'
   import { hooks } from '../plugins/core.svelte'
@@ -61,7 +61,7 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
 
-  let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false, toolsOpen = false }: {
+  let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', citations, oninput, onsetup, ondesign, onoutline, label, disabled = false, toolsOpen = false }: {
     documentId: string
     documentVersion?: number
     title?: string
@@ -72,6 +72,8 @@
     /** The stored edzet_layout; absent for a classic document. */
     layout?: unknown
     direction?: DocumentDirection
+    /** Optional pre-supplied citations config (overrides automatic getDocumentCitations fetch). */
+    citations?: CitationRenderConfig | null
     onoutline?: (headings: OutlineHeading[]) => void
     oninput: (value: string, meta?: DocEditMeta) => void
     label?: string
@@ -1377,8 +1379,8 @@
     return true
   }
 
-  // Built-in `[@` citation autocomplete: suggests references from the open
-  // document's meta.citations library (fetched lazily with a short TTL cache).
+  // Built-in `[@` citation autocomplete + live formatted citation/bibliography
+  // rendering in Editing mode from the open document's meta.citations library.
   type OpenCiteSuggest = {
     trigger: CitationTrigger
     items: Reference[]
@@ -1386,10 +1388,23 @@
     anchor: CaretAnchor
     session: number
   }
+  type LoadedDocCitations = {
+    documentId: string
+    version: number
+    library: Library
+    style: StyleID
+    locale: string
+    key: string
+  }
   let citeSuggest = $state.raw<OpenCiteSuggest | null>(null)
   let citeSuggestRequest = 0
   let citeSuggestDismissed: { from: number; blockStart: number } | null = null
-  let docCitationsCache = $state.raw<Reference[] | null>(null)
+  let fetchedDocCitations = $state.raw<LoadedDocCitations | null>(null)
+  let activeDocCitations = $derived<CitationRenderConfig | null>(citations !== undefined ? citations : fetchedDocCitations)
+  let docCitationsCache = $derived<Reference[] | null>(activeDocCitations ? activeDocCitations.library.items : null)
+  let hasCitationSyntax = $derived(
+    body.includes('[@') || body.includes('[+@') || body.includes('[-@') || body.includes(':::bibliography'),
+  )
   let docCitationsDocId = ''
   let docCitationsVersion = -1
   let docCitationsFetchedAt = 0
@@ -1398,9 +1413,9 @@
   const DOC_CITATIONS_TTL_MS = 5_000
   const citeSuggestId = 'cite-suggester-' + Math.random().toString(36).slice(2, 8)
 
-  function invalidateDocCitations() {
+  function invalidateDocCitations(clearData = false) {
     docCitationsSeq++
-    docCitationsCache = null
+    if (clearData) fetchedDocCitations = null
     docCitationsVersion = -1
     docCitationsFetchedAt = 0
     docCitationsPendingKey = ''
@@ -1409,14 +1424,22 @@
   $effect(() => {
     const id = documentId
     const ver = effectiveDocVersion
+    const hasCites = hasCitationSyntax
+    const external = citations !== undefined
     untrack(() => {
+      if (external) return
       if (docCitationsDocId !== id) {
-        invalidateDocCitations()
+        invalidateDocCitations(true)
         docCitationsDocId = id
         citeSuggestDismissed = null
         closeCiteSuggest()
-      } else if (docCitationsVersion !== -1 && docCitationsVersion !== ver) {
-        invalidateDocCitations()
+        if (id) ensureDocCitations(true)
+      } else if (id && docCitationsVersion !== -1 && docCitationsVersion !== ver) {
+        // Keep existing citations visible while refreshing in the background (no raw [@key] flicker).
+        invalidateDocCitations(false)
+        ensureDocCitations(true)
+      } else if (id && hasCites && !fetchedDocCitations) {
+        ensureDocCitations(false)
       }
     })
   })
@@ -1426,16 +1449,17 @@
     if (citeSuggest) citeSuggest = null
   }
 
-  function ensureDocCitations() {
-    if (!documentId) return
+  function ensureDocCitations(force = false) {
+    if (!documentId || citations !== undefined) return
     const reqDoc = documentId
     const reqVer = effectiveDocVersion
-    const fresh = docCitationsDocId === reqDoc
+    const fresh = !force
+      && docCitationsDocId === reqDoc
       && docCitationsVersion === reqVer
       && Date.now() - docCitationsFetchedAt < DOC_CITATIONS_TTL_MS
     if (fresh) return
-    const key = `${reqDoc}:${reqVer}`
-    if (docCitationsPendingKey === key) return
+    const key = `${reqDoc}:${reqVer}:${force ? 'f' : 'n'}`
+    if (!force && docCitationsPendingKey === `${reqDoc}:${reqVer}:n`) return
     const seq = ++docCitationsSeq
     docCitationsPendingKey = key
     void getDocumentCitations(reqDoc)
@@ -1444,7 +1468,20 @@
         docCitationsDocId = reqDoc
         docCitationsVersion = reqVer
         docCitationsFetchedAt = Date.now()
-        docCitationsCache = res?.library?.items ?? []
+        const library: Library = res?.library ?? { version: 1, items: [] }
+        const style: StyleID = res?.style ?? 'apa7'
+        const locale = res?.locale ?? 'auto'
+        const nextKey = JSON.stringify({ style, locale, items: library.items })
+        if (!fetchedDocCitations || fetchedDocCitations.documentId !== reqDoc || fetchedDocCitations.key !== nextKey) {
+          fetchedDocCitations = {
+            documentId: reqDoc,
+            version: res?.version || reqVer,
+            library,
+            style,
+            locale,
+            key: nextKey,
+          }
+        }
         refreshCiteSuggest()
       })
       .catch(() => {
@@ -1452,7 +1489,6 @@
         docCitationsDocId = reqDoc
         docCitationsVersion = -1
         docCitationsFetchedAt = Date.now()
-        docCitationsCache = []
       })
       .finally(() => {
         if (seq === docCitationsSeq) docCitationsPendingKey = ''
@@ -2282,9 +2318,12 @@
     let stopWorkspaceEvents: (() => void) | undefined
     try {
       stopWorkspaceEvents = onWorkspaceChanged(change => {
+        const affectsDoc = !change?.documentIds?.length || (!!documentId && change.documentIds.includes(documentId))
+        if (!affectsDoc) return
         if (change?.operation === 'set_document_meta' || change?.operation === 'update_document') {
           invalidateBoundSheetHeaders()
-          invalidateDocCitations()
+          invalidateDocCitations(false)
+          ensureDocCitations(true)
         } else if (
           change?.operation === 'add_reference' ||
           change?.operation === 'update_reference' ||
@@ -2292,7 +2331,8 @@
           change?.operation === 'import_references' ||
           change?.operation === 'set_citation_style'
         ) {
-          invalidateDocCitations()
+          invalidateDocCitations(false)
+          ensureDocCitations(true)
         }
       })
     } catch {
@@ -3607,7 +3647,11 @@
   {#if richPage && !block.block}
     <MarkdownContent text={block.raw} layout={layout} direction={blockDirection} vaultMedia />
   {:else}
-    {@const renderedHtml = richPage && block.block ? (void mathVersion, renderRichBlock(richPage, block.block, title)) : undefined}
+    {@const renderedHtml = richPage && block.block
+      ? (void mathVersion, renderRichBlock(richPage, block.block, title, activeDocCitations))
+      : activeDocCitations
+        ? renderClassicBlockWithCitations(body, block.raw, block.start + blockShift(slot), blockDirection, true, block.token, activeDocCitations)
+        : undefined}
     <MarkdownContent text={block.raw} token={richPage ? undefined : block.token} direction={blockDirection} vaultMedia
       rendered={renderedHtml}
       place={{
@@ -4076,8 +4120,63 @@
     .writing-preview.folded { display: block; }
   }
 
+  /* Live formatted citations and hanging-indent bibliography in Editing mode. */
+  .writing-preview :global(.ez-cite) {
+    unicode-bidi: isolate;
+    border-radius: 3px;
+    padding-inline: 1.5px;
+    transition: background-color 120ms var(--ease), color 120ms var(--ease);
+  }
+  .writing-preview :global(.ez-cite:hover) {
+    background: var(--accent-tint);
+    color: var(--accent);
+  }
+  .writing-preview :global(.ez-cite-missing) {
+    color: var(--danger);
+    text-decoration: underline wavy var(--danger);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .writing-preview :global(.ez-cite-missing:hover) {
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+  .writing-preview :global(.ez-cite-fnref a) {
+    color: var(--accent);
+    text-decoration: none;
+    padding-inline: 1px;
+    border-radius: 2px;
+  }
+  .writing-preview :global(.ez-cite-fnref a:hover) {
+    background: var(--accent-tint);
+  }
+  .writing-preview :global(.ez-bibliography) {
+    margin-block: 1em 0.5em;
+  }
+  .writing-preview :global(.ez-bib-title) {
+    font-weight: 700;
+    font-size: 1.25em;
+    margin-block: 0 0.5em;
+  }
+  .writing-preview :global(.ez-bib-entry) {
+    padding-inline-start: 0.5in;
+    text-indent: -0.5in;
+    margin-block: 0 0.55em;
+  }
+  .writing-preview :global(.ez-bib-empty) {
+    color: var(--muted);
+    font-style: italic;
+    font-size: 0.92em;
+  }
+
   /* Marks and AI glows belong to the editor and never reach paper. */
   @media print { .margin-mark, .ai-glow::before, .ai-glow::after { display: none; } }
+  /* Citations print cleanly without editor chrome or empty bibliography placeholders. */
+  @media print {
+    .writing-preview :global(.ez-cite),
+    .writing-preview :global(.ez-cite:hover) { background: transparent; color: inherit; padding-inline: 0; }
+    .writing-preview :global(.ez-bibliography-empty) { display: none; }
+  }
   /* Plugin notes and their underlines never reach paper either. */
   @media print {
     .margin-note, .diagnostic { display: none; }
