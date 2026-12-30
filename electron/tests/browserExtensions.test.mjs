@@ -1,0 +1,813 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const {
+  BrowserExtensionManager,
+  buildChromeWebStoreBridgeScript,
+  bytesToChromeExtensionId,
+  extractWebStoreExtensionId,
+  extractZipSafely,
+  isAllowedBrowserPartition,
+  isChromeWebStoreUrl,
+  parseCrxBuffer,
+} = require('../dist/browserExtensions.js');
+const { BrowserTabManager } = require('../dist/browserTabs.js');
+const { OriginPolicy } = require('../dist/urlPolicy.js');
+
+// ---------------------------------------------------------------------------
+// Real ZIP + CRX3 / CRX2 binary builders for deterministic offline tests
+// ---------------------------------------------------------------------------
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Builds a standards-compliant ZIP buffer supporting STORE (0), DEFLATE (8),
+ * custom raw paths (for zip-slip tests), and Unix external attributes (for symlink tests).
+ */
+function buildZip(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const rawData = Buffer.isBuffer(entry.data)
+      ? entry.data
+      : Buffer.from(String(entry.data ?? ''), 'utf8');
+    const method = entry.method ?? (rawData.length > 0 ? 8 : 0);
+    const compData = method === 8 ? zlib.deflateRawSync(rawData) : rawData;
+    const checksum = crc32(rawData);
+    const externalAttrs = (entry.externalAttrs ?? (entry.name.endsWith('/') ? 0o040755 << 16 : 0o100644 << 16)) >>> 0;
+    const versionMadeBy = (3 << 8) | 20; // Unix
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(compData.length, 18);
+    local.writeUInt32LE(rawData.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+
+    localParts.push(local, nameBuf, compData);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(versionMadeBy, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt16LE(0, 12);
+    central.writeUInt16LE(0, 14);
+    central.writeUInt32LE(checksum, 16);
+    central.writeUInt32LE(compData.length, 20);
+    central.writeUInt32LE(rawData.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(externalAttrs, 38);
+    central.writeUInt32LE(offset, 42);
+
+    centralParts.push(central, nameBuf);
+    offset += local.length + nameBuf.length + compData.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+function encodeVarint(num) {
+  const out = [];
+  let n = num >>> 0;
+  while (n >= 0x80) {
+    out.push((n & 0x7f) | 0x80);
+    n >>>= 7;
+  }
+  out.push(n);
+  return Buffer.from(out);
+}
+
+function buildCrx3(zipBuf, crxIdBytes16) {
+  // SignedData { bytes crx_id = 1; }
+  const signedData = Buffer.concat([
+    encodeVarint((1 << 3) | 2),
+    encodeVarint(crxIdBytes16.length),
+    crxIdBytes16,
+  ]);
+  // CrxFileHeader { bytes signed_header_data = 10000; }
+  const headerBuf = Buffer.concat([
+    encodeVarint((10000 << 3) | 2),
+    encodeVarint(signedData.length),
+    signedData,
+  ]);
+  const prefix = Buffer.alloc(12);
+  prefix.write('Cr24', 0, 'ascii');
+  prefix.writeUInt32LE(3, 4);
+  prefix.writeUInt32LE(headerBuf.length, 8);
+  return Buffer.concat([prefix, headerBuf, zipBuf]);
+}
+
+function buildCrx2(zipBuf, pubKeyBuf, sigBuf = Buffer.from('sig')) {
+  const prefix = Buffer.alloc(16);
+  prefix.write('Cr24', 0, 'ascii');
+  prefix.writeUInt32LE(2, 4);
+  prefix.writeUInt32LE(pubKeyBuf.length, 8);
+  prefix.writeUInt32LE(sigBuf.length, 12);
+  return Buffer.concat([prefix, pubKeyBuf, sigBuf, zipBuf]);
+}
+
+// Valid minimal 1x1 transparent PNG
+const TINY_PNG = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex',
+);
+
+function createFakeExtensionSession(runtimePrefix = 'rt') {
+  const emitter = new EventEmitter();
+  const loaded = new Map();
+  const loadCalls = [];
+  const removeCalls = [];
+
+  return Object.assign(emitter, {
+    loadCalls,
+    removeCalls,
+    loaded,
+    setUserAgent: () => {},
+    webRequest: {
+      onBeforeSendHeaders: () => {},
+      onBeforeRequest: () => {},
+    },
+    clearStorageData: async () => {},
+    clearCache: async () => {},
+    extensions: {
+      loadExtension: async (extPath, opts) => {
+        loadCalls.push({ extPath, opts });
+        const digest = crypto.createHash('sha256').update(`${runtimePrefix}:${extPath}`).digest();
+        const runtimeId = bytesToChromeExtensionId(digest.subarray(0, 16));
+        loaded.set(runtimeId, extPath);
+        return { id: runtimeId, name: path.basename(extPath), version: '1.0.0' };
+      },
+      removeExtension: (runtimeId) => {
+        removeCalls.push(runtimeId);
+        loaded.delete(runtimeId);
+      },
+      getAllExtensions: () => Array.from(loaded.keys()).map((id) => ({ id })),
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 1. Chrome Web Store URL & Extension ID Extraction
+// ---------------------------------------------------------------------------
+
+test('extractWebStoreExtensionId accepts valid 32-char IDs and Chrome Web Store URLs and rejects invalid inputs', () => {
+  const validId = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+
+  assert.equal(extractWebStoreExtensionId(validId), validId);
+  assert.equal(extractWebStoreExtensionId(validId.toUpperCase()), validId);
+  assert.equal(
+    extractWebStoreExtensionId(`https://chromewebstore.google.com/detail/ublock-origin/${validId}`),
+    validId,
+  );
+  assert.equal(
+    extractWebStoreExtensionId(`https://chromewebstore.google.com/detail/ublock-origin/${validId}?hl=en`),
+    validId,
+  );
+  assert.equal(
+    extractWebStoreExtensionId(`https://chromewebstore.google.com/detail/${validId}`),
+    validId,
+  );
+  assert.equal(
+    extractWebStoreExtensionId(`https://chrome.google.com/webstore/detail/ublock-origin/${validId}`),
+    validId,
+  );
+
+  // Invalid inputs
+  assert.equal(extractWebStoreExtensionId(''), null);
+  assert.equal(extractWebStoreExtensionId('not-a-valid-id'), null);
+  assert.equal(extractWebStoreExtensionId('zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'), null); // outside [a-p]
+  assert.equal(extractWebStoreExtensionId(`https://evil.example/detail/foo/${validId}`), null);
+  assert.equal(extractWebStoreExtensionId(`https://chrome.google.com/other/detail/foo/${validId}`), null);
+  assert.equal(extractWebStoreExtensionId(`javascript:alert('${validId}')`), null);
+});
+
+test('isChromeWebStoreUrl strictly matches Chrome Web Store HTTPS origins', () => {
+  assert.equal(isChromeWebStoreUrl('https://chromewebstore.google.com/'), true);
+  assert.equal(
+    isChromeWebStoreUrl('https://chromewebstore.google.com/detail/test/cjpalhdlnbpafiamejdnhcphjbkeiagm'),
+    true,
+  );
+  assert.equal(
+    isChromeWebStoreUrl('https://chrome.google.com/webstore/detail/test/cjpalhdlnbpafiamejdnhcphjbkeiagm'),
+    true,
+  );
+
+  assert.equal(isChromeWebStoreUrl('http://chromewebstore.google.com/'), false);
+  assert.equal(isChromeWebStoreUrl('https://chrome.google.com/'), false);
+  assert.equal(isChromeWebStoreUrl('https://chromewebstore.google.com.evil.example/'), false);
+  assert.equal(isChromeWebStoreUrl('https://example.com/detail/a/cjpalhdlnbpafiamejdnhcphjbkeiagm'), false);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Real CRX3/CRX2 Construction, Extraction, and Zip-Slip / Security Rejection
+// ---------------------------------------------------------------------------
+
+test('CRX3 + CRX2 parsing and safe ZIP extraction handle valid archives and reject zip-slip, symlinks, and zip bombs', () => {
+  const idBytes = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
+  const expectedId = bytesToChromeExtensionId(idBytes);
+
+  const validZip = buildZip([
+    {
+      name: 'manifest.json',
+      data: JSON.stringify({
+        manifest_version: 3,
+        name: '__MSG_extName__',
+        version: '1.2.3',
+        description: '__MSG_extDesc__',
+        default_locale: 'en',
+        icons: { 48: 'icons/icon48.png' },
+        action: { default_popup: 'popup.html' },
+        options_ui: { page: 'options.html' },
+      }),
+    },
+    {
+      name: '_locales/en/messages.json',
+      data: JSON.stringify({
+        extName: { message: 'Edzet Test Helper' },
+        extDesc: { message: 'Helps test CRX3 extraction' },
+      }),
+    },
+    { name: 'icons/icon48.png', data: TINY_PNG, method: 0 },
+    { name: 'popup.html', data: '<h1>Popup</h1>' },
+    { name: 'options.html', data: '<h1>Options</h1>' },
+  ]);
+
+  const crx3 = buildCrx3(validZip, idBytes);
+  const parsed3 = parseCrxBuffer(crx3);
+  assert.equal(parsed3.version, 3);
+  assert.equal(parsed3.crxId, expectedId);
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-zip-'));
+  try {
+    extractZipSafely(parsed3.zipBuffer, outDir);
+    assert.equal(fs.existsSync(path.join(outDir, 'manifest.json')), true);
+    assert.equal(fs.readFileSync(path.join(outDir, 'popup.html'), 'utf8'), '<h1>Popup</h1>');
+    assert.deepEqual(fs.readFileSync(path.join(outDir, 'icons/icon48.png')), TINY_PNG);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+
+  // CRX2 support
+  const crx2 = buildCrx2(validZip, Buffer.from('fake-rsa-public-key'));
+  const parsed2 = parseCrxBuffer(crx2);
+  assert.equal(parsed2.version, 2);
+  assert.match(parsed2.crxId, /^[a-p]{32}$/);
+
+  // Zip-slip path traversal rejection (../, absolute /, backslash \)
+  for (const maliciousName of ['../escape.txt', '/etc/passwd', 'sub/../../escape.txt', 'a\\..\\b.txt']) {
+    const badZip = buildZip([{ name: maliciousName, data: 'pwned' }]);
+    const badOut = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-bad-'));
+    try {
+      assert.throws(() => extractZipSafely(badZip, badOut), /traversal|escape|invalid/i);
+    } finally {
+      fs.rmSync(badOut, { recursive: true, force: true });
+    }
+  }
+
+  // Symlink rejection
+  const symlinkZip = buildZip([
+    { name: 'link', data: '/etc/passwd', externalAttrs: (0o120777 << 16) >>> 0 },
+  ]);
+  const symOut = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-sym-'));
+  try {
+    assert.throws(() => extractZipSafely(symlinkZip, symOut), /symlink/i);
+  } finally {
+    fs.rmSync(symOut, { recursive: true, force: true });
+  }
+
+  // Uncompressed size cap rejection (zip bomb defense)
+  const bigZip = buildZip([{ name: 'huge.bin', data: Buffer.alloc(4096, 0x41), method: 8 }]);
+  const bombOut = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-bomb-'));
+  try {
+    assert.throws(() => extractZipSafely(bigZip, bombOut, 1024), /maximum uncompressed size/i);
+  } finally {
+    fs.rmSync(bombOut, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3. Registry Persistence, Enable/Disable, allowAiChat Gating & Cleanup
+// ---------------------------------------------------------------------------
+
+test('BrowserExtensionManager persists registry, gates AI Chat strictly, and cleans up safely', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-mgr-'));
+  const externalUnpackedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-unpacked-'));
+
+  try {
+    const extId = 'abcdefghijklmnopabcdefghijklmnop';
+    const idBytes = Buffer.alloc(16, 0x00);
+    const zipBuf = buildZip([
+      {
+        name: 'manifest.json',
+        data: JSON.stringify({
+          manifest_version: 3,
+          name: 'Reading Helper',
+          version: '2.0.1',
+          description: 'Summarizes pages cleanly',
+          icons: { 64: 'icon.png' },
+          action: { default_popup: 'popup.html' },
+          options_ui: { page: 'options.html' },
+        }),
+      },
+      { name: 'icon.png', data: TINY_PNG, method: 0 },
+      { name: 'popup.html', data: '<div>Hello Popup</div>' },
+      { name: 'options.html', data: '<div>Hello Options</div>' },
+    ]);
+    const crxBuf = buildCrx3(zipBuf, idBytes);
+
+    const browserSession = createFakeExtensionSession('browser');
+    const originPolicy = new OriginPolicy();
+    const changeEvents = [];
+
+    const mgr = new BrowserExtensionManager({
+      userDataDir,
+      chromiumVersion: '140.0.0.0',
+      downloadCrx: async (requestedId) => {
+        assert.equal(requestedId, extId);
+        return crxBuf;
+      },
+      onChanged: (items) => changeEvents.push(items),
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+
+    await mgr.attachSession('persist:edzet-default', browserSession);
+
+    // Install from Chrome Web Store URL
+    const installed = await mgr.installFromWebStore(
+      `https://chromewebstore.google.com/detail/reading-helper/${extId}`,
+    );
+    assert.equal(installed.id, extId);
+    assert.equal(installed.name, 'Reading Helper');
+    assert.equal(installed.version, '2.0.1');
+    assert.equal(installed.source, 'webstore');
+    assert.equal(installed.enabled, true);
+    assert.equal(installed.allowAiChat, false); // Default MUST be false!
+    assert.equal(installed.defaultPopup, 'popup.html');
+    assert.equal(installed.optionsPage, 'options.html');
+    assert.match(installed.iconDataUrl, /^data:image\/png;base64,/);
+    assert.equal(browserSession.loadCalls.length, 1);
+    assert.deepEqual(browserSession.loadCalls[0].opts, { allowFileAccess: false });
+
+    // OriginPolicy allows ONLY the installed+enabled extension's chrome-extension:// URL
+    assert.equal(
+      originPolicy.isBlockedRequest(`chrome-extension://${installed.runtimeId}/popup.html`, true),
+      false,
+    );
+    assert.equal(
+      originPolicy.isBlockedRequest('chrome-extension://pppppppppppppppppppppppppppppppp/popup.html', true),
+      true,
+    );
+
+    // AI Chat trigger MUST be rejected when allowAiChat === false
+    await assert.rejects(
+      () => mgr.triggerExtension(extId, { fromAi: true }),
+      /not enabled for AI Chat.*Allow AI Chat/i,
+    );
+
+    // Human UI trigger (fromAi: false) works immediately and opens popup
+    const openedUrls = [];
+    const humanTrigger = await mgr.triggerExtension(extId, {
+      fromAi: false,
+      openTabUrl: async (u) => {
+        openedUrls.push(u);
+        return 'tab-popup-1';
+      },
+    });
+    assert.equal(humanTrigger.ok, true);
+    assert.equal(humanTrigger.action, 'opened_popup');
+    assert.equal(humanTrigger.tabId, 'tab-popup-1');
+    assert.equal(humanTrigger.url, `chrome-extension://${installed.runtimeId}/popup.html`);
+
+    // Opt-in allowAiChat -> AI trigger now succeeds!
+    const optedIn = mgr.setAllowAiChat(extId, true);
+    assert.equal(optedIn.allowAiChat, true);
+    const aiTrigger = await mgr.triggerExtension(extId, {
+      fromAi: true,
+      openTabUrl: async (u) => {
+        openedUrls.push(u);
+        return 'tab-popup-ai';
+      },
+    });
+    assert.equal(aiTrigger.ok, true);
+    assert.equal(aiTrigger.tabId, 'tab-popup-ai');
+
+    // Open options page
+    const optRes = await mgr.openOptions(extId, async (u) => {
+      openedUrls.push(u);
+      return 'tab-options-1';
+    });
+    assert.equal(optRes.ok, true);
+    assert.equal(optRes.url, `chrome-extension://${installed.runtimeId}/options.html`);
+
+    // Disable extension -> unloads from session, blocks URL, and rejects triggers
+    await mgr.setEnabled(extId, false);
+    assert.equal(browserSession.removeCalls.includes(installed.runtimeId), true);
+    assert.equal(
+      originPolicy.isBlockedRequest(`chrome-extension://${installed.runtimeId}/popup.html`, true),
+      true,
+    );
+    await assert.rejects(() => mgr.triggerExtension(extId, { fromAi: true }), /disabled/i);
+
+    // Re-enable -> reloads into attached browser session
+    await mgr.setEnabled(extId, true);
+    assert.equal(browserSession.loadCalls.length, 2);
+
+    // Verify persistence by creating a fresh manager against the same userDataDir
+    const mgr2 = new BrowserExtensionManager({ userDataDir });
+    const persisted = mgr2.listExtensions();
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].id, extId);
+    assert.equal(persisted[0].allowAiChat, true);
+    assert.equal(persisted[0].enabled, true);
+
+    // Load unpacked external folder & verify uninstall NEVER deletes user's external folder
+    fs.writeFileSync(
+      path.join(externalUnpackedDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Local Dev Ext',
+        version: '0.1.0',
+      }),
+    );
+    const unpacked = await mgr.installUnpacked(externalUnpackedDir);
+    assert.equal(unpacked.source, 'unpacked');
+    assert.equal(unpacked.allowAiChat, false);
+
+    // Remove unpacked -> external directory MUST remain intact
+    await mgr.removeExtension(unpacked.id);
+    assert.equal(fs.existsSync(path.join(externalUnpackedDir, 'manifest.json')), true);
+
+    // Remove managed webstore extension -> managed directory MUST be cleaned up
+    const managedPath = installed.path;
+    assert.equal(fs.existsSync(managedPath), true);
+    await mgr.removeExtension(extId);
+    assert.equal(fs.existsSync(managedPath), false);
+    assert.equal(mgr.listExtensions().length, 0);
+    assert.ok(changeEvents.length >= 4);
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+    fs.rmSync(externalUnpackedDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. Session Isolation Invariant
+// ---------------------------------------------------------------------------
+
+test('BrowserExtensionManager strictly isolates extensions to persist:edzet-* partitions', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-iso-'));
+  try {
+    assert.equal(isAllowedBrowserPartition('persist:edzet-default'), true);
+    assert.equal(isAllowedBrowserPartition('persist:edzet-work'), true);
+    assert.equal(isAllowedBrowserPartition(''), false);
+    assert.equal(isAllowedBrowserPartition('default'), false);
+    assert.equal(isAllowedBrowserPartition('persist:edzet-'), false);
+    assert.equal(isAllowedBrowserPartition('persist:other'), false);
+
+    const mgr = new BrowserExtensionManager({ userDataDir });
+    const mainSession = createFakeExtensionSession('main');
+
+    await assert.rejects(
+      () => mgr.attachSession('', mainSession),
+      /non-browser partition/i,
+    );
+    await assert.rejects(
+      () => mgr.attachSession('default', mainSession),
+      /non-browser partition/i,
+    );
+    assert.equal(mainSession.loadCalls.length, 0);
+    assert.deepEqual(mgr.getAttachedPartitions(), []);
+
+    // Attaching the same browser partition twice is idempotent
+    const browserSession = createFakeExtensionSession('browser');
+    const extDir = path.join(userDataDir, 'sample-ext');
+    fs.mkdirSync(extDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({ manifest_version: 3, name: 'Iso Test', version: '1.0.0' }),
+    );
+    await mgr.installUnpacked(extDir);
+
+    await mgr.attachSession('persist:edzet-default', browserSession);
+    await mgr.attachSession('persist:edzet-default', browserSession);
+    assert.equal(browserSession.loadCalls.length, 1);
+    assert.equal(mainSession.loadCalls.length, 0);
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5. Chrome Web Store "Add to Edzet" Bridge Script + BrowserTabManager RPCs
+// ---------------------------------------------------------------------------
+
+test('Chrome Web Store bridge script rewrites button labels and emits install/remove actions', () => {
+  const extId = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+  const channelPrefix = '__EDZET_CWS_TEST__:';
+
+  // Minimal DOM mock sufficient to run the injected bridge script in vm
+  const span = {
+    tagName: 'SPAN',
+    nodeType: 1,
+    children: [],
+    textContent: 'Add to Chrome',
+  };
+  const button = {
+    tagName: 'BUTTON',
+    nodeType: 1,
+    dataset: {},
+    attrs: new Map(),
+    disabled: false,
+    children: [span],
+    get textContent() {
+      return span.textContent;
+    },
+    set textContent(v) {
+      span.textContent = v;
+    },
+    querySelectorAll: (sel) => (sel.includes('span') ? [span] : []),
+    getAttribute: (k) => button.attrs.get(k) ?? null,
+    setAttribute: (k, v) => button.attrs.set(k, v),
+    closest: (sel) => (sel.includes('button') ? button : null),
+  };
+
+  const docListeners = new Map();
+  const consoleMessages = [];
+  const sandbox = {
+    window: {
+      location: { pathname: `/detail/ublock-origin/${extId}` },
+      addEventListener: () => {},
+      requestAnimationFrame: (fn) => fn(),
+    },
+    document: {
+      documentElement: {},
+      querySelectorAll: () => [button],
+      addEventListener: (ev, fn) => docListeners.set(ev, fn),
+    },
+    console: {
+      debug: (msg) => consoleMessages.push(msg),
+    },
+    setTimeout,
+  };
+  sandbox.globalThis = sandbox;
+
+  const script = buildChromeWebStoreBridgeScript({
+    installedIds: [],
+    busyIds: [],
+    channelPrefix,
+  });
+  vm.runInNewContext(script, sandbox);
+
+  // Initial state: rewritten to "Add to Edzet"
+  assert.equal(span.textContent, 'Add to Edzet');
+  assert.equal(button.disabled, false);
+  assert.equal(button.dataset.edzetCwsAction, 'install');
+
+  // Click intercepts and emits install message + switches to "Adding to Edzet…"
+  let prevented = false;
+  let stopped = false;
+  const clickHandler = docListeners.get('click');
+  assert.equal(typeof clickHandler, 'function');
+  clickHandler({
+    target: button,
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+    stopImmediatePropagation: () => {},
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(span.textContent, 'Adding to Edzet…');
+  assert.equal(button.disabled, true);
+  assert.equal(consoleMessages.length, 1);
+  assert.equal(
+    consoleMessages[0],
+    `${channelPrefix}${JSON.stringify({ action: 'install', id: extId })}`,
+  );
+
+  // Sync installed state -> becomes "Remove from Edzet"
+  sandbox.window.__edzetCwsSyncState({ installedIds: [extId], busyIds: [] });
+  assert.equal(span.textContent, 'Remove from Edzet');
+  assert.equal(button.disabled, false);
+  assert.equal(button.dataset.edzetCwsAction, 'remove');
+
+  // Click again -> emits remove action
+  clickHandler({
+    target: button,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+    stopImmediatePropagation: () => {},
+  });
+  assert.equal(span.textContent, 'Removing from Edzet…');
+  assert.equal(
+    consoleMessages[1],
+    `${channelPrefix}${JSON.stringify({ action: 'remove', id: extId })}`,
+  );
+});
+
+test('BrowserTabManager wires CWS install/remove validation and Go RPC browser.listExtensions / browser.triggerExtension', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-tabmgr-'));
+  try {
+    const extId = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+    const idBytes = Buffer.alloc(16, 0x22);
+    const crxBuf = buildCrx3(
+      buildZip([
+        {
+          name: 'manifest.json',
+          data: JSON.stringify({
+            manifest_version: 3,
+            name: 'CWS Live Ext',
+            version: '1.0.0',
+            action: { default_popup: 'popup.html' },
+          }),
+        },
+        { name: 'popup.html', data: '<div>Popup</div>' },
+      ]),
+      idBytes,
+    );
+
+    const originPolicy = new OriginPolicy();
+    const browserSession = createFakeExtensionSession('tabmgr');
+    const extMgr = new BrowserExtensionManager({
+      userDataDir,
+      downloadCrx: async () => crxBuf,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+
+    const handlers = new Map();
+    const openedExtTabs = [];
+    const fakeBridge = {
+      handle: (method, fn) => handlers.set(method, fn),
+      onNotification: () => {},
+      notify: () => {},
+      isConnected: () => true,
+      call: async (method, params) => {
+        if (method === 'browser.openExtensionTab') {
+          openedExtTabs.push(params.url);
+          return { tabId: `tab-ext-${openedExtTabs.length}` };
+        }
+        return {};
+      },
+    };
+
+    const hostWin = Object.assign(new EventEmitter(), {
+      webContents: Object.assign(new EventEmitter(), {
+        id: 1,
+        isDestroyed: () => false,
+        isFocused: () => true,
+        focus: () => {},
+      }),
+      contentView: { addChildView: () => {}, removeChildView: () => {} },
+      isDestroyed: () => false,
+      isFocused: () => true,
+      getContentSize: () => [1280, 800],
+    });
+
+    let tabWc = null;
+    const executedScripts = [];
+    const createWebContentsView = () => {
+      const wcEmitter = new EventEmitter();
+      let currentUrl = 'about:blank';
+      tabWc = Object.assign(wcEmitter, {
+        id: 50,
+        isDestroyed: () => false,
+        isFocused: () => false,
+        focus: () => {},
+        getUserAgent: () => 'Chrome/140.0.0.0',
+        setUserAgent: () => {},
+        setZoomFactor: () => {},
+        setAudioMuted: () => {},
+        loadURL: async (u) => {
+          currentUrl = u;
+        },
+        getURL: () => currentUrl,
+        getTitle: () => 'Chrome Web Store',
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+        setWindowOpenHandler: () => {},
+        executeJavaScript: async (code) => {
+          executedScripts.push(code);
+          return undefined;
+        },
+        close: () => {},
+        debugger: Object.assign(new EventEmitter(), {
+          isAttached: () => false,
+          attach: () => {},
+          detach: () => {},
+        }),
+      });
+      return {
+        webContents: tabWc,
+        setVisible: () => {},
+        setBounds: () => {},
+      };
+    };
+
+    const tabMgr = new BrowserTabManager({
+      bridge: fakeBridge,
+      getMainWindow: () => hostWin,
+      originPolicy,
+      isHeadlessTest: true,
+      extensionManager: extMgr,
+      createWebContentsView,
+      getSessionFromPartition: () => browserSession,
+    });
+    tabMgr.registerHandlers();
+
+    // Open a Chrome Web Store tab
+    await handlers.get('browser.openTab')({
+      tabId: 'tab-cws',
+      url: `https://chromewebstore.google.com/detail/cws-live/${extId}`,
+      visible: true,
+    });
+    tabWc.emit('did-finish-load');
+    assert.equal(executedScripts.length, 1);
+
+    // Extract per-tab random channel prefix from injected script
+    const prefixMatch = executedScripts[0].match(/const CHANNEL_PREFIX = ("[^"]+");/);
+    assert.ok(prefixMatch, 'expected CHANNEL_PREFIX in injected CWS bridge script');
+    const channelPrefix = JSON.parse(prefixMatch[1]);
+
+    // Mismatched extension ID in console-message MUST be ignored
+    tabWc.emit('console-message', {
+      message: `${channelPrefix}${JSON.stringify({ action: 'install', id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' })}`,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(extMgr.listExtensions().length, 0);
+
+    // Matching extension ID on genuine CWS tab installs the extension!
+    tabWc.emit('console-message', {
+      message: `${channelPrefix}${JSON.stringify({ action: 'install', id: extId })}`,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(extMgr.listExtensions().length, 1);
+    assert.equal(extMgr.listExtensions()[0].id, extId);
+
+    // Go RPC browser.listExtensions returns safe summary with allowAiChat: false
+    const listed = await handlers.get('browser.listExtensions')();
+    assert.equal(listed.extensions.length, 1);
+    assert.equal(listed.extensions[0].id, extId);
+    assert.equal(listed.extensions[0].allowAiChat, false);
+    assert.equal(listed.extensions[0].hasPopup, true);
+
+    // Go RPC browser.triggerExtension MUST refuse while allowAiChat is false
+    await assert.rejects(
+      () => handlers.get('browser.triggerExtension')({ id: extId }),
+      /not enabled for AI Chat/i,
+    );
+    assert.equal(openedExtTabs.length, 0);
+
+    // Enable Allow AI Chat -> browser.triggerExtension opens popup via browser.openExtensionTab!
+    extMgr.setAllowAiChat(extId, true);
+    const trig = await handlers.get('browser.triggerExtension')({ id: extId });
+    assert.equal(trig.ok, true);
+    assert.equal(trig.action, 'opened_popup');
+    assert.equal(trig.tabId, 'tab-ext-1');
+    assert.equal(openedExtTabs.length, 1);
+    assert.match(openedExtTabs[0], /^chrome-extension:\/\/[a-p]{32}\/popup\.html$/);
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});

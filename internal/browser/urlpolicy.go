@@ -177,6 +177,52 @@ func (p *URLPolicy) ValidateNavigationURL(rawURL string) (string, error) {
 	return parsed.String(), nil
 }
 
+var extensionHostRE = regexp.MustCompile(`^[a-p]{32}$`)
+
+// ValidateExtensionPageURL strictly validates an internal Chrome extension
+// popup/options page URL (`chrome-extension://<32-char [a-p]>/<safe-path>`).
+// Unlike ValidateNavigationURL (which continues to block chrome-extension://
+// for arbitrary user/AI navigation), this helper is used exclusively for
+// verified extension tabs initiated by BrowserExtensionManager.
+func ValidateExtensionPageURL(rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", NewError(model.ErrValidation, "extension URL cannot be empty")
+	}
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", NewError(ErrURLBlocked, "extension URL contains control characters")
+	}
+	if strings.ContainsRune(trimmed, '\\') {
+		return "", NewError(ErrURLBlocked, "extension URL contains backslashes")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", NewError(model.ErrValidation, "invalid extension URL")
+	}
+	if strings.ToLower(parsed.Scheme) != "chrome-extension" {
+		return "", NewError(ErrURLBlocked, "extension URL must use chrome-extension://")
+	}
+	if parsed.User != nil || parsed.Port() != "" {
+		return "", NewError(ErrURLBlocked, "extension URL cannot include userinfo or port")
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if !extensionHostRE.MatchString(host) {
+		return "", NewError(ErrURLBlocked, "invalid Chrome extension ID in URL")
+	}
+	cleanPath := strings.TrimPrefix(parsed.Path, "/")
+	if cleanPath == "" {
+		return "", NewError(ErrURLBlocked, "extension URL must include a page path")
+	}
+	for _, seg := range strings.Split(cleanPath, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", NewError(ErrURLBlocked, "extension URL path is invalid")
+		}
+	}
+	parsed.Scheme = "chrome-extension"
+	parsed.Host = host
+	return parsed.String(), nil
+}
+
 // ValidateResourceURL verifies a subresource request (scripts, images, fetch,
 // XHR, frames). It unconditionally blocks Edzet's loopback origin and internal
 // browser/file/app schemes, while allowing http/https/about:blank/data/blob/ws/wss

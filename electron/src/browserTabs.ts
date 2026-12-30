@@ -24,6 +24,13 @@ import {
   CompiledAdBlockSnapshot,
 } from './adblock';
 import {
+  BrowserExtensionManager,
+  buildChromeWebStoreBridgeScript,
+  extractWebStoreExtensionId,
+  isAllowedBrowserPartition,
+  isChromeWebStoreUrl,
+} from './browserExtensions';
+import {
   buildAcceptLanguages,
   buildCleanBrowserUserAgent,
   buildMobileBrowserUserAgent,
@@ -32,6 +39,7 @@ import {
 } from './userAgent';
 import {
   Appearance,
+  BrowserExtensionSummary,
   BrowserViewportPreset,
   CdpCommandError,
   FindResult,
@@ -40,6 +48,7 @@ import {
   PopupRequest,
   TabEvent,
   TabStateResponse,
+  TriggerBrowserExtensionResult,
   ViewportRect,
   ViewportSetting,
 } from './types';
@@ -95,6 +104,7 @@ interface ManagedTab {
     resolve: (res: FindResult) => void;
     timer: NodeJS.Timeout;
   };
+  cwsChannelPrefix: string;
   closed: boolean;
 }
 
@@ -103,6 +113,7 @@ export interface BrowserTabManagerOptions {
   getMainWindow: () => BrowserWindow | null;
   originPolicy: OriginPolicy;
   isHeadlessTest: boolean;
+  extensionManager?: BrowserExtensionManager;
   /** Optional dependency injection hooks for headless unit tests. */
   createWebContentsView?: (options: Electron.WebContentsViewConstructorOptions) => WebContentsView;
   getSessionFromPartition?: (partition: string) => Session;
@@ -151,6 +162,7 @@ export class BrowserTabManager {
   private readonly getMainWindow: () => BrowserWindow | null;
   private readonly originPolicy: OriginPolicy;
   private readonly isHeadlessTest: boolean;
+  private readonly extensionManager?: BrowserExtensionManager;
   private readonly createWebContentsView: (
     options: Electron.WebContentsViewConstructorOptions,
   ) => WebContentsView;
@@ -164,6 +176,7 @@ export class BrowserTabManager {
   private readonly tabsByWebContentsId = new Map<number, ManagedTab>();
   private readonly configuredSessions = new WeakSet<Session>();
   private readonly managedSessions = new Map<string, Session>();
+  private readonly busyExtensionIds = new Set<string>();
 
   private profilesRoot = '';
   private detachWindowListeners: (() => void) | null = null;
@@ -180,6 +193,7 @@ export class BrowserTabManager {
     this.getMainWindow = options.getMainWindow;
     this.originPolicy = options.originPolicy;
     this.isHeadlessTest = options.isHeadlessTest;
+    this.extensionManager = options.extensionManager;
     this.createWebContentsView =
       options.createWebContentsView ?? ((viewOpts) => new WebContentsView(viewOpts));
     this.getSessionFromPartition =
@@ -217,8 +231,90 @@ export class BrowserTabManager {
     this.bridge.handle('browser.cdpDetach', (params) => this.handleCdpDetach(params));
     this.bridge.handle('browser.cdpSendCommand', (params) => this.handleCdpSendCommand(params));
     this.bridge.handle('browser.setAdBlockSnapshot', (params) => this.handleSetAdBlockSnapshot(params));
+    this.bridge.handle('browser.listExtensions', () => this.handleListExtensions());
+    this.bridge.handle('browser.triggerExtension', (params) => this.handleTriggerExtension(params));
     this.bridge.onNotification('browser.setAdBlockSnapshot', (params) => {
       this.handleSetAdBlockSnapshot(params);
+    });
+  }
+
+  /**
+   * Ensures the default Edzet Browser session (`persist:edzet-default`) is
+   * initialized and attached to BrowserExtensionManager so enabled extensions
+   * are loaded and have valid runtime IDs before triggering popups/options.
+   */
+  async ensureDefaultExtensionSession(): Promise<void> {
+    if (!this.extensionManager) return;
+    const partition = 'persist:edzet-default';
+    const sess = this.managedSessions.get(partition) ?? this.getSessionFromPartition(partition);
+    this.ensureSessionHooks(partition, sess);
+    await this.extensionManager.attachSession(partition, sess);
+  }
+
+  /**
+   * Asks Go's Browser Manager to open a verified `chrome-extension://` page
+   * (popup or options) as a managed browser tab so both users and AI CDP tools
+   * can view and interact with it.
+   */
+  async openExtensionTab(url: string): Promise<string> {
+    const trimmed = String(url ?? '').trim();
+    if (!this.originPolicy.isAllowedExtensionUrl(trimmed)) {
+      throw new Error(`Extension URL is not permitted: ${trimmed}`);
+    }
+    if (!this.bridge.isConnected()) {
+      return '';
+    }
+    const resp = await this.bridge.call<{ tabId?: string }>(
+      'browser.openExtensionTab',
+      { url: trimmed },
+      10_000,
+    );
+    return typeof resp?.tabId === 'string' ? resp.tabId : '';
+  }
+
+  /**
+   * Pushes the latest installed and in-flight extension IDs to every open
+   * Chrome Web Store tab so "Add to Edzet" / "Remove from Edzet" buttons stay
+   * synchronized in real time.
+   */
+  syncChromeWebStoreTabs(): void {
+    if (!this.extensionManager) return;
+    const installedIds = this.extensionManager.listExtensions().map((ext) => ext.id.toLowerCase());
+    const busyIds = Array.from(this.busyExtensionIds);
+    const payload = JSON.stringify({ installedIds, busyIds });
+    const script = `if (typeof window.__edzetCwsSyncState === 'function') { window.__edzetCwsSyncState(${payload}); }`;
+
+    for (const tab of this.tabs.values()) {
+      if (tab.closed || tab.webContents.isDestroyed()) continue;
+      const url = tab.webContents.getURL() || tab.url;
+      if (!isChromeWebStoreUrl(url)) continue;
+      if (typeof tab.webContents.executeJavaScript === 'function') {
+        void tab.webContents.executeJavaScript(script, true).catch(() => {
+          // ignore races during navigation or teardown
+        });
+      }
+    }
+  }
+
+  private handleListExtensions(): { extensions: BrowserExtensionSummary[] } {
+    return {
+      extensions: this.extensionManager ? this.extensionManager.listExtensionSummaries() : [],
+    };
+  }
+
+  private async handleTriggerExtension(rawParams: unknown): Promise<TriggerBrowserExtensionResult> {
+    if (!this.extensionManager) {
+      throw new Error('Browser extensions are not initialized');
+    }
+    const params = asRecord(rawParams);
+    const id = String(params.id ?? params.extensionId ?? params.extension_id ?? '').trim();
+    if (!id) {
+      throw new Error('browser.triggerExtension requires extension id');
+    }
+    await this.ensureDefaultExtensionSession();
+    return this.extensionManager.triggerExtension(id, {
+      fromAi: true,
+      openTabUrl: (url) => this.openExtensionTab(url),
     });
   }
 
@@ -606,6 +702,9 @@ export class BrowserTabManager {
     const partition = `persist:edzet-${sanitizeProfilePartition(params.profileDir)}`;
     const tabSession = this.getSessionFromPartition(partition);
     this.ensureSessionHooks(partition, tabSession);
+    if (this.extensionManager && isAllowedBrowserPartition(partition)) {
+      await this.extensionManager.attachSession(partition, tabSession);
+    }
 
     const view = this.createWebContentsView({
       webPreferences: buildBrowserTabWebPreferences(partition),
@@ -666,6 +765,7 @@ export class BrowserTabManager {
       mobileUserAgentApplied: wantsMobileUA,
       defaultUserAgent: initialDefaultUA,
       lastFindQuery: '',
+      cwsChannelPrefix: `__EDZET_CWS_ACTION__:${crypto.randomBytes(12).toString('hex')}:`,
       closed: false,
     };
 
@@ -1439,6 +1539,7 @@ export class BrowserTabManager {
         kind: 'navigated',
         url,
       });
+      this.maybeInjectChromeWebStoreBridge(tab, url);
     });
 
     wc.on('page-title-updated', (_event, title) => {
@@ -1637,7 +1738,27 @@ export class BrowserTabManager {
     };
 
     wc.on('dom-ready', guardSilentLoadFocus);
-    wc.on('did-finish-load', guardSilentLoadFocus);
+    wc.on('did-finish-load', () => {
+      guardSilentLoadFocus();
+      this.maybeInjectChromeWebStoreBridge(tab);
+    });
+
+    wc.on('console-message', (detailsOrEvent: unknown, _level?: unknown, legacyMessage?: unknown) => {
+      if (tab.closed || !this.extensionManager) return;
+      const msg =
+        typeof (detailsOrEvent as { message?: unknown })?.message === 'string'
+          ? (detailsOrEvent as { message: string }).message
+          : typeof legacyMessage === 'string'
+            ? legacyMessage
+            : '';
+      if (!msg.startsWith(tab.cwsChannelPrefix)) {
+        return;
+      }
+      void this.handleChromeWebStoreBridgeMessage(
+        tab,
+        msg.slice(tab.cwsChannelPrefix.length),
+      );
+    });
 
     wc.on('focus', () => {
       if (tab.closed || this.isHeadlessTest) return;
@@ -1689,11 +1810,99 @@ export class BrowserTabManager {
   }
 
   /**
+   * Injects the idempotent Chrome Web Store "Add to Edzet" button bridge
+   * strictly on genuine Chrome Web Store tabs.
+   */
+  private maybeInjectChromeWebStoreBridge(tab: ManagedTab, urlOverride?: string): void {
+    if (!this.extensionManager || tab.closed || tab.webContents.isDestroyed()) return;
+    const currentUrl = urlOverride || tab.webContents.getURL() || tab.url;
+    if (!isChromeWebStoreUrl(currentUrl)) return;
+    if (typeof tab.webContents.executeJavaScript !== 'function') return;
+
+    const installedIds = this.extensionManager.listExtensions().map((ext) => ext.id.toLowerCase());
+    const busyIds = Array.from(this.busyExtensionIds);
+    const script = buildChromeWebStoreBridgeScript({
+      installedIds,
+      busyIds,
+      channelPrefix: tab.cwsChannelPrefix,
+    });
+
+    void tab.webContents.executeJavaScript(script, true).catch(() => {
+      // ignore injection races during fast navigations
+    });
+  }
+
+  /**
+   * Validates and executes an install/remove action emitted from an injected
+   * Chrome Web Store button bridge. Strictly verifies the tab is currently on
+   * Chrome Web Store and that the requested 32-char extension ID matches the
+   * active tab's URL.
+   */
+  private async handleChromeWebStoreBridgeMessage(
+    tab: ManagedTab,
+    rawPayload: string,
+  ): Promise<void> {
+    if (!this.extensionManager || tab.closed || tab.webContents.isDestroyed()) {
+      return;
+    }
+
+    const currentUrl = tab.webContents.getURL();
+    if (!isChromeWebStoreUrl(currentUrl)) {
+      return;
+    }
+
+    let parsed: { action?: unknown; id?: unknown };
+    try {
+      parsed = JSON.parse(rawPayload) as { action?: unknown; id?: unknown };
+    } catch {
+      return;
+    }
+
+    const action = parsed?.action;
+    const id = typeof parsed?.id === 'string' ? parsed.id.trim().toLowerCase() : '';
+    if ((action !== 'install' && action !== 'remove') || !/^[a-p]{32}$/.test(id)) {
+      return;
+    }
+
+    // Only allow installing/removing the exact extension currently open in this tab.
+    const urlId = extractWebStoreExtensionId(currentUrl);
+    if (!urlId || urlId !== id) {
+      return;
+    }
+
+    if (this.busyExtensionIds.has(id)) {
+      return;
+    }
+
+    this.busyExtensionIds.add(id);
+    this.syncChromeWebStoreTabs();
+
+    try {
+      if (action === 'install') {
+        await this.extensionManager.installFromWebStore(id);
+      } else {
+        await this.extensionManager.removeExtension(id);
+      }
+    } catch (err) {
+      console.error(
+        `[edzet] Chrome Web Store ${action} failed for ${id}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      this.busyExtensionIds.delete(id);
+      this.syncChromeWebStoreTabs();
+    }
+  }
+
+  /**
    * Installs session-wide webRequest & will-download hooks once per partition
    * session and routes each event to the owning ManagedTab via webContentsId.
    */
   private ensureSessionHooks(partition: string, sess: Session): void {
     this.managedSessions.set(partition, sess);
+    if (this.extensionManager && isAllowedBrowserPartition(partition)) {
+      void this.extensionManager.attachSession(partition, sess);
+    }
     if (this.configuredSessions.has(sess)) {
       return;
     }

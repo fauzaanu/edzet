@@ -16,6 +16,7 @@ import {
   shell,
   systemPreferences,
 } from 'electron';
+import { BrowserExtensionManager } from './browserExtensions';
 import { BrowserTabManager, normalizeBrowserViewportPreset } from './browserTabs';
 import {
   DetachedPanelManager,
@@ -859,6 +860,7 @@ let mainCoreUrl = '';
 let mainCoreCapability = '';
 let coreProcess: ChildProcess | null = null;
 let shellBridge: ShellBridge | null = null;
+let browserExtensions: BrowserExtensionManager | null = null;
 let browserTabs: BrowserTabManager | null = null;
 let detachedPanels: DetachedPanelManager<BrowserWindow> | null = null;
 let recorderPermissions: RecorderPermissionsController | null = null;
@@ -1142,6 +1144,114 @@ function registerPreloadIpc(
     const preset = normalizeBrowserViewportPreset(rawPreset);
     const applied = browserTabs ? browserTabs.setViewportPreset(preset) : preset;
     return { ok: true, preset: applied };
+  });
+
+  ipcMain.handle('edzet:browser-extensions-list', (event) => {
+    assertAuthorizedWindowSender(event);
+    return browserExtensions ? browserExtensions.listExtensions() : [];
+  });
+
+  ipcMain.handle('edzet:browser-extensions-install-store', async (event, idOrUrl: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions) {
+      throw new Error('Browser extension manager is not initialized');
+    }
+    return browserExtensions.installFromWebStore(String(idOrUrl ?? ''));
+  });
+
+  ipcMain.handle('edzet:browser-extensions-install-unpacked', async (event) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions) {
+      throw new Error('Browser extension manager is not initialized');
+    }
+    const opts: OpenDialogOptions = {
+      title: 'Load Unpacked Chrome Extension',
+      buttonLabel: 'Load Extension',
+      properties: ['openDirectory'],
+    };
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, opts)
+        : await dialog.showOpenDialog(opts);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return browserExtensions.installUnpacked(result.filePaths[0]);
+  });
+
+  ipcMain.handle('edzet:browser-extensions-install-crx', async (event) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions) {
+      throw new Error('Browser extension manager is not initialized');
+    }
+    const opts: OpenDialogOptions = {
+      title: 'Install Chrome Extension (.crx)',
+      buttonLabel: 'Install Extension',
+      filters: [{ name: 'Chrome Extension (.crx)', extensions: ['crx'] }],
+      properties: ['openFile'],
+    };
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, opts)
+        : await dialog.showOpenDialog(opts);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return browserExtensions.installFromCrxFile(result.filePaths[0]);
+  });
+
+  ipcMain.handle(
+    'edzet:browser-extensions-set-enabled',
+    async (event, id: unknown, enabled: unknown) => {
+      assertAuthorizedWindowSender(event);
+      if (!browserExtensions) {
+        throw new Error('Browser extension manager is not initialized');
+      }
+      return browserExtensions.setEnabled(String(id ?? ''), Boolean(enabled));
+    },
+  );
+
+  ipcMain.handle(
+    'edzet:browser-extensions-set-allow-ai',
+    (event, id: unknown, allow: unknown) => {
+      assertAuthorizedWindowSender(event);
+      if (!browserExtensions) {
+        throw new Error('Browser extension manager is not initialized');
+      }
+      return browserExtensions.setAllowAiChat(String(id ?? ''), Boolean(allow));
+    },
+  );
+
+  ipcMain.handle('edzet:browser-extensions-remove', async (event, id: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions) {
+      throw new Error('Browser extension manager is not initialized');
+    }
+    return browserExtensions.removeExtension(String(id ?? ''));
+  });
+
+  ipcMain.handle('edzet:browser-extensions-trigger', async (event, id: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions) {
+      throw new Error('Browser extension manager is not initialized');
+    }
+    await browserTabs?.ensureDefaultExtensionSession();
+    return browserExtensions.triggerExtension(String(id ?? ''), {
+      fromAi: false,
+      openTabUrl: (url) => (browserTabs ? browserTabs.openExtensionTab(url) : Promise.resolve('')),
+    });
+  });
+
+  ipcMain.handle('edzet:browser-extensions-open-options', async (event, id: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions) {
+      throw new Error('Browser extension manager is not initialized');
+    }
+    await browserTabs?.ensureDefaultExtensionSession();
+    return browserExtensions.openOptions(
+      String(id ?? ''),
+      (url) => (browserTabs ? browserTabs.openExtensionTab(url) : Promise.resolve('')),
+    );
   });
 }
 
@@ -1818,6 +1928,33 @@ async function bootstrap(coreBoot: {
   originPolicy.blockOriginUrl(handshake.url);
   originPolicy.blockOriginUrl(handshake.shellWs);
 
+  browserExtensions = new BrowserExtensionManager({
+    userDataDir: app.getPath('userData'),
+    chromiumVersion: process.versions.chrome,
+    onAllowedRuntimeIdsChanged: (runtimeIds) => {
+      originPolicy.setAllowedExtensionIds(runtimeIds);
+    },
+    onChanged: (items) => {
+      browserTabs?.syncChromeWebStoreTabs();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('edzet:browser-extensions-changed', items);
+        } catch {
+          // ignore if window is tearing down
+        }
+      }
+      for (const win of detachedPanels?.getAllWindows() ?? []) {
+        if (!win.isDestroyed()) {
+          try {
+            win.webContents.send('edzet:browser-extensions-changed', items);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    },
+  });
+
   const bridge = new ShellBridge({
     url: handshake.shellWs,
     token: handshake.shellToken,
@@ -1834,6 +1971,7 @@ async function bootstrap(coreBoot: {
     getMainWindow: () => mainWindow,
     originPolicy,
     isHeadlessTest: IS_HEADLESS_TEST,
+    extensionManager: browserExtensions,
   });
   browserTabs.registerHandlers();
 

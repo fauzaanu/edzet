@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BrowserExtensionRecord,
   BrowserViewportPreset,
   DetachedPanelChangePayload,
   DockPanelBackResponse,
+  OpenBrowserExtensionOptionsResult,
   OpenDetachedPanelResponse,
+  RemoveBrowserExtensionResult,
   SetBrowserViewportPresetResponse,
+  TriggerBrowserExtensionResult,
 } from './types';
 
 export interface EdzetElectronBridge {
@@ -19,6 +23,16 @@ export interface EdzetElectronBridge {
   setBrowserViewportPreset: (
     preset: BrowserViewportPreset,
   ) => Promise<SetBrowserViewportPresetResponse>;
+  listBrowserExtensions: () => Promise<BrowserExtensionRecord[]>;
+  installBrowserExtensionFromStore: (idOrUrl: string) => Promise<BrowserExtensionRecord>;
+  installBrowserExtensionUnpacked: () => Promise<BrowserExtensionRecord | null>;
+  installBrowserExtensionCrx: () => Promise<BrowserExtensionRecord | null>;
+  setBrowserExtensionEnabled: (id: string, enabled: boolean) => Promise<BrowserExtensionRecord>;
+  setBrowserExtensionAllowAiChat: (id: string, allow: boolean) => Promise<BrowserExtensionRecord>;
+  removeBrowserExtension: (id: string) => Promise<RemoveBrowserExtensionResult>;
+  triggerBrowserExtension: (id: string) => Promise<TriggerBrowserExtensionResult>;
+  openBrowserExtensionOptions: (id: string) => Promise<OpenBrowserExtensionOptionsResult>;
+  onBrowserExtensionsChanged: (cb: (items: BrowserExtensionRecord[]) => void) => () => void;
 }
 
 const bridge: EdzetElectronBridge = {
@@ -48,6 +62,33 @@ const bridge: EdzetElectronBridge = {
     preset: BrowserViewportPreset,
   ): Promise<SetBrowserViewportPresetResponse> =>
     ipcRenderer.invoke('edzet:browser-set-viewport-preset', preset),
+  listBrowserExtensions: (): Promise<BrowserExtensionRecord[]> =>
+    ipcRenderer.invoke('edzet:browser-extensions-list'),
+  installBrowserExtensionFromStore: (idOrUrl: string): Promise<BrowserExtensionRecord> =>
+    ipcRenderer.invoke('edzet:browser-extensions-install-store', String(idOrUrl ?? '')),
+  installBrowserExtensionUnpacked: (): Promise<BrowserExtensionRecord | null> =>
+    ipcRenderer.invoke('edzet:browser-extensions-install-unpacked'),
+  installBrowserExtensionCrx: (): Promise<BrowserExtensionRecord | null> =>
+    ipcRenderer.invoke('edzet:browser-extensions-install-crx'),
+  setBrowserExtensionEnabled: (id: string, enabled: boolean): Promise<BrowserExtensionRecord> =>
+    ipcRenderer.invoke('edzet:browser-extensions-set-enabled', String(id ?? ''), Boolean(enabled)),
+  setBrowserExtensionAllowAiChat: (id: string, allow: boolean): Promise<BrowserExtensionRecord> =>
+    ipcRenderer.invoke('edzet:browser-extensions-set-allow-ai', String(id ?? ''), Boolean(allow)),
+  removeBrowserExtension: (id: string): Promise<RemoveBrowserExtensionResult> =>
+    ipcRenderer.invoke('edzet:browser-extensions-remove', String(id ?? '')),
+  triggerBrowserExtension: (id: string): Promise<TriggerBrowserExtensionResult> =>
+    ipcRenderer.invoke('edzet:browser-extensions-trigger', String(id ?? '')),
+  openBrowserExtensionOptions: (id: string): Promise<OpenBrowserExtensionOptionsResult> =>
+    ipcRenderer.invoke('edzet:browser-extensions-open-options', String(id ?? '')),
+  onBrowserExtensionsChanged: (cb: (items: BrowserExtensionRecord[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, items: BrowserExtensionRecord[]) => {
+      cb(Array.isArray(items) ? items : []);
+    };
+    ipcRenderer.on('edzet:browser-extensions-changed', handler);
+    return () => {
+      ipcRenderer.off('edzet:browser-extensions-changed', handler);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('__edzetElectron', bridge);

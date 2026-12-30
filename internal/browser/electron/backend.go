@@ -20,11 +20,13 @@ import (
 )
 
 // Compile-time checks that *Backend implements browser.Backend,
-// browser.DiagnosticsBackend, and browser.AdBlockSnapshotBackend.
+// browser.DiagnosticsBackend, browser.AdBlockSnapshotBackend, and
+// browser.ExtensionBackend.
 var (
 	_ browser.Backend                = (*Backend)(nil)
 	_ browser.DiagnosticsBackend     = (*Backend)(nil)
 	_ browser.AdBlockSnapshotBackend = (*Backend)(nil)
+	_ browser.ExtensionBackend       = (*Backend)(nil)
 )
 
 type electronTab struct {
@@ -47,11 +49,12 @@ type Backend struct {
 	cdpHub *cdpTransportHub
 	cdp    browser.CDPProvider
 
-	mu           sync.RWMutex
-	initialized  bool
-	cfg          browser.BackendConfig
-	onDiagnostic func(tabID, instanceToken string, ev browser.DiagnosticEvent)
-	tabs         map[string]*electronTab
+	mu                sync.RWMutex
+	initialized       bool
+	cfg               browser.BackendConfig
+	onDiagnostic      func(tabID, instanceToken string, ev browser.DiagnosticEvent)
+	onOpenExtTab      func(ctx context.Context, extURL string) (string, error)
+	tabs              map[string]*electronTab
 
 	snapshotMu        sync.Mutex
 	lastSnapshot      *adblock.CompiledSnapshot
@@ -104,6 +107,64 @@ func (b *Backend) SetDiagnosticHandler(fn func(tabID, instanceToken string, ev b
 	b.mu.Lock()
 	b.onDiagnostic = fn
 	b.mu.Unlock()
+}
+
+// SetExtensionTabOpener implements browser.ExtensionBackend by registering the
+// handler for Electron's browser.openExtensionTab RPC so extension popups and
+// options pages open as managed Edzet Browser tabs even before browser.init.
+func (b *Backend) SetExtensionTabOpener(fn func(ctx context.Context, extURL string) (string, error)) {
+	b.mu.Lock()
+	b.onOpenExtTab = fn
+	b.mu.Unlock()
+	if b.bridge != nil {
+		b.bridge.HandleRequest("browser.openExtensionTab", b.handleOpenExtensionTabRequest)
+	}
+}
+
+// ListExtensions implements browser.ExtensionBackend.
+func (b *Backend) ListExtensions(ctx context.Context) ([]browser.ExtensionSummary, error) {
+	if err := b.requireInitialized(); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var resp struct {
+		Extensions []browser.ExtensionSummary `json:"extensions"`
+	}
+	if err := b.bridge.Call(ctx, "browser.listExtensions", nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Extensions == nil {
+		return []browser.ExtensionSummary{}, nil
+	}
+	return resp.Extensions, nil
+}
+
+// TriggerExtension implements browser.ExtensionBackend.
+func (b *Backend) TriggerExtension(ctx context.Context, extensionID string) (browser.ExtensionTriggerResult, error) {
+	if err := b.requireInitialized(); err != nil {
+		return browser.ExtensionTriggerResult{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(extensionID)
+	if trimmed == "" {
+		return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrValidation, "extension_id is required")
+	}
+	var res browser.ExtensionTriggerResult
+	if err := b.bridge.Call(ctx, "browser.triggerExtension", map[string]any{"id": trimmed}, &res); err != nil {
+		msg := err.Error()
+		if strings.Contains(strings.ToLower(msg), "not enabled for ai chat") {
+			return browser.ExtensionTriggerResult{}, browser.NewError(browser.ErrAIDisabled, msg)
+		}
+		if strings.Contains(strings.ToLower(msg), "not found") {
+			return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrNotFound, msg)
+		}
+		return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrValidation, msg)
+	}
+	return res, nil
 }
 
 // LastFindQuery returns the active in-page find query for tabID, if any.
@@ -337,7 +398,15 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	if targetURL == "" {
 		targetURL = "about:blank"
 	}
-	validated, err := b.urlPolicy().ValidateNavigationURL(targetURL)
+	var (
+		validated string
+		err       error
+	)
+	if req.AllowExtensionURL {
+		validated, err = browser.ValidateExtensionPageURL(targetURL)
+	} else {
+		validated, err = b.urlPolicy().ValidateNavigationURL(targetURL)
+	}
 	if err != nil {
 		return browser.TabState{}, err
 	}
@@ -785,9 +854,34 @@ func (b *Backend) registerShellHandlers() {
 	b.bridge.HandleNotification("browser.downloadUpdated", b.handleDownloadUpdatedNotification)
 	b.bridge.HandleNotification("browser.contextMenuAddNote", b.handleContextMenuAddNoteNotification)
 	b.bridge.HandleNotification("browser.diagnostic", b.handleDiagnosticNotification)
+	b.bridge.HandleRequest("browser.openExtensionTab", b.handleOpenExtensionTabRequest)
 	if b.cdpHub != nil {
 		b.cdpHub.RegisterHandlers()
 	}
+}
+
+func (b *Backend) handleOpenExtensionTabRequest(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, browser.NewError(model.ErrValidation, "invalid browser.openExtensionTab payload")
+	}
+	validated, err := browser.ValidateExtensionPageURL(req.URL)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.RLock()
+	opener := b.onOpenExtTab
+	b.mu.RUnlock()
+	if opener == nil {
+		return nil, browser.NewError(model.ErrUnavailable, "extension tab opener is not configured")
+	}
+	tabID, err := opener(ctx, validated)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"tabId": tabID}, nil
 }
 
 func (b *Backend) handleTabEventNotification(params json.RawMessage) {

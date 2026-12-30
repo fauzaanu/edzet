@@ -248,6 +248,28 @@ type browserAddAnnotationResult struct {
 	Annotation trail.Annotation `json:"annotation"`
 }
 
+type browserExtensionsListInput struct{}
+
+type browserExtensionItem struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+	AllowAIChat bool   `json:"allow_ai_chat"`
+	HasPopup    bool   `json:"has_popup"`
+	HasOptions  bool   `json:"has_options"`
+}
+
+type browserExtensionsListResult struct {
+	Extensions []browserExtensionItem `json:"extensions"`
+}
+
+type browserExtensionTriggerInput struct {
+	ExtensionID      string `json:"extension_id,omitempty" jsonschema:"Chrome extension ID from edzet_browser_extensions_list"`
+	ExtensionIDCamel string `json:"extensionId,omitempty" jsonschema:"Alias for extension_id"`
+}
+
 func resolveBrowserTabID(ctx context.Context, mgr *browser.Manager, tabID string) (string, error) {
 	trimmed := strings.TrimSpace(tabID)
 	if trimmed == "" {
@@ -796,6 +818,38 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
+	tool(cat, category, "browser_extensions_list", "List installed Chrome extensions in Edzet Browser with their enabled and allow_ai_chat opt-in status. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserExtensionsListInput) (browserExtensionsListResult, error) {
+		items, err := mgr.ListExtensions(ctx)
+		if err != nil {
+			return browserExtensionsListResult{}, err
+		}
+		out := make([]browserExtensionItem, 0, len(items))
+		for _, item := range items {
+			out = append(out, browserExtensionItem{
+				ID:          item.ID,
+				Name:        item.Name,
+				Version:     item.Version,
+				Description: item.Description,
+				Enabled:     item.Enabled,
+				AllowAIChat: item.AllowAIChat,
+				HasPopup:    item.HasPopup,
+				HasOptions:  item.HasOptions,
+			})
+		}
+		return browserExtensionsListResult{Extensions: out}, nil
+	})
+
+	tool(cat, category, "browser_extension_trigger", "Trigger an installed Chrome extension (opening its popup or options page in an Edzet Browser tab for inspection/interaction) by extension_id. Requires the user to have explicitly enabled Allow AI Chat for that extension in Browser Extensions.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserExtensionTriggerInput) (browser.ExtensionTriggerResult, error) {
+		extID := strings.TrimSpace(in.ExtensionID)
+		if extID == "" {
+			extID = strings.TrimSpace(in.ExtensionIDCamel)
+		}
+		if extID == "" {
+			return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrValidation, "extension_id is required")
+		}
+		return mgr.TriggerExtension(ctx, extID)
+	})
+
 	registerBrowserVisualTools(cat, mgr, w)
 	cat.gate(plugins.Browser, browserToolNames...)
 }
@@ -822,4 +876,6 @@ var browserToolNames = []string{
 	"edzet_browser_download",
 	"edzet_browser_list_annotations",
 	"edzet_browser_add_annotation",
+	"edzet_browser_extensions_list",
+	"edzet_browser_extension_trigger",
 }

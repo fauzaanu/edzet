@@ -24,12 +24,79 @@ import (
 )
 
 type mcpStubBrowserBackend struct {
-	tabs       map[string]browser.TabState
-	lastActReq browser.ActionRequest
+	tabs              map[string]browser.TabState
+	lastActReq        browser.ActionRequest
+	extensions        []browser.ExtensionSummary
+	openExtTab        func(ctx context.Context, extURL string) (string, error)
 }
 
 func newMCPStubBrowserBackend() *mcpStubBrowserBackend {
-	return &mcpStubBrowserBackend{tabs: make(map[string]browser.TabState)}
+	return &mcpStubBrowserBackend{
+		tabs: make(map[string]browser.TabState),
+		extensions: []browser.ExtensionSummary{
+			{
+				ID:          "cjpalhdlnbpafiamejdnhcphjbkeiagm",
+				Name:        "Blocked By Default",
+				Version:     "1.0.0",
+				Description: "Opt-in required for AI Chat",
+				Enabled:     true,
+				AllowAIChat: false,
+				HasPopup:    true,
+			},
+			{
+				ID:          "abcdefghijklmnopabcdefghijklmnop",
+				Name:        "Allowed Helper",
+				Version:     "2.1.0",
+				Description: "Enabled for AI Chat",
+				Enabled:     true,
+				AllowAIChat: true,
+				HasPopup:    true,
+				HasOptions:  true,
+			},
+		},
+	}
+}
+
+func (b *mcpStubBrowserBackend) SetExtensionTabOpener(fn func(ctx context.Context, extURL string) (string, error)) {
+	b.openExtTab = fn
+}
+
+func (b *mcpStubBrowserBackend) ListExtensions(_ context.Context) ([]browser.ExtensionSummary, error) {
+	out := make([]browser.ExtensionSummary, len(b.extensions))
+	copy(out, b.extensions)
+	return out, nil
+}
+
+func (b *mcpStubBrowserBackend) TriggerExtension(ctx context.Context, extensionID string) (browser.ExtensionTriggerResult, error) {
+	for _, ext := range b.extensions {
+		if ext.ID != extensionID {
+			continue
+		}
+		if !ext.Enabled {
+			return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrValidation, fmt.Sprintf("Extension %q is disabled.", ext.Name))
+		}
+		if !ext.AllowAIChat {
+			return browser.ExtensionTriggerResult{}, browser.NewError(browser.ErrAIDisabled, fmt.Sprintf(`Extension %q is not enabled for AI Chat. Enable "Allow AI Chat" in Browser Extensions first.`, ext.Name))
+		}
+		popupURL := "chrome-extension://" + ext.ID + "/popup.html"
+		var tabID string
+		if b.openExtTab != nil {
+			var err error
+			tabID, err = b.openExtTab(ctx, popupURL)
+			if err != nil {
+				return browser.ExtensionTriggerResult{}, err
+			}
+		}
+		return browser.ExtensionTriggerResult{
+			OK:     true,
+			ID:     ext.ID,
+			Name:   ext.Name,
+			Action: "opened_popup",
+			URL:    popupURL,
+			TabID:  tabID,
+		}, nil
+	}
+	return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrNotFound, "Chrome extension not found: "+extensionID)
 }
 
 func (b *mcpStubBrowserBackend) Init(context.Context, browser.BackendConfig) error { return nil }
@@ -179,6 +246,8 @@ var allBrowserToolNames = []string{
 	"edzet_browser_download",
 	"edzet_browser_list_annotations",
 	"edzet_browser_add_annotation",
+	"edzet_browser_extensions_list",
+	"edzet_browser_extension_trigger",
 }
 
 func browserErrorCode(t *testing.T, res *sdk.CallToolResult) model.ErrorCode {
@@ -326,7 +395,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	roAccess, revoke := loop.Grant(ctx, true, nil, nil)
 	defer revoke()
 	roFull := catalog(t, overHTTP(t, loop.URL+"?mode=full", roAccess.Token))
-	for _, roName := range []string{"edzet_browser_status", "edzet_browser_diagnostics", "edzet_browser_snapshot", "edzet_browser_list_annotations"} {
+	for _, roName := range []string{"edzet_browser_status", "edzet_browser_diagnostics", "edzet_browser_snapshot", "edzet_browser_list_annotations", "edzet_browser_extensions_list"} {
 		if _, ok := roFull[roName]; !ok {
 			t.Fatalf("read-only grant missing %s", roName)
 		}
@@ -336,6 +405,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 		"edzet_browser_wait_for", "edzet_browser_evaluate", "edzet_browser_resize",
 		"edzet_browser_set_appearance", "edzet_browser_dialog", "edzet_browser_close",
 		"edzet_browser_download", "edzet_browser_add_annotation",
+		"edzet_browser_extension_trigger",
 	} {
 		if _, ok := roFull[mutating]; ok {
 			t.Fatalf("read-only grant unexpectedly exposed mutating tool %s", mutating)
@@ -346,8 +416,8 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	if err := json.Unmarshal(successful(t, roSearch, "search_tools", `{"category":"browser"}`), &roCat); err != nil {
 		t.Fatal(err)
 	}
-	if roCat.TotalTools != 6 {
-		t.Fatalf("read-only browser category expected 6 tools, got %+v", roCat)
+	if roCat.TotalTools != 7 {
+		t.Fatalf("read-only browser category expected 7 tools, got %+v", roCat)
 	}
 	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
 		t.Fatalf("expected read-only rejection for edzet_browser_open, got %+v", res)
@@ -903,7 +973,7 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 		t.Helper()
 		tools := catalog(t, s)
 		for _, name := range allBrowserToolNames {
-			read := name == "edzet_browser_status" || name == "edzet_browser_diagnostics" || name == "edzet_browser_snapshot" || name == "edzet_browser_screenshot" || name == "edzet_browser_inspect_elements" || name == "edzet_browser_list_annotations"
+			read := name == "edzet_browser_status" || name == "edzet_browser_diagnostics" || name == "edzet_browser_snapshot" || name == "edzet_browser_screenshot" || name == "edzet_browser_inspect_elements" || name == "edzet_browser_list_annotations" || name == "edzet_browser_extensions_list"
 			if _, listed := tools[name]; listed != (enabled && (!readonly || read)) {
 				t.Errorf("%s directly listed=%v for enabled=%v readOnly=%v", name, listed, enabled, readonly)
 			}
@@ -1602,5 +1672,59 @@ func TestBackgroundProjectBrowserDownloadAndVisualScoping(t *testing.T) {
 	}
 	if canvasDoc.ProjectID != bgFolder.Workspace.ID {
 		t.Fatalf("clipped canvas projectID = %q, want background project %q", canvasDoc.ProjectID, bgFolder.Workspace.ID)
+	}
+}
+
+func TestBrowserMCPExtensionsListAndTriggerGating(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loop, _, _ := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	sess := overHTTP(t, loop.URL, loop.Token)
+
+	// 1. edzet_browser_extensions_list returns installed extensions with enabled & allow_ai_chat status.
+	var listOut browserExtensionsListResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_extensions_list", `{}`)), &listOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(listOut.Extensions) != 2 {
+		t.Fatalf("expected 2 extensions, got %+v", listOut.Extensions)
+	}
+	if listOut.Extensions[0].ID != "cjpalhdlnbpafiamejdnhcphjbkeiagm" || listOut.Extensions[0].AllowAIChat {
+		t.Fatalf("expected first extension to have allow_ai_chat=false, got %+v", listOut.Extensions[0])
+	}
+	if listOut.Extensions[1].ID != "abcdefghijklmnopabcdefghijklmnop" || !listOut.Extensions[1].AllowAIChat {
+		t.Fatalf("expected second extension to have allow_ai_chat=true, got %+v", listOut.Extensions[1])
+	}
+
+	// 2. edzet_browser_extension_trigger strictly refuses extensions with allow_ai_chat=false.
+	refused := call(t, sess, "call_tool", viaCallTool("edzet_browser_extension_trigger", `{"extension_id":"cjpalhdlnbpafiamejdnhcphjbkeiagm"}`))
+	if code := browserErrorCode(t, refused); code != browser.ErrAIDisabled {
+		t.Fatalf("expected ai_disabled for non-opted-in extension, got code=%q res=%+v", code, refused)
+	}
+
+	// 3. edzet_browser_extension_trigger succeeds for opted-in extensions and opens popup tab.
+	var trigOut browser.ExtensionTriggerResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_extension_trigger", `{"extension_id":"abcdefghijklmnopabcdefghijklmnop"}`)), &trigOut); err != nil {
+		t.Fatal(err)
+	}
+	if !trigOut.OK || trigOut.Action != "opened_popup" || trigOut.TabID == "" || !strings.HasPrefix(trigOut.URL, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/") {
+		t.Fatalf("unexpected trigger result: %+v", trigOut)
+	}
+
+	// 4. Read-only grant allows edzet_browser_extensions_list but rejects edzet_browser_extension_trigger.
+	roAccess, revoke := loop.Grant(ctx, true, nil, nil)
+	defer revoke()
+	roSess := overHTTP(t, loop.URL, roAccess.Token)
+
+	var roList browserExtensionsListResult
+	if err := json.Unmarshal(successful(t, roSess, "call_tool", viaCallTool("edzet_browser_extensions_list", `{}`)), &roList); err != nil {
+		t.Fatal(err)
+	}
+	if len(roList.Extensions) != 2 {
+		t.Fatalf("expected read-only extensions_list to return 2 extensions, got %+v", roList.Extensions)
+	}
+	roTrig := call(t, roSess, "call_tool", viaCallTool("edzet_browser_extension_trigger", `{"extension_id":"abcdefghijklmnopabcdefghijklmnop"}`))
+	if !roTrig.IsError || !strings.Contains(roTrig.Content[0].(*sdk.TextContent).Text, "read-only") {
+		t.Fatalf("expected read-only rejection for edzet_browser_extension_trigger, got %+v", roTrig)
 	}
 }

@@ -995,3 +995,137 @@ func TestElectronBackendAdBlockSnapshotPushReconnectAndBatchTelemetry(t *testing
 		t.Fatal("timed out waiting for automatic browser.setAdBlockSnapshot push after reconnect")
 	}
 }
+
+func TestElectronBackendExtensionsAndOpenExtensionTab(t *testing.T) {
+	t.Parallel()
+	shell := newMockElectronShell(t)
+	backend := electron.NewBackend(shell.bridge)
+	dir := t.TempDir()
+
+	shell.onCall("browser.init", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"chromiumVersion": "140.0.0.0"}, nil
+	})
+	shell.onCall("browser.openTab", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var req struct {
+			TabID string `json:"tabId"`
+			URL   string `json:"url"`
+		}
+		_ = json.Unmarshal(params, &req)
+		return map[string]any{
+			"id":     req.TabID,
+			"tabId":  req.TabID,
+			"url":    req.URL,
+			"title":  "Extension Popup",
+			"status": "loaded",
+		}, nil
+	})
+	shell.onCall("browser.listExtensions", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{
+			"extensions": []map[string]any{
+				{
+					"id":          "cjpalhdlnbpafiamejdnhcphjbkeiagm",
+					"name":        "Blocked Ext",
+					"version":     "1.0.0",
+					"description": "Not allowed for AI",
+					"enabled":     true,
+					"allowAiChat": false,
+					"hasPopup":    true,
+					"hasOptions":  false,
+				},
+				{
+					"id":          "abcdefghijklmnopabcdefghijklmnop",
+					"name":        "Allowed Ext",
+					"version":     "2.0.0",
+					"description": "Allowed for AI",
+					"enabled":     true,
+					"allowAiChat": true,
+					"hasPopup":    true,
+					"hasOptions":  true,
+				},
+			},
+		}, nil
+	})
+	shell.onCall("browser.triggerExtension", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var req struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(params, &req)
+		if req.ID == "cjpalhdlnbpafiamejdnhcphjbkeiagm" {
+			return nil, &rpc.ShellRPCError{
+				Message: `Extension "Blocked Ext" is not enabled for AI Chat. Enable "Allow AI Chat" in Browser Extensions first.`,
+			}
+		}
+		return map[string]any{
+			"ok":     true,
+			"id":     req.ID,
+			"name":   "Allowed Ext",
+			"action": "opened_popup",
+			"url":    "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+			"tabId":  "tab-ext-popup",
+		}, nil
+	})
+
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile: func(context.Context, string, string) (string, string, error) {
+			return "proj-1", "doc-1", nil
+		},
+		AppDataDir: dir,
+		Backend:    backend,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	// Enable AI browser access so Manager.ListExtensions / TriggerExtension run.
+	s := mgr.GetSettings()
+	s.AllowAIAccess = true
+	if _, err := mgr.UpdateSettings(s); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	exts, err := mgr.ListExtensions(context.Background())
+	if err != nil {
+		t.Fatalf("ListExtensions: %v", err)
+	}
+	if len(exts) != 2 || exts[0].AllowAIChat || !exts[1].AllowAIChat {
+		t.Fatalf("unexpected extensions: %+v", exts)
+	}
+
+	// Triggering an extension with allowAiChat=false must fail with ErrAIDisabled.
+	_, err = mgr.TriggerExtension(context.Background(), "cjpalhdlnbpafiamejdnhcphjbkeiagm")
+	if err == nil || !strings.Contains(err.Error(), "not enabled for AI Chat") {
+		t.Fatalf("expected AI Chat refusal, got %v", err)
+	}
+
+	// Triggering an opted-in extension succeeds.
+	trig, err := mgr.TriggerExtension(context.Background(), "abcdefghijklmnopabcdefghijklmnop")
+	if err != nil {
+		t.Fatalf("TriggerExtension allowed: %v", err)
+	}
+	if !trig.OK || trig.Action != "opened_popup" || trig.TabID != "tab-ext-popup" {
+		t.Fatalf("unexpected trigger result: %+v", trig)
+	}
+
+	// Electron -> Go browser.openExtensionTab opens a verified chrome-extension:// tab
+	// while still refusing invalid/non-extension URLs.
+	rawOpen := shell.sendRequest(t, "ext-open-1", "browser.openExtensionTab", map[string]any{
+		"url": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+	})
+	var openResp struct {
+		TabID string `json:"tabId"`
+	}
+	if err := json.Unmarshal(rawOpen, &openResp); err != nil {
+		t.Fatalf("unmarshal openExtensionTab response: %v (raw=%s)", err, string(rawOpen))
+	}
+	if openResp.TabID == "" {
+		t.Fatalf("expected non-empty tabId from browser.openExtensionTab, got %s", string(rawOpen))
+	}
+
+	rawBad := shell.sendRequest(t, "ext-open-2", "browser.openExtensionTab", map[string]any{
+		"url": "https://example.com/not-an-extension",
+	})
+	if len(rawBad) != 0 && string(rawBad) != "null" {
+		t.Fatalf("expected browser.openExtensionTab to reject non-extension URL with error (empty result), got %s", string(rawBad))
+	}
+}

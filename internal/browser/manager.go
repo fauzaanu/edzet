@@ -50,6 +50,7 @@ type OpenTabOptions struct {
 	Bounds                *ViewportRect
 	ParentTabID           string
 	FromAgent             bool
+	allowExtensionURL     bool
 	// PrepareFile runs after access and URL checks, before native dispatch.
 	PrepareFile func(context.Context, string) (string, string, error)
 }
@@ -187,6 +188,11 @@ func (m *Manager) wireBackendHandlers(be Backend) {
 	if db, ok := be.(DiagnosticsBackend); ok {
 		db.SetDiagnosticHandler(func(tabID, instanceToken string, ev DiagnosticEvent) {
 			m.handleDiagnosticEvent(tabID, instanceToken, ev)
+		})
+	}
+	if eb, ok := be.(ExtensionBackend); ok {
+		eb.SetExtensionTabOpener(func(ctx context.Context, extURL string) (string, error) {
+			return m.openExtensionTab(ctx, extURL)
 		})
 	}
 }
@@ -584,6 +590,11 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	targetURL := strings.TrimSpace(opts.URL)
 	if targetURL == "" {
 		targetURL = "about:blank"
+	} else if opts.allowExtensionURL {
+		targetURL, err = ValidateExtensionPageURL(targetURL)
+		if err != nil {
+			return TabState{}, err
+		}
 	} else {
 		targetURL, err = m.policy.ValidateNavigationURL(targetURL)
 		if err != nil {
@@ -639,10 +650,11 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		ProfileDir:    sessionDir,
 		URL:           targetURL,
 		Zoom:          settings.DefaultZoom,
-		Appearance:    settings.DefaultAppearance,
-		Viewport:      settings.DefaultViewport,
-		Bounds:        effectiveBounds,
-		Visible:       false,
+		Appearance:        settings.DefaultAppearance,
+		Viewport:          settings.DefaultViewport,
+		Bounds:            effectiveBounds,
+		Visible:           false,
+		AllowExtensionURL: opts.allowExtensionURL,
 	}
 
 	backendState, err := be.OpenTab(ctx, req)
@@ -2300,6 +2312,76 @@ func (m *Manager) copyTabLocked(tab *TabState) TabState {
 		cp.AdBlockPaused = host != "" && m.adblock.IsSitePaused(host)
 	}
 	return cp
+}
+
+// ListExtensions returns installed Chrome extensions with enabled and
+// allowAiChat status for read-only inspection by Edzet Chat tools.
+func (m *Manager) ListExtensions(ctx context.Context) ([]ExtensionSummary, error) {
+	if err := m.requirePluginEnabled(); err != nil {
+		return nil, err
+	}
+	if err := m.control.EnsureAIAccess(); err != nil {
+		return nil, err
+	}
+	be, err := m.ensureBackendInitialized(ctx)
+	if err != nil {
+		return nil, err
+	}
+	eb, ok := be.(ExtensionBackend)
+	if !ok {
+		return []ExtensionSummary{}, nil
+	}
+	items, err := eb.ListExtensions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []ExtensionSummary{}, nil
+	}
+	return items, nil
+}
+
+// TriggerExtension triggers an installed Chrome extension (opening its popup or
+// options page in a managed browser tab when defined). Electron strictly
+// enforces that the user has opted this extension in via allowAiChat.
+func (m *Manager) TriggerExtension(ctx context.Context, extensionID string) (ExtensionTriggerResult, error) {
+	if err := m.requirePluginEnabled(); err != nil {
+		return ExtensionTriggerResult{}, err
+	}
+	if err := m.control.EnsureAIAccess(); err != nil {
+		return ExtensionTriggerResult{}, err
+	}
+	trimmed := strings.TrimSpace(extensionID)
+	if trimmed == "" {
+		return ExtensionTriggerResult{}, NewError(model.ErrValidation, "extension_id is required")
+	}
+	be, err := m.ensureBackendInitialized(ctx)
+	if err != nil {
+		return ExtensionTriggerResult{}, err
+	}
+	eb, ok := be.(ExtensionBackend)
+	if !ok {
+		return ExtensionTriggerResult{}, NewError(model.ErrUnavailable, "browser extensions are not supported by this backend")
+	}
+	return eb.TriggerExtension(ctx, trimmed)
+}
+
+func (m *Manager) openExtensionTab(ctx context.Context, extURL string) (string, error) {
+	if err := m.requirePluginEnabled(); err != nil {
+		return "", err
+	}
+	validated, err := ValidateExtensionPageURL(extURL)
+	if err != nil {
+		return "", err
+	}
+	tab, err := m.OpenTab(ctx, OpenTabOptions{
+		URL:               validated,
+		allowExtensionURL: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	return tab.ID, nil
 }
 
 func (m *Manager) emitChanged(ev ChangedEvent) {

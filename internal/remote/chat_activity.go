@@ -250,7 +250,8 @@ func activityTitle(name string) string {
 // provider prefix or a dynamically registered plugin tool.
 var phoneTools = strings.Fields(`
 add_sheet add_slide apply_template batch browser_act browser_add_annotation browser_close
-browser_dialog browser_download browser_evaluate browser_list_annotations browser_navigate
+browser_dialog browser_download browser_evaluate browser_extension_trigger browser_extensions_list
+browser_list_annotations browser_navigate
 browser_open browser_resize browser_set_appearance browser_snapshot browser_status
 browser_wait_for call_plugin_tool call_tool cancel_scheduled_task check_dhivehi check_updates
 configure_merge convert_to_merge_fields create_document create_folder create_plugin

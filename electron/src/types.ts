@@ -271,3 +271,53 @@ export interface SetBrowserViewportPresetResponse {
   ok: boolean;
   preset: BrowserViewportPreset;
 }
+
+export type BrowserExtensionSource = 'webstore' | 'crx' | 'unpacked';
+
+export interface BrowserExtensionRecord {
+  id: string;
+  runtimeId: string;
+  name: string;
+  version: string;
+  description: string;
+  iconDataUrl?: string;
+  path: string;
+  source: BrowserExtensionSource;
+  storeUrl?: string;
+  enabled: boolean;
+  allowAiChat: boolean;
+  defaultPopup?: string;
+  optionsPage?: string;
+  installedAt: string;
+}
+
+export interface BrowserExtensionSummary {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  enabled: boolean;
+  allowAiChat: boolean;
+  hasPopup: boolean;
+  hasOptions: boolean;
+}
+
+export interface TriggerBrowserExtensionResult {
+  ok: boolean;
+  id: string;
+  name: string;
+  action: 'opened_popup' | 'opened_options' | 'triggered';
+  url?: string;
+  tabId?: string;
+}
+
+export interface RemoveBrowserExtensionResult {
+  ok: boolean;
+  id: string;
+}
+
+export interface OpenBrowserExtensionOptionsResult {
+  ok: boolean;
+  url?: string;
+  tabId?: string;
+}

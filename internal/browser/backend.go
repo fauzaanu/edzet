@@ -82,8 +82,9 @@ type OpenTabRequest struct {
 	Zoom          float64
 	Appearance    Appearance
 	Viewport      ViewportSetting
-	Bounds        *ViewportRect
-	Visible       bool
+	Bounds            *ViewportRect
+	Visible           bool
+	AllowExtensionURL bool
 }
 
 // Backend abstracts the embedded browser engine (implemented by
@@ -213,4 +214,12 @@ type ScreenshotBackend interface {
 // compiled rule snapshots pushed by Manager.
 type AdBlockSnapshotBackend interface {
 	SyncAdBlockSnapshot(ctx context.Context, snap adblock.CompiledSnapshot) error
+}
+
+// ExtensionBackend is an optional capability interface for backends (such as
+// Electron) that manage Chrome extensions in isolated browser sessions.
+type ExtensionBackend interface {
+	ListExtensions(ctx context.Context) ([]ExtensionSummary, error)
+	TriggerExtension(ctx context.Context, extensionID string) (ExtensionTriggerResult, error)
+	SetExtensionTabOpener(fn func(ctx context.Context, extURL string) (string, error))
 }

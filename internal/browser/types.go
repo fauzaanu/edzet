@@ -407,3 +407,27 @@ type ScreenshotResult struct {
 	ElementLabel string          `json:"elementLabel,omitempty"`
 	Clip         *ScreenshotClip `json:"clip,omitempty"`
 }
+
+// ExtensionSummary describes safe, read-only metadata for an installed Chrome
+// extension exposed to Go and opt-in Edzet Chat tools.
+type ExtensionSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+	AllowAIChat bool   `json:"allowAiChat"`
+	HasPopup    bool   `json:"hasPopup"`
+	HasOptions  bool   `json:"hasOptions"`
+}
+
+// ExtensionTriggerResult describes the outcome of triggering an installed
+// Chrome extension (e.g. opening its popup or options page in a browser tab).
+type ExtensionTriggerResult struct {
+	OK     bool   `json:"ok"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	URL    string `json:"url,omitempty"`
+	TabID  string `json:"tabId,omitempty"`
+}

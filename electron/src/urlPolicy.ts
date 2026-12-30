@@ -59,7 +59,32 @@ export function normalizedPort(url: URL): string {
 export class OriginPolicy {
   private readonly blockedLoopbackPorts = new Set<string>();
   private readonly blockedHosts = new Set<string>();
+  private readonly allowedExtensionIds = new Set<string>();
   private blockAllLoopback = false;
+
+  setAllowedExtensionIds(ids: Iterable<string>): void {
+    this.allowedExtensionIds.clear();
+    for (const rawId of ids) {
+      const normalized = String(rawId ?? '').trim().toLowerCase();
+      if (/^[a-p]{32}$/.test(normalized)) {
+        this.allowedExtensionIds.add(normalized);
+      }
+    }
+  }
+
+  isAllowedExtensionUrl(rawUrl: string): boolean {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol.toLowerCase() !== 'chrome-extension:') {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return host.length > 0 && this.allowedExtensionIds.has(host);
+  }
 
   blockOriginUrl(rawUrl: string): void {
     const trimmed = rawUrl.trim();
@@ -121,6 +146,9 @@ export class OriginPolicy {
     }
 
     const scheme = parsed.protocol.toLowerCase();
+    if (scheme === 'chrome-extension:' && this.isAllowedExtensionUrl(trimmed)) {
+      return false;
+    }
     if (isMainFrame) {
       if (BLOCKED_NAVIGATION_SCHEMES.has(scheme)) {
         return true;

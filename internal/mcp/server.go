@@ -289,7 +289,7 @@ func readTool(name string) bool {
 		name == "evaluate_dashboard" || name == "preview_dashboard" ||
 		name == "browser_status" || name == "browser_snapshot" || name == "browser_screenshot" ||
 		name == "browser_inspect_elements" || name == "browser_list_annotations" ||
-		name == "browser_diagnostics" ||
+		name == "browser_diagnostics" || name == "browser_extensions_list" ||
 		name == "recorder_status" || name == "recorder_list_takes" || name == "recorder_get_markers" ||
 		name == "discover_skills" || name == "preview_discoverable_skill" ||
 		name == "audit_citations" || name == "check_phrase_overlap" || name == "extract_exact_phrases" ||
