@@ -1481,6 +1481,31 @@
     })
   })
 
+  async function revealCitationEditor() {
+    if (!textDocumentOpen || aiLocked || studio.switching) return false
+    const id = openDocument
+    studioView = null
+    if (hostView || replacing) plugins.openDocumentView(null)
+    editor.view = 'editing'
+    await tick()
+    return id === openDocument && !!livePreview
+  }
+
+  async function jumpToCitation(line: number) {
+    if (!await revealCitationEditor()) return false
+    return livePreview?.highlightCitationLine(line) ?? false
+  }
+
+  async function insertCitation(syntax: string) {
+    const source = editor.view === 'source' ? writingSurface?.querySelector<HTMLTextAreaElement>('textarea.source') : null
+    const caret = source?.selectionEnd
+    if (!await revealCitationEditor()) return false
+    const bridge = editorBridge.current
+    if (!bridge || bridge.documentId !== openDocument) return false
+    const at = caret ?? bridge.getSelection()?.end ?? editor.draft?.document.body.length ?? 0
+    return bridge.replaceRange(at, at, syntax)
+  }
+
   async function jumpToHeading(start: number) {
     if (!textDocumentOpen) return
     if (hostView) plugins.openDocumentView(null)
@@ -2036,7 +2061,7 @@
                 {:else if item.id === 'dictionary'}
                   {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
                 {:else if item.id === 'citations'}
-                  {#if citationsPanel.component}<citationsPanel.component />{/if}
+                  {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
                 {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
                   {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
                 {:else if pluginPanel}
@@ -2117,7 +2142,7 @@
     {:else if rightPanel?.id === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if rightPanel?.id === 'citations'}
-      {#if citationsPanel.component}<citationsPanel.component />{/if}
+      {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
     {:else if recorderEnabled && isRecorderPanelKey(rightPluginPanel?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if rightPluginPanel}

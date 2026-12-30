@@ -42,11 +42,11 @@ func TestAuditCitationsAllChecks(t *testing.T) {
 				URL:   "https://example.org/unverified-paper",
 			},
 			{
-				ID:     "uncited2020",
-				Type:   citations.TypeBook,
-				Title:  "Unused Reference Book",
-				Author: []citations.Name{{Family: "Ali", Given: "Ahmed"}},
-				Issued: &citations.Date{DateParts: [][]int{{2020}}},
+				ID:             "uncited2020",
+				Type:           citations.TypeBook,
+				Title:          "Unused Reference Book",
+				Author:         []citations.Name{{Family: "Ali", Given: "Ahmed"}},
+				Issued:         &citations.Date{DateParts: [][]int{{2020}}},
 				Publisher:      "Atoll Press",
 				PublisherPlace: "Male",
 			},
@@ -90,7 +90,36 @@ func TestAuditCitationsAllChecks(t *testing.T) {
 		},
 	}
 
+	blocks = append(blocks, BlockInput{Line: 30, Text: "Again [@badmeta2024; @smith2024dup]."})
 	report := AuditCitations(blocks, lib, citations.StyleAPA7, nil)
+	fields := map[string]bool{}
+	for _, f := range report.Findings {
+		if f.Excerpt == "" || len([]rune(f.Excerpt)) > 120 {
+			t.Errorf("bad excerpt: %+v", f)
+		}
+		switch f.Code {
+		case CodeOrphanCitation:
+			if f.Excerpt != blocks[0].Text || f.Line != 3 {
+				t.Errorf("orphan context: %+v", f)
+			}
+		case CodeMissingField, CodeMalformedDOI, CodeUnverifiedSource, CodeDuplicateReference:
+			if f.Line != 22 || f.Excerpt != lib.Index()[f.CiteKey].Title {
+				t.Errorf("reference context: %+v", f)
+			}
+			if f.Code == CodeMissingField {
+				fields[f.Field] = true
+			}
+		case CodeUncitedReference:
+			if f.Line != 0 {
+				t.Errorf("uncited reference has a location: %+v", f)
+			}
+		}
+	}
+	for _, field := range []string{"issued", "author", "container-title"} {
+		if !fields[field] {
+			t.Errorf("missing field %s in %v", field, fields)
+		}
+	}
 
 	expectedCodes := []string{
 		CodeOrphanCitation,

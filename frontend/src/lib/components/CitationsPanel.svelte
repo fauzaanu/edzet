@@ -2,24 +2,25 @@
   import {
     AlertTriangle,
     BookMarked,
-    BookPlus,
+    ArrowUpRight,
+    ChevronRight,
     Check,
     CircleAlert,
     Copy,
     FileUp,
-    Globe,
+    ExternalLink,
     Info,
     ListEnd,
-    LoaderCircle,
+    RefreshCw,
     Pencil,
     Plus,
     Quote,
     Search,
-    ShieldCheck,
+    Undo2,
     Trash2,
   } from '@lucide/svelte'
-  import { Clipboard, Events } from '../core/runtime'
-  import { onMount } from 'svelte'
+  import { Browser, Clipboard, Events } from '../core/runtime'
+  import { onMount, tick, untrack } from 'svelte'
   import {
     addReference,
     auditDocumentCitations,
@@ -32,11 +33,9 @@
     removeReference,
     setCitationStyle,
     updateReference,
-    type AuditFinding,
     type AuditReport,
     type DocumentCitations,
     type ExactPhraseQuery,
-    type ExportReferenceFormat,
     type OverlapMatch,
     type OverlapReport,
     type ReferenceFormat,
@@ -45,7 +44,6 @@
   import {
     allStyles,
     formatDocument,
-    refDir,
     type Reference,
     type StyleID,
   } from '../citations'
@@ -54,7 +52,10 @@
   import { editorBridge } from '../plugins/editorBridge'
   import { editor } from '../stores/editor.svelte'
 
-  type PanelTab = 'references' | 'integrity'
+  import {
+    auditStale, citationState, filterRows, issueRows, locateFinding, verifiedReference,
+    type Issue, type PanelTab, type SeverityFilter,
+  } from '../stores/citationsState.svelte'
 
   let {
     docIdOverride,
@@ -76,8 +77,8 @@
     initialAudit?: AuditReport | null
     initialOverlap?: OverlapReport | null
     initialPhrases?: ExactPhraseQuery[] | null
-    onInsertCitation?: (citeSyntax: string, key: string) => void
-    onJumpToLine?: (line: number) => void
+    onInsertCitation?: (citeSyntax: string, key: string) => void | Promise<boolean>
+    onJumpToLine?: (line: number) => void | Promise<boolean>
   } = $props()
 
   const STYLES = allStyles()
@@ -96,53 +97,34 @@
         openKind !== 'browser'),
   )
 
-  let tab = $state<PanelTab>('references')
+  const session = $derived(citationState(docId, initialTab))
+  const snapshot = $derived(session.value)
+  const tab = $derived(snapshot.tab)
+  const audit = $derived(snapshot.auditReport)
+  const overlap = $derived(snapshot.overlapReport)
   let data = $state.raw<DocumentCitations | null>(null)
   let loading = $state(false)
   let saving = $state(false)
   let search = $state('')
   let errorText = $state('')
   let noticeText = $state('')
-
-  // Modal state
   let modalOpen = $state(false)
   let modalTab = $state<'manual' | 'import'>('manual')
-  let editingRef = $state<Reference | null>(null)
+  let editingRef = $state.raw<Reference | null>(null)
+  let focusField = $state('')
+  let initialKey = $state('')
   let modalError = $state('')
   let confirmDeleteKey = $state('')
   let copiedKey = $state('')
-
-  // Integrity & Overlap state
-  let audit = $state.raw<AuditReport | null>(null)
-  let auditing = $state(false)
-  let overlap = $state.raw<OverlapReport | null>(null)
-  let checkingOverlap = $state(false)
+  let expanded = $state(false)
   let phrases = $state.raw<ExactPhraseQuery[] | null>(null)
   let extractingPhrases = $state(false)
-  let copiedPhraseIdx = $state(-1)
-
-  let loadedDocId = ''
+  let attempted = $state(false)
   let loadSeq = 0
-
-  $effect(() => {
-    tab = initialTab
-  })
-
-  $effect(() => {
-    if (initialData) data = initialData
-  })
-
-  $effect(() => {
-    if (initialAudit) audit = initialAudit
-  })
-
-  $effect(() => {
-    if (initialOverlap) overlap = initialOverlap
-  })
-
-  $effect(() => {
-    if (initialPhrases) phrases = initialPhrases
-  })
+  let scroller = $state<HTMLDivElement>()
+  let searchBox = $state<HTMLInputElement>()
+  const version = $derived(Math.max(docVersion, data?.version ?? 0))
+  const stale = $derived(auditStale(snapshot, version) || (!!audit && docIdOverride === undefined && editor.dirty))
 
   const refs = $derived(data?.library.items ?? [])
   const activeStyle = $derived<StyleID>(data?.style ?? 'apa7')
@@ -152,15 +134,11 @@
 
   // Compute instant client-side fallback preview if backend previews are missing for any ref.
   const computedPreviews = $derived.by(() => {
-    const out: Record<string, { text: string; dir: 'ltr' | 'rtl'; number?: number }> = {}
+    const out = new Map<string, string>()
     for (const ref of refs) {
       const fromServer = data?.previews?.[ref.id]
       if (fromServer?.text) {
-        out[ref.id] = {
-          text: fromServer.text,
-          dir: fromServer.dir === 'rtl' ? 'rtl' : 'ltr',
-          number: fromServer.number,
-        }
+        out.set(ref.id, fromServer.text)
         continue
       }
       const res = formatDocument(
@@ -168,301 +146,10 @@
         [{ raw: `[@${ref.id}]`, start: 0, end: ref.id.length + 3, items: [{ key: ref.id }] }],
         { style: activeStyle, locale: activeLocale === 'dv' ? 'dv' : 'auto' },
       )
-      const entry = res.bibliography[0]
-      out[ref.id] = {
-        text: entry?.text || ref.title || ref.id,
-        dir: entry?.dir === 'rtl' || refDir(ref) === 'rtl' ? 'rtl' : 'ltr',
-        number: entry?.number,
-      }
+      out.set(ref.id, res.bibliography[0]?.text || ref.title || ref.id)
     }
     return out
   })
-
-  const groupedFindings = $derived.by(() => {
-    const list = audit?.findings ?? []
-    return {
-      errors: list.filter(f => f.severity === 'error'),
-      warnings: list.filter(f => f.severity === 'warning'),
-      info: list.filter(f => f.severity === 'info'),
-    }
-  })
-
-  async function loadCitations(targetId = docId) {
-    if (!targetId || !isTextDoc) {
-      data = null
-      return
-    }
-    if (initialData && targetId === initialData.documentId && !loadedDocId) {
-      loadedDocId = targetId
-      data = initialData
-      return
-    }
-    const seq = ++loadSeq
-    loading = true
-    errorText = ''
-    try {
-      const res = await getDocumentCitations(targetId)
-      if (seq !== loadSeq || targetId !== docId) return
-      loadedDocId = targetId
-      data = res
-    } catch (err) {
-      if (seq !== loadSeq) return
-      errorText = errorMessage(err) || 'Could not load document citations'
-    } finally {
-      if (seq === loadSeq) loading = false
-    }
-  }
-
-  $effect(() => {
-    const id = docId
-    const ver = docVersion
-    if (!id || !isTextDoc) {
-      loadedDocId = ''
-      data = null
-      return
-    }
-    if (initialData && id === initialData.documentId) {
-      data = initialData
-      return
-    }
-    void ver
-    void loadCitations(id)
-  })
-
-  onMount(() => {
-    if (initialData) return
-    const off = Events.On('workspace:changed', ev => {
-      const payload = ev?.data as { documentIds?: string[] } | undefined
-      if (docId && payload?.documentIds?.includes(docId)) {
-        void loadCitations(docId)
-      }
-    })
-    return () => off()
-  })
-
-  function effectiveVersion(): number {
-    return Math.max(docVersion, data?.version ?? 0)
-  }
-
-  function showNotice(msg: string) {
-    noticeText = msg
-    setTimeout(() => {
-      if (noticeText === msg) noticeText = ''
-    }, 2400)
-  }
-
-  async function handleStyleChange(nextStyle: StyleID) {
-    if (!docId || saving) return
-    saving = true
-    errorText = ''
-    try {
-      data = await setCitationStyle(docId, effectiveVersion(), nextStyle, activeLocale, false)
-      showNotice(`Style set to ${STYLES.find(s => s.id === nextStyle)?.shortLabel ?? nextStyle}`)
-    } catch (err) {
-      errorText = errorMessage(err) || 'Could not update citation style'
-    } finally {
-      saving = false
-    }
-  }
-
-  async function handleInsertBibliography() {
-    if (!docId || saving) return
-    saving = true
-    errorText = ''
-    try {
-      data = await setCitationStyle(docId, effectiveVersion(), activeStyle, activeLocale, true)
-      showNotice('Bibliography block ready')
-    } catch (err) {
-      errorText = errorMessage(err) || 'Could not insert bibliography block'
-    } finally {
-      saving = false
-    }
-  }
-
-  function openAddModal() {
-    editingRef = null
-    modalTab = 'manual'
-    modalError = ''
-    modalOpen = true
-  }
-
-  function openImportModal() {
-    editingRef = null
-    modalTab = 'import'
-    modalError = ''
-    modalOpen = true
-  }
-
-  function openEditModal(ref: Reference) {
-    editingRef = ref
-    modalTab = 'manual'
-    modalError = ''
-    modalOpen = true
-  }
-
-  async function handleSaveManual(ref: Reference, editingKey: string | null) {
-    if (!docId) return
-    saving = true
-    modalError = ''
-    try {
-      if (editingKey) {
-        data = await updateReference(docId, effectiveVersion(), editingKey, ref)
-        showNotice(`Updated @${ref.id || editingKey}`)
-      } else {
-        const res = await addReference(docId, effectiveVersion(), ref)
-        data = res.citations
-        showNotice(res.duplicate ? `Already exists as @${res.existingId}` : `Added @${res.reference.id}`)
-      }
-      modalOpen = false
-    } catch (err) {
-      modalError = errorMessage(err) || 'Could not save reference'
-    } finally {
-      saving = false
-    }
-  }
-
-  async function handleImportRaw(format: ReferenceFormat, raw: string) {
-    if (!docId) return
-    saving = true
-    modalError = ''
-    try {
-      const res = await importReferences(docId, effectiveVersion(), format, raw)
-      data = res.citations
-      modalOpen = false
-      const skippedPart = res.skipped.length ? `, ${res.skipped.length} duplicate(s) skipped` : ''
-      showNotice(`Imported ${res.added.length} reference${res.added.length === 1 ? '' : 's'}${skippedPart}`)
-    } catch (err) {
-      modalError = errorMessage(err) || 'Could not import references'
-    } finally {
-      saving = false
-    }
-  }
-
-  async function handleExport(format: ExportReferenceFormat): Promise<string> {
-    if (!docId) return ''
-    return exportReferences(docId, format)
-  }
-
-  async function handleDelete(key: string, force: boolean) {
-    if (!docId || saving) return
-    const count = citeCounts[key] ?? 0
-    if (count > 0 && !force && confirmDeleteKey !== key) {
-      confirmDeleteKey = key
-      return
-    }
-    saving = true
-    errorText = ''
-    try {
-      data = await removeReference(docId, effectiveVersion(), key, count > 0)
-      confirmDeleteKey = ''
-      showNotice(`Removed @${key}`)
-    } catch (err) {
-      errorText = errorMessage(err) || 'Could not remove reference'
-    } finally {
-      saving = false
-    }
-  }
-
-  function insertCiteKey(key: string) {
-    const syntax = `[@${key}]`
-    if (onInsertCitation) {
-      onInsertCitation(syntax, key)
-      showNotice(`Inserted ${syntax}`)
-      return
-    }
-    const bridge = editorBridge.current
-    if (bridge && bridge.documentId === docId) {
-      const sel = bridge.getSelection()
-      const start = sel?.start ?? docBody.length
-      const end = sel?.end ?? docBody.length
-      if (bridge.replaceRange(start, end, syntax)) {
-        showNotice(`Inserted ${syntax}`)
-        return
-      }
-    }
-    void copyText(syntax, `insert:${key}`)
-    showNotice(`Copied ${syntax}`)
-  }
-
-  async function copyText(text: string, token: string) {
-    try {
-      await Clipboard.SetText(text)
-    } catch {
-      await navigator.clipboard?.writeText(text)
-    }
-    copiedKey = token
-    setTimeout(() => {
-      if (copiedKey === token) copiedKey = ''
-    }, 1600)
-  }
-
-  function jumpToLine(line?: number) {
-    if (!line || line < 1) return
-    if (onJumpToLine) {
-      onJumpToLine(line)
-      return
-    }
-    const bridge = editorBridge.current
-    if (!bridge || bridge.documentId !== docId || !bridge.scrollToOffset) return
-    const lines = docBody.split('\n')
-    let offset = 0
-    const limit = Math.min(line - 1, lines.length)
-    for (let i = 0; i < limit; i++) {
-      offset += (lines[i]?.length ?? 0) + 1
-    }
-    bridge.scrollToOffset(offset)
-  }
-
-  async function runAudit() {
-    if (!docId || auditing) return
-    auditing = true
-    errorText = ''
-    try {
-      audit = await auditDocumentCitations(docId)
-    } catch (err) {
-      errorText = errorMessage(err) || 'Could not run citation audit'
-    } finally {
-      auditing = false
-    }
-  }
-
-  async function runOverlapCheck() {
-    if (!docId || checkingOverlap) return
-    checkingOverlap = true
-    errorText = ''
-    try {
-      overlap = await checkDocumentPhraseOverlap({ documentId: docId })
-    } catch (err) {
-      errorText = errorMessage(err) || 'Could not check local source overlap'
-    } finally {
-      checkingOverlap = false
-    }
-  }
-
-  async function runExtractPhrases() {
-    if (!docId || extractingPhrases) return
-    extractingPhrases = true
-    errorText = ''
-    try {
-      phrases = await extractDocumentExactPhrases(docId, 8)
-    } catch (err) {
-      errorText = errorMessage(err) || 'Could not extract verification phrases'
-    } finally {
-      extractingPhrases = false
-    }
-  }
-
-  async function copyPhraseQuery(query: string, idx: number) {
-    try {
-      await Clipboard.SetText(query)
-    } catch {
-      await navigator.clipboard?.writeText(query)
-    }
-    copiedPhraseIdx = idx
-    setTimeout(() => {
-      if (copiedPhraseIdx === idx) copiedPhraseIdx = -1
-    }, 1600)
-  }
 
   function provenanceLabel(ref: Reference): string {
     if (ref.edzet?.trailDocId) return 'Browser Trail'
@@ -497,551 +184,645 @@
     }
   }
 
-  function findingTitle(finding: AuditFinding): string {
-    return finding.code.replaceAll('_', ' ')
+  const refIndex = $derived(new Map(refs.map(ref => [ref.id, ref])))
+  const filters = [
+    ['all', 'All'], ['error', 'Errors'], ['warning', 'Warnings'], ['info', 'Info'], ['ignored', 'Ignored'],
+  ] as const
+  const rows = $derived(issueRows([
+    ...(audit?.findings ?? []),
+    ...(overlap?.matches ?? []).map((match): Issue => ({
+      code: match.status, message: overlapLabel(match), line: match.line, excerpt: match.matchedText,
+      severity: match.severity === 'high' ? 'error' : 'warning', match,
+    })),
+  ]))
+  const active = $derived(filterRows(rows, snapshot.dismissed, 'all'))
+  const closed = $derived(rows.filter(row => snapshot.dismissed[row.id]))
+  const filtered = $derived(filterRows(rows, snapshot.dismissed, snapshot.filter))
+  const rank = { error: 0, warning: 1, info: 2 }
+  const auditRows = $derived(filtered.filter(row => !row.issue.match)
+    .sort((a, b) => rank[a.issue.severity] - rank[b.issue.severity]))
+  const matches = $derived(snapshot.filter === 'all'
+    ? rows.filter(({ id, issue }) => issue.match && !snapshot.dismissed[id])
+    : filtered.filter(row => row.issue.match))
+
+  const fieldLabels: Record<string, string> = {
+    issued: 'year', 'container-title': 'container title', 'publisher-place': 'publisher place',
+  }
+  const titles: Record<string, string> = {
+    orphan_citation: 'Unknown citation', uncited_reference: 'Uncited reference',
+    malformed_doi: 'Invalid DOI', duplicate_reference: 'Possible duplicate',
+    missing_quote_locator: 'Missing quote locator', quote_mismatch: 'Quote mismatch',
+    unverified_source: 'Unverified source', uncited_claim: 'Uncited claim',
+  }
+
+  function fieldLabel(f: Issue) {
+    return f.code === 'malformed_doi' ? 'DOI' : fieldLabels[f.field ?? ''] ?? f.field ?? 'field'
+  }
+
+  function issueTitle(f: Issue) {
+    return f.code === 'missing_field' ? 'Missing ' + fieldLabel(f) : titles[f.code] ?? f.message
+  }
+
+  $effect.pre(() => {
+    const current = session
+    untrack(() => {
+      loadSeq++
+      data = initialData?.documentId === docId ? initialData : null
+      if (initialAudit && !current.value.auditReport) current.update({ auditReport: initialAudit, auditedVersion: docVersion })
+      if (initialOverlap && !current.value.overlapReport) current.update({ overlapReport: initialOverlap, overlapVersion: docVersion })
+      phrases = initialPhrases
+      loading = attempted = expanded = modalOpen = saving = extractingPhrases = false
+      search = confirmDeleteKey = errorText = noticeText = ''
+      if (scroller) scroller.scrollTop = 0
+    })
+  })
+
+  async function loadCitations(id: string) {
+    const seq = ++loadSeq
+    loading = true
+    try {
+      const result = await getDocumentCitations(id)
+      if (seq === loadSeq && id === docId && result.version >= (data?.version ?? 0)) data = result
+    } catch (err) {
+      if (seq === loadSeq) errorText = errorMessage(err)
+    } finally {
+      if (seq === loadSeq) loading = false
+    }
+  }
+
+  $effect(() => {
+    void docVersion
+    if (docId && isTextDoc && !initialData) void loadCitations(docId)
+  })
+
+  onMount(() => {
+    if (initialData) return
+    return Events.On('workspace:changed', ev => {
+      const payload = ev?.data as { documentIds?: string[] } | undefined
+      if (docId && payload?.documentIds?.includes(docId)) void loadCitations(docId)
+    })
+  })
+
+  $effect(() => {
+    if (tab === 'integrity' && !audit && !attempted && data && (refs.length || Object.keys(citeCounts).length || docBody.includes('[@'))) {
+      attempted = true
+      untrack(() => void runAudit())
+    }
+  })
+
+  function showNotice(message: string) {
+    noticeText = message
+    setTimeout(() => { if (noticeText === message) noticeText = '' }, 2200)
+  }
+
+  async function savedVersion(id: string) {
+    if (docIdOverride === undefined && !await editor.flush()) throw new Error('Save this document before checking citations.')
+    if (id !== docId) throw new Error('Document changed.')
+    return version
+  }
+
+  async function runAudit(force = false) {
+    const target = session
+    if (target.auditing && !force) return
+    const request = ++target.auditSequence
+    target.auditing = true
+    errorText = ''
+    try {
+      const auditedVersion = await savedVersion(target.documentId)
+      const auditReport = await auditDocumentCitations(target.documentId)
+      if (request === target.auditSequence) target.update({ auditReport, auditedVersion, auditedAt: new Date().toISOString() })
+    } catch (err) {
+      if (target === session && request === target.auditSequence) errorText = errorMessage(err)
+    } finally {
+      if (request === target.auditSequence) target.auditing = false
+    }
+  }
+
+  async function runOverlapCheck() {
+    const target = session
+    target.checkingOverlap = true
+    errorText = ''
+    try {
+      const overlapVersion = await savedVersion(target.documentId)
+      const overlapReport = await checkDocumentPhraseOverlap({ documentId: target.documentId })
+      target.update({ overlapReport, overlapVersion, overlapAt: new Date().toISOString() })
+    } catch (err) {
+      if (target === session) errorText = errorMessage(err)
+    } finally {
+      target.checkingOverlap = false
+    }
+  }
+
+  async function extractPhrases() {
+    const id = docId
+    extractingPhrases = true
+    errorText = ''
+    try {
+      await savedVersion(id)
+      const result = await extractDocumentExactPhrases(id, 8)
+      if (id === docId) phrases = result
+    } catch (err) {
+      if (id === docId) errorText = errorMessage(err)
+    } finally {
+      if (id === docId) extractingPhrases = false
+    }
+  }
+
+  function openReference(key = '', field = '', mode: 'manual' | 'import' = 'manual') {
+    editingRef = refIndex.get(key) ?? null
+    initialKey = key
+    modalTab = mode
+    focusField = field || 'title'
+    modalError = ''
+    modalOpen = true
+  }
+
+  function editFinding(f: Issue) {
+    openReference(f.citeKey, f.code === 'malformed_doi' ? 'DOI' : f.field)
+  }
+
+  async function mutate(action: (id: string, v: number) => Promise<DocumentCitations>, message: string | (() => string)) {
+    if (saving) return
+    const target = session
+    saving = true
+    errorText = modalError = ''
+    try {
+      const v = await savedVersion(target.documentId)
+      const result = await action(target.documentId, v)
+      if (target !== session) return
+      data = result
+      modalOpen = false
+      confirmDeleteKey = ''
+      showNotice(typeof message === 'string' ? message : message())
+      if (audit || tab === 'integrity') void runAudit(true)
+    } catch (err) {
+      if (target !== session) return
+      if (modalOpen) modalError = errorMessage(err)
+      else errorText = errorMessage(err)
+    } finally {
+      if (target === session) saving = false
+    }
+  }
+
+  function saveManual(ref: Reference, editingKey: string | null) {
+    return mutate(async (id, v) => {
+      if (editingKey) return updateReference(id, v, editingKey, ref)
+      const result = await addReference(id, v, ref)
+      if (result.duplicate) throw new Error('Already in the library as @' + result.existingId)
+      return result.citations
+    }, editingKey ? 'Reference updated' : 'Reference added')
+  }
+
+  function importRaw(format: ReferenceFormat, raw: string) {
+    let summary = ''
+    return mutate(async (id, v) => {
+      const result = await importReferences(id, v, format, raw)
+      summary = 'Imported ' + result.added.length + (result.skipped.length ? ' · Skipped ' + result.skipped.length + ' duplicates' : '')
+      return result.citations
+    }, () => summary)
+  }
+
+  function changeStyle(style: StyleID, bibliography = false) {
+    void mutate((id, v) => setCitationStyle(id, v, style, activeLocale, bibliography),
+      bibliography ? 'Bibliography ready' : 'Citation style updated')
+  }
+
+  function markVerified(ref: Reference) {
+    void mutate((id, v) => updateReference(id, v, ref.id, verifiedReference(ref)), 'Source verified')
+  }
+
+  async function insertCiteKey(key: string) {
+    const id = docId
+    const syntax = '[@' + key + ']'
+    let ok: boolean | void
+    if (onInsertCitation) ok = await onInsertCitation(syntax, key)
+    else {
+      const bridge = editorBridge.current
+      const at = bridge?.getSelection()?.end ?? docBody.length
+      ok = bridge?.documentId === id && bridge.replaceRange(at, at, syntax)
+    }
+    if (id !== docId) return
+    if (ok === false) {
+      errorText = 'Citation could not be inserted. Select an editable paragraph and try again.'
+      return
+    }
+    showNotice('Inserted ' + syntax)
+    if (audit) void runAudit(true)
+  }
+
+  async function jump(line: number, choose = false) {
+    const id = docId
+    const ok = line > 0 ? await onJumpToLine?.(line) : false
+    if (id !== docId) return
+    if (!onJumpToLine || ok === false) {
+      errorText = 'Could not reach this line. Check the editor and re-run the audit.'
+      return
+    }
+    errorText = ''
+    if (choose) {
+      search = ''
+      session.update({ tab: 'references' })
+      await tick()
+      searchBox?.focus()
+    }
+  }
+
+  function visitFinding(f: Issue, choose = false) {
+    if (!f.line) return editFinding(f)
+    const outdated = f.match ? snapshot.overlapVersion !== version || editor.dirty : stale
+    return jump(outdated ? locateFinding(docBody, f) ?? 0 : f.line, choose)
+  }
+
+  function visitReference(ref: Reference) {
+    const line = locateFinding(docBody, { citeKey: ref.id })
+    if (line) void jump(line)
+    else openReference(ref.id)
+  }
+
+  async function copyText(text: string, token: string) {
+    try {
+      if (!await Clipboard.SetText(text)) throw new Error('Could not copy to the clipboard.')
+      copiedKey = token
+      setTimeout(() => { if (copiedKey === token) copiedKey = '' }, 1600)
+    } catch (err) {
+      errorText = errorMessage(err)
+    }
+  }
+
+  function openURL(url: string) {
+    if (!/^https?:\/\//i.test(url.trim())) {
+      errorText = 'Edit the source to provide an HTTP or HTTPS address.'
+      return
+    }
+    void Browser.OpenURL(url.trim()).catch(err => { errorText = errorMessage(err) })
+  }
+
+  function selectFilter(filter: SeverityFilter) {
+    session.update({ filter })
+    if (scroller) scroller.scrollTop = 0
   }
 </script>
 
+{#snippet removeControl(key: string, label: boolean)}
+  {#if confirmDeleteKey === key}
+    <span class="confirm">
+      {(citeCounts[key] ?? 0) > 0 ? 'Cited in text. Remove?' : 'Remove?'}
+      <button class="danger" disabled={saving}
+        onclick={() => mutate((id, v) => removeReference(id, v, key, !!citeCounts[key]), 'Reference removed')}>Remove</button>
+      <button onclick={() => { confirmDeleteKey = '' }}>Cancel</button>
+    </span>
+  {:else}
+    <button title={'Remove @' + key} aria-label={'Remove @' + key} onclick={() => { confirmDeleteKey = key }}>
+      {#if label}Remove{:else}<Trash2 size={14} />{/if}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet finding(f: Issue, id: string)}
+  {@const ref = f.citeKey ? refIndex.get(f.citeKey) : undefined}
+  {@const decision = snapshot.dismissed[id]}
+  {@const context = f.excerpt || ref?.title || f.message}
+  {@const location = f.line ? 'Jump to line ' + f.line : 'Edit @' + f.citeKey}
+  {@const visit = () => visitFinding(f)}
+  <article class="entry" data-severity={f.severity}>
+    <div class="heading">
+      <button class="subject" title={location} onclick={visit}>
+        {#if f.match?.status === 'QUOTED_VERIFIED'}<Check size={15} />
+        {:else if f.severity === 'error'}<CircleAlert size={15} />
+        {:else if f.severity === 'warning'}<AlertTriangle size={15} />
+        {:else}<Info size={15} />{/if}
+        {issueTitle(f)}
+      </button>
+      {#if f.citeKey}
+        <button class="key" title={(ref ? 'Edit @' : 'Add @') + f.citeKey} disabled={loading && !data}
+          onclick={() => editFinding(f)}>@{f.citeKey}</button>
+      {/if}
+      {#if f.line}
+        <button class="location" title={location} onclick={visit}>Line {f.line}<ArrowUpRight size={12} /></button>
+      {/if}
+    </div>
+    <button class="excerpt" class:quote={!!f.match} title={location} dir="auto" data-selectable onclick={visit}>{context}</button>
+    {#if f.match}
+      <p>{sourceKindLabel(f.match.sourceKind)} · <bdi dir="auto">{f.match.sourceTitle}</bdi> · {f.match.wordCount} words</p>
+    {:else if f.code === 'duplicate_reference'}
+      <p dir="auto">{f.message}</p>
+    {:else if f.code === 'malformed_doi' && ref?.DOI}
+      <p dir="auto">{ref.DOI}</p>
+    {/if}
+    <div class="actions">
+      {#if decision}
+        <span>{decision.status === 'resolved' ? 'Resolved' : 'Ignored'}</span>
+        <button class="action end" onclick={() => session.decide(id)}><Undo2 size={13} />Restore</button>
+      {:else}
+        {#if f.code === 'uncited_reference' && ref}
+          <button class="action" onclick={() => insertCiteKey(ref.id)}>Insert [@{ref.id}]</button>
+          {@render removeControl(ref.id, true)}
+        {:else if f.code === 'unverified_source' && ref}
+          <button class="action" disabled={saving} onclick={() => markVerified(ref)}>Mark verified</button>
+          {#if ref.URL}
+            <button onclick={() => openURL(ref.URL!)}>Open URL<ExternalLink size={11} /></button>
+          {/if}
+        {:else if f.match || f.code === 'uncited_claim' || f.code === 'quote_mismatch' || f.code === 'missing_quote_locator'}
+          <button class="action" onclick={visit}>Jump</button>
+          {#if !f.match && f.line}
+            <button title="Choose a reference for this paragraph" onclick={() => visitFinding(f, true)}>Insert cite</button>
+          {/if}
+        {:else if f.citeKey}
+          <button class="action" title={(ref ? 'Edit @' : 'Add @') + f.citeKey} disabled={loading && !data}
+            onclick={() => editFinding(f)}>
+            {#if !ref}Add @{f.citeKey}
+            {:else if f.field || f.code === 'malformed_doi'}Edit {fieldLabel(f)}
+            {:else}Edit @{f.citeKey}{/if}
+          </button>
+          {#if f.line}<button onclick={visit}>Jump</button>{/if}
+        {/if}
+        <button class="end" onclick={() => session.decide(id, 'ignored')}>Ignore</button>
+        <button class="resolve" title="Mark resolved" aria-label="Mark resolved" onclick={() => session.decide(id, 'resolved')}><Check size={15} /></button>
+      {/if}
+    </div>
+  </article>
+{/snippet}
+
 <section class="citations-panel" dir="ltr" lang="en" aria-label="Citations and Academic Integrity">
   {#if !isTextDoc || !docId}
-    <div class="empty-doc">
-      <BookMarked size={22} strokeWidth={1.6} aria-hidden="true" />
-      <p>Open a document to manage citations, bibliographies, and integrity checks.</p>
-    </div>
+    <div class="empty"><BookMarked size={20} />Open a document to manage citations.</div>
   {:else}
-    <header class="panel-header">
-      <div class="style-row">
-        <label class="sr-only" for="citation-style-select">Citation style</label>
-        <select
-          id="citation-style-select"
-          class="style-select"
-          aria-label="Citation style"
-          value={activeStyle}
-          disabled={saving}
-          onchange={event => void handleStyleChange(event.currentTarget.value as StyleID)}
-        >
-          {#each STYLES as item (item.id)}
-            <option value={item.id}>{item.label}</option>
+    <header>
+      <div class="toolbar">
+        <select aria-label="Citation style" title={STYLES.find(item => item.id === activeStyle)?.label}
+          value={activeStyle} disabled={saving} onchange={e => changeStyle(e.currentTarget.value as StyleID)}>
+          {#each STYLES as item}
+            <option value={item.id}>{item.shortLabel}</option>
           {/each}
         </select>
-      </div>
-
-      <div class="action-row">
-        <button type="button" class="sm" title="Add reference manually" onclick={openAddModal}>
-          <Plus size={14} strokeWidth={1.75} />Add
-        </button>
-        <button type="button" class="ghost sm" title="Import BibTeX, RIS, or CSL-JSON" onclick={openImportModal}>
-          <FileUp size={14} strokeWidth={1.75} />Import
-        </button>
-        <button
-          type="button"
-          class="ghost sm"
-          title="Insert bibliography block into document"
-          disabled={saving}
-          onclick={() => void handleInsertBibliography()}
-        >
-          <ListEnd size={14} strokeWidth={1.75} />Bibliography
+        <button title="Add reference" onclick={() => openReference()}><Plus size={14} />Add</button>
+        <button title="Import or export references" onclick={() => openReference('', '', 'import')}><FileUp size={14} />Import</button>
+        <button title="Insert bibliography block" disabled={saving} onclick={() => changeStyle(activeStyle, true)}>
+          <ListEnd size={14} />Bibliography
         </button>
       </div>
-
-      <div class="tab-bar" role="tablist" aria-label="Citations views">
-        <button
-          type="button"
-          role="tab"
-          class="tab-btn"
-          aria-selected={tab === 'references'}
-          onclick={() => { tab = 'references' }}
-        >
-          <span>References</span>
-          <span class="tab-count">{refs.length}</span>
+      <nav aria-label="Citations views">
+        <button aria-pressed={tab === 'references'} onclick={() => session.update({ tab: 'references' })}>References <span>{refs.length}</span></button>
+        <button aria-pressed={tab === 'integrity'} onclick={() => session.update({ tab: 'integrity' })}>
+          Integrity {#if audit || overlap}<span>{active.length}</span>{/if}
         </button>
-        <button
-          type="button"
-          role="tab"
-          class="tab-btn"
-          aria-selected={tab === 'integrity'}
-          onclick={() => { tab = 'integrity' }}
-        >
-          <span>Integrity &amp; Overlap</span>
-          {#if audit && (audit.summary.errors + audit.summary.warnings) > 0}
-            <span class="tab-count">{audit.summary.errors + audit.summary.warnings}</span>
-          {/if}
-        </button>
-      </div>
+      </nav>
     </header>
 
     {#if errorText}
-      <div class="notice error" role="alert">{errorText}</div>
+      <div class="notice error" role="alert">{errorText}<button onclick={() => { errorText = '' }}>Dismiss</button></div>
     {:else if noticeText}
-      <div class="notice ok" role="status">{noticeText}</div>
+      <div class="notice" role="status">{noticeText}</div>
     {/if}
 
     {#if tab === 'references'}
       <div class="search-bar">
-        <div class="search-wrap">
-          <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-          <input
-            type="search"
-            class="search-input"
-            dir="auto"
-            placeholder="Filter by key, author, title…"
-            aria-label="Filter references"
-            bind:value={search}
-          />
-        </div>
+        <label><Search size={15} />
+          <input type="search" dir="auto" placeholder="Search key, author or title" aria-label="Filter references"
+            bind:this={searchBox} bind:value={search} />
+        </label>
       </div>
-
       <div class="refs-scroll panel-scroll">
-        {#if loading && !data}
-          <div class="empty-list">
-            <LoaderCircle size={16} class="spin" aria-hidden="true" />
-            <span>Loading references…</span>
-          </div>
-        {:else if filteredRefs.length === 0}
-          <div class="empty-list">
-            <BookPlus size={20} strokeWidth={1.6} aria-hidden="true" />
-            <p>{refs.length === 0 ? 'No references yet. Add a verified source or import BibTeX/RIS.' : 'No references match your search.'}</p>
-            {#if refs.length === 0}
-              <div class="empty-actions">
-                <button type="button" class="sm" onclick={openAddModal}><Plus size={14} strokeWidth={1.75} />Add</button>
-                <button type="button" class="ghost sm" onclick={openImportModal}><FileUp size={14} strokeWidth={1.75} />Import</button>
-              </div>
-            {/if}
-          </div>
+        {#each filteredRefs as ref (ref.id)}
+          {@const count = citeCounts[ref.id] ?? 0}
+          {@const preview = computedPreviews.get(ref.id) || ref.title}
+          {@const provenance = provenanceLabel(ref)}
+          <article class="entry reference">
+            <div class="heading">
+              <button class="key" title={'Edit @' + ref.id} onclick={() => openReference(ref.id)}>@{ref.id}</button>
+              <span class="end">{provenance}</span>
+              {#if count}
+                <button title="Jump to first citation" onclick={() => visitReference(ref)}>{count} {count === 1 ? 'cite' : 'cites'}<ArrowUpRight size={12} /></button>
+              {:else}<span>Uncited</span>{/if}
+            </div>
+            <button class="excerpt" dir="auto" data-selectable title={count ? 'Jump to first citation' : 'Edit reference'}
+              onclick={() => visitReference(ref)}>{preview}</button>
+            <div class="actions">
+              <button class="action" title={'Insert [@' + ref.id + ']'} onclick={() => insertCiteKey(ref.id)}><Quote size={13} />Insert</button>
+              <button class="end" title="Edit reference" aria-label={'Edit @' + ref.id} onclick={() => openReference(ref.id)}><Pencil size={14} /></button>
+              <button title="Copy formatted reference" aria-label={'Copy formatted ' + ref.id} onclick={() => copyText(preview, ref.id)}>
+                {#if copiedKey === ref.id}<Check size={14} />{:else}<Copy size={14} />{/if}
+              </button>
+              {@render removeControl(ref.id, false)}
+            </div>
+          </article>
         {:else}
-          <div class="ref-list">
-            {#each filteredRefs as ref (ref.id)}
-              {@const count = citeCounts[ref.id] ?? 0}
-              {@const preview = computedPreviews[ref.id]}
-              {@const prov = provenanceLabel(ref)}
-              <article class="ref-card">
-                <div class="ref-card-head">
-                  <span class="citekey">@{ref.id}</span>
-                  <div class="ref-badges">
-                    {#if prov}
-                      <span class="badge prov" title="Verified source provenance">
-                        <Globe size={11} strokeWidth={1.75} aria-hidden="true" />{prov}
-                      </span>
-                    {/if}
-                    <span class="badge" class:uncited={count === 0}>
-                      {count > 0 ? `${count} ${count === 1 ? 'cite' : 'cites'}` : 'Uncited'}
-                    </span>
-                  </div>
-                </div>
-
-                <p class="ref-preview" dir={preview?.dir ?? 'auto'} data-selectable>
-                  {preview?.text ?? ref.title}
-                </p>
-
-                {#if confirmDeleteKey === ref.id}
-                  <div class="confirm-row">
-                    <span>Cited {count}× — remove anyway?</span>
-                    <div class="confirm-btns">
-                      <button type="button" class="ghost sm danger" onclick={() => void handleDelete(ref.id, true)}>Remove</button>
-                      <button type="button" class="ghost sm" onclick={() => { confirmDeleteKey = '' }}>Cancel</button>
-                    </div>
-                  </div>
-                {:else}
-                  <div class="ref-actions">
-                    <button
-                      type="button"
-                      class="ghost sm"
-                      title={`Insert [@${ref.id}]`}
-                      onclick={() => insertCiteKey(ref.id)}
-                    >
-                      <Quote size={13} strokeWidth={1.75} />Insert
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm icon"
-                      aria-label={`Edit ${ref.id}`}
-                      title="Edit reference"
-                      onclick={() => openEditModal(ref)}
-                    >
-                      <Pencil size={13} strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm icon"
-                      aria-label={`Copy formatted ${ref.id}`}
-                      title="Copy formatted reference"
-                      onclick={() => void copyText(preview?.text ?? ref.title, `copy:${ref.id}`)}
-                    >
-                      {#if copiedKey === `copy:${ref.id}`}
-                        <Check size={13} strokeWidth={1.75} />
-                      {:else}
-                        <Copy size={13} strokeWidth={1.75} />
-                      {/if}
-                    </button>
-                    <button
-                      type="button"
-                      class="ghost sm icon danger"
-                      aria-label={`Delete ${ref.id}`}
-                      title="Delete reference"
-                      onclick={() => void handleDelete(ref.id, false)}
-                    >
-                      <Trash2 size={13} strokeWidth={1.75} />
-                    </button>
-                  </div>
-                {/if}
-              </article>
+          <div class="empty">{loading ? 'Loading references…' : refs.length ? 'No matching references.' : 'Add or import your first reference.'}</div>
+        {/each}
+      </div>
+    {:else}
+      <div class="audit-header">
+        <div class="heading">
+          <h3>Citation audit</h3>
+          {#if !stale}
+            <button class="end" disabled={session.auditing} onclick={() => runAudit()}>
+              <RefreshCw size={12} />{session.auditing ? 'Checking…' : audit ? 'Re-run' : 'Run audit'}
+            </button>
+          {/if}
+        </div>
+        {#if stale}
+          <div class="stale">Document edited since last audit ·
+            <button class="action" disabled={session.auditing} onclick={() => runAudit()}>{session.auditing ? 'Checking…' : 'Re-run'}</button>
+          </div>
+        {/if}
+        {#if audit || overlap}
+          <div class="filters">
+            {#each filters as [value, label]}
+              <button aria-pressed={snapshot.filter === value} onclick={() => selectFilter(value)}>
+                {label} {filterRows(rows, snapshot.dismissed, value).length}
+              </button>
             {/each}
           </div>
         {/if}
       </div>
-    {:else}
-      <div class="panel-scroll">
-        <div class="integrity-stack">
-          <!-- Citation Audit Section -->
-          <section class="integrity-card">
-            <div class="section-head">
-              <h3>Citation Audit</h3>
-              <button type="button" class="sm" disabled={auditing} onclick={() => void runAudit()}>
-                {#if auditing}
-                  <LoaderCircle size={13} class="spin" />Auditing…
-                {:else}
-                  Run Audit
-                {/if}
-              </button>
-            </div>
-
-            {#if audit}
-              <div class="metrics-row">
-                <span class="metric" class:has-issue={audit.summary.errors > 0}>{audit.summary.errors} {audit.summary.errors === 1 ? 'error' : 'errors'}</span>
-                <span class="metric" class:has-warn={audit.summary.warnings > 0}>{audit.summary.warnings} {audit.summary.warnings === 1 ? 'warning' : 'warnings'}</span>
-                <span class="metric">{audit.summary.info} info</span>
-              </div>
-
-              {#if audit.findings.length === 0}
-                <p class="clean-note">
-                  <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
-                  No citation issues detected across {audit.summary.totalCitations} citations.
-                </p>
-              {:else}
-                {#each [
-                  { key: 'errors', label: 'Errors', items: groupedFindings.errors },
-                  { key: 'warnings', label: 'Warnings', items: groupedFindings.warnings },
-                  { key: 'info', label: 'Advisory & Info', items: groupedFindings.info },
-                ] as group (group.key)}
-                  {#if group.items.length > 0}
-                    <div class="finding-group">
-                      <h4 class="group-label">{group.label} ({group.items.length})</h4>
-                      <div class="finding-list">
-                        {#each group.items as f, idx (f.code + ':' + (f.citeKey ?? '') + ':' + (f.line ?? idx))}
-                          <div class="finding-item" data-severity={f.severity}>
-                            <div class="finding-top">
-                              <span class="finding-code">
-                                {#if f.severity === 'error'}
-                                  <CircleAlert size={13} strokeWidth={1.75} aria-hidden="true" />
-                                {:else if f.severity === 'warning'}
-                                  <AlertTriangle size={13} strokeWidth={1.75} aria-hidden="true" />
-                                {:else}
-                                  <Info size={13} strokeWidth={1.75} aria-hidden="true" />
-                                {/if}
-                                <span>{findingTitle(f)}</span>
-                              </span>
-                              {#if f.line}
-                                <button
-                                  type="button"
-                                  class="ghost sm line-jump"
-                                  title={`Jump to line ${f.line}`}
-                                  onclick={() => jumpToLine(f.line)}
-                                >Line {f.line}</button>
-                              {:else if f.citeKey}
-                                <span class="citekey">@{f.citeKey}</span>
-                              {/if}
-                            </div>
-                            <p class="finding-msg" dir="auto">{f.message}</p>
-                            {#if f.suggestedFix}
-                              <p class="finding-fix" dir="auto">{f.suggestedFix}</p>
-                            {/if}
-                          </div>
-                        {/each}
-                      </div>
-                    </div>
-                  {/if}
-                {/each}
-              {/if}
-            {:else}
-              <p class="muted-note">
-                Checks orphan citations, uncited references, missing style fields, malformed DOIs, quote locators, and Browser Trail quote fidelity.
-              </p>
+      <div class="panel-scroll" bind:this={scroller}>
+        {#if snapshot.filter !== 'ignored'}
+          {#each auditRows as { issue, id } (id)}
+            {@render finding(issue, id)}
+          {:else}
+            {#if !audit}
+              <p class="empty">{session.auditing ? 'Checking citations…' : 'Check references, quotations and uncited claims offline.'}</p>
+            {:else if !filtered.length}
+              <p class="empty">{snapshot.filter === 'all' ? 'No active issues.' : 'No issues match this filter.'}</p>
             {/if}
-          </section>
+          {/each}
 
-          <!-- Local Source Overlap Section -->
-          <section class="integrity-card">
-            <div class="section-head">
+          <section class="secondary">
+            <div class="heading">
               <h3>Local Source Overlap</h3>
-            </div>
-
-            <div class="scope-banner" role="note">
-              <Info size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{overlap?.scopeDisclaimer || OVERLAP_SCOPE_DISCLAIMER}</span>
-            </div>
-
-            <div class="overlap-actions">
-              <button type="button" class="sm" disabled={checkingOverlap} onclick={() => void runOverlapCheck()}>
-                {#if checkingOverlap}
-                  <LoaderCircle size={13} class="spin" />Checking…
-                {:else}
-                  Check Overlap
-                {/if}
-              </button>
-              <button
-                type="button"
-                class="ghost sm"
-                disabled={extractingPhrases}
-                title="Extract verbatim phrases for manual web verification"
-                onclick={() => void runExtractPhrases()}
-              >
-                {#if extractingPhrases}
-                  <LoaderCircle size={13} class="spin" />Extracting…
-                {:else}
-                  Web Check Phrases
-                {/if}
+              <button class="action end" disabled={session.checkingOverlap} onclick={runOverlapCheck}>
+                {session.checkingOverlap ? 'Checking…' : overlap ? 'Re-check' : 'Check'}
               </button>
             </div>
-
+            <p>{overlap?.scopeDisclaimer || OVERLAP_SCOPE_DISCLAIMER}</p>
             {#if overlap}
-              <div class="metrics-row">
-                <span class="metric">{overlap.sourcesScanned} local sources</span>
-                <span class="metric" class:has-issue={overlap.highCount > 0}>{overlap.highCount} uncited</span>
-                <span class="metric" class:has-warn={overlap.mediumCount > 0}>{overlap.mediumCount} unquoted</span>
-                <span class="metric">{overlap.verifiedCount} verified</span>
-              </div>
-
-              {#if overlap.matches.length === 0}
-                <p class="clean-note">
-                  <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
-                  No exact-phrase overlaps found across local sources.
-                </p>
+              <p>{overlap.sourcesScanned} local sources · {overlap.verifiedCount} verified
+                {#if snapshot.overlapVersion !== version} · Document edited{/if}</p>
+              {#each matches as { issue, id } (id)}
+                {@render finding(issue, id)}
               {:else}
-                <div class="overlap-list">
-                  {#each overlap.matches as m, idx (m.sourceId + ':' + m.line + ':' + m.startOffset + ':' + idx)}
-                    <article class="overlap-item" data-status={m.status}>
-                      <div class="finding-top">
-                        <span class="status-tag" data-status={m.status}>{overlapLabel(m)}</span>
-                        {#if m.line}
-                          <button
-                            type="button"
-                            class="ghost sm line-jump"
-                            title={`Jump to line ${m.line}`}
-                            onclick={() => jumpToLine(m.line)}
-                          >Line {m.line}</button>
-                        {/if}
-                      </div>
-                      <blockquote class="matched-quote" dir="auto" data-selectable>{m.matchedText}</blockquote>
-                      <div class="overlap-meta">
-                        <span class="source-chip">{sourceKindLabel(m.sourceKind)}</span>
-                        <span class="source-title" dir="auto">{m.sourceTitle}</span>
-                        <span class="word-count">{m.wordCount}w</span>
-                      </div>
-                    </article>
-                  {/each}
-                </div>
-              {/if}
-            {/if}
-
-            {#if phrases !== null}
-              <div class="phrases-block">
-                <h4 class="group-label">Web Check Phrases ({phrases.length})</h4>
-                {#if phrases.length === 0}
-                  <p class="muted-note">No uncited prose candidates long enough for exact-phrase search.</p>
-                {:else}
-                  <div class="phrase-list">
-                    {#each phrases as item, idx (item.query + ':' + item.line)}
-                      <div class="phrase-row">
-                        <div class="phrase-main">
-                          <code class="phrase-query" dir="auto" data-selectable>{item.query}</code>
-                          <span class="phrase-meta">Line {item.line} · {item.wordCount} words</span>
-                        </div>
-                        <button
-                          type="button"
-                          class="ghost sm icon"
-                          aria-label="Copy exact phrase query"
-                          title="Copy search query"
-                          onclick={() => void copyPhraseQuery(item.query, idx)}
-                        >
-                          {#if copiedPhraseIdx === idx}
-                            <Check size={13} strokeWidth={1.75} />
-                          {:else}
-                            <Copy size={13} strokeWidth={1.75} />
-                          {/if}
-                        </button>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
+                <p>No matching spans.</p>
+              {/each}
             {/if}
           </section>
-        </div>
+
+          <section class="secondary">
+            <div class="heading">
+              <h3>Web Check Phrases</h3>
+              <button class="action end" disabled={extractingPhrases} onclick={extractPhrases}>
+                {extractingPhrases ? 'Extracting…' : phrases ? 'Refresh' : 'Extract'}
+              </button>
+            </div>
+            <p>Only Search sends a phrase to the web.</p>
+            {#if phrases}
+              {#each phrases as item, i}
+                <article class="entry">
+                  <button class="excerpt" dir="auto" data-selectable onclick={() => jump(item.line)}>{item.query}</button>
+                  <div class="actions">
+                    <button onclick={() => jump(item.line)}>Line {item.line}<ArrowUpRight size={12} /></button>
+                    <button class="end" onclick={() => copyText(item.query, 'phrase:' + i)}>
+                      <Copy size={13} />{copiedKey === 'phrase:' + i ? 'Copied' : 'Copy'}
+                    </button>
+                    <button title="Search Google in your browser" onclick={() => openURL('https://www.google.com/search?q=' + encodeURIComponent(item.query))}>
+                      <ExternalLink size={13} />Search
+                    </button>
+                  </div>
+                </article>
+              {:else}<p>No phrases found.</p>{/each}
+            {/if}
+          </section>
+        {/if}
+
+        {#if snapshot.filter === 'ignored' || closed.length}
+          {@const ignored = snapshot.filter === 'ignored'}
+          <section class="secondary">
+            <div class="heading">
+              {#if ignored}
+                <h3>Ignored ({filtered.length})</h3>
+              {:else}
+                <button class="subject" aria-expanded={expanded} onclick={() => { expanded = !expanded }}>
+                  <ChevronRight size={14} />Resolved / Ignored ({closed.length})
+                </button>
+              {/if}
+              {#if ignored ? filtered.length : closed.length}
+                <button class="action end" onclick={() => session.restoreAll(ignored)}>Restore all</button>
+              {/if}
+            </div>
+            {#if ignored || expanded}
+              {#each ignored ? filtered : closed as { issue, id } (id)}
+                {@render finding(issue, id)}
+              {:else}<p>No ignored issues.</p>{/each}
+            {/if}
+          </section>
+        {/if}
       </div>
     {/if}
   {/if}
 </section>
 
-<ReferenceModal
-  open={modalOpen}
-  initialTab={modalTab}
-  {editingRef}
-  {activeStyle}
-  {activeLocale}
-  existingRefs={refs}
-  busy={saving}
-  errorMessage={modalError}
-  onSaveManual={handleSaveManual}
-  onImportRaw={handleImportRaw}
-  onExport={handleExport}
-  onClose={() => { modalOpen = false; modalError = '' }}
-/>
+<ReferenceModal open={modalOpen} initialTab={modalTab} {editingRef} {initialKey} {focusField}
+  {activeStyle} {activeLocale} existingRefs={refs} busy={saving} errorMessage={modalError}
+  onSaveManual={saveManual} onImportRaw={importRaw} onExport={format => exportReferences(docId, format)}
+  onClose={() => { modalOpen = false; modalError = '' }} />
 
 <style>
   .citations-panel {
-    flex: 1 1 0;
     display: flex;
+    flex: 1 1 0;
     flex-direction: column;
-    block-size: 100%;
-    max-block-size: 100%;
+    min-inline-size: 0;
     min-block-size: 0;
-    min-inline-size: 0;
+    block-size: 100%;
     overflow: hidden;
     background: var(--chrome);
     color: var(--ink);
-    font-family: var(--ui-font, inherit);
-    font-size: var(--fs-13);
-  }
-
-  .sr-only {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .panel-header {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px 0;
-    border-block-end: 1px solid var(--line);
-    background: var(--chrome);
-  }
-
-  .style-row {
-    display: flex;
-    min-inline-size: 0;
-  }
-  .style-select {
-    inline-size: 100%;
-    min-inline-size: 0;
-    font-size: var(--fs-13);
-    color: var(--ink);
-    border-color: var(--line);
-    background: var(--paper);
-  }
-  .style-select:focus-visible { outline: none; border-color: var(--field-line); }
-
-  .action-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .tab-bar {
-    display: flex;
-    gap: 4px;
-    margin-block-start: 2px;
-  }
-  .tab-btn {
-    flex: 1 1 0;
-    min-inline-size: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    padding: 7px 6px;
-    min-block-size: 32px;
-    border: 0;
-    border-radius: 0;
-    border-block-end: 2px solid transparent;
-    background: transparent;
-    color: var(--muted);
     font-size: var(--fs-12);
-    font-weight: 500;
-  }
-  .tab-btn:is(:focus, :focus-visible) { outline: none; color: var(--ink); }
-  .tab-btn[aria-selected='true'] {
-    color: var(--ink);
-    border-block-end-color: var(--accent);
-  }
-  .tab-count {
-    padding: 0 5px;
-    border-radius: 99px;
-    background: var(--pill);
-    color: var(--muted);
-    font-size: var(--fs-11);
+    line-height: 1.5;
     font-variant-numeric: tabular-nums;
+    container-type: inline-size;
   }
-
-  .notice {
-    flex: none;
-    margin: 8px 12px 0;
-    padding: 6px 10px;
-    border-radius: var(--r-control);
+  .citations-panel button {
+    background: transparent;
+    border: none;
+    padding: 3px 6px;
+    min-block-size: 25px;
+    gap: 4px;
+    max-inline-size: 100%;
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .citations-panel button:is(:hover, :focus-visible):enabled {
+    outline: none;
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .citations-panel button:disabled { cursor: default; }
+  .citations-panel button.action { color: var(--accent); font-weight: 600; }
+  .citations-panel button.danger, .error { color: var(--danger); }
+  .toolbar, .heading, .actions, nav, .filters, .notice, .confirm, .stale {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-inline-size: 0;
+  }
+  .end, .location { margin-inline-start: auto; }
+  header { flex: none; padding: 10px 12px 0; }
+  .toolbar { gap: 2px; margin-block-end: 10px; }
+  .toolbar button { padding-inline: 5px; min-block-size: 29px; color: var(--ink); white-space: nowrap; }
+  select {
+    flex: 1 1 70px;
+    min-inline-size: 70px;
+    inline-size: 0;
+    min-block-size: 29px;
     font-size: var(--fs-12);
+    padding: 3px 5px;
+    margin-inline-end: 3px;
+    border-color: var(--line);
+    background-color: var(--paper);
+    color: var(--ink);
+    text-overflow: ellipsis;
+    cursor: pointer;
   }
-  .notice.ok {
-    background: var(--selection);
-    color: var(--accent);
+  select:focus-visible { outline: none; border-color: var(--accent); }
+  nav { padding: 3px; background: var(--pill); border-radius: 9px; }
+  nav button { flex: 1; gap: 7px; min-block-size: 27px; }
+  nav button[aria-pressed='true'] {
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
+    font-weight: 600;
   }
-  .notice.error {
-    background: color-mix(in srgb, var(--danger, #c43e3e) 10%, var(--paper));
-    color: var(--danger, #c43e3e);
-  }
-
+  nav span { color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
+  .notice { padding: 6px 14px; overflow-wrap: anywhere; justify-content: space-between; }
   .search-bar {
     flex: none;
-    position: relative;
-    z-index: 1;
-    padding: 10px 12px;
+    padding: 11px 12px;
     border-block-end: 1px solid var(--line);
-    background: var(--chrome);
   }
-  .search-wrap {
+  .search-bar label {
     display: flex;
     align-items: center;
-    gap: 7px;
     padding-inline: 9px;
-    min-block-size: 32px;
-    border-radius: var(--r-control);
-    border: 1px solid var(--line);
     background: var(--paper);
-    color: var(--muted);
-    transition: border-color 120ms var(--ease);
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
   }
-  .search-wrap:focus-within {
-    border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
-  }
-  .search-wrap :global(svg) { flex: none; }
-  .search-input {
-    flex: 1 1 auto;
+  .search-bar label:focus-within { border-color: var(--accent); }
+  .search-bar input[type='search'] {
+    flex: 1;
     min-inline-size: 0;
-    min-block-size: 0;
-    block-size: 30px;
-    border: 0;
     padding: 0;
-    background: transparent;
-    color: var(--ink);
+    border: 0;
     font-size: var(--fs-13);
+    color: var(--ink);
+    background: transparent;
+    outline: none;
   }
-  .search-input:focus-visible { outline: none; border-color: transparent; }
-
   .panel-scroll {
     flex: 1 1 0;
     min-block-size: 0;
@@ -1049,359 +830,72 @@
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    padding: 10px 12px 16px;
+    padding-block-end: 20px;
   }
-
-  .ref-list,
-  .integrity-stack,
-  .finding-list,
-  .overlap-list,
-  .phrase-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-inline-size: 0;
-  }
-
-  .ref-card,
-  .integrity-card {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 11px;
-    border-radius: var(--r-card);
-    background: var(--paper);
-    border: 1px solid var(--line);
-    min-inline-size: 0;
-  }
-
-  .ref-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    flex-wrap: wrap;
-    min-inline-size: 0;
-  }
-  .citekey {
-    flex: none;
-    max-inline-size: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .audit-header { flex: none; padding: 12px 14px 10px; border-block-end: 1px solid var(--line); }
+  h3 { font-size: var(--fs-13); font-weight: 600; color: var(--ink); margin: 0; }
+  .stale { color: var(--muted); margin-block: 2px; }
+  .filters { margin: 6px -3px 0; gap: 2px; justify-content: space-between; }
+  .filters button {
+    font-size: var(--fs-11);
     white-space: nowrap;
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: var(--pill);
-    color: var(--accent);
-    font-family: var(--mono-font);
-    font-size: var(--fs-11);
-    font-weight: 500;
-  }
-  .ref-badges {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 6px;
-    border-radius: 5px;
+    padding-inline: 7px;
+    border-radius: 99px;
+    min-block-size: 24px;
     background: var(--surface);
+  }
+  .filters button[aria-pressed='true'] { color: var(--accent); background: var(--selection); font-weight: 600; }
+  .entry { flex: none; padding: 12px 15px 10px; }
+  .entry + .entry, .secondary { border-block-start: 1px solid var(--line); }
+  .entry:hover { background: color-mix(in srgb, var(--paper) 55%, transparent); }
+  .heading { color: var(--muted); gap: 6px; }
+  .heading .subject {
+    justify-content: flex-start;
     color: var(--ink);
-    font-size: var(--fs-11);
-    font-variant-numeric: tabular-nums;
-  }
-  .badge.uncited { color: var(--muted); }
-  .badge.prov {
-    background: var(--selection);
-    color: var(--accent);
-  }
-
-  .ref-preview {
-    margin: 0;
-    color: var(--ink);
-    font-size: var(--fs-12);
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-
-  .ref-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding-block-start: 4px;
-    border-block-start: 1px solid var(--line);
-  }
-  .ref-actions > :first-child { margin-inline-end: auto; }
-
-  .confirm-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--line);
-    font-size: var(--fs-12);
-    color: var(--danger, #c43e3e);
-  }
-  .confirm-btns { display: flex; gap: 6px; }
-
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .section-head h3 {
-    margin: 0;
     font-size: var(--fs-13);
     font-weight: 600;
-    color: var(--ink);
+    text-align: start;
+    gap: 6px;
+    padding-inline: 3px;
+    margin-inline-start: -3px;
   }
-
-  .scope-banner {
-    display: flex;
-    align-items: flex-start;
-    gap: 7px;
-    padding: 8px 9px;
-    border-radius: var(--r-control);
+  .subject :global(svg) { color: var(--muted); }
+  .subject[aria-expanded='true'] :global(svg) { transform: rotate(90deg); }
+  [data-severity='error'] .subject :global(svg) { color: var(--danger); }
+  .heading .key {
+    padding: 2px 5px;
+    min-block-size: 20px;
+    color: var(--accent);
     background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-    font-size: var(--fs-12);
-    line-height: 1.4;
+    font: 500 var(--fs-11)/1.45 var(--mono-font);
   }
-  .scope-banner :global(svg) { flex: none; margin-block-start: 2px; color: var(--accent); }
+  .heading .location, .reference .heading { font-size: var(--fs-11); }
+  .heading .location { padding-inline: 4px; margin-inline-end: -4px; white-space: nowrap; }
+  .entry .excerpt {
+    display: block;
+    text-align: start;
+    inline-size: 100%;
+    padding: 3px 0;
+    line-height: 1.55;
+    font-weight: 400;
+  }
+  .entry .excerpt:is(:hover, :focus-visible):enabled { background: transparent; color: var(--accent); }
+  .entry .excerpt:dir(rtl) { font-size: var(--fs-15); line-height: 1.85; }
+  .entry .quote { border-inline-start: 2px solid var(--bezel); border-radius: 0; padding-inline-start: 9px; }
+  .reference .excerpt, .entry .quote { color: var(--ink); }
+  .actions { margin: 4px -6px 0; gap: 2px; color: var(--muted); }
+  .actions button { min-block-size: 26px; }
+  .actions .resolve { color: var(--quiet); }
+  .reference:not(:hover, :focus-within) .actions button:not(.action, .danger) { color: var(--quiet); }
+  .confirm { margin-inline-start: auto; }
+  .secondary { padding: 14px 15px; }
+  .secondary .entry { margin-inline: -15px; padding-block-end: 5px; }
+  .secondary .entry + .entry { margin-block-start: 6px; }
+  p { margin: 4px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+  .empty { padding: 24px 20px; display: flex; justify-content: center; gap: 8px; text-align: center; color: var(--muted); }
 
-  .overlap-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
+  @container (max-width: 365px) {
+    .toolbar button { font-size: var(--fs-11); padding-inline: 4px; }
+    .filters button { padding-inline: 5px; }
   }
-
-  .metrics-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .metric {
-    padding: 2px 7px;
-    border-radius: 5px;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    font-variant-numeric: tabular-nums;
-  }
-  .metric.has-issue {
-    background: color-mix(in srgb, var(--danger, #c43e3e) 12%, var(--paper));
-    color: var(--danger, #c43e3e);
-    font-weight: 500;
-  }
-  .metric.has-warn {
-    background: color-mix(in srgb, var(--accent) 12%, var(--paper));
-    color: var(--ink);
-    font-weight: 500;
-  }
-
-  .finding-group,
-  .phrases-block {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .group-label {
-    margin: 2px 0 0;
-    color: var(--muted);
-    font-size: var(--fs-11);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-  }
-
-  .finding-item,
-  .overlap-item {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 8px 9px;
-    border-radius: var(--r-control);
-    background: var(--chrome);
-    border: 1px solid var(--line);
-    min-inline-size: 0;
-  }
-  .finding-item[data-severity='error'] {
-    border-inline-start: 3px solid var(--danger, #c43e3e);
-  }
-  .finding-item[data-severity='warning'] {
-    border-inline-start: 3px solid var(--accent);
-  }
-  .finding-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .finding-code {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: var(--fs-12);
-    font-weight: 600;
-    text-transform: capitalize;
-    color: var(--ink);
-  }
-  .finding-item[data-severity='error'] .finding-code { color: var(--danger, #c43e3e); }
-  .finding-item[data-severity='warning'] .finding-code { color: var(--accent); }
-  .finding-item[data-severity='info'] .finding-code { color: var(--muted); }
-
-  .line-jump {
-    flex: none;
-    font-family: var(--mono-font);
-    font-size: var(--fs-11);
-    color: var(--accent);
-  }
-  .finding-msg {
-    margin: 0;
-    color: var(--ink);
-    font-size: var(--fs-12);
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-  .finding-fix {
-    margin: 0;
-    color: var(--muted);
-    font-size: var(--fs-11);
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-
-  .status-tag {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 7px;
-    border-radius: 5px;
-    font-size: var(--fs-11);
-    font-weight: 600;
-  }
-  .status-tag[data-status='VERBATIM_UNCITED'] {
-    background: color-mix(in srgb, var(--danger, #c43e3e) 14%, var(--paper));
-    color: var(--danger, #c43e3e);
-  }
-  .status-tag[data-status='UNQUOTED_CITED'] {
-    background: color-mix(in srgb, var(--accent) 14%, var(--paper));
-    color: var(--ink);
-  }
-  .status-tag[data-status='QUOTED_VERIFIED'] {
-    background: var(--selection);
-    color: var(--accent);
-  }
-
-  .matched-quote {
-    margin: 0;
-    padding: 5px 8px;
-    border-inline-start: 2px solid var(--field-line);
-    background: var(--paper);
-    border-radius: 0 var(--r-chip) var(--r-chip) 0;
-    color: var(--ink);
-    font-size: var(--fs-12);
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-  .overlap-meta {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-inline-size: 0;
-    font-size: var(--fs-11);
-    color: var(--muted);
-  }
-  .source-chip {
-    flex: none;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--pill);
-    color: var(--ink);
-  }
-  .source-title {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .word-count { flex: none; font-variant-numeric: tabular-nums; }
-
-  .phrase-row {
-    flex: none;
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 7px 8px;
-    border-radius: var(--r-control);
-    background: var(--chrome);
-    border: 1px solid var(--line);
-  }
-  .phrase-main {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .phrase-query {
-    font-family: var(--mono-font);
-    font-size: var(--fs-11);
-    color: var(--ink);
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-  .phrase-meta {
-    color: var(--muted);
-    font-size: var(--fs-11);
-  }
-
-  .clean-note {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    color: var(--accent);
-    font-size: var(--fs-12);
-  }
-  .muted-note {
-    margin: 0;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    line-height: 1.45;
-  }
-
-  .empty-doc,
-  .empty-list {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 28px 16px;
-    text-align: center;
-    color: var(--muted);
-    font-size: var(--fs-12);
-  }
-  .empty-doc p,
-  .empty-list p {
-    margin: 0;
-    max-inline-size: 26ch;
-    line-height: 1.45;
-  }
-  .empty-actions { display: flex; gap: 6px; margin-block-start: 4px; }
-
-  :global(.spin) { animation: cit-spin 900ms linear infinite; }
-  @keyframes cit-spin { to { rotate: 360deg; } }
 </style>
