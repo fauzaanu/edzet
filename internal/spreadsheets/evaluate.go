@@ -96,12 +96,46 @@ type spillRegion struct {
 }
 
 type sheetSpills struct {
-	claims    map[uint64]Value        // non-anchor spilled target pos -> Value
-	owners    map[uint64]Cell         // non-anchor spilled target pos -> anchor Cell
-	regions   map[uint64]*spillRegion // anchor pos -> active multi-cell spill region
-	spillErrs map[uint64]bool         // anchor pos -> true when anchor failed with #SPILL!
-	maxRow    int
-	maxCol    int
+	claims     map[uint64]Value        // non-anchor spilled target pos -> Value
+	owners     map[uint64]Cell         // non-anchor spilled target pos -> anchor Cell
+	regions    map[uint64]*spillRegion // anchor pos -> active multi-cell spill region
+	regionList []*spillRegion          // active spill regions for cache-friendly bbox checks
+	spillErrs  map[uint64]bool         // anchor pos -> true when anchor failed with #SPILL!
+	minRow     int                     // inclusive minimum row across active spill regions
+	minCol     int                     // inclusive minimum col across active spill regions
+	maxRow     int                     // exclusive maximum row across active spill regions
+	maxCol     int                     // exclusive maximum col across active spill regions
+	allEnsured bool                    // true once every spill candidate on the sheet is evaluated
+}
+
+func (sp *sheetSpills) recomputeBounds() {
+	if len(sp.regionList) == 0 {
+		sp.minRow, sp.minCol, sp.maxRow, sp.maxCol = 0, 0, 0, 0
+		return
+	}
+	sp.minRow = sp.regionList[0].rng.Start.Row
+	sp.minCol = sp.regionList[0].rng.Start.Col
+	sp.maxRow = sp.regionList[0].rng.End.Row + 1
+	sp.maxCol = sp.regionList[0].rng.End.Col + 1
+	for _, reg := range sp.regionList[1:] {
+		if reg.rng.Start.Row < sp.minRow {
+			sp.minRow = reg.rng.Start.Row
+		}
+		if reg.rng.Start.Col < sp.minCol {
+			sp.minCol = reg.rng.Start.Col
+		}
+		if reg.rng.End.Row+1 > sp.maxRow {
+			sp.maxRow = reg.rng.End.Row + 1
+		}
+		if reg.rng.End.Col+1 > sp.maxCol {
+			sp.maxCol = reg.rng.End.Col + 1
+		}
+	}
+}
+
+type clippedSpill struct {
+	r0, r1, c0, c1 int
+	anchor         Cell
 }
 
 type parsedFormula struct {
@@ -352,12 +386,23 @@ func (e *Evaluator) spillCandidates(sheet int) []Cell {
 }
 
 func (e *Evaluator) ensureSpillsUpTo(sheet, maxRow, maxCol int) {
+	sp := &e.spills[sheet]
+	if sp.allEnsured {
+		return
+	}
 	cands := e.spillCandidates(sheet)
+	if len(cands) == 0 {
+		sp.allEnsured = true
+		return
+	}
+	allDone := true
 	for _, cand := range cands {
 		if cand.Row > maxRow {
+			allDone = false
 			break
 		}
 		if cand.Col > maxCol {
+			allDone = false
 			continue
 		}
 		key := packCellKey(sheet, cand)
@@ -365,9 +410,16 @@ func (e *Evaluator) ensureSpillsUpTo(sheet, maxRow, maxCol int) {
 			continue
 		}
 		if _, act := e.active[key]; act {
+			allDone = false
 			continue
 		}
 		e.Value(sheet, cand)
+		if _, done := e.values[key]; !done {
+			allDone = false
+		}
+	}
+	if allDone {
+		sp.allEnsured = true
 	}
 }
 
@@ -447,12 +499,30 @@ func (e *Evaluator) commitSpill(sheet int, anchor Cell, arr *arrayVal) Value {
 		sp.regions = make(map[uint64]*spillRegion)
 	}
 	rng := Range{Start: anchor, End: Cell{Row: endRow, Col: endCol}}
-	sp.regions[anchorPos] = &spillRegion{anchor: anchor, rng: rng, arr: arr}
-	if endRow+1 > sp.maxRow {
-		sp.maxRow = endRow + 1
-	}
-	if endCol+1 > sp.maxCol {
-		sp.maxCol = endCol + 1
+	if prev, exists := sp.regions[anchorPos]; exists {
+		*prev = spillRegion{anchor: anchor, rng: rng, arr: arr}
+		sp.recomputeBounds()
+	} else {
+		reg := &spillRegion{anchor: anchor, rng: rng, arr: arr}
+		sp.regions[anchorPos] = reg
+		if len(sp.regionList) == 0 {
+			sp.minRow = anchor.Row
+			sp.minCol = anchor.Col
+		} else {
+			if anchor.Row < sp.minRow {
+				sp.minRow = anchor.Row
+			}
+			if anchor.Col < sp.minCol {
+				sp.minCol = anchor.Col
+			}
+		}
+		sp.regionList = append(sp.regionList, reg)
+		if endRow+1 > sp.maxRow {
+			sp.maxRow = endRow + 1
+		}
+		if endCol+1 > sp.maxCol {
+			sp.maxCol = endCol + 1
+		}
 	}
 	for dr := 0; dr < arr.rows; dr++ {
 		for dc := 0; dc < arr.cols; dc++ {
@@ -774,50 +844,58 @@ func (r rangeRef) eachCell(e *Evaluator, fn func(Cell, Value) bool) {
 	}
 	index := e.index(r.sheet)
 	sp := &e.spills[r.sheet]
+	startRow, startCol := r.r.Start.Row, r.r.Start.Col
 	maxRows := max(index.rows, sp.maxRow)
 	maxCols := max(index.cols, sp.maxCol)
 	endRow := min(r.r.End.Row, maxRows-1)
 	endCol := min(r.r.End.Col, maxCols-1)
-	if endRow < r.r.Start.Row || endCol < r.r.Start.Col {
+	if endRow < startRow || endCol < startCol {
 		return
 	}
-	if len(sp.claims) > 0 {
-		var combined []Cell
-		span := index.rowSlice(r.r.Start.Row, endRow)
-		startCol := r.r.Start.Col
-		for _, cell := range span {
-			if cell.Col >= startCol && cell.Col <= endCol {
-				combined = append(combined, cell)
+	if len(sp.regionList) > 0 &&
+		endRow >= sp.minRow && startRow < sp.maxRow &&
+		endCol >= sp.minCol && startCol < sp.maxCol {
+		var hitBuf [4]clippedSpill
+		hits := hitBuf[:0]
+		for _, reg := range sp.regionList {
+			r0 := max(startRow, reg.rng.Start.Row)
+			r1 := min(endRow, reg.rng.End.Row)
+			if r0 > r1 {
+				continue
 			}
-		}
-		for pos := range sp.claims {
-			row := int(pos >> 16)
-			col := int(pos & 0xffff)
-			if row >= r.r.Start.Row && row <= endRow && col >= startCol && col <= endCol {
-				combined = append(combined, Cell{Row: row, Col: col})
+			c0 := max(startCol, reg.rng.Start.Col)
+			c1 := min(endCol, reg.rng.End.Col)
+			if c0 > c1 {
+				continue
 			}
-		}
-		sort.Slice(combined, func(i, j int) bool {
-			a, b := combined[i], combined[j]
-			return a.Row < b.Row || a.Row == b.Row && a.Col < b.Col
-		})
-		for _, cell := range combined {
-			if !fn(cell, e.Value(r.sheet, cell)) {
-				return
+			if r0 == r1 && c0 == c1 && r0 == reg.anchor.Row && c0 == reg.anchor.Col {
+				continue
 			}
+			hits = append(hits, clippedSpill{
+				r0: r0, r1: r1, c0: c0, c1: c1,
+				anchor: reg.anchor,
+			})
 		}
+		if len(hits) > 0 {
+			e.eachCellWithSpills(r.sheet, index, startRow, endRow, startCol, endCol, hits, fn)
+			return
+		}
+	}
+	endRow = min(endRow, index.rows-1)
+	endCol = min(endCol, index.cols-1)
+	if endRow < startRow || endCol < startCol {
 		return
 	}
-	span := index.rowSlice(r.r.Start.Row, endRow)
+	span := index.rowSlice(startRow, endRow)
 	if len(span) == 0 {
 		return
 	}
-	area := int64(endRow-r.r.Start.Row+1) * int64(endCol-r.r.Start.Col+1)
+	area := int64(endRow-startRow+1) * int64(endCol-startCol+1)
 	if area*2 < int64(len(span)) {
 		raw := index.raw
-		for row := r.r.Start.Row; row <= endRow; row++ {
+		for row := startRow; row <= endRow; row++ {
 			rowBase := uint64(row) << 16
-			for col := r.r.Start.Col; col <= endCol; col++ {
+			for col := startCol; col <= endCol; col++ {
 				if raw[rowBase|uint64(col)] == "" {
 					continue
 				}
@@ -829,13 +907,201 @@ func (r rangeRef) eachCell(e *Evaluator, fn func(Cell, Value) bool) {
 		}
 		return
 	}
-	startCol := r.r.Start.Col
 	for _, cell := range span {
 		if cell.Col >= startCol && cell.Col <= endCol {
 			if !fn(cell, e.Value(r.sheet, cell)) {
 				return
 			}
 		}
+	}
+}
+
+// eachCellWithSpills streams the union of base cells in [startRow..endRow, startCol..endCol]
+// and the clipped spill rectangles in strict ascending (Row, Col) order without scanning
+// unrelated spill claims.
+func (e *Evaluator) eachCellWithSpills(
+	sheet int,
+	index *sheetIndex,
+	startRow, endRow, startCol, endCol int,
+	hits []clippedSpill,
+	fn func(Cell, Value) bool,
+) {
+	span := index.rowSlice(startRow, endRow)
+	bi := 0
+	nextBase := func() (Cell, bool) {
+		for bi < len(span) {
+			c := span[bi]
+			if c.Col >= startCol && c.Col <= endCol {
+				return c, true
+			}
+			bi++
+		}
+		return Cell{}, false
+	}
+
+	// Fast path for a single intersecting spill region (zero heap allocations).
+	if len(hits) == 1 {
+		h := hits[0]
+		sr, sc := h.r0, h.c0
+		hasSpill := true
+		if sr == h.anchor.Row && sc == h.anchor.Col {
+			if sc < h.c1 {
+				sc++
+			} else if sr < h.r1 {
+				sr++
+				sc = h.c0
+			} else {
+				hasSpill = false
+			}
+		}
+		advanceSpill := func() {
+			for {
+				if sc < h.c1 {
+					sc++
+				} else if sr < h.r1 {
+					sr++
+					sc = h.c0
+				} else {
+					hasSpill = false
+					return
+				}
+				if sr != h.anchor.Row || sc != h.anchor.Col {
+					return
+				}
+			}
+		}
+		for {
+			bc, hasBase := nextBase()
+			if !hasBase && !hasSpill {
+				return
+			}
+			if !hasSpill || (hasBase && (bc.Row < sr || (bc.Row == sr && bc.Col < sc))) {
+				bi++
+				if !fn(bc, e.Value(sheet, bc)) {
+					return
+				}
+				continue
+			}
+			if hasBase && bc.Row == sr && bc.Col == sc {
+				bi++
+			}
+			cell := Cell{Row: sr, Col: sc}
+			advanceSpill()
+			if !fn(cell, e.Value(sheet, cell)) {
+				return
+			}
+		}
+	}
+
+	// General path for multiple intersecting spill regions: row sweep-line.
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].r0 != hits[j].r0 {
+			return hits[i].r0 < hits[j].r0
+		}
+		return hits[i].c0 < hits[j].c0
+	})
+
+	var activeBuf [8]clippedSpill
+	active := activeBuf[:0] // maintained sorted by c0 ascending
+	nextHit := 0
+	curRow := startRow
+
+	for {
+		n := 0
+		for _, h := range active {
+			if h.r1 >= curRow {
+				active[n] = h
+				n++
+			}
+		}
+		active = active[:n]
+
+		bc, hasBase := nextBase()
+		var row int
+		if len(active) > 0 {
+			row = curRow
+		} else if hasBase && nextHit < len(hits) {
+			row = min(bc.Row, hits[nextHit].r0)
+		} else if hasBase {
+			row = bc.Row
+		} else if nextHit < len(hits) {
+			row = hits[nextHit].r0
+		} else {
+			return
+		}
+
+		for nextHit < len(hits) && hits[nextHit].r0 <= row {
+			h := hits[nextHit]
+			nextHit++
+			if h.r1 < row {
+				continue
+			}
+			pos := len(active)
+			active = append(active, h)
+			for pos > 0 && active[pos-1].c0 > h.c0 {
+				active[pos] = active[pos-1]
+				pos--
+			}
+			active[pos] = h
+		}
+
+		lastCol := -1
+		ai := 0
+		sc := 0
+		hasSpillCol := false
+		nextSpillCol := func() {
+			for ai < len(active) {
+				h := active[ai]
+				if !hasSpillCol {
+					sc = h.c0
+					if sc <= lastCol {
+						sc = lastCol + 1
+					}
+					hasSpillCol = true
+				} else {
+					sc++
+				}
+				if row == h.anchor.Row && sc == h.anchor.Col {
+					sc++
+				}
+				if sc <= h.c1 {
+					return
+				}
+				ai++
+				hasSpillCol = false
+			}
+			hasSpillCol = false
+		}
+		nextSpillCol()
+
+		for {
+			bc, hasBase = nextBase()
+			baseOnRow := hasBase && bc.Row == row
+			if !baseOnRow && !hasSpillCol {
+				break
+			}
+			if !hasSpillCol || (baseOnRow && bc.Col < sc) {
+				bi++
+				if bc.Col > lastCol {
+					lastCol = bc.Col
+					if !fn(bc, e.Value(sheet, bc)) {
+						return
+					}
+				}
+				continue
+			}
+			if baseOnRow && bc.Col == sc {
+				bi++
+			}
+			col := sc
+			lastCol = col
+			nextSpillCol()
+			if !fn(Cell{Row: row, Col: col}, e.Value(sheet, Cell{Row: row, Col: col})) {
+				return
+			}
+		}
+
+		curRow = row + 1
 	}
 }
 

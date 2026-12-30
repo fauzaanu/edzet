@@ -643,13 +643,88 @@ interface SheetIndex {
   cols: number
 }
 interface SpillRegion { anchor: Cell; rng: Range; arr: ArrayVal }
+interface ClippedSpill { r0: number; r1: number; c0: number; c1: number; anchor: Cell }
 interface SheetSpills {
   claims: Map<number, Value>
   owners: Map<number, Cell>
   regions: Map<number, SpillRegion>
+  regionList: SpillRegion[]
   spillErrs: Set<number>
+  minRow: number
+  minCol: number
   maxRow: number
   maxCol: number
+  allEnsured: boolean
+}
+
+function collectSpillHits(
+  sp: SheetSpills | undefined,
+  startRow: number,
+  endRow: number,
+  startCol: number,
+  endCol: number,
+): ClippedSpill[] | null {
+  if (
+    !sp ||
+    sp.regionList.length === 0 ||
+    endRow < sp.minRow ||
+    startRow >= sp.maxRow ||
+    endCol < sp.minCol ||
+    startCol >= sp.maxCol
+  ) {
+    return null
+  }
+  let hits: ClippedSpill[] | null = null
+  const list = sp.regionList
+  for (let i = 0; i < list.length; i++) {
+    const reg = list[i]
+    const r0 = startRow > reg.rng.start.row ? startRow : reg.rng.start.row
+    const r1 = endRow < reg.rng.end.row ? endRow : reg.rng.end.row
+    if (r0 > r1) continue
+    const c0 = startCol > reg.rng.start.col ? startCol : reg.rng.start.col
+    const c1 = endCol < reg.rng.end.col ? endCol : reg.rng.end.col
+    if (c0 > c1) continue
+    if (r0 === r1 && c0 === c1 && r0 === reg.anchor.row && c0 === reg.anchor.col) continue
+    if (!hits) hits = []
+    hits.push({ r0, r1, c0, c1, anchor: reg.anchor })
+  }
+  return hits
+}
+
+function spillOverlapCount(
+  sp: SheetSpills | undefined,
+  startRow: number,
+  endRow: number,
+  startCol: number,
+  endCol: number,
+): number {
+  if (
+    !sp ||
+    sp.regionList.length === 0 ||
+    endRow < sp.minRow ||
+    startRow >= sp.maxRow ||
+    endCol < sp.minCol ||
+    startCol >= sp.maxCol
+  ) {
+    return 0
+  }
+  let count = 0
+  const list = sp.regionList
+  for (let i = 0; i < list.length; i++) {
+    const reg = list[i]
+    const r0 = startRow > reg.rng.start.row ? startRow : reg.rng.start.row
+    const r1 = endRow < reg.rng.end.row ? endRow : reg.rng.end.row
+    if (r0 > r1) continue
+    const c0 = startCol > reg.rng.start.col ? startCol : reg.rng.start.col
+    const c1 = endCol < reg.rng.end.col ? endCol : reg.rng.end.col
+    if (c0 > c1) continue
+    let area = (r1 - r0 + 1) * (c1 - c0 + 1)
+    if (reg.anchor.row >= r0 && reg.anchor.row <= r1 && reg.anchor.col >= c0 && reg.anchor.col <= c1) {
+      area--
+    }
+    count += area
+  }
+  return count
 }
 
 const scalar = (value: Value): Operand => ({ range: false, value })
@@ -1004,11 +1079,15 @@ export class Evaluator {
     const prevSpills = this.spills[sheet]
     const spillAnchorsToInvalidate: Cell[] = []
     const spillTargetsToInvalidate: Cell[] = []
-    if (prevSpills && (prevSpills.regions.size > 0 || prevSpills.spillErrs.size > 0)) {
-      for (const reg of prevSpills.regions.values()) spillAnchorsToInvalidate.push(reg.anchor)
-      for (const pos of prevSpills.spillErrs) spillAnchorsToInvalidate.push(decodePosKey(pos))
-      for (const pos of prevSpills.claims.keys()) spillTargetsToInvalidate.push(decodePosKey(pos))
-      this.spills[sheet] = undefined
+    if (prevSpills) {
+      if (prevSpills.regions.size > 0 || prevSpills.spillErrs.size > 0) {
+        for (const reg of prevSpills.regions.values()) spillAnchorsToInvalidate.push(reg.anchor)
+        for (const pos of prevSpills.spillErrs) spillAnchorsToInvalidate.push(decodePosKey(pos))
+        for (const pos of prevSpills.claims.keys()) spillTargetsToInvalidate.push(decodePosKey(pos))
+        this.spills[sheet] = undefined
+      } else {
+        prevSpills.allEnsured = false
+      }
     }
     const index = this.indexes[sheet]
     if (index) {
@@ -1079,6 +1158,17 @@ export class Evaluator {
         this.directDeps.delete(id)
       }
       const pos = decodeKey(id)
+      const targetSp = this.spills[pos.sheet]
+      if (targetSp) {
+        if (targetSp.regions.size > 0 || targetSp.spillErrs.size > 0) {
+          this.spills[pos.sheet] = undefined
+          for (const reg of targetSp.regions.values()) enqueue(key(pos.sheet, reg.anchor))
+          for (const spPos of targetSp.spillErrs) enqueue(key(pos.sheet, decodePosKey(spPos)))
+          for (const spPos of targetSp.claims.keys()) enqueue(key(pos.sheet, decodePosKey(spPos)))
+        } else {
+          targetSp.allEnsured = false
+        }
+      }
       const bySheet = this.rangeDepsBySheet.get(pos.sheet)
       if (bySheet) {
         for (const dep of bySheet) {
@@ -1095,9 +1185,13 @@ export class Evaluator {
         claims: new Map(),
         owners: new Map(),
         regions: new Map(),
+        regionList: [],
         spillErrs: new Set(),
+        minRow: 0,
+        minCol: 0,
         maxRow: 0,
         maxCol: 0,
+        allEnsured: false,
       }
       this.spills[sheet] = sp
     }
@@ -1196,20 +1290,36 @@ export class Evaluator {
   }
 
   ensureSpillsUpTo(sheet: number, maxRow: number, maxCol: number) {
+    if (this.spills[sheet]?.allEnsured) return
     const cands = this.spillCandidates(sheet)
     if (cands.length === 0) return
     const prevSuppress = this.suppressCallerDepDepth
     this.suppressCallerDepDepth = this.stack.length
+    let allDone = true
     try {
       for (const cand of cands) {
-        if (cand.row > maxRow) break
-        if (cand.col > maxCol) continue
+        if (cand.row > maxRow) {
+          allDone = false
+          break
+        }
+        if (cand.col > maxCol) {
+          allDone = false
+          continue
+        }
         const id = key(sheet, cand)
-        if (this.values.has(id) || this.active.has(id)) continue
+        if (this.values.has(id)) continue
+        if (this.active.has(id)) {
+          allDone = false
+          continue
+        }
         this.value(sheet, cand)
+        if (!this.values.has(id)) allDone = false
       }
     } finally {
       this.suppressCallerDepDepth = prevSuppress
+    }
+    if (allDone) {
+      this.getSpills(sheet).allEnsured = true
     }
   }
 
@@ -1283,9 +1393,40 @@ export class Evaluator {
     }
 
     const rng: Range = { start: anchor, end: { row: endRow, col: endCol } }
-    sp.regions.set(anchorPos, { anchor, rng, arr })
-    if (endRow + 1 > sp.maxRow) sp.maxRow = endRow + 1
-    if (endCol + 1 > sp.maxCol) sp.maxCol = endCol + 1
+    const existing = sp.regions.get(anchorPos)
+    if (existing) {
+      existing.anchor = anchor
+      existing.rng = rng
+      existing.arr = arr
+      let minR = sp.regionList[0].rng.start.row
+      let minC = sp.regionList[0].rng.start.col
+      let maxR = sp.regionList[0].rng.end.row + 1
+      let maxC = sp.regionList[0].rng.end.col + 1
+      for (let i = 1; i < sp.regionList.length; i++) {
+        const reg = sp.regionList[i]
+        if (reg.rng.start.row < minR) minR = reg.rng.start.row
+        if (reg.rng.start.col < minC) minC = reg.rng.start.col
+        if (reg.rng.end.row + 1 > maxR) maxR = reg.rng.end.row + 1
+        if (reg.rng.end.col + 1 > maxC) maxC = reg.rng.end.col + 1
+      }
+      sp.minRow = minR
+      sp.minCol = minC
+      sp.maxRow = maxR
+      sp.maxCol = maxC
+    } else {
+      const reg: SpillRegion = { anchor, rng, arr }
+      sp.regions.set(anchorPos, reg)
+      if (sp.regionList.length === 0) {
+        sp.minRow = anchor.row
+        sp.minCol = anchor.col
+      } else {
+        if (anchor.row < sp.minRow) sp.minRow = anchor.row
+        if (anchor.col < sp.minCol) sp.minCol = anchor.col
+      }
+      sp.regionList.push(reg)
+      if (endRow + 1 > sp.maxRow) sp.maxRow = endRow + 1
+      if (endCol + 1 > sp.maxCol) sp.maxCol = endCol + 1
+    }
     for (let dr = 0; dr < arr.rows; dr++) {
       for (let dc = 0; dc < arr.cols; dc++) {
         if (dr === 0 && dc === 0) continue
@@ -1489,33 +1630,27 @@ export class Evaluator {
       this.ensureSpillsUpTo(r.sheet, r.r.end.row, r.r.end.col)
     }
     const sp = this.spills[r.sheet]
-    if (sp && sp.claims.size > 0) {
+    const startRow = r.r.start.row
+    const startCol = r.r.start.col
+    if (sp && sp.regionList.length > 0) {
       const idx = this.index(r.sheet)
       const endRow = Math.min(r.r.end.row, Math.max(idx.rows, sp.maxRow) - 1)
       const endCol = Math.min(r.r.end.col, Math.max(idx.cols, sp.maxCol) - 1)
-      if (endRow < r.r.start.row || endCol < r.r.start.col) return
-      const combined: Cell[] = []
-      for (let i = lowerBoundRow(idx.cells, r.r.start.row); i < idx.cells.length; i++) {
-        const cell = idx.cells[i]
-        if (cell.row > endRow) break
-        if (cell.col >= r.r.start.col && cell.col <= endCol) combined.push(cell)
+      if (endRow < startRow || endCol < startCol) return
+      const hits = collectSpillHits(sp, startRow, endRow, startCol, endCol)
+      if (hits) {
+        this.eachCellWithSpills(r.sheet, idx, startRow, endRow, startCol, endCol, hits, fn)
+        return
       }
-      for (const pos of sp.claims.keys()) {
-        const cell = decodePosKey(pos)
-        if (cell.row >= r.r.start.row && cell.row <= endRow && cell.col >= r.r.start.col && cell.col <= endCol) {
-          combined.push(cell)
-        }
-      }
-      combined.sort((a, b) => a.row - b.row || a.col - b.col)
-      for (const cell of combined) {
-        if (fn(cell, this.value(r.sheet, cell)) === false) return
-      }
-      return
     }
-    const area = (r.r.end.row - r.r.start.row + 1) * (r.r.end.col - r.r.start.col + 1)
+    const idx = this.index(r.sheet)
+    const endRow = Math.min(r.r.end.row, idx.rows - 1)
+    const endCol = Math.min(r.r.end.col, idx.cols - 1)
+    if (endRow < startRow || endCol < startCol) return
+    const area = (endRow - startRow + 1) * (endCol - startCol + 1)
     if (area <= 32) {
-      for (let row = r.r.start.row; row <= r.r.end.row; row++) {
-        for (let col = r.r.start.col; col <= r.r.end.col; col++) {
+      for (let row = startRow; row <= endRow; row++) {
+        for (let col = startCol; col <= endCol; col++) {
           const cell = { row, col }
           if (!this.raw(r.sheet, cell)) continue
           if (fn(cell, this.value(r.sheet, cell)) === false) return
@@ -1523,16 +1658,155 @@ export class Evaluator {
       }
       return
     }
-    const cells = this.index(r.sheet).cells
-    const startCol = r.r.start.col
-    const endCol = r.r.end.col
-    const endRow = r.r.end.row
-    for (let i = lowerBoundRow(cells, r.r.start.row); i < cells.length; i++) {
+    const cells = idx.cells
+    for (let i = lowerBoundRow(cells, startRow); i < cells.length; i++) {
       const cell = cells[i]
       if (cell.row > endRow) break
       if (cell.col >= startCol && cell.col <= endCol) {
         if (fn(cell, this.value(r.sheet, cell)) === false) return
       }
+    }
+  }
+
+  private eachCellWithSpills(
+    sheet: number,
+    idx: SheetIndex,
+    startRow: number,
+    endRow: number,
+    startCol: number,
+    endCol: number,
+    hits: ClippedSpill[],
+    fn: (cell: Cell, v: Value) => boolean | void,
+  ) {
+    const cells = idx.cells
+    let bi = lowerBoundRow(cells, startRow)
+    const nextBase = (): Cell | null => {
+      while (bi < cells.length) {
+        const c = cells[bi]
+        if (c.row > endRow) return null
+        if (c.col >= startCol && c.col <= endCol) return c
+        bi++
+      }
+      return null
+    }
+
+    // Fast path for a single intersecting spill region.
+    if (hits.length === 1) {
+      const h = hits[0]
+      let sr = h.r0
+      let sc = h.c0
+      let hasSpill = true
+      if (sr === h.anchor.row && sc === h.anchor.col) {
+        if (sc < h.c1) sc++
+        else if (sr < h.r1) { sr++; sc = h.c0 }
+        else hasSpill = false
+      }
+      const advanceSpill = () => {
+        while (true) {
+          if (sc < h.c1) sc++
+          else if (sr < h.r1) { sr++; sc = h.c0 }
+          else { hasSpill = false; return }
+          if (sr !== h.anchor.row || sc !== h.anchor.col) return
+        }
+      }
+      while (true) {
+        const bc = nextBase()
+        if (!bc && !hasSpill) return
+        if (!hasSpill || (bc && (bc.row < sr || (bc.row === sr && bc.col < sc)))) {
+          bi++
+          if (fn(bc!, this.value(sheet, bc!)) === false) return
+          continue
+        }
+        if (bc && bc.row === sr && bc.col === sc) bi++
+        const cell: Cell = { row: sr, col: sc }
+        advanceSpill()
+        if (fn(cell, this.value(sheet, cell)) === false) return
+      }
+    }
+
+    // General path for multiple intersecting spill regions: row sweep-line.
+    hits.sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0)
+    const active: ClippedSpill[] = [] // maintained sorted by c0 ascending
+    let nextHit = 0
+    let curRow = startRow
+
+    while (true) {
+      let n = 0
+      for (let i = 0; i < active.length; i++) {
+        if (active[i].r1 >= curRow) active[n++] = active[i]
+      }
+      active.length = n
+
+      let bc = nextBase()
+      let row: number
+      if (active.length > 0) {
+        row = curRow
+      } else if (bc && nextHit < hits.length) {
+        row = bc.row < hits[nextHit].r0 ? bc.row : hits[nextHit].r0
+      } else if (bc) {
+        row = bc.row
+      } else if (nextHit < hits.length) {
+        row = hits[nextHit].r0
+      } else {
+        return
+      }
+
+      while (nextHit < hits.length && hits[nextHit].r0 <= row) {
+        const h = hits[nextHit++]
+        if (h.r1 < row) continue
+        let pos = active.length
+        active.push(h)
+        while (pos > 0 && active[pos - 1].c0 > h.c0) {
+          active[pos] = active[pos - 1]
+          pos--
+        }
+        active[pos] = h
+      }
+
+      let lastCol = -1
+      let ai = 0
+      let sc = 0
+      let hasSpillCol = false
+      const nextSpillCol = () => {
+        while (ai < active.length) {
+          const h = active[ai]
+          if (!hasSpillCol) {
+            sc = h.c0
+            if (sc <= lastCol) sc = lastCol + 1
+            hasSpillCol = true
+          } else {
+            sc++
+          }
+          if (row === h.anchor.row && sc === h.anchor.col) sc++
+          if (sc <= h.c1) return
+          ai++
+          hasSpillCol = false
+        }
+        hasSpillCol = false
+      }
+      nextSpillCol()
+
+      while (true) {
+        bc = nextBase()
+        const baseOnRow = bc !== null && bc.row === row
+        if (!baseOnRow && !hasSpillCol) break
+        if (!hasSpillCol || (baseOnRow && bc!.col < sc)) {
+          bi++
+          if (bc!.col > lastCol) {
+            lastCol = bc!.col
+            if (fn(bc!, this.value(sheet, bc!)) === false) return
+          }
+          continue
+        }
+        if (baseOnRow && bc!.col === sc) bi++
+        const col = sc
+        lastCol = col
+        nextSpillCol()
+        const cell: Cell = { row, col }
+        if (fn(cell, this.value(sheet, cell)) === false) return
+      }
+
+      curRow = row + 1
     }
   }
 
@@ -1584,7 +1858,7 @@ export class Evaluator {
     if (endRow < r.r.start.row || endCol < r.r.start.col) return 0
     const lo = lowerBoundRow(idx.cells, r.r.start.row)
     const hi = lowerBoundRow(idx.cells, endRow + 1)
-    const span = (hi - lo) + (sp?.claims.size ?? 0)
+    const span = (hi - lo) + spillOverlapCount(sp, r.r.start.row, endRow, r.r.start.col, endCol)
     const area = (endRow - r.r.start.row + 1) * (endCol - r.r.start.col + 1)
     return Math.min(area, span)
   }
@@ -1596,12 +1870,16 @@ export class Evaluator {
       this.ensureSpillsUpTo(range.sheet, range.r.end.row, range.r.end.col)
     }
     const sp = this.spills[range.sheet]
-    if (sp && sp.claims.size > 0) {
-      const positions: number[] = []
-      this.eachCell(range, cell => {
-        positions.push(vertical ? cell.row - range.r.start.row : cell.col - range.r.start.col)
-      })
-      return positions
+    if (sp && sp.regionList.length > 0) {
+      const endRow = vertical ? range.r.end.row : range.r.start.row
+      const endCol = vertical ? range.r.start.col : range.r.end.col
+      if (collectSpillHits(sp, range.r.start.row, endRow, range.r.start.col, endCol)) {
+        const positions: number[] = []
+        this.eachCell(range, cell => {
+          positions.push(vertical ? cell.row - range.r.start.row : cell.col - range.r.start.col)
+        })
+        return positions
+      }
     }
     const idx = this.index(range.sheet)
     const cells = idx.cells
