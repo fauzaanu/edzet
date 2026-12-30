@@ -105,6 +105,8 @@ export class BrowserTabManager {
 
   private profilesRoot = '';
   private detachWindowListeners: (() => void) | null = null;
+  private hostWindowOverride: BrowserWindow | null = null;
+  private attachedHostWindow: BrowserWindow | null = null;
 
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
@@ -148,13 +150,68 @@ export class BrowserTabManager {
     });
   }
 
+  private getHostWindow(): BrowserWindow | null {
+    if (this.hostWindowOverride && !this.hostWindowOverride.isDestroyed()) {
+      return this.hostWindowOverride;
+    }
+    return this.getMainWindow();
+  }
+
+  /**
+   * Reparents all live browser WebContentsViews onto a different BrowserWindow
+   * (e.g., when detaching the Browser panel to a secondary monitor window or
+   * docking it back to the main window) without reloading or losing page state.
+   */
+  reparentToWindow(nextWin: BrowserWindow | null): void {
+    const prevWin = this.attachedHostWindow ?? this.getHostWindow();
+    const targetWin = nextWin && !nextWin.isDestroyed() ? nextWin : this.getMainWindow();
+    this.hostWindowOverride =
+      nextWin && !nextWin.isDestroyed() && nextWin !== this.getMainWindow() ? nextWin : null;
+
+    if (prevWin === targetWin) {
+      if (targetWin && !targetWin.isDestroyed()) {
+        this.attachMainWindow(targetWin);
+      }
+      return;
+    }
+
+    this.detachMainWindow();
+
+    for (const tab of this.tabs.values()) {
+      if (tab.closed) continue;
+      tab.view.setVisible(false);
+      if (tab.attachedToWindow && prevWin && !prevWin.isDestroyed()) {
+        try {
+          prevWin.contentView.removeChildView(tab.view);
+        } catch {
+          // ignore if already removed during window close
+        }
+        tab.attachedToWindow = false;
+      }
+      if (targetWin && !targetWin.isDestroyed()) {
+        try {
+          targetWin.contentView.addChildView(tab.view);
+          tab.attachedToWindow = true;
+          tab.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        } catch {
+          tab.attachedToWindow = false;
+        }
+      }
+    }
+
+    if (targetWin && !targetWin.isDestroyed()) {
+      this.attachMainWindow(targetWin);
+    }
+  }
+
   /**
    * Attaches window geometry listeners so visible WebContentsViews never
-   * overflow the main window frame during resize/maximize/fullscreen transitions.
+   * overflow the active host window frame during resize/maximize/fullscreen transitions.
    */
   attachMainWindow(win: BrowserWindow): void {
     this.detachMainWindow();
     if (!win || win.isDestroyed()) return;
+    this.attachedHostWindow = win;
 
     const clampVisibleTabs = () => {
       if (win.isDestroyed()) return;
@@ -198,6 +255,7 @@ export class BrowserTabManager {
   }
 
   private detachMainWindow(): void {
+    this.attachedHostWindow = null;
     if (this.detachWindowListeners) {
       try {
         this.detachWindowListeners();
@@ -269,8 +327,8 @@ export class BrowserTabManager {
       throw new Error('browser.openTab requires tabId');
     }
 
-    const mainWindow = this.getMainWindow();
-    if (!mainWindow || mainWindow.isDestroyed()) {
+    const hostWindow = this.getHostWindow();
+    if (!hostWindow || hostWindow.isDestroyed()) {
       throw new Error('Main window is not available');
     }
 
@@ -340,10 +398,10 @@ export class BrowserTabManager {
     // Always hide BEFORE attaching to contentView so background or no-follow
     // agent tabs never flash visibly or steal clicks/focus over the Studio UI.
     view.setVisible(false);
-    mainWindow.contentView.addChildView(view);
+    hostWindow.contentView.addChildView(view);
     tab.attachedToWindow = true;
     if (bounds) {
-      view.setBounds(this.toClampedElectronRect(bounds, mainWindow));
+      view.setBounds(this.toClampedElectronRect(bounds, hostWindow));
     } else {
       view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
@@ -519,16 +577,16 @@ export class BrowserTabManager {
       throw new Error('browser.setBounds requires valid x, y, width, height');
     }
     tab.bounds = bounds;
-    const mainWindow = this.getMainWindow();
-    const rect = this.toClampedElectronRect(bounds, mainWindow);
+    const hostWindow = this.getHostWindow();
+    const rect = this.toClampedElectronRect(bounds, hostWindow);
     if (tab.visible) {
       if (rect.width <= 0 || rect.height <= 0) {
         tab.view.setVisible(false);
         tab.view.setBounds(rect);
       } else {
         this.hideOtherTabs(tab.tabId);
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.contentView.addChildView(tab.view);
+        if (hostWindow && !hostWindow.isDestroyed()) {
+          hostWindow.contentView.addChildView(tab.view);
           tab.attachedToWindow = true;
         }
         tab.view.setBounds(rect);
@@ -582,18 +640,18 @@ export class BrowserTabManager {
   }
 
   private applyTabVisibility(tab: ManagedTab): void {
-    const mainWindow = this.getMainWindow();
+    const hostWindow = this.getHostWindow();
     if (!tab.visible) {
       const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
       tab.view.setVisible(false);
-      this.restoreMainWindowFocusIfNeeded(mainWindow, wasFocused);
+      this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
       return;
     }
 
     // Never leave multiple WebContentsViews visible at once.
     this.hideOtherTabs(tab.tabId);
 
-    const rect = tab.bounds ? this.toClampedElectronRect(tab.bounds, mainWindow) : null;
+    const rect = tab.bounds ? this.toClampedElectronRect(tab.bounds, hostWindow) : null;
     if (!rect || rect.width <= 0 || rect.height <= 0) {
       // Keep native view hidden until non-empty bounds are received so a zero-sized
       // or unpositioned WebContentsView never flashes over the UI.
@@ -601,9 +659,9 @@ export class BrowserTabManager {
       return;
     }
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    if (hostWindow && !hostWindow.isDestroyed()) {
       // Re-adding an already attached view brings it to the top of contentView z-order.
-      mainWindow.contentView.addChildView(tab.view);
+      hostWindow.contentView.addChildView(tab.view);
       tab.attachedToWindow = true;
     }
     tab.view.setBounds(rect);
@@ -771,6 +829,10 @@ export class BrowserTabManager {
     const mainWin = this.getMainWindow();
     if (mainWin && !mainWin.isDestroyed() && tab.webContents.id === mainWin.webContents.id) {
       throw new Error('Refusing to attach CDP debugger to mainWindow');
+    }
+    const hostWin = this.hostWindowOverride;
+    if (hostWin && !hostWin.isDestroyed() && tab.webContents.id === hostWin.webContents.id) {
+      throw new Error('Refusing to attach CDP debugger to detached Edzet window');
     }
     if (tab.closed || tab.webContents.isDestroyed()) {
       throw new Error(`Browser tab is closed: ${tab.tabId}`);
@@ -988,8 +1050,8 @@ export class BrowserTabManager {
 
     wc.on('context-menu', (_event, params) => {
       if (tab.closed || this.isHeadlessTest) return;
-      const mainWindow = this.getMainWindow();
-      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const hostWindow = this.getHostWindow();
+      if (!hostWindow || hostWindow.isDestroyed()) return;
 
       const template: Electron.MenuItemConstructorOptions[] = [
         {
@@ -1062,15 +1124,15 @@ export class BrowserTabManager {
       );
 
       const menu = Menu.buildFromTemplate(template);
-      menu.popup({ window: mainWindow });
+      menu.popup({ window: hostWindow });
     });
 
     wc.on('focus', () => {
       if (tab.closed || tab.visible || this.isHeadlessTest) return;
       // Prevent hidden/background tabs (e.g. agent pages with autofocus inputs)
       // from stealing keyboard focus away from the main Studio UI.
-      const mainWindow = this.getMainWindow();
-      this.restoreMainWindowFocusIfNeeded(mainWindow, true);
+      const hostWindow = this.getHostWindow();
+      this.restoreMainWindowFocusIfNeeded(hostWindow, true);
     });
 
     wc.once('destroyed', () => {
@@ -1339,12 +1401,12 @@ export class BrowserTabManager {
     this.tabsByWebContentsId.delete(tab.webContents.id);
     this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
 
-    const mainWindow = this.getMainWindow();
+    const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
     const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
     tab.view.setVisible(false);
-    if (tab.attachedToWindow && mainWindow && !mainWindow.isDestroyed()) {
+    if (tab.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
       try {
-        mainWindow.contentView.removeChildView(tab.view);
+        hostWindow.contentView.removeChildView(tab.view);
       } catch {
         // ignore if already removed
       }
@@ -1358,7 +1420,7 @@ export class BrowserTabManager {
         // ignore
       }
     }
-    this.restoreMainWindowFocusIfNeeded(mainWindow, wasFocused);
+    this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
 
     if (emitClosed) {
       this.emitTabEvent(tab, { kind: 'closed' });

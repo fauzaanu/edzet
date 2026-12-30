@@ -1,6 +1,5 @@
-// Headless unit tests for Dynamic 2D Panel Tiling & Vertical Stacking:
-// left vertical stacking (panels + workspace tools), center Document <-> Browser horizontal/vertical split & swap,
-// right multi-panel vertical stacking, ratio clamping/resets, v1->v2 persistence migration, and compact mode preservation.
+// Headless unit tests for 4-Edge Panel Hosts (Left, Right, Bottom, Top), Dynamic 2D Panel Tiling,
+// v1/v2 -> v3 persistence migration, and Multi-Monitor Detached Window state transitions.
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,7 +16,7 @@ globalThis.localStorage ??= {
   removeItem: key => storage.delete(key),
 }
 
-let server, layoutMod, layout
+let server, layoutMod, layout, detachedBridgeMod
 
 before(async () => {
   server = await createServer({
@@ -31,12 +30,19 @@ before(async () => {
     plugins: [],
   })
   layoutMod = await server.ssrLoadModule('/src/lib/stores/layout.svelte.ts')
+  detachedBridgeMod = await server.ssrLoadModule('/src/lib/core/detachedBridge.ts')
   layout = layoutMod.layout
 })
 
 after(() => server?.close())
 
 beforeEach(() => {
+  for (const id of [...layout.detachedPanels]) layout.dockBack(id)
+  for (const id of [...layout.bottomPanels]) layout.removeFromEdge(id, 'bottom')
+  for (const id of [...layout.topPanels]) layout.removeFromEdge(id, 'top')
+  for (const id of [...layout.leftExtras]) layout.removeLeftExtra(id)
+  layout.resetEdgeHeight('bottom')
+  layout.resetEdgeHeight('top')
   for (const panel of layout.active.filter(panel => panel.id.startsWith('plugin:'))) layout.unregister(panel.id)
   layout.dock('files', 'left')
   layout.open('files')
@@ -59,8 +65,8 @@ beforeEach(() => {
   layout.setCitationsRail(true)
 })
 
-test('parseStoredLayout migrates v1 layouts cleanly to v2 defaults', () => {
-  const { parseStoredLayout } = layoutMod
+test('parseStoredLayout migrates v1 layouts cleanly to v3 defaults', () => {
+  const { parseStoredLayout, DEFAULT_BOTTOM_HOST_HEIGHT, DEFAULT_TOP_HOST_HEIGHT } = layoutMod
   const v1 = JSON.stringify({
     version: 1,
     active: [
@@ -74,15 +80,22 @@ test('parseStoredLayout migrates v1 layouts cleanly to v2 defaults', () => {
   assert.equal(parsed.active.find(p => p.id === 'outline')?.side, 'left')
   assert.equal(parsed.parked.get('plugin:demo:notes')?.side, 'right')
   assert.deepEqual(parsed.leftGroups, [])
+  assert.deepEqual(parsed.leftExtras, [])
   assert.equal(parsed.centerSplitOrientation, 'horizontal')
   assert.equal(parsed.centerSplitRatio, 0.5)
   assert.equal(parsed.centerSplitSwapped, false)
   assert.deepEqual(parsed.rightStack, ['chat'])
   assert.deepEqual(parsed.rightRatios, [1])
+  assert.deepEqual(parsed.bottomPanels, [])
+  assert.deepEqual(parsed.bottomRatios, [])
+  assert.equal(parsed.bottomHeight, DEFAULT_BOTTOM_HOST_HEIGHT)
+  assert.deepEqual(parsed.topPanels, [])
+  assert.deepEqual(parsed.topRatios, [])
+  assert.equal(parsed.topHeight, DEFAULT_TOP_HOST_HEIGHT)
 })
 
-test('parseStoredLayout restores v2 2D stacks, center split, and clamps invalid ratios', () => {
-  const { parseStoredLayout } = layoutMod
+test('parseStoredLayout migrates v2 layouts to v3 and parses v3 bottom/top hosts with ratio & height clamping', () => {
+  const { parseStoredLayout, MIN_EDGE_HOST_HEIGHT, DEFAULT_BOTTOM_HOST_HEIGHT, DEFAULT_TOP_HOST_HEIGHT } = layoutMod
   const v2 = JSON.stringify({
     version: 2,
     active: [
@@ -103,21 +116,62 @@ test('parseStoredLayout restores v2 2D stacks, center split, and clamps invalid 
     rightStack: ['citations', 'chat', 'dictionary', 'citations'], // dictionary hidden + duplicate ignored
     rightRatios: [0.4, 0.6],
   })
-  const parsed = parseStoredLayout(v2)
-  assert.equal(parsed.leftGroups.length, 1)
-  assert.deepEqual(parsed.leftGroups[0].items, ['files', 'tools'])
-  assert.equal(parsed.leftGroups[0].ratios[0], 0.8)
-  assert.equal(parsed.leftGroups[0].ratios[1], 0.2)
-  assert.equal(parsed.centerSplitOrientation, 'vertical')
-  assert.equal(parsed.centerSplitRatio, 0.8)
-  assert.equal(parsed.centerSplitSwapped, true)
-  assert.deepEqual(parsed.rightStack, ['citations', 'chat'])
-  assert.deepEqual(parsed.rightRatios, [0.4, 0.6])
+  const parsedV2 = parseStoredLayout(v2)
+  assert.equal(parsedV2.leftGroups.length, 1)
+  assert.deepEqual(parsedV2.leftGroups[0].items, ['files', 'tools'])
+  assert.equal(parsedV2.leftGroups[0].ratios[0], 0.8)
+  assert.equal(parsedV2.leftGroups[0].ratios[1], 0.2)
+  assert.equal(parsedV2.centerSplitOrientation, 'vertical')
+  assert.equal(parsedV2.centerSplitRatio, 0.8)
+  assert.equal(parsedV2.centerSplitSwapped, true)
+  assert.deepEqual(parsedV2.rightStack, ['citations', 'chat'])
+  assert.deepEqual(parsedV2.rightRatios, [0.4, 0.6])
+  assert.deepEqual(parsedV2.bottomPanels, [])
+  assert.equal(parsedV2.bottomHeight, DEFAULT_BOTTOM_HOST_HEIGHT)
+  assert.deepEqual(parsedV2.topPanels, [])
+  assert.equal(parsedV2.topHeight, DEFAULT_TOP_HOST_HEIGHT)
+
+  // v3 restores bottomHost, topHost, leftExtras, deduplicates across zones, and clamps heights/ratios.
+  const v3 = JSON.stringify({
+    version: 3,
+    active: [
+      { id: 'files', side: 'left', width: 244, visible: true },
+      { id: 'outline', side: 'right', width: 224, visible: true },
+      { id: 'citations', side: 'right', width: 340, visible: true },
+      { id: 'dictionary', side: 'right', width: 296, visible: false },
+    ],
+    leftGroups: [],
+    leftExtras: ['chat', 'browser'], // 'browser' already claimed by bottomHost below -> dropped
+    centerSplit: { orientation: 'horizontal', ratio: 0.5, swapped: false },
+    rightStack: ['citations', 'history'],
+    rightRatios: [0.5, 0.5],
+    bottomHost: {
+      panels: ['browser', 'history', 'invalid-panel', 'browser'],
+      ratios: [0.95, 0.05],
+      height: 50, // below MIN_EDGE_HOST_HEIGHT -> clamped up
+    },
+    topHost: {
+      panels: ['outline', 'browser', 'export'], // 'browser' already in bottomHost -> dropped
+      ratios: [0.3, 0.7],
+      height: 9999, // above 55% cap -> clamped down
+    },
+  })
+  const parsedV3 = parseStoredLayout(v3)
+  assert.deepEqual(parsedV3.bottomPanels, ['browser', 'history'])
+  assert.deepEqual(parsedV3.bottomRatios, [0.8, 0.2])
+  assert.equal(parsedV3.bottomHeight, MIN_EDGE_HOST_HEIGHT)
+  assert.deepEqual(parsedV3.topPanels, ['outline', 'export'])
+  assert.deepEqual(parsedV3.topRatios, [0.3, 0.7])
+  assert.equal(parsedV3.topHeight, 550) // 55% of default 1000px fallback
+  assert.deepEqual(parsedV3.leftExtras, ['chat'])
+  assert.deepEqual(parsedV3.rightStack, ['citations']) // 'history' claimed by bottomHost
 
   // Damaged JSON falls back cleanly.
   const broken = parseStoredLayout('{not-json')
   assert.equal(broken.centerSplitOrientation, 'horizontal')
   assert.deepEqual(broken.rightStack, ['chat'])
+  assert.deepEqual(broken.bottomPanels, [])
+  assert.deepEqual(broken.topPanels, [])
 })
 
 test('left column vertical stacking supports Projects + workspace tools and arbitrary left panels', () => {
@@ -203,7 +257,7 @@ test('center workspace split switches between horizontal and vertical, swaps pan
   assert.equal(layout.centerSplitRatio, 0.5)
 
   const persisted = JSON.parse(localStorage.getItem('edzet.workspace-layout'))
-  assert.equal(persisted.version, 2)
+  assert.equal(persisted.version, 3)
   assert.deepEqual(persisted.centerSplit, { orientation: 'vertical', ratio: 0.5, swapped: true })
 })
 
@@ -265,16 +319,187 @@ test('right sidebar supports multi-panel vertical stacking, Shift+Click toggle, 
   assert.deepEqual(layout.rightStack, ['dictionary', 'chat'])
 })
 
-test('2D splitters, drop preview, and BrowserSidePane orientation controls follow design system invariants', () => {
+test('Bottom and Top edge panel hosts support multi-panel horizontal splitting, reordering, height clamping, and 4-edge docking', () => {
+  const { MIN_EDGE_HOST_HEIGHT, DEFAULT_BOTTOM_HOST_HEIGHT, DEFAULT_TOP_HOST_HEIGHT } = layoutMod
+  layout.register('plugin:demo:terminal', 'right', false)
+
+  // Dock Browser and History side-by-side in the Bottom host.
+  layout.dockToEdge('browser', 'bottom')
+  layout.dockToEdge('history', 'bottom')
+  assert.deepEqual(layout.bottomPanels, ['browser', 'history'])
+  assert.deepEqual(layout.bottomRatios, [0.5, 0.5])
+  assert.equal(layout.edgeZoneOf('browser'), 'bottom')
+  assert.equal(layout.panelZone('history'), 'bottom')
+
+  // Dock a 3rd plugin panel into the Bottom host and resize horizontal col-resize splitters.
+  layout.dockToEdge('plugin:demo:terminal', 'bottom')
+  assert.deepEqual(layout.bottomPanels, ['browser', 'history', 'plugin:demo:terminal'])
+  assert.equal(layout.visible('plugin:demo:terminal'), true)
+  assert.equal(layout.isRight('plugin:demo:terminal'), false)
+
+  const thirdShareBefore = layout.bottomRatios[2]
+  layout.setEdgeSplitRatio('bottom', 0, 0.44, false)
+  assert.equal(layout.bottomRatios[0], 0.44)
+  layout.setEdgeSplitRatio('bottom', 0, 0.42, true)
+  assert.ok(Math.abs(layout.bottomRatios[2] - thirdShareBefore) < 0.01)
+
+  // Reorder horizontally inside the Bottom host.
+  layout.moveInEdge('bottom', 'history', -1)
+  assert.deepEqual(layout.bottomPanels, ['history', 'browser', 'plugin:demo:terminal'])
+
+  // Reset horizontal ratios back to equal shares.
+  layout.resetEdgeSplitRatios('bottom')
+  assert.equal(layout.bottomRatios.length, 3)
+
+  // Bottom host height resizing & clamping (180px..55% of viewport).
+  layout.setEdgeHeight('bottom', 320, 900, false)
+  assert.equal(layout.bottomHeight, 320)
+  layout.setEdgeHeight('bottom', 40, 900, true)
+  assert.equal(layout.bottomHeight, MIN_EDGE_HOST_HEIGHT)
+  layout.setEdgeHeight('bottom', 900, 900, true)
+  assert.equal(layout.bottomHeight, Math.round(900 * 0.55))
+  layout.resetEdgeHeight('bottom')
+  assert.equal(layout.bottomHeight, DEFAULT_BOTTOM_HOST_HEIGHT)
+
+  // Dock Outline and Export into the Top host; moving a panel from bottom -> top removes it from bottom cleanly.
+  layout.dockPanel('outline', 'top')
+  layout.dockPanel('browser', 'top')
+  assert.deepEqual(layout.topPanels, ['outline', 'browser'])
+  assert.deepEqual(layout.topRatios, [0.5, 0.5])
+  assert.deepEqual(layout.bottomPanels, ['history', 'plugin:demo:terminal'])
+  assert.equal(layout.edgeZoneOf('browser'), 'top')
+
+  layout.setEdgeHeight('top', 240, 800, true)
+  assert.equal(layout.topHeight, 240)
+  layout.setEdgeHeight('top', 700, 800, true)
+  assert.equal(layout.topHeight, Math.round(800 * 0.55))
+  layout.resetEdgeHeight('top')
+  assert.equal(layout.topHeight, DEFAULT_TOP_HOST_HEIGHT)
+
+  // Persist verifies v3 payload includes bottomHost & topHost.
+  const persisted = JSON.parse(localStorage.getItem('edzet.workspace-layout'))
+  assert.equal(persisted.version, 3)
+  assert.deepEqual(persisted.bottomHost.panels, ['history', 'plugin:demo:terminal'])
+  assert.deepEqual(persisted.topHost.panels, ['outline', 'browser'])
+
+  // Removing a panel from an edge host collapses remaining ratios cleanly.
+  layout.removeFromEdge('outline', 'top')
+  assert.deepEqual(layout.topPanels, ['browser'])
+  assert.deepEqual(layout.topRatios, [1])
+  assert.equal(layout.visible('outline'), false)
+})
+
+test('detachPanel, dockBack, and syncDetachedPanels preserve return zones and bridge calls', async () => {
+  // Detach Chat from right sidebar -> removes from main window and remembers 'right'.
+  layout.detachPanel('chat')
+  assert.equal(layout.isDetached('chat'), true)
+  assert.deepEqual(layout.detachedPanels, ['chat'])
+  assert.equal(layout.isRightVisible('chat'), false)
+  assert.equal(layout.panelZone('chat'), 'detached')
+
+  // Detach Citations from bottom host -> remembers 'bottom'.
+  layout.dockToEdge('citations', 'bottom')
+  assert.deepEqual(layout.bottomPanels, ['citations'])
+  layout.detachPanel('citations')
+  assert.equal(layout.isDetached('citations'), true)
+  assert.deepEqual(layout.bottomPanels, [])
+  assert.equal(layout.visible('citations'), false)
+
+  // Dock Citations back -> restores cleanly into bottom host!
+  layout.dockBack('citations')
+  assert.equal(layout.isDetached('citations'), false)
+  assert.deepEqual(layout.bottomPanels, ['citations'])
+  assert.equal(layout.visible('citations'), true)
+
+  // Dock Chat back -> restores cleanly into right sidebar!
+  layout.dockBack('chat')
+  assert.equal(layout.isDetached('chat'), false)
+  assert.equal(layout.isRightVisible('chat'), true)
+
+  // syncDetachedPanels reconciles with Electron main process list.
+  layout.syncDetachedPanels(['browser', 'history'])
+  assert.deepEqual(layout.detachedPanels, ['browser', 'history'])
+  layout.syncDetachedPanels(['history'])
+  assert.deepEqual(layout.detachedPanels, ['history'])
+  assert.equal(layout.isDetached('browser'), false)
+
+  // Verify detachedBridge with injected mock Electron bridge (headless testing path).
+  const calls = []
+  let listener = null
+  globalThis.__edzetElectron = {
+    platform: 'darwin',
+    openDetachedPanel: async (panelId, title) => {
+      calls.push({ fn: 'open', panelId, title })
+      return { ok: true, panelId, focused: false, detachedPanels: [panelId] }
+    },
+    dockPanelBack: async (panelId) => {
+      calls.push({ fn: 'dockBack', panelId })
+      return { ok: true, panelId, detachedPanels: [] }
+    },
+    listDetachedPanels: async () => ['chat'],
+    onDetachedPanelChanged: (cb) => {
+      listener = cb
+      return () => { listener = null }
+    },
+  }
+  try {
+    assert.equal(detachedBridgeMod.hasDetachedWindowBridge(), true)
+    assert.equal(detachedBridgeMod.getDetachedPanelParam('?detachedPanel=citations'), 'citations')
+    assert.equal(detachedBridgeMod.getDetachedPanelParam('?detachedPanel=../evil'), null)
+    const opened = await detachedBridgeMod.openDetachedPanelWindow('citations', 'Citations')
+    assert.equal(opened.ok, true)
+    assert.deepEqual(opened.detachedPanels, ['citations'])
+    const listed = await detachedBridgeMod.listDetachedPanelWindows()
+    assert.deepEqual(listed, ['chat'])
+
+    const received = []
+    const unsub = detachedBridgeMod.subscribeDetachedPanelChanges(ev => received.push(ev))
+    listener?.({ panelId: 'citations', action: 'closed', detachedPanels: [] })
+    assert.equal(received.length, 1)
+    assert.equal(received[0].panelId, 'citations')
+    unsub()
+
+    const docked = await detachedBridgeMod.dockDetachedPanelBack('citations')
+    assert.equal(docked.ok, true)
+    assert.equal(calls.length, 2)
+  } finally {
+    delete globalThis.__edzetElectron
+  }
+})
+
+test('4-edge panel hosts, splitters, drop preview, and DetachedPanelShell follow design system invariants', () => {
   const app = read('../src/App.svelte')
   const browserPane = read('../src/lib/browser/BrowserSidePane.svelte')
   const viewport = read('../src/lib/browser/BrowserViewport.svelte')
   const splitter = read('../src/lib/components/RowSplitter.svelte')
+  const colSplitter = read('../src/lib/components/ColSplitter.svelte')
+  const edgeHost = read('../src/lib/components/EdgePanelHost.svelte')
+  const detachedShell = read('../src/lib/components/DetachedPanelShell.svelte')
+  const layoutMenu = read('../src/lib/components/PanelLayoutMenu.svelte')
 
   assert.match(splitter, /role="separator"/)
   assert.match(splitter, /aria-orientation="horizontal"/)
   assert.match(splitter, /cursor: row-resize;/)
   assert.match(splitter, /ondblclick=\{onreset\}/)
+
+  assert.match(colSplitter, /role="separator"/)
+  assert.match(colSplitter, /aria-orientation="vertical"/)
+  assert.match(colSplitter, /cursor: col-resize;/)
+  assert.match(colSplitter, /ondblclick=\{onreset\}/)
+
+  assert.match(edgeHost, /<PanelFrame \/>/)
+  assert.match(edgeHost, /block-size: var\(--h-workspace-header\);/)
+  assert.match(edgeHost, /cursor: row-resize;/)
+  assert.match(edgeHost, /<ColSplitter/)
+
+  assert.match(detachedShell, /<PanelFrame \/>/)
+  assert.match(detachedShell, /Dock back/)
+  assert.match(detachedShell, /dockDetachedPanelBack/)
+  assert.match(detachedShell, /padding-inline-start: 78px;/)
+
+  assert.match(layoutMenu, /PictureInPicture2/)
+  assert.match(layoutMenu, /PanelBottom/)
+  assert.match(layoutMenu, /PanelTop/)
 
   assert.match(browserPane, /Columns2/)
   assert.match(browserPane, /Rows2/)
@@ -284,5 +509,7 @@ test('2D splitters, drop preview, and BrowserSidePane orientation controls follo
   assert.match(app, /class="drop-preview"/)
   assert.match(app, /background: var\(--selection\);/)
   assert.match(app, /border: 1\.5px solid var\(--chrome-bezel\);/)
-  assert.match(app, /event\.shiftKey \? layout\.toggleRightStack\(/)
+  assert.match(app, /label: 'Dock to bottom'/)
+  assert.match(app, /label: 'Dock to top'/)
+  assert.match(app, /label: 'Pop out to window'/)
 })

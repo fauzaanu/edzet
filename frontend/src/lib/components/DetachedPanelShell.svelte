@@ -1,0 +1,378 @@
+<script lang="ts">
+  import { Button, PanelFrame } from '../ui'
+  import { chromeShader } from '../ui/chromeShader'
+  import { Tooltip as BitsTooltip } from 'bits-ui'
+  import {
+    BookMarked,
+    BookOpen,
+    FileDown,
+    FolderOpen,
+    Globe,
+    History,
+    ListTree,
+    MessageSquare,
+    Minimize2,
+    Palette,
+  } from '@lucide/svelte'
+  import { onMount, untrack } from 'svelte'
+  import BottomChat from '../ai/BottomChat.svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { coreReady } from '../core/capability'
+  import { dockDetachedPanelBack, isMacPlatform } from '../core/detachedBridge'
+  import { t } from '../i18n.svelte'
+  import { lazy } from '../lazy.svelte'
+  import { markdownOutline } from '../markdown'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { plugins } from '../plugins/runtime.svelte'
+  import { isRecorderPanelKey, recorderFeature } from '../recorder/feature.svelte'
+  import { assistant } from '../stores/assistant.svelte'
+  import { browserStore } from '../stores/browser.svelte'
+  import { contextMenu } from '../stores/contextMenu.svelte'
+  import { editor } from '../stores/editor.svelte'
+  import { isPluginPanel, type DetachablePanelId } from '../stores/layout.svelte'
+  import { settings } from '../stores/settings.svelte'
+  import { studio } from '../stores/workspace.svelte'
+  import ContextMenu from './ContextMenu.svelte'
+  import DocumentTree from './DocumentTree.svelte'
+  import Modal from './Modal.svelte'
+  import OutlinePanel from './OutlinePanel.svelte'
+  import PluginPanel from './PluginPanel.svelte'
+  import ToolPanelBody from './ToolPanelBody.svelte'
+
+  let { panelId }: { panelId: DetachablePanelId } = $props()
+
+  const isMac = isMacPlatform()
+  const dictionaryPanel = lazy(() => import('./DictionaryPanel.svelte'))
+  const citationsPanel = lazy(() => import('./CitationsPanel.svelte'))
+  const browserSidePaneView = lazy(() => import('../browser/BrowserSidePane.svelte'))
+  const recorderSidebarView = lazy(() => import('../recorder/RecorderSidebarPanel.svelte'))
+  const setupModal = lazy(() => import('../modals/Setup.svelte'))
+
+  let setupOpen = $state(false)
+  let docking = $state(false)
+
+  const matchedPlugin = $derived(
+    isPluginPanel(panelId) ? plugins.panels.find(panel => panel.dockId === panelId) : undefined,
+  )
+
+  const panelTitle = $derived.by(() => {
+    if (panelId === 'files') return 'Projects'
+    if (panelId === 'chat') return 'Chat'
+    if (panelId === 'outline') return t('outlinePanel')
+    if (panelId === 'dictionary') return t('dhivehiDictionary')
+    if (panelId === 'citations') return t('citationsPanel')
+    if (panelId === 'history') return 'History'
+    if (panelId === 'export') return 'Export'
+    if (panelId === 'appearance') return 'Appearance'
+    if (panelId === 'browser') return 'Browser'
+    return matchedPlugin?.title ?? panelId.slice('plugin:'.length)
+  })
+
+  const PanelIcon = $derived.by(() => {
+    if (panelId === 'files') return FolderOpen
+    if (panelId === 'chat') return MessageSquare
+    if (panelId === 'outline') return ListTree
+    if (panelId === 'dictionary') return BookOpen
+    if (panelId === 'citations') return BookMarked
+    if (panelId === 'history') return History
+    if (panelId === 'export') return FileDown
+    if (panelId === 'appearance') return Palette
+    if (panelId === 'browser') return Globe
+    return resolvePluginIcon(matchedPlugin?.icon, 'PanelRight')
+  })
+
+  const selfHostedHeader = $derived(panelId === 'chat' || panelId === 'browser')
+
+  const outlineHeadings = $derived.by(() => {
+    const body = editor.draft?.document.body ?? studio.document?.body ?? ''
+    return body ? markdownOutline(body) : []
+  })
+
+  $effect(() => {
+    if (panelId === 'dictionary') void dictionaryPanel.load()
+    else if (panelId === 'citations') void citationsPanel.load()
+    else if (panelId === 'browser') void browserSidePaneView.load()
+    else if (isPluginPanel(panelId) && recorderFeature.enabled && isRecorderPanelKey(matchedPlugin?.key)) {
+      void recorderSidebarView.load()
+    }
+  })
+
+  $effect(() => {
+    if (setupOpen) void setupModal.load()
+  })
+
+  $effect(() => {
+    if (panelId !== 'browser' || !browserFeature.enabled) return
+    untrack(() => {
+      browserStore.start()
+      browserStore.setSurfaceMode('side-pane')
+    })
+    return () => {
+      untrack(() => browserStore.setSurfaceMode('hidden'))
+    }
+  })
+
+  onMount(() => {
+    let unmounted = false
+    const disconnectWorkspace = studio.connect()
+    const disconnectAI = panelId === 'chat' ? assistant.connect() : () => {}
+    if (panelId === 'chat') void assistant.detect()
+    let disconnectPlugins = () => {}
+    if (isPluginPanel(panelId) || panelId === 'chat' || panelId === 'browser' || panelId === 'export') {
+      void coreReady.then(() => {
+        if (!unmounted) disconnectPlugins = plugins.start()
+      }, () => undefined)
+    }
+    return () => {
+      unmounted = true
+      disconnectPlugins()
+      disconnectAI()
+      disconnectWorkspace()
+    }
+  })
+
+  async function handleDockBack() {
+    if (docking) return
+    docking = true
+    try {
+      await dockDetachedPanelBack(panelId)
+    } finally {
+      docking = false
+    }
+  }
+</script>
+
+<svelte:head><title>{panelTitle} — Edzet</title></svelte:head>
+
+<svelte:window oncontextmenu={event => {
+  if (contextMenu.current && !(event.target instanceof Element && event.target.closest('.context-menu'))) {
+    contextMenu.close(false)
+  }
+  if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) {
+    event.preventDefault()
+  }
+}} />
+
+<BitsTooltip.Provider delayDuration={350}>
+  <div
+    class="app"
+    lang="en"
+    dir="ltr"
+    data-theme={settings.appearance.theme}
+    data-detached-panel={panelId}
+    style:--accent-light={settings.accent.light}
+    style:--accent-dark={settings.accent.dark}
+    style:--accent-fill={settings.accent.fill}
+    style:--ui-font={settings.uiFontStack}
+    style:--writing-font={settings.fontStack}
+    style:--writing-size={settings.appearance.fontSize + 'px'}
+    style:--writing-leading={String(settings.appearance.lineHeight)}
+  >
+    <div class="detached-shell">
+      <PanelFrame />
+      {#if selfHostedHeader}
+        <div class="detached-self-body">
+          {#if panelId === 'chat'}
+            <BottomChat
+              open={true}
+              sidebarOpen={true}
+              embedded
+              detached
+              macTrafficLights={isMac}
+              ondockback={() => void handleDockBack()}
+              onclose={() => void handleDockBack()}
+              onsetup={() => { setupOpen = true }}
+            />
+          {:else if panelId === 'browser'}
+            {#if browserSidePaneView.component}
+              <browserSidePaneView.component
+                embedded
+                detached
+                macTrafficLights={isMac}
+                ondockback={() => void handleDockBack()}
+                onclose={() => void handleDockBack()}
+              />
+            {:else}
+              <p class="detached-status" role="status">Loading Browser…</p>
+            {/if}
+          {/if}
+        </div>
+      {:else}
+        <header class="detached-header" class:mac-inset={isMac}>
+          <div class="detached-heading">
+            <PanelIcon size={15} strokeWidth={1.85} aria-hidden="true" />
+            <h1 dir="auto">{panelTitle}</h1>
+          </div>
+          <div class="detached-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="dock-back-btn"
+              title="Dock back to main window"
+              disabled={docking}
+              onclick={() => void handleDockBack()}
+            >
+              <Minimize2 size={13} strokeWidth={1.85} aria-hidden="true" />
+              <span>Dock back</span>
+            </Button>
+          </div>
+        </header>
+        <div
+          class="detached-body"
+          class:flush={panelId === 'files'}
+          class:tool-pad={panelId === 'history' || panelId === 'export' || panelId === 'appearance'}
+          class:appearance-bg={panelId === 'appearance'}
+        >
+          {#if panelId === 'files'}
+            <DocumentTree
+              onmode={() => {}}
+              onreview={() => {}}
+              viewActive={false}
+              onselectitem={() => {}}
+              ontemplates={() => {}}
+              onimport={() => {}}
+              onexported={() => {}}
+            />
+          {:else if panelId === 'outline'}
+            <OutlinePanel headings={outlineHeadings} onjump={() => {}} />
+          {:else if panelId === 'dictionary'}
+            {#if dictionaryPanel.component}
+              <dictionaryPanel.component />
+            {:else}
+              <p class="detached-status" role="status">Loading Dictionary…</p>
+            {/if}
+          {:else if panelId === 'citations'}
+            {#if citationsPanel.component}
+              <citationsPanel.component onJumpToLine={async () => false} onInsertCitation={async () => false} />
+            {:else}
+              <p class="detached-status" role="status">Loading Citations…</p>
+            {/if}
+          {:else if panelId === 'history' || panelId === 'export' || panelId === 'appearance'}
+            <ToolPanelBody tool={panelId} onclose={() => void handleDockBack()} />
+          {:else if isPluginPanel(panelId)}
+            {#if recorderFeature.enabled && isRecorderPanelKey(matchedPlugin?.key)}
+              {#if recorderSidebarView.component}
+                <recorderSidebarView.component onopenstudio={() => {}} />
+              {:else}
+                <p class="detached-status" role="status">Loading panel…</p>
+              {/if}
+            {:else if matchedPlugin}
+              {#key matchedPlugin}
+                <PluginPanel panel={matchedPlugin} />
+              {/key}
+            {:else}
+              <p class="detached-status" role="status">Waiting for plugin panel…</p>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+      <canvas class="panel-chrome" width="768" height="88" hidden aria-hidden="true" use:chromeShader></canvas>
+    </div>
+
+    <ContextMenu />
+    {#if setupOpen}
+      <Modal title={t('aiSetup')} onclose={() => { setupOpen = false }}>
+        {#if setupModal.component}
+          <setupModal.component onopenplugins={() => { setupOpen = false }} />
+        {:else}
+          <p class="detached-status" role="status">Loading…</p>
+        {/if}
+      </Modal>
+    {/if}
+  </div>
+</BitsTooltip.Provider>
+
+<style>
+  .detached-shell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    inline-size: 100%;
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 0;
+    background: var(--chrome);
+    overflow: hidden;
+  }
+  .detached-self-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+  }
+  .detached-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    block-size: var(--h-workspace-header);
+    min-block-size: var(--h-workspace-header);
+    padding-inline: 14px 10px;
+    border-block-end: 1px solid var(--line);
+    color: var(--ink);
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+  .detached-header.mac-inset {
+    padding-inline-start: 78px;
+  }
+  .detached-header :global(button) {
+    -webkit-app-region: no-drag;
+  }
+  .detached-heading {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .detached-heading :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+  .detached-heading h1 {
+    margin: 0;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-14);
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .detached-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .detached-actions :global(.dock-back-btn) {
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: var(--fs-12);
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .detached-body {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 0 8px 8px;
+  }
+  .detached-body.flush { padding: 0; }
+  .detached-body.tool-pad { padding: 12px 12px 16px; }
+  .detached-body.appearance-bg { container: preferences / inline-size; background: var(--frame); }
+  .detached-status {
+    margin: auto;
+    padding: 16px;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    text-align: center;
+  }
+</style>

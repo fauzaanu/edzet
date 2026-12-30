@@ -83,8 +83,8 @@ button.ui-button.icon { padding: 0; }
 .app :is(:hover, :focus-within, :active):has(> .ui-panel-frame) {
   --chrome-light: 9%;
 }
-.app .workspace-region :is(.dock-header, .document-header, .pane-header, .chat-header,
-    .studio-header, .masthead:not(.docked), .rail-header, .docked .ann-top),
+.app :is(.workspace-region, .detached-shell) :is(.dock-header, .document-header, .pane-header, .chat-header,
+    .studio-header, .masthead:not(.docked), .rail-header, .docked .ann-top, .edge-panel-header, .detached-header),
 .app .ui-panel-frame ~ .ui-header {
   --muted: var(--chrome-secondary-ink);
   --quiet: var(--muted);
@@ -99,7 +99,7 @@ button.ui-button.icon { padding: 0; }
   background-repeat: no-repeat;
   background-clip: padding-box;
 }
-.app .workspace-region :is(.dock-header, .tool-header, .document-header, .pane-header, .chat-header, .rail-header)
+.app :is(.workspace-region, .detached-shell) :is(.dock-header, .tool-header, .document-header, .pane-header, .chat-header, .rail-header, .edge-panel-header, .detached-header)
     button.icon:focus-visible {
   color: var(--ink);
   background-color: var(--surface);
@@ -234,6 +234,15 @@ button.ui-row:focus-visible { background-color: var(--selection); }
   max-block-size: var(--bits-dropdown-menu-content-available-height, 65vh);
   overflow: auto;
 }
-.ui-menu [role="menuitem"] { padding: var(--space-tight) var(--ui-spacing); border-radius: var(--r-chip); }
+.ui-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-tight) var(--ui-spacing);
+  border-radius: var(--r-chip);
+}
+.ui-menu [role="menuitem"] > svg { flex: none; color: var(--muted); }
 .ui-menu [data-highlighted] { background: var(--selection); color: var(--accent); }
+.ui-menu [data-highlighted] > svg { color: var(--accent); }
 .ui-menu [data-disabled] { color: var(--quiet); }
+.ui-menu-separator { block-size: 1px; margin-block: 4px; margin-inline: 6px; background: var(--line); }

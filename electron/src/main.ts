@@ -17,6 +17,11 @@ import {
   systemPreferences,
 } from 'electron';
 import { BrowserTabManager } from './browserTabs';
+import {
+  DetachedPanelManager,
+  MIN_DETACHED_HEIGHT,
+  MIN_DETACHED_WIDTH,
+} from './detachedPanels';
 import { installApplicationMenu } from './menu';
 import { RecorderPermissionsController } from './recorderPermissions';
 import { RecorderTrayController } from './recorderTray';
@@ -117,26 +122,37 @@ export interface CoreHeaderDetailsLike {
 
 /**
  * Builds the webRequest.onBeforeSendHeaders handler that injects X-Edzet-Core-Cap
- * EXCLUSIVELY on HTTP and WebSocket upgrade requests originating from mainWindow's
- * exact webContentsId and targeting the exact Edzet core origin.
+ * EXCLUSIVELY on HTTP and WebSocket upgrade requests originating from mainWindow
+ * or an authorized detached Edzet panel window and targeting the exact Edzet core origin.
  */
 export function createCoreCapabilityHeaderInjector(
   getMainWin: () => MainWindowLike | null,
   getAllowedOrigin: () => string,
   getCapabilityToken: () => string,
+  getAuthorizedWindows?: () => readonly MainWindowLike[],
 ): (
   details: CoreHeaderDetailsLike,
   callback: (response: { requestHeaders?: Record<string, string> }) => void,
 ) => void {
   return (details, callback) => {
     const token = getCapabilityToken();
-    const win = getMainWin();
+    const mainWin = getMainWin();
+    const wcId = details.webContentsId;
+    const isMain = Boolean(
+      mainWin && !mainWin.isDestroyed() && typeof wcId === 'number' && wcId === mainWin.webContents.id,
+    );
+    let isDetached = false;
+    if (!isMain && typeof wcId === 'number' && getAuthorizedWindows) {
+      for (const candidate of getAuthorizedWindows()) {
+        if (candidate && !candidate.isDestroyed() && candidate.webContents.id === wcId) {
+          isDetached = true;
+          break;
+        }
+      }
+    }
     if (
       !token ||
-      !win ||
-      win.isDestroyed() ||
-      typeof details.webContentsId !== 'number' ||
-      details.webContentsId !== win.webContents.id ||
+      (!isMain && !isDetached) ||
       !isCoreCapabilityRequest(details.url, getAllowedOrigin())
     ) {
       callback({});
@@ -157,7 +173,7 @@ export function createCoreCapabilityHeaderInjector(
     }
     requestHeaders[CORE_CAPABILITY_HEADER] = token;
     if (!hasWindowName) {
-      requestHeaders[CORE_WINDOW_NAME_HEADER] = 'main';
+      requestHeaders[CORE_WINDOW_NAME_HEADER] = isMain ? 'main' : `detached-${wcId}`;
     }
     callback({ requestHeaders });
   };
@@ -191,16 +207,22 @@ export interface MainWindowLike {
 export function createMainWindowSenderGuard(
   getMainWin: () => MainWindowLike | null,
   getAllowedOrigin: () => string,
+  getAuthorizedWindows?: () => readonly MainWindowLike[],
 ): (event: MainWindowSenderEventLike) => void {
   return (event: MainWindowSenderEventLike): void => {
     const win = getMainWin();
     const senderFrameUrl = event.senderFrame?.url ?? '';
-    if (
-      !win ||
-      win.isDestroyed() ||
-      event.sender.id !== win.webContents.id ||
-      !isEdzetOrigin(senderFrameUrl, getAllowedOrigin())
-    ) {
+    const isMain = Boolean(win && !win.isDestroyed() && event.sender.id === win.webContents.id);
+    let isDetached = false;
+    if (!isMain && getAuthorizedWindows) {
+      for (const candidate of getAuthorizedWindows()) {
+        if (candidate && !candidate.isDestroyed() && candidate.webContents.id === event.sender.id) {
+          isDetached = true;
+          break;
+        }
+      }
+    }
+    if ((!isMain && !isDetached) || !isEdzetOrigin(senderFrameUrl, getAllowedOrigin())) {
       throw new Error('IPC caller is not the Edzet main window');
     }
   };
@@ -577,9 +599,19 @@ export function saveWindowStateSync(
     maximized: Boolean(state.maximized),
   };
   try {
+    let detachedPanels: unknown;
+    try {
+      const prev = JSON.parse(fs.readFileSync(statePath, 'utf8')) as { detachedPanels?: unknown };
+      if (prev && typeof prev === 'object' && prev.detachedPanels && typeof prev.detachedPanels === 'object') {
+        detachedPanels = prev.detachedPanels;
+      }
+    } catch {
+      // ignore missing/corrupt prior state
+    }
+    const payload = detachedPanels ? { ...normalized, detachedPanels } : normalized;
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     const tmpPath = `${statePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(normalized, null, 2) + '\n', {
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
     });
@@ -823,10 +855,12 @@ export function createQuitFinalizer(deps: QuitFinalizerDeps): QuitFinalizer {
 let mainWindow: BrowserWindow | null = null;
 let flushMainWindowState: (() => void) | null = null;
 let mainAllowedOrigin = '';
+let mainCoreUrl = '';
 let mainCoreCapability = '';
 let coreProcess: ChildProcess | null = null;
 let shellBridge: ShellBridge | null = null;
 let browserTabs: BrowserTabManager | null = null;
+let detachedPanels: DetachedPanelManager<BrowserWindow> | null = null;
 let recorderPermissions: RecorderPermissionsController | null = null;
 let recorderTray: RecorderTrayController | null = null;
 let gotSingleInstanceLock = false;
@@ -842,6 +876,7 @@ const quitFinalizer = createQuitFinalizer({
   },
   flushWindowState: () => {
     flushMainWindowState?.();
+    detachedPanels?.closeAllForQuit();
   },
   clearCapability: () => {
     mainCoreCapability = '';
@@ -1057,23 +1092,49 @@ function spawnEdzetCore(
 function registerPreloadIpc(
   getMainWin: () => BrowserWindow | null,
   getAllowedOrigin: () => string,
+  getAuthorizedWindows: () => readonly BrowserWindow[],
 ): void {
-  const assertMainWindowSender = createMainWindowSenderGuard(getMainWin, getAllowedOrigin);
+  const assertAuthorizedWindowSender = createMainWindowSenderGuard(
+    getMainWin,
+    getAllowedOrigin,
+    getAuthorizedWindows,
+  );
 
   ipcMain.handle('edzet:clipboard-write', (event, text: unknown) => {
-    assertMainWindowSender(event);
+    assertAuthorizedWindowSender(event);
     clipboard.writeText(String(text ?? ''));
   });
 
   ipcMain.handle('edzet:clipboard-read', (event) => {
-    assertMainWindowSender(event);
+    assertAuthorizedWindowSender(event);
     return clipboard.readText();
   });
 
   ipcMain.handle('edzet:open-external', async (event, rawUrl: unknown) => {
-    assertMainWindowSender(event);
+    assertAuthorizedWindowSender(event);
     const safeUrl = validateExternalUrl(String(rawUrl ?? ''));
     await shell.openExternal(safeUrl);
+  });
+
+  ipcMain.handle('edzet:open-detached-panel', (event, panelId: unknown, title?: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!detachedPanels) {
+      throw new Error('Detached panel manager is not initialized');
+    }
+    return detachedPanels.openDetachedPanel(panelId, title);
+  });
+
+  ipcMain.handle('edzet:dock-panel-back', (event, panelId: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!detachedPanels) {
+      throw new Error('Detached panel manager is not initialized');
+    }
+    return detachedPanels.dockPanelBack(panelId);
+  });
+
+  ipcMain.handle('edzet:list-detached-panels', (event) => {
+    assertAuthorizedWindowSender(event);
+    return detachedPanels ? detachedPanels.listDetachedPanels() : [];
   });
 }
 
@@ -1300,6 +1361,30 @@ function registerShellHandlers(bridge: ShellBridge): void {
     }
     return { ok: true };
   });
+
+  bridge.handle('window.openDetachedPanel', (rawParams) => {
+    const params = (
+      rawParams && typeof rawParams === 'object' ? rawParams : {}
+    ) as { panelId?: unknown; title?: unknown };
+    if (!detachedPanels) {
+      throw new Error('Detached panel manager is not initialized');
+    }
+    return detachedPanels.openDetachedPanel(params.panelId, params.title);
+  });
+
+  bridge.handle('window.dockPanelBack', (rawParams) => {
+    const params = (
+      rawParams && typeof rawParams === 'object' ? rawParams : {}
+    ) as { panelId?: unknown };
+    if (!detachedPanels) {
+      throw new Error('Detached panel manager is not initialized');
+    }
+    return detachedPanels.dockPanelBack(params.panelId);
+  });
+
+  bridge.handle('window.listDetachedPanels', () => ({
+    detachedPanels: detachedPanels ? detachedPanels.listDetachedPanels() : [],
+  }));
 
   bridge.handle('app.quit', () => {
     isQuitting = true;
@@ -1558,6 +1643,8 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       saveStateTimer = null;
     }
     if (mainWindow === win) {
+      // Closing the main workspace closes all detached panel windows so macOS quit never hangs.
+      detachedPanels?.closeAllForQuit();
       try {
         win.webContents.session.webRequest.onBeforeSendHeaders(null);
       } catch {
@@ -1569,12 +1656,13 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   });
 
   // Inject X-Edzet-Core-Cap ONLY on same-origin HTTP/WS requests originating from
-  // mainWindow.webContents.id so the capability never touches renderer JS, URLs,
-  // browser tab WebContentsViews, child audience windows, or external origins.
+  // mainWindow or an authorized detached Edzet panel window so the capability never
+  // touches renderer JS, URLs, browser tab WebContentsViews, audience windows, or external origins.
   const injectCoreCap = createCoreCapabilityHeaderInjector(
     () => (win.isDestroyed() ? null : win),
     () => allowedOrigin,
     () => mainCoreCapability,
+    () => (detachedPanels ? detachedPanels.getAllWindows() : []),
   );
   win.webContents.session.webRequest.onBeforeSendHeaders(
     { urls: buildCoreWebRequestUrls(allowedOrigin) },
@@ -1584,6 +1672,81 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   );
 
   void win.loadURL(handshake.url);
+  return win;
+}
+
+function createDetachedPanelWindow(spec: {
+  panelId: string;
+  title: string;
+  url: string;
+  bounds: { x?: number; y?: number; width: number; height: number };
+}): BrowserWindow {
+  const allowedOrigin = mainAllowedOrigin;
+  const win = new BrowserWindow({
+    ...(spec.bounds.x !== undefined && spec.bounds.y !== undefined
+      ? { x: spec.bounds.x, y: spec.bounds.y }
+      : {}),
+    width: spec.bounds.width,
+    height: spec.bounds.height,
+    minWidth: MIN_DETACHED_WIDTH,
+    minHeight: MIN_DETACHED_HEIGHT,
+    title: spec.title,
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}),
+    show: !IS_HEADLESS_TEST,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    const decision = evaluateMainWindowNavigation(targetUrl, allowedOrigin);
+    if (decision.action === 'allow') {
+      return;
+    }
+    event.preventDefault();
+    if (decision.externalUrl) {
+      void shell.openExternal(decision.externalUrl);
+    }
+  });
+
+  win.webContents.on('will-redirect', (event, targetUrl, _isInPlace, isMainFrame) => {
+    if (!isMainFrame) {
+      return;
+    }
+    const decision = evaluateMainWindowNavigation(targetUrl, allowedOrigin);
+    if (decision.action === 'allow') {
+      return;
+    }
+    event.preventDefault();
+    if (decision.externalUrl) {
+      void shell.openExternal(decision.externalUrl);
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const decision = evaluateWindowOpen(url, allowedOrigin, IS_HEADLESS_TEST);
+    if (decision.action === 'allow') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: decision.overrideBrowserWindowOptions,
+      };
+    }
+    if (decision.externalUrl) {
+      void shell.openExternal(decision.externalUrl);
+    }
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-prevent-unload', (event) => {
+    if (shouldBypassPreventUnload({ isQuitting, allowWindowClose })) {
+      event.preventDefault();
+    }
+  });
+
+  void win.loadURL(spec.url);
   return win;
 }
 
@@ -1602,6 +1765,7 @@ async function bootstrap(coreBoot: {
   registerPreloadIpc(
     () => mainWindow,
     () => mainAllowedOrigin,
+    () => (detachedPanels ? detachedPanels.getAllWindows() : []),
   );
   installApplicationMenu({
     isDev: !app.isPackaged || process.env.EDZET_DEV === '1',
@@ -1610,8 +1774,38 @@ async function bootstrap(coreBoot: {
 
   const { child, handshake } = coreBoot;
   coreProcess = child;
+  mainCoreUrl = handshake.url;
   mainAllowedOrigin = new URL(handshake.url).origin;
   mainCoreCapability = handshake.coreCapability ?? '';
+
+  detachedPanels = new DetachedPanelManager<BrowserWindow>({
+    getBaseUrl: () => mainCoreUrl,
+    getStatePath: () => resolveWindowStatePath(app.getPath('userData')),
+    screen,
+    isHeadlessTest: IS_HEADLESS_TEST,
+    createWindow: (spec) => createDetachedPanelWindow(spec),
+    onChanged: (payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('edzet:detached-panel-changed', payload);
+        } catch {
+          // ignore if window is tearing down
+        }
+      }
+      for (const win of detachedPanels?.getAllWindows() ?? []) {
+        if (!win.isDestroyed()) {
+          try {
+            win.webContents.send('edzet:detached-panel-changed', payload);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    },
+    onBrowserWindowChanged: (detachedBrowserWin) => {
+      browserTabs?.reparentToWindow(detachedBrowserWin ?? mainWindow);
+    },
+  });
 
   const originPolicy = new OriginPolicy();
   originPolicy.blockOriginUrl(handshake.url);

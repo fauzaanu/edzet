@@ -7,9 +7,27 @@ export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
 export type PanelId = BuiltinPanelId | PluginPanelId
-// Tools share a transient slot. Never restore another file's tool at launch.
+// Tools share a transient slot when on the left, or dock individually in top/bottom/right/detached hosts.
 export type WorkspaceTool = 'history' | 'export' | 'appearance'
+export const workspaceTools = ['history', 'export', 'appearance'] as const
+export const detachableBuiltinIds = [
+  'files',
+  'outline',
+  'dictionary',
+  'citations',
+  'chat',
+  'history',
+  'export',
+  'appearance',
+  'browser',
+] as const
+export type DetachableBuiltinPanelId = typeof detachableBuiltinIds[number]
+export type DetachablePanelId = DetachableBuiltinPanelId | PluginPanelId
+export type EdgeHostPanelId = DetachablePanelId
 export type DockSide = 'left' | 'right'
+export type HorizontalHostZone = 'bottom' | 'top'
+export type HostZone = DockSide | HorizontalHostZone
+export type LeftExtraId = 'chat' | 'browser'
 export type LeftSlotId = PanelId | 'tools'
 export type CenterSplitOrientation = 'horizontal' | 'vertical'
 export type StackPosition = 'top' | 'bottom'
@@ -28,13 +46,17 @@ export type LeftColumn = Readonly<{
   groupAnchor?: LeftSlotId
 }>
 
-/** What the right sidebar can show: Chat, Design Inspector, or a right-docked panel. */
-export type RightView = 'chat' | 'design' | PanelId
+/** What the right sidebar can show: Chat, Design Inspector, a right-docked panel, tool, or Browser. */
+export type RightView = 'chat' | 'design' | PanelId | WorkspaceTool | 'browser'
 
 export const MIN_SPLIT_RATIO = 0.2
 export const MAX_SPLIT_RATIO = 0.8
 export const DEFAULT_SPLIT_RATIO = 0.5
 export const MAX_STACK_PANELS = 4
+export const MIN_EDGE_HOST_HEIGHT = 180
+export const MAX_EDGE_HOST_RATIO = 0.55
+export const DEFAULT_BOTTOM_HOST_HEIGHT = 260
+export const DEFAULT_TOP_HOST_HEIGHT = 220
 
 export const panelLabels = { files: 'files', outline: 'outlinePanel', dictionary: 'dhivehiDictionary', citations: 'citationsPanel' } as const
 
@@ -53,16 +75,41 @@ function savedComfortable() {
 
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
 
-function isBuiltinPanel(id: unknown): id is BuiltinPanelId {
+export function isWorkspaceTool(id: unknown): id is WorkspaceTool {
+  return id === 'history' || id === 'export' || id === 'appearance'
+}
+
+export function isBuiltinPanel(id: unknown): id is BuiltinPanelId {
   return id === 'files' || id === 'outline' || id === 'dictionary' || id === 'citations'
 }
 
-function isPanelId(id: unknown): id is PanelId {
+export function isPanelId(id: unknown): id is PanelId {
   return isBuiltinPanel(id) || isPluginPanel(id)
+}
+
+export function isDetachablePanelId(id: unknown): id is DetachablePanelId {
+  return isPanelId(id) || isWorkspaceTool(id) || id === 'chat' || id === 'browser'
+}
+
+export const isEdgeHostPanelId = isDetachablePanelId
+
+function isLeftExtraId(id: unknown): id is LeftExtraId {
+  return id === 'chat' || id === 'browser'
 }
 
 function isLeftSlotId(id: unknown): id is LeftSlotId {
   return id === 'tools' || isPanelId(id)
+}
+
+export function clampEdgeHostHeight(
+  height: number,
+  viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 1000,
+  fallback = DEFAULT_BOTTOM_HOST_HEIGHT,
+): number {
+  const safeViewport = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 1000
+  const maxHeight = Math.max(MIN_EDGE_HOST_HEIGHT, Math.round(safeViewport * MAX_EDGE_HOST_RATIO))
+  if (!Number.isFinite(height)) return Math.min(maxHeight, Math.max(MIN_EDGE_HOST_HEIGHT, fallback))
+  return Math.round(Math.min(maxHeight, Math.max(MIN_EDGE_HOST_HEIGHT, height)))
 }
 
 function widthId(id: PanelId | 'tools') {
@@ -136,11 +183,37 @@ export type ParsedLayout = {
   active: readonly Dock[]
   parked: Map<PluginPanelId, Dock>
   leftGroups: readonly LeftStackGroup[]
+  leftExtras: readonly LeftExtraId[]
   centerSplitOrientation: CenterSplitOrientation
   centerSplitRatio: number
   centerSplitSwapped: boolean
   rightStack: readonly RightView[]
   rightRatios: readonly number[]
+  bottomPanels: readonly EdgeHostPanelId[]
+  bottomRatios: readonly number[]
+  bottomHeight: number
+  topPanels: readonly EdgeHostPanelId[]
+  topRatios: readonly number[]
+  topHeight: number
+}
+
+function parseEdgeHostPanels(
+  raw: unknown,
+  claimed: Set<EdgeHostPanelId>,
+): { panels: readonly EdgeHostPanelId[]; ratios: readonly number[] } {
+  const rawPanels = (raw && typeof raw === 'object' && Array.isArray((raw as { panels?: unknown }).panels))
+    ? (raw as { panels: unknown[] }).panels
+    : []
+  const panels: EdgeHostPanelId[] = []
+  for (const entry of rawPanels) {
+    if (panels.length >= MAX_STACK_PANELS) break
+    if (!isEdgeHostPanelId(entry) || claimed.has(entry)) continue
+    claimed.add(entry)
+    panels.push(entry)
+  }
+  const rawRatios = (raw && typeof raw === 'object') ? (raw as { ratios?: unknown }).ratios : undefined
+  const ratios = panels.length === 0 ? [] : normalizeRatios(rawRatios, panels.length)
+  return { panels, ratios }
 }
 
 export function parseStoredLayout(raw: string | null): ParsedLayout {
@@ -149,15 +222,22 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
     active: defaults,
     parked,
     leftGroups: [],
+    leftExtras: [],
     centerSplitOrientation: 'horizontal',
     centerSplitRatio: DEFAULT_SPLIT_RATIO,
     centerSplitSwapped: false,
     rightStack: ['chat'],
     rightRatios: [1],
+    bottomPanels: [],
+    bottomRatios: [],
+    bottomHeight: DEFAULT_BOTTOM_HOST_HEIGHT,
+    topPanels: [],
+    topRatios: [],
+    topHeight: DEFAULT_TOP_HOST_HEIGHT,
   }
   try {
     const stored = JSON.parse(raw ?? 'null')
-    if ((stored?.version !== 1 && stored?.version !== 2) || !Array.isArray(stored.active)) {
+    if ((stored?.version !== 1 && stored?.version !== 2 && stored?.version !== 3) || !Array.isArray(stored.active)) {
       return fallback
     }
 
@@ -178,12 +258,34 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
       return { ...fallback, active, parked }
     }
 
+    const claimedEdge = new Set<EdgeHostPanelId>()
+    const bottomHost = stored.version === 3
+      ? parseEdgeHostPanels(stored.bottomHost, claimedEdge)
+      : { panels: [] as readonly EdgeHostPanelId[], ratios: [] as readonly number[] }
+    const topHost = stored.version === 3
+      ? parseEdgeHostPanels(stored.topHost, claimedEdge)
+      : { panels: [] as readonly EdgeHostPanelId[], ratios: [] as readonly number[] }
+    const bottomHeight = stored.version === 3
+      ? clampEdgeHostHeight(Number(stored.bottomHost?.height), undefined, DEFAULT_BOTTOM_HOST_HEIGHT)
+      : DEFAULT_BOTTOM_HOST_HEIGHT
+    const topHeight = stored.version === 3
+      ? clampEdgeHostHeight(Number(stored.topHost?.height), undefined, DEFAULT_TOP_HOST_HEIGHT)
+      : DEFAULT_TOP_HOST_HEIGHT
+
+    const leftExtras: LeftExtraId[] = []
+    if (stored.version === 3 && Array.isArray(stored.leftExtras)) {
+      for (const entry of stored.leftExtras) {
+        if (!isLeftExtraId(entry) || claimedEdge.has(entry) || leftExtras.includes(entry)) continue
+        leftExtras.push(entry)
+      }
+    }
+
     const leftIds = new Set<LeftSlotId>(['tools'])
     for (const panel of active) {
-      if (panel.side === 'left') leftIds.add(panel.id)
+      if (panel.side === 'left' && !claimedEdge.has(panel.id)) leftIds.add(panel.id)
     }
     for (const panel of parked.values()) {
-      if (panel.side === 'left') leftIds.add(panel.id)
+      if (panel.side === 'left' && !claimedEdge.has(panel.id)) leftIds.add(panel.id)
     }
 
     const seenLeft = new Set<LeftSlotId>()
@@ -215,26 +317,39 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
     if (Array.isArray(stored.rightStack)) {
       for (const entry of stored.rightStack) {
         if (rightStack.length >= MAX_STACK_PANELS || rightStack.includes(entry)) continue
+        if (isEdgeHostPanelId(entry) && claimedEdge.has(entry)) continue
+        if (isLeftExtraId(entry) && leftExtras.includes(entry)) continue
         if (entry === 'chat') {
           rightStack.push('chat')
+        } else if (stored.version === 3 && (isWorkspaceTool(entry) || entry === 'browser')) {
+          rightStack.push(entry)
         } else if (isBuiltinPanel(entry)) {
           const panel = active.find(item => item.id === entry && item.side === 'right')
           if (panel && (panel.visible || entry === 'files')) rightStack.push(entry)
         }
       }
     }
-    if (!rightStack.length) rightStack.push('chat')
-    const rightRatios = normalizeRatios(stored.rightRatios, rightStack.length)
+    if (!rightStack.length && !claimedEdge.has('chat') && !leftExtras.includes('chat')) {
+      rightStack.push('chat')
+    }
+    const rightRatios = rightStack.length ? normalizeRatios(stored.rightRatios, rightStack.length) : []
 
     return {
       active,
       parked,
       leftGroups,
+      leftExtras,
       centerSplitOrientation,
       centerSplitRatio,
       centerSplitSwapped,
       rightStack,
       rightRatios,
+      bottomPanels: bottomHost.panels,
+      bottomRatios: bottomHost.ratios,
+      bottomHeight,
+      topPanels: topHost.panels,
+      topRatios: topHost.ratios,
+      topHeight,
     }
   } catch {
     return fallback
@@ -257,6 +372,7 @@ class WorkspaceLayout {
 
   private _leftGroups = $state.raw<readonly LeftStackGroup[]>([])
   private leftRatioDrag = $state.raw<{ anchor: LeftSlotId; ratios: readonly number[] } | undefined>(undefined)
+  private _leftExtras = $state.raw<readonly LeftExtraId[]>([])
 
   centerSplitOrientation = $state<CenterSplitOrientation>('horizontal')
   centerSplitSwapped = $state(false)
@@ -267,6 +383,21 @@ class WorkspaceLayout {
   private _rightRatios = $state.raw<readonly number[]>([1])
   private rightRatioDrag = $state.raw<readonly number[] | undefined>(undefined)
 
+  private _bottomPanels = $state.raw<readonly EdgeHostPanelId[]>([])
+  private _bottomRatios = $state.raw<readonly number[]>([])
+  private _bottomHeight = $state(DEFAULT_BOTTOM_HOST_HEIGHT)
+  private bottomRatioDrag = $state.raw<readonly number[] | undefined>(undefined)
+  private bottomHeightDrag = $state<number | undefined>(undefined)
+
+  private _topPanels = $state.raw<readonly EdgeHostPanelId[]>([])
+  private _topRatios = $state.raw<readonly number[]>([])
+  private _topHeight = $state(DEFAULT_TOP_HOST_HEIGHT)
+  private topRatioDrag = $state.raw<readonly number[] | undefined>(undefined)
+  private topHeightDrag = $state<number | undefined>(undefined)
+
+  private _detachedPanels = $state.raw<readonly DetachablePanelId[]>([])
+  private readonly detachedReturnZone = new Map<DetachablePanelId, HostZone>()
+
   get toolWidth() {
     if (!this.tool) return 0
     return this.drag?.id === 'tools' ? this.drag.width : appearance.value('tools-width')
@@ -274,6 +405,83 @@ class WorkspaceLayout {
 
   get leftGroups(): readonly LeftStackGroup[] {
     return this._leftGroups
+  }
+
+  get leftExtras(): readonly LeftExtraId[] {
+    return this._leftExtras
+  }
+
+  get bottomPanels(): readonly EdgeHostPanelId[] {
+    return this._bottomPanels
+  }
+
+  get bottomRatios(): readonly number[] {
+    return this.bottomRatioDrag ?? this._bottomRatios
+  }
+
+  get bottomHeight(): number {
+    return this.bottomHeightDrag ?? this._bottomHeight
+  }
+
+  get topPanels(): readonly EdgeHostPanelId[] {
+    return this._topPanels
+  }
+
+  get topRatios(): readonly number[] {
+    return this.topRatioDrag ?? this._topRatios
+  }
+
+  get topHeight(): number {
+    return this.topHeightDrag ?? this._topHeight
+  }
+
+  get detachedPanels(): readonly DetachablePanelId[] {
+    return this._detachedPanels
+  }
+
+  edgePanels(edge: HorizontalHostZone): readonly EdgeHostPanelId[] {
+    return edge === 'bottom' ? this._bottomPanels : this._topPanels
+  }
+
+  edgeRatios(edge: HorizontalHostZone): readonly number[] {
+    return edge === 'bottom' ? this.bottomRatios : this.topRatios
+  }
+
+  edgeHeight(edge: HorizontalHostZone): number {
+    return edge === 'bottom' ? this.bottomHeight : this.topHeight
+  }
+
+  edgeZoneOf(id: EdgeHostPanelId): HorizontalHostZone | null {
+    if (this._bottomPanels.includes(id)) return 'bottom'
+    if (this._topPanels.includes(id)) return 'top'
+    return null
+  }
+
+  isDetached(id: DetachablePanelId): boolean {
+    return this._detachedPanels.includes(id)
+  }
+
+  /** Reports where a panel is currently hosted: left, right, bottom, top, detached, or null if closed/transient. */
+  panelZone(id: EdgeHostPanelId): HostZone | 'detached' | null {
+    if (this._detachedPanels.includes(id)) return 'detached'
+    const edge = this.edgeZoneOf(id)
+    if (edge) return edge
+    if (isWorkspaceTool(id)) {
+      if (this._rightStack.includes(id)) return 'right'
+      if (this.tool === id) return 'left'
+      return null
+    }
+    if (id === 'chat') {
+      if (this._leftExtras.includes('chat')) return 'left'
+      return 'right'
+    }
+    if (id === 'browser') {
+      if (this._leftExtras.includes('browser')) return 'left'
+      if (this._rightStack.includes('browser')) return 'right'
+      return null
+    }
+    const dock = this.panels.find(panel => panel.id === id)
+    return dock?.side ?? null
   }
 
   /** True when the active workspace tool is stacked inside a visible left column instead of occupying its own column. */
@@ -363,11 +571,18 @@ class WorkspaceLayout {
     this.parked = stored.parked
     this.panels = stored.active
     this._leftGroups = stored.leftGroups
+    this._leftExtras = stored.leftExtras
     this.centerSplitOrientation = stored.centerSplitOrientation
     this.centerSplitSwapped = stored.centerSplitSwapped
     this._centerSplitRatio = stored.centerSplitRatio
     this._rightStack = stored.rightStack
     this._rightRatios = stored.rightRatios
+    this._bottomPanels = stored.bottomPanels
+    this._bottomRatios = stored.bottomRatios
+    this._bottomHeight = stored.bottomHeight
+    this._topPanels = stored.topPanels
+    this._topRatios = stored.topRatios
+    this._topHeight = stored.topHeight
     for (const panel of stored.active) {
       if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations')) {
         appearance.register(builtinDockWidthControl(panel.id))
@@ -415,16 +630,36 @@ class WorkspaceLayout {
       )
       this.leftRatioDrag = undefined
     }
+    if (this.bottomRatioDrag !== undefined) {
+      this._bottomRatios = this.bottomRatioDrag
+      this.bottomRatioDrag = undefined
+    }
+    if (this.bottomHeightDrag !== undefined) {
+      this._bottomHeight = this.bottomHeightDrag
+      this.bottomHeightDrag = undefined
+    }
+    if (this.topRatioDrag !== undefined) {
+      this._topRatios = this.topRatioDrag
+      this.topRatioDrag = undefined
+    }
+    if (this.topHeightDrag !== undefined) {
+      this._topHeight = this.topHeightDrag
+      this.topHeightDrag = undefined
+    }
     try {
       const persistedRightStack = this._rightStack.filter(view => view !== 'design')
-      const rightStack: readonly RightView[] = persistedRightStack.length ? persistedRightStack : ['chat']
+      const chatElsewhere = this.edgeZoneOf('chat') !== null || this._leftExtras.includes('chat') || this.isDetached('chat')
+      const rightStack: readonly RightView[] = persistedRightStack.length
+        ? persistedRightStack
+        : (chatElsewhere ? [] : ['chat'])
       const rightRatios = persistedRightStack.length === this._rightStack.length
         ? this._rightRatios
-        : equalRatios(rightStack.length)
+        : (rightStack.length ? equalRatios(rightStack.length) : [])
       localStorage.setItem(key, JSON.stringify({
-        version: 2,
+        version: 3,
         active: [...this.active, ...this.parked.values()],
         leftGroups: this._leftGroups,
+        leftExtras: this._leftExtras,
         centerSplit: {
           orientation: this.centerSplitOrientation,
           ratio: this._centerSplitRatio,
@@ -432,19 +667,31 @@ class WorkspaceLayout {
         },
         rightStack,
         rightRatios,
+        bottomHost: {
+          panels: this._bottomPanels,
+          ratios: this._bottomRatios,
+          height: this._bottomHeight,
+        },
+        topHost: {
+          panels: this._topPanels,
+          ratios: this._topRatios,
+          height: this._topHeight,
+        },
       }))
     } catch {
       // Panel changes remain usable for this session.
     }
   }
 
-  /** A right-docked panel shares the right sidebar with Chat. */
+  /** A right-docked panel shares the right sidebar with Chat (unless moved to top/bottom edge host). */
   isRight(id: PanelId) {
+    if (this.edgeZoneOf(id) !== null) return false
     return this.panels.some(panel => panel.id === id && panel.side === 'right')
   }
 
   /** Whether a right sidebar view (Chat, Design, or a right-docked panel) is currently visible. */
   isRightVisible(view: RightView) {
+    if (isDetachablePanelId(view) && this.isDetached(view)) return false
     return this.rightOpen && this._rightStack.includes(view)
   }
 
@@ -453,14 +700,17 @@ class WorkspaceLayout {
     return this.panels.filter(
       panel =>
         panel.side === 'right' &&
-        (panel.id !== 'outline' || panel.visible) &&
-        (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible) &&
-        (panel.id !== 'citations' || this.citationsRail || panel.visible),
+        this.edgeZoneOf(panel.id) === null &&
+        (panel.id !== 'outline' || panel.visible || this.isDetached(panel.id)) &&
+        (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible || this.isDetached(panel.id)) &&
+        (panel.id !== 'citations' || this.citationsRail || panel.visible || this.isDetached(panel.id)),
     )
   }
 
-  /** A right-side panel is visible while it is part of the open right sidebar stack. */
+  /** A right-side panel is visible while it is part of the open right sidebar stack, or docked in a top/bottom edge host. */
   visible(id: PanelId) {
+    if (this.isDetached(id)) return false
+    if (this.edgeZoneOf(id) !== null) return true
     if (this.isRight(id)) return this.rightOpen && this._rightStack.includes(id)
     if (id === 'files' && this.compactFiles) return this.revealedFiles
     return this.panels.some(panel => panel.id === id && panel.visible)
@@ -475,15 +725,21 @@ class WorkspaceLayout {
       this.rightRatioDrag = undefined
       return
     }
-    this._rightStack = ['chat']
-    this._rightRatios = [1]
+    const chatElsewhere = this.edgeZoneOf('chat') !== null || this._leftExtras.includes('chat') || this.isDetached('chat')
+    this._rightStack = chatElsewhere ? [] : ['chat']
+    this._rightRatios = chatElsewhere ? [] : [1]
     this.rightRatioDrag = undefined
-    if (closeIfEmpty) this.rightOpen = false
+    if (closeIfEmpty || chatElsewhere) this.rightOpen = false
   }
 
   /** Rail behaviour: an inactive view opens and switches; clicking the sole active view collapses the sidebar. */
   selectRight(view: RightView) {
-    if (view !== 'chat' && view !== 'design' && !this.isRight(view)) return
+    if (isDetachablePanelId(view) && this.isDetached(view)) return
+    if (isPanelId(view) && !this.isRight(view)) return
+    if (view === 'chat' && (this.edgeZoneOf('chat') !== null || this._leftExtras.includes('chat'))) {
+      this.removeFromEdgeWithoutHiding('chat')
+      this._leftExtras = this._leftExtras.filter(item => item !== 'chat')
+    }
     if (this.rightOpen && this._rightStack.length === 1 && this._rightStack[0] === view) {
       this.rightOpen = false
       return
@@ -500,8 +756,16 @@ class WorkspaceLayout {
 
   /** Stacks a view vertically in the right sidebar alongside the currently open right view(s). */
   stackRight(view: RightView, position?: StackPosition, anchor?: RightView) {
-    if (view !== 'chat' && view !== 'design' && !this.isRight(view)) {
-      this.dock(view, 'right')
+    if (isDetachablePanelId(view) && this.isDetached(view)) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== view)
+      this.detachedReturnZone.delete(view)
+    }
+    if (isPanelId(view)) {
+      if (!this.isRight(view)) this.dock(view, 'right')
+    } else if (view !== 'design') {
+      this.removeFromEdgeWithoutHiding(view)
+      if (isLeftExtraId(view)) this._leftExtras = this._leftExtras.filter(item => item !== view)
+      if (isWorkspaceTool(view) && this.tool === view) this.tool = null
     }
     if (view === 'outline' || view === 'dictionary' || view === 'citations') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
@@ -543,7 +807,8 @@ class WorkspaceLayout {
 
   /** Shift+Click rail behaviour: adds the view to the right stack, or removes it if already stacked. */
   toggleRightStack(view: RightView, position?: StackPosition) {
-    if (view !== 'chat' && view !== 'design' && !this.isRight(view)) return
+    if (isDetachablePanelId(view) && this.isDetached(view)) return
+    if (isPanelId(view) && !this.isRight(view)) return
     if (this.rightOpen && this._rightStack.includes(view)) {
       if (this._rightStack.length > 1) this.closeRightView(view)
       else this.rightOpen = false
@@ -570,7 +835,8 @@ class WorkspaceLayout {
 
   /** Expands one right sidebar view to fill the full height, unstacking any siblings. */
   soloRightView(view: RightView) {
-    if (view !== 'chat' && view !== 'design' && !this.isRight(view)) return
+    if (isDetachablePanelId(view) && this.isDetached(view)) return
+    if (isPanelId(view) && !this.isRight(view)) return
     this._rightStack = [view]
     this._rightRatios = [1]
     this.rightRatioDrag = undefined
@@ -850,6 +1116,317 @@ class WorkspaceLayout {
     this.persist()
   }
 
+  // --- Bottom & Top Horizontal Panel Hosts ---
+
+  private removeFromEdgeWithoutHiding(id: EdgeHostPanelId): boolean {
+    let changed = false
+    if (this._bottomPanels.includes(id)) {
+      const remaining = this._bottomPanels.filter(item => item !== id)
+      this._bottomPanels = remaining
+      this._bottomRatios = remaining.length ? equalRatios(remaining.length) : []
+      this.bottomRatioDrag = undefined
+      changed = true
+    }
+    if (this._topPanels.includes(id)) {
+      const remaining = this._topPanels.filter(item => item !== id)
+      this._topPanels = remaining
+      this._topRatios = remaining.length ? equalRatios(remaining.length) : []
+      this.topRatioDrag = undefined
+      changed = true
+    }
+    return changed
+  }
+
+  /** Docks any dockable panel into the Bottom or Top horizontal panel host. */
+  dockToEdge(id: EdgeHostPanelId, edge: HorizontalHostZone, index?: number) {
+    if (!isEdgeHostPanelId(id)) return
+    if (this._detachedPanels.includes(id)) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== id)
+      this.detachedReturnZone.delete(id)
+    }
+    this.removeFromEdgeWithoutHiding(id)
+    if (isPanelId(id)) {
+      this.pruneLeftGroups(id)
+      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+      this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: true } : panel)
+    } else if (isWorkspaceTool(id)) {
+      if (this.tool === id) this.tool = null
+      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+    } else if (isLeftExtraId(id)) {
+      this._leftExtras = this._leftExtras.filter(item => item !== id)
+      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+    }
+
+    const current = edge === 'bottom' ? [...this._bottomPanels] : [...this._topPanels]
+    while (current.length >= MAX_STACK_PANELS) {
+      current.pop()
+    }
+    const insertAt = index === undefined
+      ? current.length
+      : Math.max(0, Math.min(current.length, Math.round(index)))
+    current.splice(insertAt, 0, id)
+
+    if (edge === 'bottom') {
+      this._bottomPanels = current
+      this._bottomRatios = equalRatios(current.length)
+      this.bottomRatioDrag = undefined
+    } else {
+      this._topPanels = current
+      this._topRatios = equalRatios(current.length)
+      this.topRatioDrag = undefined
+    }
+    this.persist()
+  }
+
+  /** Closes and removes a panel from the Bottom or Top horizontal panel host. */
+  removeFromEdge(id: EdgeHostPanelId, edge?: HorizontalHostZone) {
+    const actualEdge = edge ?? this.edgeZoneOf(id)
+    if (!actualEdge) return
+    const list = actualEdge === 'bottom' ? this._bottomPanels : this._topPanels
+    if (!list.includes(id)) return
+    const remaining = list.filter(item => item !== id)
+    if (actualEdge === 'bottom') {
+      this._bottomPanels = remaining
+      this._bottomRatios = remaining.length ? equalRatios(remaining.length) : []
+      this.bottomRatioDrag = undefined
+    } else {
+      this._topPanels = remaining
+      this._topRatios = remaining.length ? equalRatios(remaining.length) : []
+      this.topRatioDrag = undefined
+    }
+    if (isPanelId(id)) {
+      this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
+    }
+    if (id === 'chat' && this._rightStack.length === 0) {
+      this._rightStack = ['chat']
+      this._rightRatios = [1]
+      this.rightOpen = false
+    }
+    this.persist()
+  }
+
+  /** Reorders a panel left (-1) or right (+1) inside a Bottom or Top horizontal panel host. */
+  moveInEdge(edge: HorizontalHostZone, id: EdgeHostPanelId, delta: -1 | 1) {
+    const panels = edge === 'bottom' ? this._bottomPanels : this._topPanels
+    const ratios = edge === 'bottom' ? this.bottomRatios : this.topRatios
+    const index = panels.indexOf(id)
+    const target = index + delta
+    if (index < 0 || target < 0 || target >= panels.length) return
+    const nextPanels = [...panels]
+    const nextRatios = [...ratios]
+    ;[nextPanels[index], nextPanels[target]] = [nextPanels[target], nextPanels[index]]
+    ;[nextRatios[index], nextRatios[target]] = [nextRatios[target], nextRatios[index]]
+    if (edge === 'bottom') {
+      this._bottomPanels = nextPanels
+      this._bottomRatios = nextRatios
+      this.bottomRatioDrag = undefined
+    } else {
+      this._topPanels = nextPanels
+      this._topRatios = nextRatios
+      this.topRatioDrag = undefined
+    }
+    this.persist()
+  }
+
+  /** Adjusts the horizontal width ratio between two adjacent panels in the Bottom or Top host. */
+  setEdgeSplitRatio(edge: HorizontalHostZone, dividerIndex: number, targetFirstShare: number, persist = true) {
+    const current = edge === 'bottom' ? this.bottomRatios : this.topRatios
+    if (current.length < 2) return
+    const next = adjustAdjacentRatios(current, dividerIndex, targetFirstShare)
+    if (edge === 'bottom') {
+      if (!persist) {
+        this.bottomRatioDrag = next
+        return
+      }
+      this._bottomRatios = next
+      this.bottomRatioDrag = undefined
+    } else {
+      if (!persist) {
+        this.topRatioDrag = next
+        return
+      }
+      this._topRatios = next
+      this.topRatioDrag = undefined
+    }
+    this.persist()
+  }
+
+  /** Resets horizontal widths inside the Bottom or Top panel host to equal shares. */
+  resetEdgeSplitRatios(edge: HorizontalHostZone) {
+    const panels = edge === 'bottom' ? this._bottomPanels : this._topPanels
+    if (panels.length <= 1) return
+    if (edge === 'bottom') {
+      this._bottomRatios = equalRatios(panels.length)
+      this.bottomRatioDrag = undefined
+    } else {
+      this._topRatios = equalRatios(panels.length)
+      this.topRatioDrag = undefined
+    }
+    this.persist()
+  }
+
+  /** Resizes the Bottom or Top panel host height (clamped to 180px..55% of viewport). */
+  setEdgeHeight(edge: HorizontalHostZone, height: number, viewportHeight?: number, persist = true) {
+    const fallback = edge === 'bottom' ? DEFAULT_BOTTOM_HOST_HEIGHT : DEFAULT_TOP_HOST_HEIGHT
+    const clamped = clampEdgeHostHeight(height, viewportHeight, fallback)
+    if (edge === 'bottom') {
+      if (!persist) {
+        this.bottomHeightDrag = clamped
+        return
+      }
+      this._bottomHeight = clamped
+      this.bottomHeightDrag = undefined
+    } else {
+      if (!persist) {
+        this.topHeightDrag = clamped
+        return
+      }
+      this._topHeight = clamped
+      this.topHeightDrag = undefined
+    }
+    this.persist()
+  }
+
+  /** Resets the Bottom or Top panel host height to its default. */
+  resetEdgeHeight(edge: HorizontalHostZone) {
+    this.setEdgeHeight(
+      edge,
+      edge === 'bottom' ? DEFAULT_BOTTOM_HOST_HEIGHT : DEFAULT_TOP_HOST_HEIGHT,
+      undefined,
+      true,
+    )
+  }
+
+  /** Removes Chat or Browser from the extra left dock host. */
+  removeLeftExtra(id: LeftExtraId) {
+    if (!this._leftExtras.includes(id)) return
+    this._leftExtras = this._leftExtras.filter(item => item !== id)
+    if (id === 'chat' && this._rightStack.length === 0) {
+      this._rightStack = ['chat']
+      this._rightRatios = [1]
+      this.rightOpen = false
+    }
+    this.persist()
+  }
+
+  /** Unified 4-edge docking entry point for ANY dockable panel (left, right, bottom, top). */
+  dockPanel(id: EdgeHostPanelId, zone: HostZone) {
+    if (!isEdgeHostPanelId(id)) return
+    if (zone === 'bottom' || zone === 'top') {
+      this.dockToEdge(id, zone)
+      return
+    }
+    if (this._detachedPanels.includes(id)) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== id)
+      this.detachedReturnZone.delete(id)
+    }
+    if (zone === 'left') {
+      this.removeFromEdgeWithoutHiding(id)
+      if (isPanelId(id)) {
+        this.dock(id, 'left')
+        this.show(id, true)
+        return
+      }
+      if (isWorkspaceTool(id)) {
+        if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+        this.tool = id
+        this.persist()
+        return
+      }
+      if (isLeftExtraId(id)) {
+        if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+        if (!this._leftExtras.includes(id)) {
+          this._leftExtras = [...this._leftExtras, id]
+        }
+        this.persist()
+        return
+      }
+      return
+    }
+    // zone === 'right'
+    this.removeFromEdgeWithoutHiding(id)
+    if (isPanelId(id)) {
+      this.dock(id, 'right')
+      this.selectRight(id)
+      return
+    }
+    if (isWorkspaceTool(id) && this.tool === id) {
+      this.tool = null
+    }
+    if (isLeftExtraId(id)) {
+      this._leftExtras = this._leftExtras.filter(item => item !== id)
+    }
+    this.selectRight(id)
+    this.persist()
+  }
+
+  // --- Detached Multi-Monitor OS Windows ---
+
+  /** Marks a panel as popped out into its own native Electron window and removes it from main-window docks. */
+  detachPanel(id: DetachablePanelId) {
+    if (!isDetachablePanelId(id)) return
+    if (!this._detachedPanels.includes(id)) {
+      const currentZone = this.panelZone(id)
+      const fallbackZone: HostZone =
+        currentZone && currentZone !== 'detached'
+          ? currentZone
+          : id === 'files' || isWorkspaceTool(id)
+            ? 'left'
+            : id === 'browser'
+              ? 'bottom'
+              : 'right'
+      this.detachedReturnZone.set(id, fallbackZone)
+      this._detachedPanels = [...this._detachedPanels, id]
+    }
+    this.removeFromEdgeWithoutHiding(id)
+    if (isPanelId(id)) {
+      this.pruneLeftGroups(id)
+      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+    } else if (isWorkspaceTool(id)) {
+      if (this.tool === id) this.tool = null
+      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+    } else if (isLeftExtraId(id)) {
+      this._leftExtras = this._leftExtras.filter(item => item !== id)
+      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+    }
+    this.persist()
+  }
+
+  /** Restores a detached panel cleanly back into its previous (or requested) main-window host zone. */
+  dockBack(id: DetachablePanelId, targetZone?: HostZone) {
+    if (!isDetachablePanelId(id)) return
+    const wasDetached = this._detachedPanels.includes(id)
+    const remembered = this.detachedReturnZone.get(id)
+    this.detachedReturnZone.delete(id)
+    if (wasDetached) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== id)
+    }
+    const zone: HostZone = targetZone ?? remembered ?? (
+      id === 'files' || isWorkspaceTool(id)
+        ? 'left'
+        : id === 'browser'
+          ? 'bottom'
+          : 'right'
+    )
+    this.dockPanel(id, zone)
+  }
+
+  /** Reconciles detached panel IDs with Electron main's authoritative open-window list. */
+  syncDetachedPanels(ids: readonly DetachablePanelId[]) {
+    const valid = [...new Set(ids.filter(isDetachablePanelId))]
+    const prev = this._detachedPanels
+    // Panels that were detached and disappeared from Electron's list dock back cleanly.
+    const removed = prev.filter(id => !valid.includes(id))
+    for (const id of valid) {
+      if (!prev.includes(id)) {
+        this.detachPanel(id)
+      }
+    }
+    for (const id of removed) {
+      this.dockBack(id)
+    }
+  }
+
   /** Docks a plugin panel, restoring the side, width and visibility it had last time. */
   register(id: PluginPanelId, side: DockSide = 'right', visible = true) {
     if (this.panels.some(panel => panel.id === id)) return
@@ -870,11 +1447,20 @@ class WorkspaceLayout {
     if (this.drag?.id === id) this.drag = undefined
     if (dock.side === 'left') appearance.unregister(pluginWidthId(id))
     this.pruneLeftGroups(id)
+    this.removeFromEdgeWithoutHiding(id)
+    if (this._detachedPanels.includes(id)) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== id)
+      this.detachedReturnZone.delete(id)
+    }
     // The sidebar falls back to Chat (or remaining stacked views) instead of showing an empty view.
     if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
   }
 
   show(id: PanelId, visible: boolean) {
+    if (this.edgeZoneOf(id) !== null) {
+      if (!visible) this.removeFromEdge(id)
+      return
+    }
     if (this.isRight(id)) {
       if (visible) {
         if (!this.visible(id)) this.selectRight(id)
@@ -922,9 +1508,18 @@ class WorkspaceLayout {
     if (persist) this.persist()
   }
 
-  dock(id: PanelId, side: DockSide, target?: PanelId, after = false) {
+  dock(id: PanelId, side: HostZone, target?: PanelId, after = false) {
+    if (side === 'bottom' || side === 'top') {
+      this.dockToEdge(id, side)
+      return
+    }
     const panel = this.panels.find(panel => panel.id === id)
     if (!panel || target === id) return
+    this.removeFromEdgeWithoutHiding(id)
+    if (this._detachedPanels.includes(id)) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== id)
+      this.detachedReturnZone.delete(id)
+    }
     const next = this.panels.filter(panel => panel.id !== id)
     const index = target ? next.findIndex(panel => panel.id === target && panel.side === side) : -1
     next.splice(index < 0 ? (side === 'left' ? 0 : next.length) : index + Number(after), 0, { ...panel, side })
@@ -946,7 +1541,7 @@ class WorkspaceLayout {
     this.persist()
   }
 
-  move(id: PanelId, side: DockSide) {
+  move(id: PanelId, side: HostZone) {
     this.dock(id, side)
   }
 }

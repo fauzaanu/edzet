@@ -240,3 +240,27 @@ export interface SetAsDefaultBrowserResponse {
   isDefault: boolean;
   openedSettings: boolean;
 }
+
+export interface DetachedPanelChangePayload {
+  panelId: string;
+  action: 'opened' | 'closed' | 'docked-back';
+  detachedPanels: string[];
+}
+
+export interface OpenDetachedPanelParams {
+  panelId: string;
+  title?: string;
+}
+
+export interface OpenDetachedPanelResponse {
+  ok: boolean;
+  panelId: string;
+  focused: boolean;
+  detachedPanels: string[];
+}
+
+export interface DockPanelBackResponse {
+  ok: boolean;
+  panelId: string;
+  detachedPanels: string[];
+}
