@@ -16,7 +16,7 @@ globalThis.localStorage ??= {
   removeItem: key => store.delete(key),
 }
 
-let server, render, layout, plugins, studio, MoreOptions, AppearanceBasics, EmptyCanvas
+let server, render, layout, plugins, studio, ControlsPanel, AppearanceBasics, EmptyCanvas
 
 before(async () => {
   server = await createServer({
@@ -33,7 +33,7 @@ before(async () => {
   ;({ layout } = await server.ssrLoadModule('/src/lib/stores/layout.svelte.ts'))
   ;({ plugins } = await server.ssrLoadModule('/src/lib/plugins/runtime.svelte.ts'))
   ;({ studio } = await server.ssrLoadModule('/src/lib/stores/workspace.svelte.ts'))
-  ;({ default: MoreOptions } = await server.ssrLoadModule('/src/lib/popovers/MoreOptions.svelte'))
+  ;({ default: ControlsPanel } = await server.ssrLoadModule('/src/lib/components/ControlsPanel.svelte'))
   ;({ default: AppearanceBasics } = await server.ssrLoadModule('/src/lib/components/AppearanceBasics.svelte'))
   ;({ default: EmptyCanvas } = await server.ssrLoadModule('/src/lib/components/EmptyCanvas.svelte'))
 })
@@ -46,46 +46,42 @@ beforeEach(() => {
   layout.setComfortable(false)
 })
 
-test('MoreOptions omits Templates, Comfortable width, and right-docked plugin panels', () => {
+test('ControlsPanel renders built-in Panels, Workspace & Devices, and omits Templates & Comfortable width', () => {
   layout.register('plugin:read-aloud:player', 'right', false)
-  layout.register('plugin:notes:sidebar', 'right', false)
+  layout.register('plugin:notes:sidebar', 'left', true)
   plugins.panels = [
     { key: 'read-aloud:player', pluginId: 'read-aloud', id: 'player', dockId: 'plugin:read-aloud:player', title: 'Read Aloud', icon: 'Volume2' },
     { key: 'notes:sidebar', pluginId: 'notes', id: 'sidebar', dockId: 'plugin:notes:sidebar', title: 'Notes Panel', icon: 'StickyNote' },
   ]
 
-  const { body } = render(MoreOptions, { props: { onselect: () => {}, outline: false } })
+  const { body } = render(ControlsPanel, { props: { onselect: () => {}, outline: false } })
+  assert.match(body, /controls-panels-heading/)
+  assert.match(body, /Projects/)
+  assert.match(body, /Usage/)
+  assert.match(body, /Chat/)
+  assert.match(body, /Citations/)
+  assert.match(body, /Dhivehi Dictionary/)
+  assert.match(body, /Read Aloud/)
+  assert.match(body, /Notes Panel/)
+  assert.match(body, /Appearance/)
+  assert.match(body, /Settings/)
+  assert.match(body, /Phone/)
+  assert.match(body, /Plugins/)
   assert.match(body, /Command Palette/)
   assert.match(body, /AI Setup/)
   assert.match(body, /Connect via MCP/)
   assert.doesNotMatch(body, /Templates/)
   assert.doesNotMatch(body, /Comfortable width/)
-  assert.doesNotMatch(body, /more-view-title/)
-  assert.doesNotMatch(body, /more-panels-title/)
-  assert.doesNotMatch(body, /Read Aloud/)
-  assert.doesNotMatch(body, /Notes Panel/)
+  assert.doesNotMatch(body, /outline-toggle/)
 })
 
-test('MoreOptions renders Panels section for Outline and left-docked plugin panels only', () => {
-  layout.register('plugin:right:rail', 'right', false)
-  layout.register('plugin:left:drawer', 'left', true)
-  plugins.panels = [
-    { key: 'right:rail', pluginId: 'right', id: 'rail', dockId: 'plugin:right:rail', title: 'Right Rail Panel', icon: 'PanelRight' },
-    { key: 'left:drawer', pluginId: 'left', id: 'drawer', dockId: 'plugin:left:drawer', title: 'Left Drawer Panel', icon: 'PanelLeft' },
-  ]
+test('ControlsPanel toggles Outline row only when active document supports outline', () => {
+  const withoutOutline = render(ControlsPanel, { props: { onselect: () => {}, outline: false } }).body
+  assert.doesNotMatch(withoutOutline, /outline-toggle/)
 
-  const withLeft = render(MoreOptions, { props: { onselect: () => {}, outline: false } }).body
-  assert.match(withLeft, /more-panels-title/)
-  assert.match(withLeft, /Left Drawer Panel/)
-  assert.doesNotMatch(withLeft, /Right Rail Panel/)
-  assert.doesNotMatch(withLeft, /outline-toggle/)
-
-  const withOutline = render(MoreOptions, { props: { onselect: () => {}, outline: true } }).body
-  assert.match(withOutline, /more-panels-title/)
+  const withOutline = render(ControlsPanel, { props: { onselect: () => {}, outline: true } }).body
   assert.match(withOutline, /outline-toggle/)
   assert.match(withOutline, /Outline/)
-  assert.match(withOutline, /Left Drawer Panel/)
-  assert.doesNotMatch(withOutline, /Right Rail Panel/)
 })
 
 test('layout.setComfortable and toggleComfortable persist preference and AppearanceBasics renders Content width', () => {

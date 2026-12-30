@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	"edzet/internal/app"
-	"edzet/internal/benchmark"
 	"edzet/internal/browser/annotations"
 	"edzet/internal/canvas"
 	"edzet/internal/chat"
@@ -31,7 +30,6 @@ import (
 func TypedServiceNames() []string {
 	return []string{
 		"AIService",
-		"BenchmarkService",
 		"BrowserService",
 		"CanvasService",
 		"ChatService",
@@ -61,8 +59,6 @@ func RegisterTypedService(d *rpc.Dispatcher, svc any) (bool, error) {
 	switch s := svc.(type) {
 	case *AIService:
 		return true, RegisterAIServiceTyped(d, s)
-	case *BenchmarkService:
-		return true, RegisterBenchmarkServiceTyped(d, s)
 	case *BrowserService:
 		return true, RegisterBrowserServiceTyped(d, s)
 	case *CanvasService:
@@ -301,133 +297,6 @@ func RegisterAIServiceTyped(d *rpc.Dispatcher, s *AIService) error {
 				return nil, err
 			}
 			return s.UpdateSchedule(ctx, a0, a1)
-		},
-	})
-}
-
-// RegisterBenchmarkServiceTyped registers all 13 exported RPC methods of *BenchmarkService without runtime reflection.
-func RegisterBenchmarkServiceTyped(d *rpc.Dispatcher, s *BenchmarkService) error {
-	if s == nil {
-		return errors.New("rpc: cannot register typed nil service")
-	}
-	return d.RegisterTypedService("BenchmarkService", map[string]rpc.TypedHandler{
-		"AddCustomOCR": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "AddCustomOCR"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[benchmark.AddCustomOCRInput](args, 0, "BenchmarkService", "AddCustomOCR")
-			if err != nil {
-				return nil, err
-			}
-			return s.AddCustomOCR(ctx, a0)
-		},
-		"CancelRun": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "CancelRun"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BenchmarkService", "CancelRun")
-			if err != nil {
-				return nil, err
-			}
-			return nil, s.CancelRun(ctx, a0)
-		},
-		"DeleteCustomOCR": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "DeleteCustomOCR"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BenchmarkService", "DeleteCustomOCR")
-			if err != nil {
-				return nil, err
-			}
-			return nil, s.DeleteCustomOCR(ctx, a0)
-		},
-		"DeleteRun": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "DeleteRun"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BenchmarkService", "DeleteRun")
-			if err != nil {
-				return nil, err
-			}
-			return nil, s.DeleteRun(ctx, a0)
-		},
-		"DownloadFenvaru": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 0, "BenchmarkService", "DownloadFenvaru"); err != nil {
-				return nil, err
-			}
-			return s.DownloadFenvaru(ctx)
-		},
-		"GetCatalog": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 0, "BenchmarkService", "GetCatalog"); err != nil {
-				return nil, err
-			}
-			return s.GetCatalog(ctx)
-		},
-		"GetRun": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "GetRun"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BenchmarkService", "GetRun")
-			if err != nil {
-				return nil, err
-			}
-			return s.GetRun(ctx, a0)
-		},
-		"ListCustomOCR": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 0, "BenchmarkService", "ListCustomOCR"); err != nil {
-				return nil, err
-			}
-			return s.ListCustomOCR(ctx)
-		},
-		"ListRuns": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 0, "BenchmarkService", "ListRuns"); err != nil {
-				return nil, err
-			}
-			return s.ListRuns(ctx)
-		},
-		"PickOCRImage": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 0, "BenchmarkService", "PickOCRImage"); err != nil {
-				return nil, err
-			}
-			return s.PickOCRImage(ctx)
-		},
-		"ResumeRun": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "ResumeRun"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BenchmarkService", "ResumeRun")
-			if err != nil {
-				return nil, err
-			}
-			return nil, s.ResumeRun(ctx, a0)
-		},
-		"StartRun": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BenchmarkService", "StartRun"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[benchmark.RunConfig](args, 0, "BenchmarkService", "StartRun")
-			if err != nil {
-				return nil, err
-			}
-			return s.StartRun(ctx, a0)
-		},
-		"SubmitArenaVote": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 3, "BenchmarkService", "SubmitArenaVote"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BenchmarkService", "SubmitArenaVote")
-			if err != nil {
-				return nil, err
-			}
-			a1, err := rpc.DecodeArg[string](args, 1, "BenchmarkService", "SubmitArenaVote")
-			if err != nil {
-				return nil, err
-			}
-			a2, err := rpc.DecodeArg[string](args, 2, "BenchmarkService", "SubmitArenaVote")
-			if err != nil {
-				return nil, err
-			}
-			return s.SubmitArenaVote(ctx, a0, a1, a2)
 		},
 	})
 }

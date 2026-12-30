@@ -1,9 +1,8 @@
-import "design/resources/assets/chevron-down.svg" as downGlyph
 import "design/tokens/colors.elyx" as colors
 import "design/tokens/spacing.elyx" as rhythm
 import "design/tokens/typography.elyx" as ts
 import "design/tokens/radius.elyx" as corners
-import "design/controls/PanelHeader.elyx" as headers
+import "design/blocks/WorkspaceHeader.elyx" as chrome
 import "design/resources/assets/more-horizontal.svg" as moreGlyph
 import "design/controls/IconButton.elyx" as icons
 import "design/controls/PanelFrame.elyx" as frames
@@ -17,7 +16,7 @@ export usagePanel = frame {
   doc: "Expand provider windows in place. Keep plan, remaining quota and reset times together. Hide providers individually or refresh all windows.",
   meta: {
     android: "android/app/src/main/java/com/edzet/remote/ui/UsageFooterView.kt",
-    code: "frontend/src/lib/components/SidebarUsage.svelte"
+    code: "frontend/src/lib/components/UsagePanel.svelte"
   },
   left: 0px,
   top: 0px,
@@ -26,24 +25,8 @@ export usagePanel = frame {
   fill: colors.surfaces.chrome,
   children: [header, body, edge],
 
-  header = frame : headers.panelHeaderActions {
+  header = frame : chrome.workspaceHeader {
     width: 100%,
-    height: rhythm.height.workspaceHeader,
-    padding-top: 0px,
-    padding-left: rhythm.spacing.md,
-    padding-bottom: 0px,
-    padding-right: rhythm.spacing.md,
-    border[0].color: colors.lines.line,
-    border[0].sides: .bottom,
-    layout.grid.rows: 1fr,
-
-    actions {
-      add {
-        glyph {
-          contents: downGlyph
-        }
-      }
-    }
 
     title {
       contents: "Usage"

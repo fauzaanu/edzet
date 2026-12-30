@@ -10,6 +10,10 @@ const methods = {
     return { ...files.find(file => file.id === id), ...trail }
   },
   OpenTab: ({ url }) => ({ id: 'study', documentId: browserId, projectId, active: true, visible: true, url, title: 'Lagoon study', zoom: 1 }),
+  GetSettings: () => window.fixture.settings ?? [],
+  GetUsage: () => window.fixture.usage ?? [],
+  GetCanvas: id => window.fixture.boards?.[id],
+  SaveCanvas: (id, version, scene) => Object.assign(window.fixture.boards[id], { version: version + 1, scene }),
   GetOpenFolder: () => folder,
   ListFolderCards: () => [{ path, name: projectName, active: true, missing: false, projectId, documents: files.length }],
   ListProjectDocuments: () => files,

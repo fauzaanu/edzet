@@ -18,7 +18,7 @@ type BlockSpec = { controls: Primitive[]; desktop: string[]; designs?: string[] 
 export const blocks = {
   UsagePanel: {
     controls: ['PanelHeader', 'Badge', 'IconButton', 'Section', 'PanelFrame', 'Button', 'EmptyState', 'SegmentedControl'],
-    desktop: ['components/SidebarUsage'],
+    desktop: ['components/UsagePanel'],
   },
   ProjectsExplorer: {
     controls: ['PanelHeader', 'SearchInput', 'SegmentedControl', 'ListRow', 'IconButton', 'Popover', 'PanelFrame', 'EmptyState'],

@@ -1,4 +1,4 @@
-// Headless checks for studio views (Settings, Plugins, Benchmark): one at a time, inside the
+// Headless checks for studio views (Settings, Plugins): one at a time, inside the
 // main content area, with nothing else highlighted while one shows. Run with: npm test
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -14,23 +14,21 @@ test('studio views are mutually exclusive and toggle closed', () => {
   assert.equal(toggleStudioView('plugins', 'settings'), 'settings')
   assert.equal(toggleStudioView(null, 'plugins'), 'plugins')
   assert.equal(toggleStudioView('plugins', 'plugins'), null)
-  assert.equal(toggleStudioView('benchmark', 'plugins'), 'plugins')
-  assert.equal(toggleStudioView('plugins', 'benchmark'), 'benchmark')
-  assert.equal(toggleStudioView('benchmark', 'benchmark'), null)
+  assert.equal('benchmark' in studioViews, false)
 })
 
 test('every studio view has a title and a toggle to return focus to', () => {
   assert.equal(studioViewTitle('plugins'), 'Plugins')
   assert.equal(studioViewTitle('settings'), 'Settings')
   assert.equal(studioViewToggleId('settings'), 'settings-toggle')
-  assert.equal(studioViewTitle('benchmark'), 'Benchmark')
   assert.equal(studioViewTitle(null), '')
   assert.equal(studioViewToggleId('plugins'), 'plugins-toggle')
-  assert.equal(studioViewToggleId('benchmark'), 'benchmark-toggle')
   for (const view of Object.values(studioViews)) assert.ok(view.title && view.toggleId)
-  assert.match(read('../src/lib/components/Masthead.svelte'), /id="settings-toggle"[^>]*aria-pressed=\{studioView === 'settings'\}/)
-  assert.match(read('../src/lib/components/Masthead.svelte'), /id="plugins-toggle"[^>]*aria-pressed=\{studioView === 'plugins'\}/)
-  assert.match(read('../src/lib/components/Masthead.svelte'), /id="benchmark-toggle"[^>]*aria-pressed=\{studioView === 'benchmark'\}/)
+  const controls = read('../src/lib/components/ControlsPanel.svelte')
+  assert.match(controls, /id="settings-toggle"[^]*?aria-pressed=\{studioView === 'settings'\}/)
+  assert.match(controls, /id="plugins-toggle"[^]*?aria-pressed=\{studioView === 'plugins'\}/)
+  assert.match(read('../src/lib/components/Masthead.svelte'), /id="controls-toggle"/)
+  assert.doesNotMatch(read('../src/lib/components/CommandPalette.svelte'), /core:benchmark|onopenbenchmark/)
 })
 
 test('no mode tab or file row is highlighted while a studio view shows', () => {

@@ -1504,9 +1504,9 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
 
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
   const toolbar = workspaceHtml.split('class="browser-stage')[0]
-  assert.match(toolbar, /aria-label="Browser sidebar"/)
+  assert.match(toolbar, /aria-label="Back"/)
   assert.match(toolbar, /aria-label="Address or search"/)
-  assert.doesNotMatch(toolbar, /Browser tools|Pin a note|Ad blocker|Dock to side pane/)
+  assert.doesNotMatch(toolbar, /Browser tools|Pin a note|Ad blocker|Dock to side pane|Clip element|Add current tab/)
   assert.match(workspaceHtml, /aria-label="Search pages"/)
   assert.match(workspaceHtml, /aria-label="Browser tools"/)
   assert.match(workspaceHtml, /Move or collapse pages/)

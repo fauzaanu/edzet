@@ -250,7 +250,7 @@
   }
 
   .browser-workspace { flex-direction: row; }
-  .browser-main { flex: 1; padding-inline: 2px; padding-block-end: 2px; }
+  .browser-main { flex: 1; padding-block-end: 1px; }
   .browser-stage {
     flex: 1 1 auto;
     min-inline-size: 0;

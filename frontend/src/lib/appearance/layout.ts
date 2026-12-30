@@ -39,16 +39,24 @@ export function pluginWidthControl(id: string) {
   return length(pluginWidthId(id), 'Left dock width · ' + name, 264, minPanelWidth, maxPanelWidth)
 }
 
-export function builtinDockWidthId(id: 'outline' | 'dictionary' | 'citations') {
+export type BuiltinDockWidthPanelId = 'outline' | 'dictionary' | 'citations' | 'usage' | 'controls'
+
+export function builtinDockWidthId(id: BuiltinDockWidthPanelId) {
   return `plugin-dock-${id}-width`
 }
 
-export function builtinDockWidthControl(id: 'outline' | 'dictionary' | 'citations') {
+export function builtinDockWidthControl(id: BuiltinDockWidthPanelId) {
   if (id === 'outline') {
     return length(builtinDockWidthId('outline'), 'Left docked outline width', 224, minPanelWidth, maxPanelWidth)
   }
   if (id === 'citations') {
     return length(builtinDockWidthId('citations'), 'Left docked citations width', 340, minPanelWidth, maxPanelWidth)
+  }
+  if (id === 'usage') {
+    return length(builtinDockWidthId('usage'), 'Left docked usage width', 280, minPanelWidth, maxPanelWidth)
+  }
+  if (id === 'controls') {
+    return length(builtinDockWidthId('controls'), 'Left docked controls width', 268, minPanelWidth, maxPanelWidth)
   }
   return length(builtinDockWidthId('dictionary'), 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth)
 }

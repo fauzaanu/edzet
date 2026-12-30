@@ -46,6 +46,10 @@ beforeEach(() => {
   for (const panel of layout.active.filter(panel => panel.id.startsWith('plugin:'))) layout.unregister(panel.id)
   layout.dock('files', 'left')
   layout.open('files')
+  layout.dock('usage', 'left')
+  layout.close('usage')
+  layout.dock('controls', 'left')
+  layout.close('controls')
   layout.dock('outline', 'right')
   layout.dock('dictionary', 'right')
   layout.dock('citations', 'right')
@@ -512,4 +516,77 @@ test('4-edge panel hosts, splitters, drop preview, and DetachedPanelShell follow
   assert.match(app, /label: 'Dock to bottom'/)
   assert.match(app, /label: 'Dock to top'/)
   assert.match(app, /label: 'Pop out to window'/)
+})
+
+test('usage and controls panels support 4-edge docking, stacking, detaching, and persistence migration', () => {
+  const { parseStoredLayout, isBuiltinPanel, isDetachablePanelId } = layoutMod
+
+  assert.equal(isBuiltinPanel('usage'), true)
+  assert.equal(isBuiltinPanel('controls'), true)
+  assert.equal(isDetachablePanelId('usage'), true)
+  assert.equal(isDetachablePanelId('controls'), true)
+
+  // Legacy v1 layout missing usage/controls still migrates cleanly with defaults appended
+  const migrated = parseStoredLayout(JSON.stringify({
+    version: 1,
+    active: [{ id: 'files', side: 'left', width: 250, visible: true }],
+  }))
+  assert.equal(migrated.active.find(p => p.id === 'usage')?.side, 'left')
+  assert.equal(migrated.active.find(p => p.id === 'usage')?.visible, false)
+  assert.equal(migrated.active.find(p => p.id === 'controls')?.side, 'left')
+  assert.equal(migrated.active.find(p => p.id === 'controls')?.visible, false)
+
+  // 4-edge docking for usage
+  layout.open('usage')
+  assert.equal(layout.visible('usage'), true)
+  assert.equal(layout.panelZone('usage'), 'left')
+
+  // Stacking usage vertically under Projects in the left column
+  layout.stackLeft('usage', 'files', 'bottom')
+  const cols = layout.leftColumns(layout.active.filter(p => p.side === 'left' && layout.visible(p.id)))
+  assert.equal(cols.length, 1)
+  assert.deepEqual(cols[0].slots.map(s => s.kind === 'panel' ? s.panel.id : 'tools'), ['files', 'usage'])
+
+  // Dock usage to right, bottom, top, and detach
+  layout.dockPanel('usage', 'right')
+  assert.equal(layout.panelZone('usage'), 'right')
+  assert.equal(layout.visible('usage'), true)
+
+  layout.dockPanel('usage', 'bottom')
+  assert.equal(layout.panelZone('usage'), 'bottom')
+  assert.ok(layout.bottomPanels.includes('usage'))
+
+  layout.dockPanel('usage', 'top')
+  assert.equal(layout.panelZone('usage'), 'top')
+  assert.ok(layout.topPanels.includes('usage'))
+  assert.equal(layout.bottomPanels.includes('usage'), false)
+
+  layout.detachPanel('usage')
+  assert.equal(layout.isDetached('usage'), true)
+  assert.equal(layout.panelZone('usage'), 'detached')
+  layout.dockBack('usage')
+  assert.equal(layout.isDetached('usage'), false)
+  assert.equal(layout.panelZone('usage'), 'top')
+
+  // Controls panel 4-edge docking & stacking
+  layout.open('controls')
+  assert.equal(layout.visible('controls'), true)
+  layout.dockPanel('controls', 'right')
+  assert.equal(layout.panelZone('controls'), 'right')
+  layout.stackRight('controls', 'bottom')
+  assert.ok(layout.rightStack.includes('controls'))
+  layout.dockPanel('controls', 'bottom')
+  assert.ok(layout.bottomPanels.includes('controls'))
+  layout.detachPanel('controls')
+  assert.equal(layout.isDetached('controls'), true)
+  layout.dockBack('controls', 'left')
+  assert.equal(layout.panelZone('controls'), 'left')
+  assert.equal(layout.visible('controls'), true)
+
+  // Persistence round-trip in v3
+  const saved = storage.get('edzet.workspace-layout')
+  const parsed = parseStoredLayout(saved)
+  assert.ok(parsed.topPanels.includes('usage'))
+  assert.equal(parsed.active.find(p => p.id === 'controls')?.side, 'left')
+  assert.equal(parsed.active.find(p => p.id === 'controls')?.visible, true)
 })

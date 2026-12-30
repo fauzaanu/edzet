@@ -6,7 +6,7 @@
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
-  import { ArrowLeft, FileDown, FolderOpen, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelRightClose, PanelRightOpen, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
+  import { Activity, ArrowLeft, FileDown, FolderOpen, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelRightClose, PanelRightOpen, Puzzle, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -29,10 +29,12 @@
   import { chatThreads } from './lib/stores/chatThreads.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
+  import ControlsPanel from './lib/components/ControlsPanel.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import EdgePanelHost from './lib/components/EdgePanelHost.svelte'
   import RowSplitter from './lib/components/RowSplitter.svelte'
   import ToolPanelBody from './lib/components/ToolPanelBody.svelte'
+  import UsagePanel from './lib/components/UsagePanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
   import { exportPlatform } from './lib/api/exports'
@@ -109,6 +111,8 @@
   }
   function railLabel(id: PanelId) {
     if (id === 'files') return 'Projects'
+    if (id === 'usage') return t('usageTitle')
+    if (id === 'controls') return t('controlsPanel')
     if (id === 'outline') return t('outlinePanel')
     if (id === 'dictionary') return t('dhivehiDictionary')
     if (id === 'citations') return t('citationsPanel')
@@ -117,6 +121,8 @@
   function railTooltip(id: PanelId) {
     if (id === 'dictionary') return 'Radheef & Spell Check'
     if (id === 'citations') return 'Citations & Academic Integrity'
+    if (id === 'usage') return 'AI Provider Usage & Quotas'
+    if (id === 'controls') return 'Workspace Controls & Panels'
     const pluginPanel = railPanel(id)
     if (pluginPanel) {
       if (pluginPanel.tooltip) return pluginPanel.tooltip
@@ -131,6 +137,8 @@
   }
   function railIcon(id: PanelId) {
     if (id === 'files') return FolderOpen
+    if (id === 'usage') return Activity
+    if (id === 'controls') return SlidersHorizontal
     if (id === 'outline') return ListTree
     if (id === 'dictionary') return BookOpen
     if (id === 'citations') return BookMarked
@@ -142,6 +150,8 @@
     if (id === 'history') return 'History'
     if (id === 'export') return 'Export'
     if (id === 'appearance') return 'Appearance'
+    if (id === 'canvas-options') return 'Canvas Options'
+    if (id === 'plugin-menu') return 'Plugin Actions'
     return railLabel(id)
   }
   function edgePanelIcon(id: EdgeHostPanelId) {
@@ -150,6 +160,8 @@
     if (id === 'history') return History
     if (id === 'export') return FileDown
     if (id === 'appearance') return Palette
+    if (id === 'canvas-options') return SlidersHorizontal
+    if (id === 'plugin-menu') return Puzzle
     return railIcon(id)
   }
   type DragSource =
@@ -168,7 +180,7 @@
     | { kind: 'bottom-edge'; index?: number; rect: DropRect; label: string }
     | { kind: 'top-edge'; index?: number; rect: DropRect; label: string }
   let toolsExpanded = $state(false)
-  const toolWidth = $derived(toolsExpanded ? 164 : 44)
+  const toolWidth = $derived(toolsExpanded ? 164 : 40)
   const visibleToolWidth = $derived(layout.visible('files') && !layout.isRight('files') && layout.edgeZoneOf('files') === null ? toolWidth : 0)
   const railWidth = $derived(appearance.value('rail-width'))
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
@@ -177,7 +189,7 @@
       .reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth) + untrack(() => railWidth)))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is part of the visible stack.
   const chatOpen = $derived(layout.rightOpen && layout.rightStack.includes('chat') && !layout.isDetached('chat'))
-  // One full-canvas utility view (Plugins, Benchmark, Settings) at a time, shown in the main content area.
+  // One full-canvas utility view (Plugins, Settings) at a time, shown in the main content area.
   let studioView = $state<StudioViewId | null>(null)
   let userNavSeq = 0
   function markUserNavigation() { userNavSeq++ }
@@ -938,7 +950,6 @@
     mailmerge: lazy(() => import('./lib/modals/MailMerge.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
-  const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
   const settingsView = lazy(() => import('./lib/components/SettingsView.svelte'))
   const dictionaryPanel = lazy(() => import('./lib/components/DictionaryPanel.svelte'))
   const citationsPanel = lazy(() => import('./lib/components/CitationsPanel.svelte'))
@@ -979,7 +990,7 @@
     },
   }))
 
-  const studioComponents = { settings: settingsView, plugins: pluginsView, benchmark: benchmarkView } satisfies Record<StudioViewId, unknown>
+  const studioComponents = { settings: settingsView, plugins: pluginsView } satisfies Record<StudioViewId, unknown>
   const followToast = lazy(() => import('./lib/ai/FollowToast.svelte'))
   // Toasts load on first use, so the writing shell starts without them.
   const exportToast = lazy(() => import('./lib/components/ExportToast.svelte'))
@@ -1348,7 +1359,7 @@
   let visibleProject = $state<string | null>(null)
   const pendingOpen = $derived.by(() => {
     if (fileEditors.active || editor.draft || studio.loading || !studio.projectId) return null
-    // Plugin tabs (Browser, Recorder) own their own surfaces; never auto-load a doc into editor.draft behind them or behind Settings/Plugins/Benchmark.
+    // Plugin tabs (Browser, Recorder) own their own surfaces; never auto-load a doc into editor.draft behind them or behind Settings/Plugins.
     if (studioView || isPluginMode(workspaceMode.current)) return null
     // In No-Follow mode, an agent creating files in the current project must not auto-open them onto an empty canvas.
     if (!presence.followEnabled && visibleProject === studio.projectId && presence.workingProjects().has(studio.projectId)) return null
@@ -1689,6 +1700,8 @@
   function toolDisplayLabel(tool: WorkspaceTool) {
     if (tool === 'appearance') return 'Appearance'
     if (tool === 'history') return 'History'
+    if (tool === 'canvas-options') return 'Canvas Options'
+    if (tool === 'plugin-menu') return 'Plugin Actions'
     return 'Export'
   }
 
@@ -2386,11 +2399,6 @@
       if (!event.repeat) paletteOpen = !paletteOpen
       return
     }
-    if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'b' || event.code === 'KeyB')) {
-      event.preventDefault()
-      if (!event.repeat) toggleStudio('benchmark')
-      return
-    }
     if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'd' || event.code === 'KeyD')) {
       event.preventDefault()
       if (!event.repeat) layout.selectRight('dictionary')
@@ -2495,14 +2503,11 @@
   >
     <AppearanceRequests />
     <DesignRenderRequests />
-    <Masthead {shell} bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
-      ontogglesettings={toggleSettings}
-      ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
+    <Masthead {shell} bind:toolsExpanded {toolWidth} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)}
+      ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}
       deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} canvas={isCanvas && !pluginTab} design={isDesign && !pluginTab} page={mastheadPage}
       canvasExport={canvasWorkspace?.exportPanel()}
-      oncanvasundo={() => canvasWorkspace?.undo()}
-      oncanvasredo={() => canvasWorkspace?.redo()}
       onreview={() => { panel = 'conflict' }}
       onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas) panel = 'mailmerge' }}
       onopen={value => { panel = value }} onexported={file => { exported = file }}
@@ -2619,8 +2624,6 @@
                           onruntimeschange={status => sheetWorkspace?.handleRuntimeStatusChange(status)}
                           onclose={() => { studioView = null }} />
                       {/if}
-                    {:else if studioView === 'benchmark'}
-                      {#if benchmarkView.component}<benchmarkView.component onclose={() => { studioView = null }} />{/if}
                     {/if}
                   </div>
                 {/if}
@@ -3081,9 +3084,31 @@
       onimport={() => void importDocuments()} onexported={file => { exported = file }} />
   {/snippet}
 
+  {#snippet controlsHub()}
+    <ControlsPanel
+      outline={textDocumentOpen && !studioView}
+      {studioView}
+      activeText={textDocumentOpen && !studioView}
+      canvasOpen={isCanvas && !pluginTab && !studioView}
+      {toolsOpen}
+      onselect={value => { panel = value }}
+      onopenappearance={showAppearance}
+      ontogglesettings={toggleSettings}
+      onphone={openPhone}
+      ontoggleplugins={() => toggleStudio('plugins')}
+      ontogglebrowser={toggleBrowserSidePane}
+      oncanvasundo={() => canvasWorkspace?.undo()}
+      oncanvasredo={() => canvasWorkspace?.redo()}
+    />
+  {/snippet}
+
   {#snippet leftPanelBody(item: { id: PanelId }, pluginPanel: ReturnType<typeof railPanel>)}
     {#if item.id === 'files'}
       {@render projectFiles()}
+    {:else if item.id === 'usage'}
+      <UsagePanel />
+    {:else if item.id === 'controls'}
+      {@render controlsHub()}
     {:else if item.id === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
     {:else if item.id === 'dictionary'}
@@ -3103,13 +3128,17 @@
       {#if inspectorView.component && designWorkspace}<inspectorView.component d={designWorkspace.controller()} />{/if}
     {:else if view === 'files'}
       {@render projectFiles()}
+    {:else if view === 'usage'}
+      <UsagePanel />
+    {:else if view === 'controls'}
+      {@render controlsHub()}
     {:else if view === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
     {:else if view === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if view === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
-    {:else if view === 'history' || view === 'export' || view === 'appearance'}
+    {:else if view === 'history' || view === 'export' || view === 'appearance' || view === 'canvas-options' || view === 'plugin-menu'}
       <ToolPanelBody tool={view} onclose={() => layout.closeRightView(view)} onexported={file => { exported = file }} />
     {:else if view === 'browser'}
       {#if browserSidePaneView.component}
@@ -3138,13 +3167,17 @@
     {@const matchedPlugin = isPanelId(id) ? railPanel(id) : undefined}
     {#if id === 'files'}
       {@render projectFiles()}
+    {:else if id === 'usage'}
+      <UsagePanel />
+    {:else if id === 'controls'}
+      {@render controlsHub()}
     {:else if id === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
     {:else if id === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if id === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
-    {:else if id === 'history' || id === 'export' || id === 'appearance'}
+    {:else if id === 'history' || id === 'export' || id === 'appearance' || id === 'canvas-options' || id === 'plugin-menu'}
       <ToolPanelBody tool={id} onclose={() => layout.removeFromEdge(id, hostEdge)} onexported={file => { exported = file }} />
     {:else if id === 'chat'}
       <BottomChat
@@ -3205,7 +3238,8 @@
   {#if paletteOpen && commandPalette.component}
     <commandPalette.component open={paletteOpen} onclose={() => { paletteOpen = false }}
       onopenappearance={showAppearance}
-      onopenbenchmark={() => toggleStudio('benchmark')}
+      onopenusage={() => layout.toggle('usage')}
+      onopencontrols={() => layout.toggle('controls')}
       onopendictionary={() => layout.open('dictionary')}
       onopentemplates={studio.project ? () => { panel = 'templates' } : undefined}
       onnewcanvas={studio.projectId ? () => void createNewCanvasFromCommand() : undefined}
@@ -3340,7 +3374,7 @@
   .canvas-column { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { position: relative; isolation: isolate; flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column;
     container-type: inline-size; container-name: canvas; }
-  /* Plugins, Benchmark and any later studio view: the main content area under the top bar, between the sidebars. */
+  /* Plugins, Settings and any later studio view: the main content area under the top bar, between the sidebars. */
   .studio-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; background: var(--frame); }
   .tab-slot { display: contents; }
   .tab-slot[hidden] { display: none; }

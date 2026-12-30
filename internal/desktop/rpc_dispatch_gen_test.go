@@ -26,7 +26,6 @@ import (
 func allDesktopServicesForTest(gate *CoreGate) []any {
 	return []any{
 		NewAIService(gate, nil, nil),
-		NewBenchmarkService(gate, nil, nil),
 		NewBrowserService(gate, nil),
 		NewCanvasService(gate, nil, nil, nil),
 		NewChatService(gate, nil, nil, nil),

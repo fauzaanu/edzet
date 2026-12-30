@@ -185,7 +185,6 @@
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import FileListPane from './FileListPane.svelte'
-  import SidebarUsage from './SidebarUsage.svelte'
   import type { ImportSource } from '../../../bindings/edzet/internal/app'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
@@ -2000,7 +1999,6 @@
       {@render cards(visible)}
     {/if}
   </div>
-  <SidebarUsage />
 </div>
 
 {#if review && review.file.projectId === studio.projectId}
@@ -2197,9 +2195,7 @@
     flex: 1 1 auto;
     min-block-size: 76px;
     overflow: auto;
-    padding-block-end: 12px;
-    scroll-padding-block: 4px 12px;
-    margin-block-end: 6px;
+    scroll-padding-block: var(--ui-row-gap);
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
@@ -2285,7 +2281,6 @@
     display: flex;
     gap: var(--ui-row-gap);
     flex-direction: column;
-    padding-block-end: 0;
     container: project-stack / size;
   }
   .split > .cards:first-child {

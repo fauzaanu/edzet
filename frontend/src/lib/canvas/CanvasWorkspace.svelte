@@ -66,7 +66,7 @@
     loadCanvasCamera,
     saveCanvasCamera,
   } from './canvasStatus.svelte'
-  import CanvasToolbar from './CanvasToolbar.svelte'
+  import { canvasRail } from './canvasRail.svelte'
   import {
     computeAutoFlowLayout,
     computeBatchPlacement,
@@ -291,11 +291,7 @@
   const lodImageBySrc = new Map<string, HTMLImageElement | 'loading' | 'error'>()
   let lastLodCacheKey = ''
   let cardOverlayRef = $state<ReturnType<typeof CanvasCardOverlay> | null>(null)
-  let toolbarHeight = $state(40)
-  // Leave room on both sides of the centered toolbar for a 320px inspector and its gutters.
-  const panelTopOffset = $derived(
-    viewportWidth < 1280 ? Math.max(62, toolbarHeight + 22) : 14,
-  )
+  const panelTopOffset = 14
 
   // Live accessibility status message
   let liveAnnouncement = $state('')
@@ -1084,8 +1080,102 @@
     }
   })
 
+  const railOwnerToken = Symbol('canvas-workspace-rail')
+
+  // Sync live tool/selection state into the contextual left tool rail bridge
+  $effect(() => {
+    canvasRail.sync(railOwnerToken, {
+      activeTool: effectiveTool,
+      readOnly: effectiveReadOnly,
+      dark: isDark,
+      canUndo,
+      canRedo,
+      background: scene.meta?.background ?? 'dots',
+      showInspector,
+      showObjectList,
+      penColor,
+      penWidth,
+      noteColor,
+      shapeKind,
+      shapePalette,
+      connectorRouting,
+      connectorEndArrow,
+      selectedObjects,
+      frames,
+      selectedCount: selectedObjects.length,
+      hasTextSelection: selectedObjects.some(o => o.type === 'text' || o.type === 'note'),
+      canFixImageRatio: selectedCardIsImage,
+      imageRatioLocked: Boolean(selectedCard?.target?.lockAspectRatio),
+      animateConnectors,
+      canAutoFlow,
+      autoFlowSelection,
+      mediaVersion,
+    })
+  })
+
   // Attach flush callback to editor store & watch resize / theme
   onMount(() => {
+    canvasRail.mount(railOwnerToken, {
+      selectTool: (tool) => {
+        activeTool = tool
+        if (!editingId) rootEl?.focus({ preventScroll: true })
+      },
+      openInsert: () => openInsertModal('document'),
+      undo,
+      redo,
+      setBackground: setBoardBackground,
+      toggleInspector: () => {
+        if (selectedCard) {
+          showInspector = !showInspector
+          if (showInspector && viewportWidth < 820) showObjectList = false
+        }
+      },
+      toggleObjectList: () => {
+        showObjectList = !showObjectList
+        if (showObjectList && viewportWidth < 820) showInspector = false
+      },
+      openExport,
+      setPenColor: handlePenColor,
+      setPenWidth: handlePenWidth,
+      setNoteColor: handleNoteColor,
+      setShapeKind: handleShapeKind,
+      setShapePalette: handleShapePalette,
+      setConnectorRouting: handleConnectorRouting,
+      setConnectorEndArrow: handleConnectorArrow,
+      setTextStyle: handleTextStyle,
+      toggleLock: toggleLockSelection,
+      duplicate: duplicateSelection,
+      reorder: reorderSelection,
+      attachFrame: attachSelectionToFrame,
+      groupFrame: groupSelectionIntoFrame,
+      deleteSelection,
+      inspectCard: () => {
+        if (selectedCard) {
+          showInspector = !showInspector
+          if (showInspector && viewportWidth < 820) showObjectList = false
+        }
+      },
+      openCard: () => {
+        if (selectedCard) void activateCard(selectedCard)
+      },
+      toggleImageRatio: () => {
+        if (selectedCard) toggleImageCardRatio(selectedCard)
+      },
+      toggleAnimateConnectors,
+      autoFlow: runAutoFlow,
+      insertImage: (assetPath, alt) => {
+        const target = selectedObjects.length === 1 ? selectedObjects[0] : null
+        if (target && (target.type === 'note' || target.type === 'text')) {
+          insertImageIntoRichObject(target.id, assetPath, alt)
+        }
+      },
+      uploadImage: async (file) => {
+        const target = selectedObjects.length === 1 ? selectedObjects[0] : null
+        if (target && (target.type === 'note' || target.type === 'text')) {
+          await importImageFileForRichObject(target.id, file)
+        }
+      },
+    })
     const detachEditor = editor.attach(flush)
     readAppTheme()
 
@@ -1167,6 +1257,7 @@
     if (rafId) cancelAnimationFrame(rafId)
     if (animRafId) cancelAnimationFrame(animRafId)
     cancelCameraAnimation()
+    canvasRail.unmount(railOwnerToken)
     canvasStatus.clear(documentId)
   })
 
@@ -1328,7 +1419,7 @@
   function isFloatingChromeTarget(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false
     return Boolean(
-      target.closest('.toolbar-stack, .object-list-panel, .inspector-panel, .resize-handle, .connector-anchor-handle, .inline-editor, .inline-format-bar, .card-popover'),
+      target.closest('.object-list-panel, .inspector-panel, .resize-handle, .connector-anchor-handle, .inline-editor, .inline-format-bar, .card-popover'),
     )
   }
 
@@ -4532,79 +4623,6 @@
         />
       {/if}
     {/if}
-
-    <CanvasToolbar
-      activeTool={effectiveTool}
-      readOnly={effectiveReadOnly}
-      dark={isDark}
-      {canUndo}
-      {canRedo}
-      background={scene.meta?.background ?? 'dots'}
-      {penColor}
-      {penWidth}
-      {noteColor}
-      {shapeKind}
-      {shapePalette}
-      {connectorRouting}
-      {connectorEndArrow}
-      {selectedObjects}
-      {frames}
-      onselecttool={(tool) => {
-        activeTool = tool
-        if (!editingId) rootEl?.focus({ preventScroll: true })
-      }}
-      onopeninsert={() => openInsertModal('document')}
-      onundo={undo}
-      onredo={redo}
-      onbackground={setBoardBackground}
-      onpencolor={handlePenColor}
-      onpenwidth={handlePenWidth}
-      onnotecolor={handleNoteColor}
-      onshapekind={handleShapeKind}
-      onshapepalette={handleShapePalette}
-      onconnectorrouting={handleConnectorRouting}
-      onconnectorarrow={handleConnectorArrow}
-      ontextstyle={handleTextStyle}
-      ontogglelock={toggleLockSelection}
-      onduplicate={duplicateSelection}
-      onreorder={reorderSelection}
-      onattachframe={attachSelectionToFrame}
-      ongroupframe={groupSelectionIntoFrame}
-      ondelete={deleteSelection}
-      oninspectcard={() => {
-        if (selectedCard) {
-          showInspector = !showInspector
-          if (showInspector && viewportWidth < 820) showObjectList = false
-        }
-      }}
-      onopencard={() => {
-        if (selectedCard) void activateCard(selectedCard)
-      }}
-      canFixImageRatio={selectedCardIsImage}
-      imageRatioLocked={Boolean(selectedCard?.target?.lockAspectRatio)}
-      ontoggleimageratio={() => {
-        if (selectedCard) toggleImageCardRatio(selectedCard)
-      }}
-      {animateConnectors}
-      ontoggleanimateconnectors={toggleAnimateConnectors}
-      {canAutoFlow}
-      {autoFlowSelection}
-      onautoflow={runAutoFlow}
-      {mediaVersion}
-      oninsertimage={(assetPath, alt) => {
-        const target = selectedObjects.length === 1 ? selectedObjects[0] : null
-        if (target && (target.type === 'note' || target.type === 'text')) {
-          insertImageIntoRichObject(target.id, assetPath, alt)
-        }
-      }}
-      onuploadimage={async (file) => {
-        const target = selectedObjects.length === 1 ? selectedObjects[0] : null
-        if (target && (target.type === 'note' || target.type === 'text')) {
-          await importImageFileForRichObject(target.id, file)
-        }
-      }}
-      onheightchange={(h) => { toolbarHeight = h }}
-    />
 
     {#if showObjectList}
       <CanvasObjectList

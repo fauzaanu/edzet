@@ -27,10 +27,12 @@ import {
   buildAcceptLanguages,
   buildCleanBrowserUserAgent,
   buildMobileBrowserUserAgent,
+  buildTabletBrowserUserAgent,
   sanitizeRequestHeadersForBrowserTab,
 } from './userAgent';
 import {
   Appearance,
+  BrowserViewportPreset,
   CdpCommandError,
   FindResult,
   NavStatus,
@@ -41,6 +43,16 @@ import {
   ViewportRect,
   ViewportSetting,
 } from './types';
+
+export type { BrowserViewportPreset } from './types';
+
+export function normalizeBrowserViewportPreset(raw: unknown): BrowserViewportPreset {
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (normalized === 'tablet' || normalized === 'mobile') {
+    return normalized;
+  }
+  return 'desktop';
+}
 
 interface ManagedTab {
   tabId: string;
@@ -69,6 +81,7 @@ interface ManagedTab {
   pendingFocusVerify?: NodeJS.Immediate;
   deviceEmulationEnabled: boolean;
   mobileUserAgentApplied: boolean;
+  defaultUserAgent?: string;
   cdpMessageListener?: (
     event: Electron.Event,
     method: string,
@@ -159,6 +172,8 @@ export class BrowserTabManager {
   private topVisibleTabId: string | null = null;
   private restoringHostFocus = false;
   private authorizingTabFocus = false;
+  private viewportPreset: BrowserViewportPreset = 'desktop';
+  private lastBoundsHeight = 0;
 
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
@@ -205,6 +220,113 @@ export class BrowserTabManager {
     this.bridge.onNotification('browser.setAdBlockSnapshot', (params) => {
       this.handleSetAdBlockSnapshot(params);
     });
+  }
+
+  getViewportPreset(): BrowserViewportPreset {
+    return this.viewportPreset;
+  }
+
+  setViewportPreset(preset: BrowserViewportPreset): BrowserViewportPreset {
+    const normalized = normalizeBrowserViewportPreset(preset);
+    this.viewportPreset = normalized;
+    for (const tab of this.tabs.values()) {
+      if (!tab.closed) {
+        this.applyViewportPresetToTab(tab);
+      }
+    }
+    return this.viewportPreset;
+  }
+
+  private captureDefaultUserAgent(tab: ManagedTab): string {
+    if (tab.defaultUserAgent) {
+      return tab.defaultUserAgent;
+    }
+    let current = '';
+    try {
+      if (typeof tab.webContents.getUserAgent === 'function') {
+        current = String(tab.webContents.getUserAgent() ?? '').trim();
+      }
+    } catch {
+      // ignore
+    }
+    tab.defaultUserAgent =
+      current && !/electron|edzet/i.test(current) ? current : this.cleanUserAgent;
+    return tab.defaultUserAgent;
+  }
+
+  private resolveTabBoundsHeight(tab: ManagedTab): number {
+    if (tab.bounds) {
+      const clamped = this.toClampedElectronRect(tab.bounds, this.getHostWindow());
+      if (clamped.height > 0) {
+        return clamped.height;
+      }
+      if (tab.bounds.height > 0) {
+        return Math.round(tab.bounds.height);
+      }
+    }
+    return this.lastBoundsHeight;
+  }
+
+  private applyViewportPresetToTab(tab: ManagedTab): void {
+    if (tab.closed) return;
+    const wc = tab.webContents;
+    if (!wc || wc.isDestroyed()) return;
+
+    const defaultUA = this.captureDefaultUserAgent(tab);
+    const preset = this.viewportPreset;
+
+    if (preset === 'desktop') {
+      try {
+        if (typeof wc.disableDeviceEmulation === 'function') {
+          wc.disableDeviceEmulation();
+        }
+      } catch {
+        // ignore device emulation errors on closing or unsupported views
+      }
+      tab.deviceEmulationEnabled = false;
+      try {
+        if (typeof wc.setUserAgent === 'function') {
+          wc.setUserAgent(defaultUA);
+        }
+      } catch {
+        // ignore
+      }
+      tab.mobileUserAgentApplied = false;
+      return;
+    }
+
+    const boundsHeight = this.resolveTabBoundsHeight(tab);
+    const isMobile = preset === 'mobile';
+    const width = isMobile ? 390 : 768;
+    const height = isMobile ? Math.max(660, boundsHeight) : Math.max(720, boundsHeight);
+    const presetUA = isMobile
+      ? buildMobileBrowserUserAgent(process.versions.chrome)
+      : buildTabletBrowserUserAgent(process.versions.chrome);
+
+    try {
+      if (typeof wc.setUserAgent === 'function') {
+        wc.setUserAgent(presetUA);
+      }
+      tab.mobileUserAgentApplied = true;
+    } catch {
+      // ignore
+    }
+
+    try {
+      if (typeof wc.enableDeviceEmulation === 'function') {
+        wc.enableDeviceEmulation({
+          screenPosition: 'mobile',
+          screenSize: { width, height },
+          viewSize: { width, height },
+          viewPosition: { x: 0, y: 0 },
+          deviceScaleFactor: 0,
+          scale: 1,
+        });
+        tab.deviceEmulationEnabled = true;
+      }
+    } catch {
+      // ignore
+    }
   }
 
   private getHostWindow(): BrowserWindow | null {
@@ -295,6 +417,12 @@ export class BrowserTabManager {
           this.restoreMainWindowFocusIfNeeded(win, wasFocused);
         } else {
           tab.view.setBounds(clamped);
+          if (clamped.height > 0) {
+            this.lastBoundsHeight = clamped.height;
+          }
+          if (this.viewportPreset !== 'desktop') {
+            this.applyViewportPresetToTab(tab);
+          }
         }
       }
     };
@@ -493,10 +621,21 @@ export class BrowserTabManager {
 
     // Apply a clean standard Chromium User-Agent before any navigation begins
     // so Electron/Edzet tokens never leak on the initial request.
+    let initialDefaultUA = this.cleanUserAgent;
+    try {
+      if (typeof wc.getUserAgent === 'function') {
+        const existingUA = String(wc.getUserAgent() ?? '').trim();
+        if (existingUA && !/electron|edzet/i.test(existingUA)) {
+          initialDefaultUA = existingUA;
+        }
+      }
+    } catch {
+      // ignore
+    }
     wc.setUserAgent(
       wantsMobileUA
         ? buildMobileBrowserUserAgent(process.versions.chrome)
-        : this.cleanUserAgent,
+        : initialDefaultUA,
     );
 
     const tab: ManagedTab = {
@@ -525,6 +664,7 @@ export class BrowserTabManager {
       lastCdpInputEndedAt: 0,
       deviceEmulationEnabled: false,
       mobileUserAgentApplied: wantsMobileUA,
+      defaultUserAgent: initialDefaultUA,
       lastFindQuery: '',
       closed: false,
     };
@@ -541,7 +681,13 @@ export class BrowserTabManager {
     hostWindow.contentView.addChildView(view);
     tab.attachedToWindow = true;
     if (bounds) {
-      view.setBounds(this.toClampedElectronRect(bounds, hostWindow));
+      const clampedBounds = this.toClampedElectronRect(bounds, hostWindow);
+      view.setBounds(clampedBounds);
+      if (clampedBounds.height > 0) {
+        this.lastBoundsHeight = clampedBounds.height;
+      } else if (bounds.height > 0) {
+        this.lastBoundsHeight = Math.round(bounds.height);
+      }
     } else {
       view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
@@ -552,6 +698,10 @@ export class BrowserTabManager {
 
     if (zoom !== 1) {
       wc.setZoomFactor(zoom);
+    }
+
+    if (this.viewportPreset !== 'desktop') {
+      this.applyViewportPresetToTab(tab);
     }
 
     if (initialUrl) {
@@ -722,6 +872,11 @@ export class BrowserTabManager {
     tab.bounds = bounds;
     const hostWindow = this.getHostWindow();
     const rect = this.toClampedElectronRect(bounds, hostWindow);
+    if (rect.height > 0) {
+      this.lastBoundsHeight = rect.height;
+    } else if (bounds.height > 0) {
+      this.lastBoundsHeight = Math.round(bounds.height);
+    }
     if (tab.visible) {
       if (rect.width <= 0 || rect.height <= 0) {
         this.revokeTabFocusAuthorization(tab);
@@ -745,6 +900,9 @@ export class BrowserTabManager {
       if (rect.width > 0 && rect.height > 0) {
         tab.view.setBounds(rect);
       }
+    }
+    if (this.viewportPreset !== 'desktop') {
+      this.applyViewportPresetToTab(tab);
     }
     return { ok: true };
   }

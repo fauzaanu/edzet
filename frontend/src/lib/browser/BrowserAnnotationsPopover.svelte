@@ -141,6 +141,7 @@
     <Button
       variant="ghost" size="sm" class="quiet-btn"
       aria-pressed={!pinsVisible}
+      aria-label={pinsVisible ? 'Hide pins' : 'Show pins'}
       title={pinsVisible ? 'Hide pin markers on pages' : 'Show pin markers on pages'}
       onclick={() => void store.toggleHidePins()}
     >
@@ -298,6 +299,7 @@
     block-size: 100%;
     display: flex;
     flex-direction: column;
+    container-type: inline-size;
     background: var(--paper);
   }
 
@@ -332,6 +334,7 @@
   }
 
   .ann-panel :global(.top-btn) {
+    inline-size: 7.75em;
     min-block-size: 24px;
     padding: 2px 8px;
     font-size: var(--fs-12);
@@ -363,7 +366,7 @@
     flex-wrap: wrap;
     max-inline-size: 100%;
     min-inline-size: 0;
-    gap: 2px;
+    gap: var(--ui-row-gap) 2px;
     padding: 2px;
     border-radius: var(--r-control);
     background: var(--surface);
@@ -384,6 +387,7 @@
   }
 
   .ann-panel :global(.quiet-btn) {
+    inline-size: 7.5em;
     flex: none;
     margin-inline-start: auto;
     min-block-size: 26px;
@@ -391,6 +395,11 @@
     font-size: var(--fs-12);
     color: var(--muted);
     gap: 5px;
+  }
+
+  @container (max-width: 300px) {
+    .ann-panel :global(.quiet-btn) { inline-size: var(--h-compact); }
+    .ann-panel :global(.quiet-btn span) { display: none; }
   }
 
   .ann-scroll {
@@ -454,7 +463,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: max(6px, var(--ui-row-gap));
   }
 
   .ann-card {

@@ -21,7 +21,6 @@ import (
 	"edzet/frontend"
 	"edzet/internal/ai"
 	"edzet/internal/app"
-	"edzet/internal/benchmark"
 	"edzet/internal/browser"
 	"edzet/internal/browser/electron"
 	"edzet/internal/chat"
@@ -590,15 +589,10 @@ func runDesktop() error {
 		slog.Warn("sub-agent tasks of the previous session were not settled", "error", err)
 	}
 
-	// dv-bench keeps its datasets and results in app data, never in a vault.
-	benchManager := benchmark.NewManager(dir, desktop.NewBenchmarkExecutor(runner), func(event benchmark.ProgressEvent) {
-		events.Emit(benchmark.ProgressEventName, event)
-	})
 	dhivehiMgr, err := dhivehi.NewManager(dir, func(event dhivehi.ProgressEvent) {
 		events.Emit(dhivehi.ProgressEventName, event)
 	})
 	if err != nil {
-		benchManager.Close()
 		runner.Close()
 		_ = loopback.Close()
 		_ = events.Close()
@@ -613,7 +607,6 @@ func runDesktop() error {
 
 	distFS, err := fs.Sub(frontend.Assets, "dist")
 	if err != nil {
-		benchManager.Close()
 		_ = dhivehiMgr.Close()
 		runner.Close()
 		_ = loopback.Close()
@@ -640,7 +633,6 @@ func runDesktop() error {
 		Shell:        shellBridge,
 	})
 	if err != nil {
-		benchManager.Close()
 		_ = dhivehiMgr.Close()
 		runner.Close()
 		_ = loopback.Close()
@@ -814,7 +806,6 @@ func runDesktop() error {
 			desktop.SyncRecorderTray(server.Shell(), recorder.RecorderState{State: recorder.StateIdle})
 		}
 		spreadsheets.CloseDefaultScriptWorkerPool()
-		benchManager.Close()
 		_ = dhivehiMgr.Close()
 		runner.Close()
 		_ = loopback.Close()
@@ -934,12 +925,6 @@ func runDesktop() error {
 			})
 		}),
 		desktop.NewChatService(coreGate, chats, subagents, sync.OnceFunc(func() { close(schedulesReady) })),
-		desktop.NewBenchmarkService(coreGate, benchManager, func() (string, error) {
-			return openSingle(rpc.OpenFileDialogOptions{
-				CanChooseFiles: true,
-				Filters:        makeFileFilters("Images", "*.png;*.jpg;*.jpeg;*.webp"),
-			})
-		}),
 		desktop.NewDhivehiService(coreGate, dhivehiMgr, func() (string, error) {
 			return openSingle(rpc.OpenFileDialogOptions{
 				CanChooseFiles: true,

@@ -147,6 +147,41 @@ test('panel ID allowlist accepts built-ins and valid plugin:* IDs and rejects tr
   assert.equal(buildDetachedPanelTitle('chat'), 'Chat — Edzet');
   assert.equal(buildDetachedPanelTitle('citations', 'Academic Citations'), 'Academic Citations — Edzet');
   assert.equal(buildDetachedPanelTitle('browser', 'Research\nTabs'), 'Research Tabs — Edzet');
+  assert.equal(buildDetachedPanelTitle('usage'), 'Usage — Edzet');
+  assert.equal(buildDetachedPanelTitle('controls'), 'Controls — Edzet');
+});
+
+test('usage and controls are first-class detached panels with expected default sizes and titles', () => {
+  assert.ok(DETACHED_PANEL_BUILTIN_IDS.includes('usage'));
+  assert.ok(DETACHED_PANEL_BUILTIN_IDS.includes('controls'));
+  assert.equal(isValidDetachedPanelId('usage'), true);
+  assert.equal(isValidDetachedPanelId('controls'), true);
+  assert.equal(buildDetachedPanelTitle('usage'), 'Usage — Edzet');
+  assert.equal(buildDetachedPanelTitle('controls'), 'Controls — Edzet');
+  assert.equal(buildDetachedPanelUrl(EDZET_ORIGIN, 'usage'), `${EDZET_ORIGIN}/?detachedPanel=usage`);
+  assert.equal(buildDetachedPanelUrl(EDZET_ORIGIN, 'controls'), `${EDZET_ORIGIN}/?detachedPanel=controls`);
+
+  const screenLike = {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 25, width: 1728, height: 1080 } }),
+    getAllDisplays: () => [{ workArea: { x: 0, y: 25, width: 1728, height: 1080 } }],
+  };
+
+  assert.deepEqual(loadDetachedPanelBounds('', 'usage', screenLike, true), {
+    width: 340,
+    height: 480,
+  });
+  assert.deepEqual(loadDetachedPanelBounds('', 'controls', screenLike, true), {
+    width: 320,
+    height: 560,
+  });
+
+  const usageBounds = validateDetachedPanelBounds(null, screenLike, 'usage');
+  assert.equal(usageBounds.width, 340);
+  assert.equal(usageBounds.height, 480);
+
+  const controlsBounds = validateDetachedPanelBounds(null, screenLike, 'controls');
+  assert.equal(controlsBounds.width, 320);
+  assert.equal(controlsBounds.height, 560);
 });
 
 test('validateDetachedPanelBounds supports multi-monitor restore and falls back to primary when second monitor disconnects', () => {

@@ -28,6 +28,12 @@ Consecutive stacked interactive rows, file-tree items, menu options, rail button
 - **Don't** stack interactive rounded-fill rows at `0px` gap or strip vertical separation in compact density modes.
 - **Verify daylight separation.** Inspect adjacent selected + hovered/focused rows in Light and Dark Playwright screenshots to confirm clean daylight separation between rounded pills.
 
+## Zero Floating Workspace Toolbars & Docked Panels (Hard Rule)
+
+- **Zero floating workspace toolbars / floating shell panels (hard rule):** Workspace tools, utility launchers (`Controls`), `Usage`, canvas drawing tools, and browser side tools MUST open as docked panels or live in the Contextual Left Tool Rail — NEVER as floating pill toolbars inside a workspace or floating `More` popovers over the canvas. (Small contextual action menus like `+ New` or `PanelLayoutMenu` and the B2 bottom document status bar are distinct from workspace tool panels.)
+- **Contextual Left Tool Rail:** The left vertical rail adapts to the active workspace (Document tools, Canvas tools, Browser tools) with `Controls` anchored at the bottom.
+- **Standalone `Usage` and `Controls` panels:** `Usage` is an independent dockable/stackable/detachable panel (never glued inside Projects), and `Controls` is the dedicated dockable/detachable panel for workspace settings, devices, and panels.
+
 ## WebKit / WKWebView CSS rules
 
 macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, and scrollable list/grid:
@@ -46,7 +52,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 
 - Keep the writing canvas dominant; group workspace tools on the canvas-facing edge of Projects. Prefer icons or icon + 1 word; cap button labels at 3 words, with `title` tooltips and accessible labels for icon-only actions.
 - No Home screen: open directly into Docs, Slides, or Sheets (reopening last item per folder/mode or blank canvas via `modeOpen.ts`, `EmptyCanvas.svelte`).
-- Projects and Chat span full window height; canvas starts at window top. Save errors/retry stay above the file list; Usage stays in the footer. Vertical toolbar starts icon-only and expands to labels; Chat sits on the right rail; selecting a file opens its editor; keep file-type switches out of dock/top bar. Sidebar header owns collapse; top bar has one reopen button (`Cmd/Ctrl+\`).
+- Projects and Chat span full window height; canvas starts at window top. Save errors/retry stay above the file list. The Contextual Left Tool Rail adapts to the active workspace (Document, Canvas, Browser) with `Controls` anchored at the bottom; `Usage` and `Controls` open as standalone dockable/stackable/detachable panels (never glued inside Projects or floated over the canvas). Chat sits on the right rail; selecting a file opens its editor; keep file-type switches out of dock/top bar. Sidebar header owns collapse; top bar has one reopen button (`Cmd/Ctrl+\`).
 - Appearance stores `accentColor` (`#RRGGBB`): `--accent` for foregrounds, `--accent-solid` + `--on-accent` for filled controls, theme tokens for selections/focus.
 - Active Files mode gets an underline; active right sidebar panel gets a straight inner-edge rule.
 - **Zero coloured dots as status indicators** (no green/red dots). Show state with text, dimming, `ProviderIcon.svelte`, or `@lucide/svelte`; drop indicators that duplicate a toggle/control.
@@ -78,7 +84,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 - Files view beside Search files filters to pinned/current/working and toggles compact rows & project counts (saved locally; missing folders stay marked).
 - Folder switch saves edits and keeps chat turns alive. Active heading shows monogram, Add menu, non-zero type counts, and unarchived top-level chat count. Inactive cards switch in 1 click (switch icon left, total right; management in context menu). Add folder appends; Remove never deletes files.
 - `activeProjectColor` / `inactiveProjectColor` (Appearance → General & agent tool) accept `#RRGGBB` or `""` (theme default). File browser position and Content width (Full / Comfortable) live in Appearance → General.
-- Usage in Files footer expands in place for windows, reset times, credits, refresh, and hide/restore providers (hidden IDs stored locally). Show provider-reported amounts ([AI runtime](AI_RUNTIME.md)), `Permissions unavailable` for denied balance access, or `Unavailable` + reason.
+- `Usage` is a standalone dockable/stackable/detachable panel (never glued inside the Projects footer) showing windows, reset times, credits, refresh, and hide/restore providers (hidden IDs stored locally). Show provider-reported amounts ([AI runtime](AI_RUNTIME.md)), `Permissions unavailable` for denied balance access, or `Unavailable` + reason.
 
 ## Browser controls
 
@@ -87,7 +93,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 - Active Pages card gets a steady inset Edzet green glow; reveal visible titles for 2 s after selection/agent switch, then fade inactive (instant restore on hover/focus/drag/menu; respect reduced motion / increased contrast).
 - CEF/WebView2 cutouts expose app surface; keep glass/glow inside rounded bounds and never capture pages to fake transparency. Trusted app owns controls, sending <= 16 non-overlapping rounded card rects + handle/flyout bounds for native clipping/hit-testing; never expose Wails bindings to page content.
 - Multi-engine controls (multi-engine platforms only) stay in flow above `BrowserViewport`: `BrowserEngineBar` (switch, reload/cookie notice, remember-for-site, dirty-form confirm) and `BrowserCompatBanner` (Automatic suggestions, Ask-first AI approval). Non-default engine tab cards show a muted text badge (never a colored dot); switch menus use shared `contextMenu` so native views yield.
-- Settings, Plugins, Benchmark live in Projects footer; Connect via MCP in More tools (moving above canvas when Projects is hidden).
+- Settings, Plugins, devices, panel visibility, and Connect via MCP are surfaced through the dedicated docked `Controls` panel (anchored at the bottom of the Contextual Left Tool Rail), never via floating `More` tool popovers over the canvas.
 
 ## Right sidebar, Chat, and Sub-agents UI
 

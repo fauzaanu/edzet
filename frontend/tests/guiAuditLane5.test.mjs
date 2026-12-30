@@ -317,17 +317,17 @@ test('D5#4 & D5#13: DesignPanel passes custom layoutDef, reloads bg images on op
   assert.match(workspace, /<optgroup label="Custom">/)
 })
 
-test('D5#6 / D6#4 & D6#6 & D5#15: PresentMode, SendToCanvasModal toast, CanvasToolbar, and CanvasCardOverlay push browser overlay', () => {
+test('D5#6 / D6#4 & D6#6 & D5#15: PresentMode, SendToCanvasModal toast, and CanvasCardOverlay push browser overlay; CanvasWorkspace uses docked options', () => {
   const presentMode = read('../src/lib/presentations/PresentMode.svelte')
   const sendModal = read('../src/lib/canvas/SendToCanvasModal.svelte')
-  const toolbar = read('../src/lib/canvas/CanvasToolbar.svelte')
+  const workspace = read('../src/lib/canvas/CanvasWorkspace.svelte')
   const cardOverlay = read('../src/lib/canvas/CanvasCardOverlay.svelte')
 
   assert.match(presentMode, /browserStore\.pushOverlay\(\)/)
   assert.match(presentMode, /case 'unblank':\s*blank = ''/)
 
   assert.match(sendModal, /if\s*\(!sendToCanvas\.toast \|\| !browserFeature\.enabled\)\s*return[\s\S]*?browserStore\.pushOverlay\(\)/)
-  assert.match(toolbar, /if\s*\(\(!showAutoFlowPopover && !showImagePopover\) \|\| !browserFeature\.enabled\)\s*return[\s\S]*?browserStore\.pushOverlay\(\)/)
+  assert.doesNotMatch(workspace, /<CanvasToolbar\b/)
   assert.match(cardOverlay, /if\s*\(!openPopover \|\| !browserFeature\.enabled\)\s*return[\s\S]*?browserStore\.pushOverlay\(\)/)
 })
 
@@ -351,16 +351,16 @@ test('D5#8: CanvasInsertModal validates Web URL before enabling confirm and show
   assert.match(modal, /manualUrlInvalid[\s\S]*?role="alert"/)
 })
 
-test('D5#9: CanvasWorkspace and CanvasToolbar surface media import/list errors instead of swallowing them', () => {
+test('D5#9: CanvasWorkspace and CanvasOptionsPanel surface media import/list errors instead of swallowing them', () => {
   const workspace = read('../src/lib/canvas/CanvasWorkspace.svelte')
-  const toolbar = read('../src/lib/canvas/CanvasToolbar.svelte')
+  const optionsPanel = read('../src/lib/canvas/CanvasOptionsPanel.svelte')
 
   assert.match(workspace, /showWorkspaceError\(`Could not insert image: \$\{errorMessage\(cause\)\}`\)/)
   assert.match(workspace, /showWorkspaceError\(`Could not import \$\{failures\[0\]\}`\)/)
   assert.match(workspace, /\{#if workspaceError\}[\s\S]*?role="alert"/)
 
-  assert.match(toolbar, /imageLoadError = errorMessage\(cause\)/)
-  assert.match(toolbar, /\{:else if imageLoadError\}[\s\S]*?role="alert"/)
+  assert.match(optionsPanel, /imageLoadError = errorMessage\(cause\)/)
+  assert.match(optionsPanel, /\{:else if imageLoadError\}[\s\S]*?role="alert"/)
 })
 
 test('D5#10: PresentationWorkspace Insert Media popover keys media state by MediaKind with empty state', () => {

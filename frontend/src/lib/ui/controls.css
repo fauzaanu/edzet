@@ -84,7 +84,7 @@ button.ui-button.icon { padding: 0; }
   --chrome-light: 9%;
 }
 .app :is(.workspace-region, .detached-shell) :is(.dock-header, .document-header, .pane-header, .chat-header,
-    .studio-header, .masthead:not(.docked), .rail-header, .docked .ann-top, .edge-panel-header, .detached-header),
+    .studio-header, .masthead:not(.docked), .rail-header, .browser-toolbar-wrap:not(.compact), .docked .ann-top, .edge-panel-header, .detached-header),
 .app .ui-panel-frame ~ .ui-header {
   --muted: var(--chrome-secondary-ink);
   --quiet: var(--muted);

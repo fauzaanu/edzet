@@ -994,14 +994,33 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   min-block-size: 0;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
-  padding: 9px 5.5px 6px;
+  gap: 0;
+  --rail-inset: 4px;
   overflow-y: auto;
   scrollbar-width: none;
 }
-.masthead.docked.expanded .masthead-actions { padding-inline: 8px; }
-.docked .masthead-group { flex-direction: column; align-items: stretch; gap: 6px; }
-.docked .workspace-shortcuts { margin-block-start: auto; border-block-start: 1px solid var(--line); padding-block-start: 6px; }
+.masthead.docked.expanded .masthead-actions { --rail-inset: 8px; }
+.docked .masthead-group {
+  flex-direction: column;
+  align-items: stretch;
+  gap: max(6px, var(--ui-row-gap));
+}
+/* Scroll only the contextual commands. Leave room for the 40px halo around each 32px target. */
+.docked .context-tools {
+  flex: 1 1 0;
+  min-block-size: 0;
+  padding: 8px var(--rail-inset);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+  scrollbar-width: none;
+}
+.docked .workspace-shortcuts {
+  margin-block-start: auto;
+  margin-inline: var(--rail-inset);
+  border-block-start: 1px solid var(--line);
+  padding-block: 6px;
+}
 .masthead.docked .masthead-group > button {
   flex: none;
   inline-size: 100%;
@@ -1020,7 +1039,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   &:is([aria-pressed="true"], [aria-expanded="true"], .active) {
     background: transparent;
     color: var(--rail-active-ink);
-    font-weight: 600;
     --halo-center: var(--rail-active-bg);
 
     &:hover { --halo-center: var(--rail-active-hover); }
@@ -1048,7 +1066,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
       inline-size: 12px;
       block-size: 2px;
       border-radius: var(--r-full);
-      background: var(--ai-index);
+      background: var(--accent-solid);
       filter: drop-shadow(0 0 2px var(--rail-glow));
     }
     @media (forced-colors: active) {

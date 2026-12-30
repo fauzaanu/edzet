@@ -356,8 +356,7 @@ test('D1 #2, #4, #5, #6, #8, #11 & D6 #3, #6, #9: shell, masthead, popover, medi
   assert.match(appSrc, /dhivehi\.clearDocumentIssues\(\)/)
   assert.match(appSrc, /thaanaEditorMounted \? headings : markdownOutline\(editor\.draft\.document\.body\)/)
   assert.match(appSrc, /async function jumpToHeading\(start: number\)[\s\S]*if \(editor\.view !== 'editing'\) editor\.view = 'editing'/)
-  assert.match(mastheadSrc, /const outlineShown = \$derived\(active\)/)
-  assert.match(mastheadSrc, /<moreOptions\.component outline=\{outlineShown\}/)
+  assert.match(appSrc, /<ControlsPanel[\s\S]*?outline=\{textDocumentOpen && !studioView\}/)
 
   // D1 #4: AI lock guards History across all document kinds; SnapshotPreview Restore decoupled from editor.pagesView.
   assert.match(mastheadSrc, /const aiLocked = \$derived\(titleShown && presence\.locking\(editor\.draft\?\.document\.id\)\.length > 0\)/)

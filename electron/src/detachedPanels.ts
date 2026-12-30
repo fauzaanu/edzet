@@ -12,6 +12,8 @@ export const DETACHED_PANEL_BUILTIN_IDS = [
   'export',
   'appearance',
   'browser',
+  'usage',
+  'controls',
 ] as const;
 
 export type DetachedBuiltinPanelId = (typeof DETACHED_PANEL_BUILTIN_IDS)[number];
@@ -19,7 +21,7 @@ export type DetachedBuiltinPanelId = (typeof DETACHED_PANEL_BUILTIN_IDS)[number]
 const BUILTIN_SET = new Set<string>(DETACHED_PANEL_BUILTIN_IDS);
 const PLUGIN_PANEL_RE = /^plugin:[a-z0-9_:-]{1,160}$/;
 
-export const MIN_DETACHED_WIDTH = 340;
+export const MIN_DETACHED_WIDTH = 320;
 export const MIN_DETACHED_HEIGHT = 360;
 export const DEFAULT_DETACHED_WIDTH = 520;
 export const DEFAULT_DETACHED_HEIGHT = 720;
@@ -34,6 +36,8 @@ const PANEL_DEFAULT_SIZES: Partial<Record<DetachedBuiltinPanelId, { width: numbe
   export: { width: 420, height: 640 },
   appearance: { width: 460, height: 700 },
   browser: { width: 920, height: 720 },
+  usage: { width: 340, height: 480 },
+  controls: { width: 320, height: 560 },
 };
 
 const PANEL_DEFAULT_TITLES: Record<DetachedBuiltinPanelId, string> = {
@@ -46,6 +50,8 @@ const PANEL_DEFAULT_TITLES: Record<DetachedBuiltinPanelId, string> = {
   export: 'Export',
   appearance: 'Appearance',
   browser: 'Browser',
+  usage: 'Usage',
+  controls: 'Controls',
 };
 
 export interface DetachedPanelBounds {

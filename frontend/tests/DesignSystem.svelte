@@ -7,7 +7,7 @@
   import SubagentToggle from '../src/lib/ai/SubagentToggle.svelte'
   import SkillsManager from '../src/lib/components/SkillsManager.svelte'
   import ChatOptionsModal from '../src/lib/components/ChatOptionsModal.svelte'
-  import MoreOptions from '../src/lib/popovers/MoreOptions.svelte'
+  import ControlsPanel from '../src/lib/components/ControlsPanel.svelte'
   import { plugins } from '../src/lib/plugins/runtime.svelte'
   import { layout } from '../src/lib/stores/layout.svelte'
   import { accentPalette, defaultAccent } from '../src/lib/accent'
@@ -84,9 +84,9 @@
           {#snippet children()}{@render layerTriggers()}{/snippet}
         </Popover>
         <Button onclick={() => modal = true}>Chat options</Button>
-        <Popover label="More tools" width="20rem">
-          {#snippet trigger()}More tools{/snippet}
-          {#snippet children(close)}<MoreOptions outline onselect={close} onclose={close} />{/snippet}
+        <Popover label="Controls" width="20rem">
+          {#snippet trigger()}Controls{/snippet}
+          {#snippet children(close)}<ControlsPanel outline onselect={close} onclose={close} />{/snippet}
         </Popover>
       </PanelHeader>
       {#if params.has('skills')}

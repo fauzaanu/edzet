@@ -16,7 +16,7 @@ import {
   shell,
   systemPreferences,
 } from 'electron';
-import { BrowserTabManager } from './browserTabs';
+import { BrowserTabManager, normalizeBrowserViewportPreset } from './browserTabs';
 import {
   DetachedPanelManager,
   MIN_DETACHED_HEIGHT,
@@ -1135,6 +1135,13 @@ function registerPreloadIpc(
   ipcMain.handle('edzet:list-detached-panels', (event) => {
     assertAuthorizedWindowSender(event);
     return detachedPanels ? detachedPanels.listDetachedPanels() : [];
+  });
+
+  ipcMain.handle('edzet:browser-set-viewport-preset', (event, rawPreset: unknown) => {
+    assertAuthorizedWindowSender(event);
+    const preset = normalizeBrowserViewportPreset(rawPreset);
+    const applied = browserTabs ? browserTabs.setViewportPreset(preset) : preset;
+    return { ok: true, preset: applied };
   });
 }
 

@@ -1,0 +1,504 @@
+// Run with playwright-core on NODE_PATH, e.g. node --test frontend/tests/workspacePolish.mjs.
+// Set EDZET_WORKSPACE_SCREENSHOTS to a directory under agentdocs to capture the visual matrix.
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { createServer } from 'vite'
+import { assertRowSpacing } from './rowSpacing.mjs'
+
+const { chromium } = createRequire(import.meta.url)('playwright-core')
+const root = fileURLToPath(new URL('..', import.meta.url))
+const output = process.env.EDZET_WORKSPACE_SCREENSHOTS
+const body = `# Reading the lagoon
+
+At first light the lagoon looked like a single sheet of glass. By low tide, three distinct bands had appeared along the eastern shore.
+
+## Along the waterline
+
+We walked from the pier to the point, stopping every fifty metres. The palest band was bare sand. Beyond it, the blades of a seagrass meadow bent in the current.
+
+**East bank** was the only station where we found a continuous bed of seagrass. At the other two stations it grew in small, isolated patches.
+
+## For the next survey
+
+- Return at the same stage of the tide.
+- Photograph each station from the shore.
+- Compare the edge of the meadow with the June map.`
+const files = [
+  ['notes', 'note', 'Island field notes', body],
+  ['board', 'canvas', 'Survey plan'],
+  ['trail', 'browser', 'Field guide'],
+  ['a', 'note', 'East bank'],
+  ['b', 'note', 'North point'],
+  ['c', 'note', 'South channel'],
+  ['d', 'note', 'ކަނޑުފަޅު'],
+  ['e', 'note', 'Tide records'],
+].map(([id, kind, title, body = '']) => ({
+  id,
+  kind,
+  title,
+  body,
+  projectId: 'lagoon',
+  direction: 'auto',
+  version: 1,
+  updatedAt: '2026-06-18T01:00:00Z',
+}))
+const scene = {
+  version: 1,
+  meta: { background: 'dots', gridSize: 24 },
+  objects: [
+    {
+      id: 'title',
+      type: 'text',
+      x: 80,
+      y: 95,
+      width: 600,
+      height: 52,
+      text: 'Lagoon survey',
+      style: { fontFamily: 'serif', fontSize: 38 },
+    },
+    {
+      id: 'caption',
+      type: 'text',
+      x: 80,
+      y: 159,
+      width: 600,
+      height: 42,
+      text: '18 June   /   Eastern shore   /   Low tide',
+      style: { fontSize: 18 },
+    },
+    ...['North point', 'East bank', 'South channel'].flatMap((label, i) => {
+      const x = 80 + i * 246
+      return [
+        {
+          id: 'site' + i,
+          type: 'shape',
+          shape: 'rounded',
+          x,
+          y: 260,
+          width: 210,
+          height: 65,
+          label,
+          style: { fontSize: 17 },
+        },
+        {
+          id: 'link' + i,
+          type: 'connector',
+          x: x + 105,
+          y: 325,
+          width: 1,
+          height: 70,
+          from: { x: x + 105, y: 325 },
+          to: { x: x + 105, y: 395 },
+          routing: 'straight',
+          endArrow: 'arrow',
+        },
+        {
+          id: 'note' + i,
+          type: 'note',
+          x,
+          y: 395,
+          width: 210,
+          height: 176,
+          text: [
+            'Photograph the sand flats before the tide turns.',
+            'Map the edge of the seagrass meadow.',
+            'Measure depth along the channel at three points.',
+          ][i],
+          style: { noteColor: ['yellow', 'green', 'blue'][i], fontSize: 17 },
+        },
+      ]
+    }),
+  ],
+}
+const trail = {
+  meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' },
+  nodes: [{ id: 'n1', parentId: '', active: true, title: 'Reading a lagoon', url: 'https://survey.example/lagoon' }],
+  annotations: [
+    {
+      id: 'c1',
+      node: 'n1',
+      color: 'green',
+      quote: 'The darkest patches are often seagrass.',
+      body: 'Compare with the east bank photographs from June.',
+    },
+    {
+      id: 'c2',
+      node: 'n1',
+      color: 'amber',
+      quote: 'Follow the edge of the meadow.',
+      body: 'Mark the last continuous patch before the channel.',
+    },
+    {
+      id: 'c3',
+      node: 'n1',
+      color: 'blue',
+      pageLevel: true,
+      body: 'Add this guide to the reading list for the next survey.',
+    },
+  ],
+}
+const quota = (period, leftPercent, hours, group = '') => ({
+  period,
+  leftPercent,
+  resetAt: new Date(Date.now() + hours * 3600000).toISOString(),
+  group,
+})
+const usage = [
+  {
+    harness: 'codex',
+    label: 'Codex',
+    plan: 'Pro',
+    available: true,
+    quota: [quota('5h', 68, 2.25), quota('7d', 85, 109)],
+  },
+  {
+    harness: 'claude',
+    label: 'Claude',
+    plan: 'Max',
+    available: true,
+    quota: [quota('5h', 42, 1.5), quota('7d', 18, 49)],
+  },
+  {
+    harness: 'agy',
+    label: 'Antigravity',
+    plan: 'Local CLI',
+    available: true,
+    quota: [quota('5h', 96, 4.5, 'Gemini'), quota('7d', 72, 84, 'Gemini'), quota('7d', 57, 26, 'Claude & GPT')],
+  },
+]
+const fixture = {
+  projectId: 'lagoon',
+  projectName: 'Lagoon survey',
+  files,
+  browserId: 'trail',
+  trail,
+  usage,
+  boards: { board: { ...files[1], scene, readOnly: false, corrupt: false } },
+}
+test('Docked rails, panel geometry and browser presets in Light and Dark', async (t) => {
+  const server = await createServer({
+    root,
+    configFile: false,
+    cacheDir: resolve(root, 'node_modules/.vite-workspace-polish'),
+    logLevel: 'error',
+    define: { __EDZET_VERSION__: '"test"' },
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+    plugins: [
+      svelte(),
+      {
+        name: 'workspace-fixture',
+        enforce: 'pre',
+        resolveId(id) {
+          if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability')
+            return resolve(root, 'tests/remote/fixture.js')
+        },
+      },
+    ],
+  })
+  t.after(() => server.close())
+  await server.listen()
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+  const browser = await chromium.launch({ headless: true })
+  t.after(() => browser.close())
+  for (const theme of ['light', 'dark']) {
+    const page = await browser.newPage({
+      viewport: { width: 1580, height: 900 },
+      reducedMotion: 'reduce',
+      colorScheme: theme,
+    })
+    page.setDefaultTimeout(10000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.route('**/*', (route) =>
+      route.request().url().startsWith(origin + '/') ? route.continue() : route.abort(),
+    )
+    await page.addInitScript(
+      (value) => {
+        window.fixture = value
+      },
+      { ...fixture, settings: [{ key: 'theme', value: theme, version: 1 }] },
+    )
+    await page.goto(origin, { timeout: 60000 })
+    await page.waitForFunction(
+      async () => {
+        const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
+        return studio.projectId && !studio.loading && !studio.switching
+      },
+      null,
+      { timeout: 60000 },
+    )
+    await page.evaluate(async () => {
+      const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
+      const { layout } = await import('/src/lib/stores/layout.svelte.ts')
+      const { sharedUsage } = await import('/src/lib/stores/modelPicker.svelte.ts')
+      const { appearance } = await import('/src/lib/appearance/index.svelte.ts')
+      const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
+      const { workspaceMode } = await import('/src/lib/stores/mode.svelte.ts')
+      const { BROWSER_TAB_MODE: mode } = await import('/src/lib/browser/feature.svelte.ts')
+      const { browserStore } = await import('/src/lib/stores/browser.svelte.ts')
+      const tab = { pluginId: 'browser', label: 'Browser', title: 'Browser', slot: true }
+      plugins.list = [{ id: 'browser', name: 'Browser', enabled: true }]
+      plugins.workspaceTabs = [{ ...tab, id: 'browser', key: mode, mode }]
+      workspaceMode.registerTab({ ...tab, id: mode })
+      Object.assign(window, { studio, layout, sharedUsage, appearance, browserStore, workspaceMode, mode })
+      if (layout.rightOpen) layout.toggleChat()
+      await studio.selectDocument('notes')
+    })
+    const el = (s) => page.locator(s).first()
+    const click = (s) => el(s).click()
+    const boxes = (selector) =>
+      page.locator(selector).evaluateAll((nodes) =>
+        nodes.map((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect()
+          return [x, y, width, height]
+        }),
+      )
+    async function stable(selector, action) {
+      const before = await boxes(selector)
+      assert.ok(before.length, selector)
+      await action()
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      assert.deepEqual(await boxes(selector), before, selector + ' shifted')
+    }
+    const rail = '.masthead .masthead-group > button'
+    const expand = () => click('.masthead .rail-toggle')
+    const header =
+      '.rail-header:visible,.dock-header:visible,.document-header:visible,.tool-header:visible,.browser-toolbar-wrap:visible,.ann-top:visible,.chat-header:visible'
+    async function shot(name, selector, hover = false) {
+      if (!hover) await page.mouse.move(0, 0)
+      await page.evaluate(() => document.fonts.ready)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      for (const [, y, , height] of await boxes(header)) {
+        assert.equal(height, 44, name)
+        if (!name.startsWith('stack')) assert.equal(y, 0, name)
+      }
+      const over = await page
+        .locator(
+          '.context-tools,.canvas-options,.opt-row,.usage-panel-root,.controls-panel,.ann-panel,.ann-top,.emulation-bar,.ann-header,.browser-toolbar,.opt-chip,.ui-row',
+        )
+        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className))
+      assert.deepEqual(over, [], name + ' overflow')
+      if (!output) return
+      await (selector ? el(selector) : page).screenshot({
+        path: resolve(output, name + '-' + theme + '.png'),
+        animations: 'disabled',
+      })
+    }
+    async function checkRail(mode, width) {
+      assert.equal(await el('.masthead').getAttribute('data-rail-context'), mode)
+      assert.equal((await el('.masthead').boundingBox()).width, width)
+      await assertRowSpacing(page.locator('.context-tools > button:visible'), mode)
+      const b = await el('#controls-toggle').boundingBox()
+      assert.equal(b.y + b.height, page.viewportSize().height - 6)
+    }
+    const setHeight = (height) => page.setViewportSize({ width: 1581, height })
+    const options = '[data-canvas-options-panel]'
+    const controls = '[data-controls-panel]'
+    await el('.app[data-theme="' + theme + '"]').waitFor()
+    await checkRail('document', 40)
+    await stable(rail, () => click('#controls-toggle'))
+    await stable(controls + ' button, ' + rail, () => click('#usage-toggle'))
+    await el('.provider-item').waitFor()
+    await shot('docs')
+    await stable('.folder-tab', () => click('.folder-tab:nth-child(3)'))
+    await stable('.folder-tab', () => click('.folder-tab:first-child'))
+    await expand()
+    await checkRail('document', 164)
+    await assertRowSpacing(page.locator('.controls-section:first-child .ui-row'), 'Panel controls')
+    await el('.controls-section:first-child .ui-row:nth-child(3)').hover()
+    await shot('docs-expanded', '.workspace', true)
+    await expand()
+    await page.evaluate(() => {
+      layout.resize('usage', 220)
+      sharedUsage.entries = []
+      sharedUsage.loading = true
+    })
+    await shot('loading', '[data-dock="usage"]')
+    await page.evaluate(() => {
+      sharedUsage.loading = false
+    })
+    await shot('empty', '[data-dock="usage"]')
+    await page.evaluate(() => {
+      sharedUsage.failed = true
+    })
+    await shot('failed', '[data-dock="usage"]')
+    await page.evaluate(() => {
+      sharedUsage.failed = false
+      sharedUsage.entries = fixture.usage
+    })
+    await click('.provider-item .hide')
+    await click('.provider-item .hide')
+    await assertRowSpacing(page.locator('.hidden-providers .restore'), 'Restore')
+    await shot('hidden', '[data-dock="usage"]', true)
+    await page.setViewportSize({width:1580, height:478})
+    await el('[data-dock="controls"] .dock-content').evaluate(e=>e.scrollTop=e.scrollHeight)
+    await shot('controls-end', '[data-dock="controls"]')
+    await page.setViewportSize({width:1580, height:900})
+    await click('#usage-toggle')
+    await click('#controls-toggle')
+    await page.evaluate(() => layout.toggleChat())
+    await el('.chat-header:visible').waitFor()
+    await shot('chat', '.chat-header')
+    await page.evaluate(() => layout.toggleChat())
+    await page.evaluate(() => studio.selectDocument('board'))
+    await click('[data-tool="canvas-options"]')
+    await el('.canvas-surface').waitFor()
+    await checkRail('canvas', 40)
+    await setHeight(478)
+    const scrollRail = async (position) =>
+      el('.context-tools').evaluate((node, position) => {
+        if (node.scrollHeight <= node.clientHeight) throw Error('Expected a scrollable tool group')
+        node.scrollTop = position === 'end' ? node.scrollHeight : 0
+      }, position)
+    await stable('#controls-toggle', () => scrollRail('end'))
+    await shot('short-collapsed', '.masthead')
+    await expand()
+    await scrollRail('start')
+    await checkRail('canvas', 164)
+    await stable('#controls-toggle', () => scrollRail('end'))
+    await shot('short-expanded', '.masthead')
+    await setHeight(900)
+    await el('.context-tools').evaluate((e) => (e.scrollTop = 0))
+    await stable(rail, () => click('[data-canvas-tool="pen"]'))
+    assert.equal(await page.locator('.canvas-workspace .toolbar-stack, .canvas-workspace .tool-pill').count(), 0)
+    await shot('canvas')
+    await el('[aria-label="Board background"] button:nth-child(2)').hover()
+    await shot('hover-options', '[data-dock="canvas-options"]', true)
+    await page.evaluate(() => {
+      layout.resize('files', 260)
+      layout.stackLeft('tools', 'files', 'top')
+    })
+    await el('[data-dock="canvas-options"].stacked').waitFor()
+    assert.equal((await el('[data-dock="canvas-options"]').boundingBox()).width, 260)
+    await shot('stack-narrow', '[data-dock="canvas-options"]')
+    await el('#workspace-tool .dock-content').evaluate((e) => (e.scrollTop = e.scrollHeight))
+    await shot('stack-end', '[data-dock="canvas-options"]')
+    const dockBottomGap = await el('#workspace-tool .dock-content').evaluate((dock) =>
+      dock.getBoundingClientRect().bottom - dock.querySelector('[data-canvas-options-panel]').getBoundingClientRect().bottom,
+    )
+    assert.ok(dockBottomGap >= 6, 'Last option must clear the panel frame')
+    await page.evaluate(() => {
+      layout.unstackLeft('tools')
+      layout.resize('files', 244)
+      layout.resize('tools', 276)
+    })
+    for (const label of [
+      'Board background',
+      'Pen color',
+      'Pen stroke width',
+      'Sticky note color',
+      'Shape kind',
+      'Shape palette',
+      'Connector routing',
+      'Connector end arrow',
+    ]) {
+      await stable(options + ' button', () => click('[aria-label="' + label + '"] button:nth-child(2)'))
+    }
+    await shot('changed', '[data-dock="canvas-options"]')
+    await click('[data-canvas-tool="select"]')
+    await el('.canvas-stage[aria-label="Infinite canvas viewport"]').click({ position: { x: 161, y: 115 } })
+    await el('[aria-label="Text size"]').waitFor()
+    await stable(options + ' button', () => click('[aria-label="Text size"] button:nth-child(3)'))
+    await stable(options + ' button', () => click('[aria-label="Font family"] button:nth-child(2)'))
+    await el('#workspace-tool .dock-content').evaluate((e) => (e.scrollTop = e.scrollHeight))
+    await shot('selection', '[data-dock="canvas-options"]')
+    await page.evaluate(async () => {
+      layout.selectTool(null)
+      await studio.selectDocument('trail')
+      workspaceMode.set(mode)
+      browserStore.activeFile = { ...fixture.files[2], ...fixture.trail }
+      browserStore.tabs = [
+        {
+          id: 'atlas',
+          projectId: 'lagoon',
+          documentId: 'trail',
+          title: 'Reading a lagoon',
+          active: true,
+          visible: true,
+          url: fixture.trail.nodes[0].url,
+          zoomFactor: 1,
+          viewportPreset: 'responsive',
+          canGoBack: true,
+        },
+      ]
+      browserStore.activeTabId = 'atlas'
+      browserStore.workspaceTrailOpen = false
+    })
+    await click('[data-browser-tool="notes"]')
+    await el('.ann-top').waitFor()
+    await checkRail('browser', 164)
+    const browserGeometry = rail + ', .browser-toolbar-wrap,.address-form,.ann-top,.ann-header,.scope-btn,.quiet-btn'
+    await stable(browserGeometry, () => click('.scope-btn:nth-child(2)'))
+    await stable(browserGeometry, () => click('.scope-btn:first-child'))
+    await stable(browserGeometry, () => click('.quiet-btn'))
+    await stable(browserGeometry, () => click('.quiet-btn'))
+    await stable(browserGeometry, () => page.evaluate(() => (browserStore.pinModeActive = true)))
+    await shot('pin', '.browser-toolbar-wrap')
+    await shot('pin-notes', '.ann-top')
+    await stable(browserGeometry, () => page.evaluate(() => (browserStore.pinModeActive = false)))
+    await shot('desktop', '.masthead')
+    for (const [preset, width] of [
+      ['tablet', 768],
+      ['mobile', 390],
+    ]) {
+      await stable(browserGeometry, () => click('[data-browser-viewport="' + preset + '"]'))
+      const surface = el('.native-placeholder')
+      const b = await surface.boundingBox(),
+        stage = await el('.emulation-stage').boundingBox()
+      assert.equal(b.width, width)
+      assert.ok(Number.isInteger(b.x))
+      assert.ok(Math.abs((b.x - stage.x) * 2 + width - stage.width) <= 1)
+      assert.equal(await el('[data-browser-viewport="' + preset + '"]').getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.browser-viewport.emulated .bubble-layer').count(), 0)
+      // Substitute a local page at the native anchor, as the Electron subview is absent in Chromium.
+      if (output)
+        await surface.evaluate((node, theme) => {
+          const frame = document.createElement('iframe')
+          frame.title = 'Local field guide'
+          frame.style.cssText = 'display:block;border:0;width:100%;height:100%'
+          frame.srcdoc = `<!doctype html><meta name="viewport" content="width=device-width"><style>
+      :root{color-scheme:${theme};background:light-dark(#fff,#191e22);color:light-dark(#172323,#e9efef);--ink:light-dark(#076654,#7bd8b6)}
+      body{max-width:590px;margin:0 auto;padding:0 24px 40px;font:16px/1.53 system-ui}
+      header{display:flex;justify-content:space-between;border-bottom:1px solid #7885;align-items:center;padding:18px 0;font:600 14px system-ui}
+      small{color:var(--ink);font:600 11px system-ui;letter-spacing:1.3px;text-transform:uppercase}
+      h1,h2{font:500 39px/1.08 Georgia,serif;letter-spacing:-1.2px;margin:12px 0 16px}h2{font-size:25px;letter-spacing:-.5px;margin-top:28px}
+      main{margin-top:30px}p{margin:0 0 20px}svg{display:block;width:100%;border-radius:4px}
+      figcaption{font-size:12px;margin-top:8px;opacity:.75}footer{margin-top:30px;border-top:1px solid #7885;padding-top:18px;color:var(--ink);font:500 14px system-ui}
+      </style><header>Island field guide <small>03 / 08</small></header>
+      <main><small>Coastal habitats</small><h1>Reading a lagoon</h1>
+      <p>A lagoon can look uniform from the shore. At low tide, pale sand gives way to dark patches of green.</p>
+      <svg viewBox="0 0 360 196" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="sea" x2=".9" y2=".6"><stop stop-color="#124d59"/><stop offset="1" stop-color="#218e91"/></linearGradient>
+      <path id="isle" d="M-109 7Q-95 -52 -26 -50T82 -30Q125 -7 94 18T6 46T-78 40Q-119 36 -109 7Z"/>
+      </defs><path fill="url(#sea)" d="M0 0H360V196H0Z"/>
+      <g transform="translate(180,100) rotate(-15)"><use href="#isle" fill="none" stroke="#96e8dd" stroke-width=".6" opacity=".5" transform="scale(1.82)"/><use href="#isle" fill="none" stroke="#c7fff1" stroke-dasharray="3 3" opacity=".6" transform="scale(1.55)"/>
+      <use href="#isle" fill="#4fc1ae" stroke="#ace3ce" stroke-width="1.2" transform="scale(1.34)"/>
+      <use href="#isle" fill="#8edac3" transform="scale(1.19)"/><use href="#isle" fill="#f7e5b6" transform="scale(.91 .84)"/>
+      <use href="#isle" fill="#659f69" transform="translate(-4 0) scale(.77 .63)"/><use href="#isle" fill="#28684e" transform="translate(-8 -2) scale(.63 .46)"/>
+      </g><g fill="white" font-size="10" text-anchor="middle"><text x="332" y="24">N</text><path d="M332 29l-5 17 5-3 5 3Z"/></g></svg>
+      <figcaption>Fig. 1 &nbsp; / &nbsp; Reef, lagoon and sand bank</figcaption>
+      <h2>Along the waterline</h2><p>The darkest patches are often seagrass. Follow the edge of the meadow. Where it breaks into smaller patches, look for a change in depth.</p>
+      <footer>Next chapter &nbsp; → &nbsp; Tides and currents</footer></main>`
+          node.replaceChildren(frame)
+        }, theme)
+      await shot(preset === 'mobile' ? 'browser' : 'tablet')
+      await expand()
+      await checkRail('browser', 40)
+      await shot(preset + '-collapsed', '.masthead')
+      await expand()
+    }
+    await page.evaluate(() => appearance.set('notes-width', 260))
+    await shot('notes-narrow', '.ann-panel')
+    await stable(browserGeometry, () => click('.quiet-btn'))
+    await stable(browserGeometry, () => click('.scope-btn:nth-child(2)'))
+    await shot('trail-narrow', '.ann-panel')
+    await stable(browserGeometry, () => click('.emulation-reset'))
+    assert.equal(await page.locator('.emulation-stage').count(), 0)
+    assert.deepEqual(errors, [])
+    await page.close()
+  }
+})

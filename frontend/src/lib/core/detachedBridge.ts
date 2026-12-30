@@ -8,6 +8,7 @@ export type DetachedPanelChangeEvent = {
 
 export interface DetachedElectronBridge {
   platform?: string
+  setBrowserViewportPreset?: (preset: 'desktop' | 'tablet' | 'mobile') => void | Promise<unknown>
   openDetachedPanel?: (
     panelId: string,
     title?: string,

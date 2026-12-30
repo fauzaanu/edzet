@@ -6,7 +6,7 @@
   let { page }: { page: Page } = $props()
   // Lazy source snapshots work offline, including in a build hosted in a subdirectory.
   const files = import.meta.glob<string>([
-    '../../src/lib/ui/*.svelte', '../../src/lib/components/{Modal,Popover,ChatOptionsModal,SidebarUsage,DocumentTree,CitationsPanel,AppearanceSection,Masthead,Status}.svelte',
+    '../../src/lib/ui/*.svelte', '../../src/lib/components/{Modal,Popover,ChatOptionsModal,UsagePanel,ControlsPanel,DocumentTree,CitationsPanel,AppearanceSection,Masthead,Status}.svelte',
     '../../src/app.css', '../../../design/controls/*.elyx', '../../../design/tokens/typography.elyx',
     '../../src/lib/{ai/{BottomChat,SubagentCard},popovers/{HistoryOptions,ExportOptions},browser/BrowserToolbar}.svelte',
     '../../../design/blocks/*.elyx',

@@ -2,23 +2,27 @@ import { appearance } from '../appearance/index.svelte'
 import { builtinDockWidthControl, builtinDockWidthId, minPanelWidth, minToolWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
 export { minPanelWidth, minToolWidth, maxPanelWidth }
 
-export const panelIds = ['files', 'outline', 'dictionary', 'citations'] as const
+export const panelIds = ['files', 'outline', 'dictionary', 'citations', 'usage', 'controls'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
 export type PanelId = BuiltinPanelId | PluginPanelId
 // Tools share a transient slot when on the left, or dock individually in top/bottom/right/detached hosts.
-export type WorkspaceTool = 'history' | 'export' | 'appearance'
-export const workspaceTools = ['history', 'export', 'appearance'] as const
+export type WorkspaceTool = 'history' | 'export' | 'appearance' | 'canvas-options' | 'plugin-menu'
+export const workspaceTools = ['history', 'export', 'appearance', 'canvas-options', 'plugin-menu'] as const
 export const detachableBuiltinIds = [
   'files',
   'outline',
   'dictionary',
   'citations',
+  'usage',
+  'controls',
   'chat',
   'history',
   'export',
   'appearance',
+  'canvas-options',
+  'plugin-menu',
   'browser',
 ] as const
 export type DetachableBuiltinPanelId = typeof detachableBuiltinIds[number]
@@ -58,10 +62,20 @@ export const MAX_EDGE_HOST_RATIO = 0.55
 export const DEFAULT_BOTTOM_HOST_HEIGHT = 260
 export const DEFAULT_TOP_HOST_HEIGHT = 220
 
-export const panelLabels = { files: 'files', outline: 'outlinePanel', dictionary: 'dhivehiDictionary', citations: 'citationsPanel' } as const
+export const panelLabels = {
+  files: 'files',
+  outline: 'outlinePanel',
+  dictionary: 'dhivehiDictionary',
+  citations: 'citationsPanel',
+  usage: 'usageTitle',
+  controls: 'controlsPanel',
+} as const
 
 const defaults: readonly Dock[] = [
   { id: 'files', side: 'left', width: 244, visible: true },
+  // Keep the launcher under the pointer when it opens Usage. Respect saved dock order.
+  { id: 'controls', side: 'left', width: 268, visible: false },
+  { id: 'usage', side: 'left', width: 280, visible: false },
   { id: 'outline', side: 'right', width: 224, visible: false },
   { id: 'dictionary', side: 'right', width: 296, visible: false },
   { id: 'citations', side: 'right', width: 340, visible: false },
@@ -76,11 +90,11 @@ function savedComfortable() {
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
 
 export function isWorkspaceTool(id: unknown): id is WorkspaceTool {
-  return id === 'history' || id === 'export' || id === 'appearance'
+  return id === 'history' || id === 'export' || id === 'appearance' || id === 'canvas-options' || id === 'plugin-menu'
 }
 
 export function isBuiltinPanel(id: unknown): id is BuiltinPanelId {
-  return id === 'files' || id === 'outline' || id === 'dictionary' || id === 'citations'
+  return id === 'files' || id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls'
 }
 
 export function isPanelId(id: unknown): id is PanelId {
@@ -114,7 +128,7 @@ export function clampEdgeHostHeight(
 
 function widthId(id: PanelId | 'tools') {
   if (isPluginPanel(id)) return pluginWidthId(id)
-  if (id === 'outline' || id === 'dictionary' || id === 'citations') return builtinDockWidthId(id)
+  if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') return builtinDockWidthId(id)
   return id + '-width'
 }
 
@@ -584,7 +598,7 @@ class WorkspaceLayout {
     this._topRatios = stored.topRatios
     this._topHeight = stored.topHeight
     for (const panel of stored.active) {
-      if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations')) {
+      if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations' || panel.id === 'usage' || panel.id === 'controls')) {
         appearance.register(builtinDockWidthControl(panel.id))
       }
     }
@@ -695,13 +709,15 @@ class WorkspaceLayout {
     return this.rightOpen && this._rightStack.includes(view)
   }
 
-  /** Right-side panels with an icon on the rail: every plugin panel, Outline while open, Dictionary when enabled, and Citations when a document is open. */
+  /** Right-side panels with an icon on the rail: every plugin panel, Outline/Usage/Controls while open, Dictionary when enabled, and Citations when a document is open. */
   get railPanels() {
     return this.panels.filter(
       panel =>
         panel.side === 'right' &&
         this.edgeZoneOf(panel.id) === null &&
         (panel.id !== 'outline' || panel.visible || this.isDetached(panel.id)) &&
+        (panel.id !== 'usage' || panel.visible || this.isDetached(panel.id)) &&
+        (panel.id !== 'controls' || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'citations' || this.citationsRail || panel.visible || this.isDetached(panel.id)),
     )
@@ -744,7 +760,7 @@ class WorkspaceLayout {
       this.rightOpen = false
       return
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations') {
+    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
     }
     this._rightStack = [view]
@@ -767,7 +783,7 @@ class WorkspaceLayout {
       if (isLeftExtraId(view)) this._leftExtras = this._leftExtras.filter(item => item !== view)
       if (isWorkspaceTool(view) && this.tool === view) this.tool = null
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations') {
+    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
     }
     if (!this.rightOpen) {
@@ -827,7 +843,7 @@ class WorkspaceLayout {
     } else {
       this.removeFromRightStack(view, true)
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations') {
+    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: false } : panel)
     }
     this.persist()
@@ -1370,7 +1386,7 @@ class WorkspaceLayout {
       const fallbackZone: HostZone =
         currentZone && currentZone !== 'detached'
           ? currentZone
-          : id === 'files' || isWorkspaceTool(id)
+          : id === 'files' || id === 'usage' || id === 'controls' || isWorkspaceTool(id)
             ? 'left'
             : id === 'browser'
               ? 'bottom'
@@ -1402,7 +1418,7 @@ class WorkspaceLayout {
       this._detachedPanels = this._detachedPanels.filter(item => item !== id)
     }
     const zone: HostZone = targetZone ?? remembered ?? (
-      id === 'files' || isWorkspaceTool(id)
+      id === 'files' || id === 'usage' || id === 'controls' || isWorkspaceTool(id)
         ? 'left'
         : id === 'browser'
           ? 'bottom'
@@ -1470,8 +1486,8 @@ class WorkspaceLayout {
         this.closeRightView(id)
         return
       }
-      // Closing Outline, Dictionary, or Citations also updates its visible flag; plugin panels stay on the rail while their plugin runs.
-      if (id === 'outline' || id === 'dictionary' || id === 'citations') {
+      // Closing Outline, Dictionary, Citations, Usage, or Controls also updates its visible flag; plugin panels stay on the rail while their plugin runs.
+      if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') {
         this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
       }
       this.persist()
@@ -1526,12 +1542,12 @@ class WorkspaceLayout {
     if (this.drag?.id === id) this.drag = undefined
     if (panel.side !== side && side === 'left') {
       if (isPluginPanel(id)) appearance.register(pluginWidthControl(id))
-      else if (id === 'outline' || id === 'dictionary' || id === 'citations') appearance.register(builtinDockWidthControl(id))
+      else if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') appearance.register(builtinDockWidthControl(id))
     }
     this.panels = next
     if (panel.side !== side && side === 'right') {
       if (isPluginPanel(id)) appearance.unregister(pluginWidthId(id))
-      else if (id === 'outline' || id === 'dictionary' || id === 'citations') appearance.unregister(widthId(id))
+      else if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') appearance.unregister(widthId(id))
     }
     // Moving into a column or onto the other side removes any stale left stack membership.
     this.pruneLeftGroups(id)

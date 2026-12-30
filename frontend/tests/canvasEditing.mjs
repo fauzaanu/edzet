@@ -12,18 +12,21 @@ import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
 
+const root = fileURLToPath(new URL('..', import.meta.url))
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 
 test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move/resize, undo/redo', async (t) => {
   const server = await createServer({
+    root,
     configFile: false,
-    cacheDir: resolve('node_modules/.vite-canvas-editing'),
+    cacheDir: resolve(root, 'node_modules/.vite-canvas-editing'),
     logLevel: 'error',
     define: { __EDZET_VERSION__: '"test"' },
-    server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
+    server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve(root, '..')] } },
     plugins: [
       svelte(),
       {
@@ -49,7 +52,9 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
               import '/src/app.css'
               import '/src/lib/ui/controls.css'
               import CanvasWorkspace from '/src/lib/canvas/CanvasWorkspace.svelte'
+              import Masthead from '/src/lib/components/Masthead.svelte'
               import ContextMenu from '/src/lib/components/ContextMenu.svelte'
+              import { layout } from '/src/lib/stores/layout.svelte.ts'
 
               let savedVersion = 1
               let storedScene = {
@@ -108,17 +113,48 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
                 return []
               }
 
+              layout.show('files', true)
+
               const app = document.createElement('div')
               app.className = 'app'
               app.setAttribute('data-theme', 'light')
               app.style.colorScheme = 'light'
               app.style.width = '100vw'
               app.style.height = '100vh'
+              app.style.display = 'flex'
+              app.style.flexDirection = 'row'
               document.body.innerHTML = ''
               document.body.appendChild(app)
 
+              const railHost = document.createElement('div')
+              railHost.style.display = 'flex'
+              railHost.style.flex = 'none'
+              railHost.style.height = '100%'
+              app.appendChild(railHost)
+
+              const canvasHost = document.createElement('div')
+              canvasHost.style.flex = '1 1 auto'
+              canvasHost.style.minWidth = '0'
+              canvasHost.style.height = '100%'
+              canvasHost.style.display = 'flex'
+              app.appendChild(canvasHost)
+
+              mount(Masthead, {
+                target: railHost,
+                props: {
+                  toolWidth: 40,
+                  active: false,
+                  canvas: true,
+                  studioView: null,
+                  studioViewTitle: '',
+                  onopen: () => {},
+                  onreview: () => {},
+                  onexported: () => {},
+                },
+              })
+
               window.__ws = mount(CanvasWorkspace, {
-                target: app,
+                target: canvasHost,
                 props: {
                   documentId: 'canvas-edit-1',
                   title: 'Manual Canvas Test',
@@ -165,6 +201,9 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
   const stage = page.locator('[aria-label="Infinite canvas viewport"]')
   const stageBox = await stage.boundingBox()
   assert.ok(stageBox && stageBox.width > 600 && stageBox.height > 400)
+  // Verify zero floating pill toolbar inside canvas surface; Canvas tools live in the left contextual rail.
+  assert.equal(await page.locator('.canvas-workspace .toolbar-stack, .canvas-workspace .tool-pill').count(), 0)
+  assert.equal(await page.locator('header.masthead[data-rail-context="canvas"]').count(), 1)
 
   // 1. Click Text tool (T), click stage, verify inline editor receives and KEEPS focus immediately
   const textBtn = page.getByRole('button', { name: 'Text tool' })

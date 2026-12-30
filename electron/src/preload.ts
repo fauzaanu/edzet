@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BrowserViewportPreset,
   DetachedPanelChangePayload,
   DockPanelBackResponse,
   OpenDetachedPanelResponse,
+  SetBrowserViewportPresetResponse,
 } from './types';
 
 export interface EdzetElectronBridge {
@@ -14,6 +16,9 @@ export interface EdzetElectronBridge {
   dockPanelBack: (panelId: string) => Promise<DockPanelBackResponse>;
   listDetachedPanels: () => Promise<string[]>;
   onDetachedPanelChanged: (listener: (payload: DetachedPanelChangePayload) => void) => () => void;
+  setBrowserViewportPreset: (
+    preset: BrowserViewportPreset,
+  ) => Promise<SetBrowserViewportPresetResponse>;
 }
 
 const bridge: EdzetElectronBridge = {
@@ -39,6 +44,10 @@ const bridge: EdzetElectronBridge = {
       ipcRenderer.off('edzet:detached-panel-changed', handler);
     };
   },
+  setBrowserViewportPreset: (
+    preset: BrowserViewportPreset,
+  ): Promise<SetBrowserViewportPresetResponse> =>
+    ipcRenderer.invoke('edzet:browser-set-viewport-preset', preset),
 };
 
 contextBridge.exposeInMainWorld('__edzetElectron', bridge);

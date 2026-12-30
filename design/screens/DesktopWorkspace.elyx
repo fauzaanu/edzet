@@ -19,14 +19,16 @@ import "design/controls/ListRow.elyx" as rows
 import "design/resources/assets/file-text.svg" as page
 import "design/resources/assets/sliders.svg" as sliders
 import "design/resources/assets/sparkles.svg" as ai
-import "design/controls/SearchInput.elyx" as search
-import "design/controls/Badge.elyx" as badges
+import "design/blocks/UsagePanel.elyx" as usageBlock
 import "design/controls/PanelFrame.elyx" as chromeEdge
-import "design/resources/assets/upload.svg" as upload
-import "design/resources/assets/paperclip.svg" as reference
+import "design/controls/Badge.elyx" as badges
+import "design/blocks/ControlsPanel.elyx" as controlsBlock
 import "design/resources/assets/folder.svg" as folder
-import "design/resources/assets/arrow-left.svg" as back
 import "design/resources/assets/send.svg" as send
+import "design/resources/assets/paperclip.svg" as reference
+import "design/controls/SearchInput.elyx" as search
+import "design/resources/assets/upload.svg" as upload
+import "design/resources/assets/arrow-left.svg" as back
 
 // Keep the writing surface visible beside the stacked 340px sidebar.
 metrics = tokens {
@@ -41,13 +43,25 @@ metrics = tokens {
 
 export desktopWorkspace = frame {
   meta: {code: "frontend/src/App.svelte"},
-  width: 1580px,
+  width: 1848px,
   height: history.studio.height,
   layout: {
-    grid: {columns: [.auto, .auto, .auto, 1fr, .auto, .auto, .auto], rows: 1fr}
+    grid: {
+      columns: [.auto, .auto, .auto, .auto, 1fr, .auto, .auto, .auto],
+      rows: 1fr
+    }
   },
   fill: colors.surfaces.frame,
-  children: [projects, rail, revisions, editor, browser, sidebar, rightRail],
+  children: [
+    projects,
+    rail,
+    controls,
+    usage,
+    editor,
+    browser,
+    sidebar,
+    rightRail
+  ],
 
   projects = frame {
     meta: {code: "frontend/src/lib/components/DocumentTree.svelte"},
@@ -469,7 +483,9 @@ export desktopWorkspace = frame {
   }
 
   rail = frame {
-    width: rhythm.height.workspaceHeader,
+    doc: "Scroll the contextual tools independently. Keep #controls-toggle pinned below the divider.",
+    meta: {code: "frontend/src/lib/components/Masthead.svelte"},
+    width: metrics.rightRail,
     height: 100%,
     layout: {
       stack: {
@@ -480,7 +496,7 @@ export desktopWorkspace = frame {
     },
     fill: colors.surfaces.chrome,
     padding-bottom: rhythm.spacing.base,
-    children: [top, settings, edge],
+    children: [top, shortcuts, edge],
 
     top = frame {
       width: 100%,
@@ -541,14 +557,10 @@ export desktopWorkspace = frame {
       tools = frame {
         width: 100%,
         layout: {
-          stack: {
-            direction: .column,
-            align-items: .center,
-            item-gap: rhythm.spacing.tight
-          }
+          stack: {direction: .column, align-items: .center, item-gap: 6px}
         },
         padding-top: rhythm.spacing.tight,
-        children: [exportTool, browserTool, historyTool, more],
+        children: [exportTool, browserTool, historyTool],
 
         exportTool = frame : icons.iconButton {
           glyph {
@@ -623,9 +635,7 @@ export desktopWorkspace = frame {
           width: rhythm.height.control,
           height: rhythm.height.control,
           layout: {stack: {justify-content: .center, align-items: .center}},
-          children: [halo, clock],
-
-          halo = frame : browserTool.halo {}
+          children: clock,
 
           clock = frame {
             width: ts.fontSize.icon,
@@ -652,18 +662,26 @@ export desktopWorkspace = frame {
             }
           }
         }
-
-        more = frame : icons.iconButton {
-          glyph {
-            contents: dots
-          }
-        }
       }
     }
 
-    settings = frame : icons.iconButton {
-      glyph {
-        contents: sliders
+    shortcuts = frame {
+      width: rhythm.height.control,
+      layout: {stack: {direction: .column, align-items: .center}},
+      border: {color: colors.lines.line, sides: .top},
+      padding-top: 6px,
+      children: controlsToggle,
+
+      controlsToggle = frame : icons.iconButton {
+        meta: {label: "Controls", role: "button"},
+        overrides: [insert(halo, after = .nil)],
+
+        glyph {
+          fill[0].color: colors.controls.railActiveInk,
+          contents: sliders
+        }
+
+        halo = frame : top.tools.browserTool.halo {}
       }
     }
 
@@ -675,25 +693,14 @@ export desktopWorkspace = frame {
     }
   }
 
-  revisions = frame : history.historySidebar {
+  usage = frame : usageBlock.usagePanel {
     width: metrics.tools,
-    height: 100%,
-    corner-radius: 0px,
-    border[0].opacity: 0,
-    overrides: [insert(edge, after = history.historySidebar.timeline)],
+    height: 100%
+  }
 
-    header {
-      title {
-        contents: "Revision history"
-      }
-    }
-
-    edge = frame : chromeEdge.panelFrame {
-      left: 0px,
-      top: 0px,
-      width: 100%,
-      height: 100%
-    }
+  controls = frame : controlsBlock.controlsPanel {
+    width: 268px,
+    height: 100%
   }
 
   editor = frame : chrome.dock {

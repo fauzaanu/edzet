@@ -234,7 +234,7 @@
             <div
               class="edge-panel-body"
               class:flush={id === 'files'}
-              class:tool-pad={id === 'history' || id === 'export' || id === 'appearance'}
+              class:tool-pad={id === 'history' || id === 'export' || id === 'appearance' || id === 'canvas-options' || id === 'plugin-menu'}
               class:appearance-bg={id === 'appearance'}
             >
               {@render renderBody(id)}

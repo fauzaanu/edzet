@@ -13,7 +13,8 @@
     open,
     onclose,
     onopenappearance,
-    onopenbenchmark,
+    onopenusage,
+    onopencontrols,
     onopendictionary,
     onopentemplates,
     onvoicedictate,
@@ -29,7 +30,8 @@
     open: boolean
     onclose: () => void
     onopenappearance?: () => void
-    onopenbenchmark?: () => void
+    onopenusage?: () => void
+    onopencontrols?: () => void
     onopendictionary?: () => void
     onopentemplates?: () => void
     onvoicedictate?: () => void
@@ -48,8 +50,10 @@
   const core = $derived<CoreCommand[]>([
     ...(onopenappearance ? [{ key: 'core:appearance', name: 'Appearance',
       description: 'Adjust colors, fonts, icons and spacing', keywords: 'theme size width layout settings', chord: '', run: onopenappearance }] : []),
-    ...(onopenbenchmark ? [{ key: 'core:benchmark', name: 'Dhivehi Benchmark',
-      description: 'Compare AI models on Dhivehi tasks (dv-bench)', keywords: 'benchmark dv-bench', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
+    ...(onopenusage ? [{ key: 'core:usage', name: 'Usage',
+      description: 'Toggle the AI provider quota and credit balance panel', keywords: 'usage quota balance credits limits', chord: '', run: onopenusage }] : []),
+    ...(onopencontrols ? [{ key: 'core:controls', name: 'Controls',
+      description: 'Toggle the workspace panels, devices, and actions hub', keywords: 'controls panels settings phone plugins mcp', chord: '', run: onopencontrols }] : []),
     ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
       description: 'Search Radheef, check Thaana issues, and manage offline packs', keywords: 'dictionary radheef spell', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
     ...(onopentemplates ? [{ key: 'core:templates', name: 'Document Templates',

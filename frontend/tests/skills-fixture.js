@@ -151,7 +151,6 @@ window.options = () => show(ChatOptions, { selection: [], onskillschange: noop, 
 window.exportMenu = () => {
   editor.draft = { document: { id: 'draft', title: 'Review guide', kind: 'note', body } }
   show(Masthead, { active: true, toolWidth: 44, onmailmerge: noop, onopen: noop, onreview: noop,
-    studioView: null, studioViewTitle: '', onphone: noop, ontoggleplugins: noop, ontogglesettings: noop,
-    ontogglebenchmark: noop, onexported: noop })
+    studioView: null, studioViewTitle: '', onexported: noop })
 }
 window.settings()

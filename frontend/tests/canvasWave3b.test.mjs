@@ -31,23 +31,19 @@ test('H16: CanvasWorkspace cancels interrupted gestures without committing parti
   assert.match(ws, /if \(document\.hidden\) cancelGesture\(\)/)
 })
 
-test('H18b: floating Object List and Inspector avoid overlapping each other and CanvasToolbar', () => {
+test('H18b: CanvasWorkspace removes floating CanvasToolbar and keeps Object List and Inspector non-overlapping', () => {
   const ws = read('../src/lib/canvas/CanvasWorkspace.svelte')
   const list = read('../src/lib/canvas/CanvasObjectList.svelte')
   const inspector = read('../src/lib/canvas/CanvasInspector.svelte')
-  const toolbar = read('../src/lib/canvas/CanvasToolbar.svelte')
 
+  assert.doesNotMatch(ws, /<CanvasToolbar\b/)
   assert.match(ws, /label: 'Inspect card'[\s\S]*?showInspector = true\s*if \(viewportWidth < 820\) showObjectList = false/)
   assert.match(ws, /if \(viewportWidth < 820 && showInspector && showObjectList\)\s*\{\s*showObjectList = false/)
   assert.match(ws, /style:--canvas-panel-top=\{`\$\{panelTopOffset\}px`\}/)
-  assert.match(ws, /onheightchange=\{\(h\) => \{ toolbarHeight = h \}\}/)
   assert.match(list, /inset-block-start:\s*var\(--canvas-panel-top, 14px\);/)
   assert.match(list, /inset-block-end:\s*14px;/)
   assert.match(inspector, /inset-block-start:\s*var\(--canvas-panel-top, 14px\);/)
   assert.match(inspector, /inset-block-end:\s*14px;/)
-  assert.match(ws, /--z-canvas-tools:\s*28;/)
-  assert.match(toolbar, /\.toolbar-stack\s*\{[^}]*z-index:\s*var\(--z-canvas-tools\);/)
-  assert.match(toolbar, /new ResizeObserver\(report\)/)
 })
 
 test('card [data-selectable] regions allow text selection instead of initiating card drag', () => {
@@ -78,14 +74,14 @@ test('IME composition and Escape defaultPrevented guards protect Canvas editors 
   assert.match(inspector, /if \(event\.defaultPrevented \|\| event\.isComposing \|\| event\.keyCode === 229\) return/)
 })
 
-test('polish: active shape palette matching, vaultPath fetch fencing, and logical search input padding', () => {
-  const toolbar = read('../src/lib/canvas/CanvasToolbar.svelte')
+test('polish: active shape palette matching in CanvasOptionsPanel, vaultPath fetch fencing, and logical search input padding', () => {
+  const optionsPanel = read('../src/lib/canvas/CanvasOptionsPanel.svelte')
   const overlay = read('../src/lib/canvas/CanvasCardOverlay.svelte')
   const list = read('../src/lib/canvas/CanvasObjectList.svelte')
 
-  assert.match(toolbar, /const activeShapePalette = \$derived\.by\(/)
-  assert.match(toolbar, /aria-pressed=\{activeShapePalette === pk\}/)
-  assert.match(toolbar, /\.swatch-btn\[aria-pressed="true"\]/)
+  assert.match(optionsPanel, /const activeShapePalette = \$derived\.by\(/)
+  assert.match(optionsPanel, /aria-pressed=\{activeShapePalette === pk\}/)
+  assert.match(optionsPanel, /\.swatch-btn\[aria-pressed='true'\]/)
   assert.match(overlay, /const reqVaultPath = vaultPath\s*const reqEpoch = vaultEpoch/)
   assert.match(overlay, /if \(disposed \|\| vaultEpoch !== reqEpoch \|\| vaultPath !== reqVaultPath\) return/)
   assert.match(overlay, /vaultEpoch\+\+\s*inFlight\.clear\(\)/)

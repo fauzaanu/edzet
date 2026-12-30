@@ -86,7 +86,7 @@
   ])
 
   const activeTab = $derived(store.activeTab)
-  const activePreset = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? 'responsive')
+  const activePreset = $derived(store.activeViewportPreset)
   const emulatedPreset = $derived(
     activeTab && !activeTab.crashed && activePreset !== 'responsive'
       ? (PRESET_METRICS[activePreset] ?? null)
@@ -417,7 +417,7 @@
   $effect(() => {
     void [store.sidePaneWidth, store.trailPanelWidth, store.commentsPanelWidth, store.surfaceMode,
       store.findOpen, store.workspaceTrailOpen, store.sidePaneTrailOpen, store.commentsPanelOpen,
-      store.activeToolbarBar, store.viewportVisible, store.activeTabId, activePreset,
+      store.activeToolbarBar, store.viewportVisible, store.activeTabId, store.viewportPreset, activePreset,
       store.boundsSyncTick, nativeAnchor]
     schedulePushBounds()
   })
@@ -473,14 +473,14 @@
           <Monitor size={12} strokeWidth={1.75} />
         {/if}
         <span class="emulation-label">{emulatedPreset.label}</span>
-        <span class="emulation-dims">{emulatedPreset.width} × {emulatedPreset.height}</span>
+        <span class="emulation-dims" title={`Maximum frame · ${emulatedPreset.width} × ${emulatedPreset.height}`}>· {emulatedPreset.width}px</span>
       </span>
       <Button
         variant="ghost" size="sm" class="emulation-reset"
-        title="Switch back to Responsive viewport"
-        onclick={() => void store.setViewport('responsive')}
+        title="Restore Responsive desktop viewport" aria-label="Restore desktop viewport"
+        onclick={() => void store.setViewportPreset('desktop')}
       >
-        <Maximize2 size={12} strokeWidth={1.75} />Responsive
+        <Maximize2 size={12} strokeWidth={1.75} /><span>Desktop</span>
       </Button>
     </div>
     <div class="emulation-stage">
@@ -505,7 +505,7 @@
       {/if}
     </div>
   {/if}
-  {#if compact || !store.narrowWorkspace || store.workspaceTrailOpen}
+  {#if compact || store.workspaceTrailOpen || (!emulatedPreset && !store.narrowWorkspace)}
     {#key store.activeFile?.id}
       <BrowserBubbles {store} {compact} {onswitchsurface} onchange={schedulePushBounds} />
     {/key}
@@ -524,7 +524,9 @@
   }
   .browser-viewport.emulated {
     flex-direction: column;
-    background: var(--frame);
+    --caption-height: 34px;
+    container-type: inline-size;
+    background: linear-gradient(var(--surface), var(--chrome));
   }
 
   .emulation-bar {
@@ -533,9 +535,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-block-size: 28px;
-    padding: 2px 8px;
-    background: var(--chrome);
+    block-size: var(--caption-height);
+    padding-inline: 12px 8px;
+    background: var(--surface);
     border-block-end: 1px solid var(--line);
     color: var(--muted);
     font-size: var(--fs-11);
@@ -553,15 +555,22 @@
     white-space: nowrap;
   }
   .emulation-dims {
-    color: var(--quiet);
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .emulation-bar :global(.emulation-reset) {
     flex: none;
-    min-block-size: 22px;
+    min-block-size: 24px;
     padding: 0 7px;
     font-size: var(--fs-11);
+  }
+
+  @container (max-width: 246px) {
+    .emulation-bar :global(.emulation-reset span) { display: none; }
+  }
+  @container (max-width: 180px) {
+    .emulation-dims { display: none; }
   }
 
   .emulation-stage {
@@ -570,21 +579,36 @@
     min-inline-size: 0;
     display: flex;
     align-items: center;
-    justify-content: center;
-    padding: 6px;
+    padding-block: 14px;
     overflow: hidden;
   }
 
   .device-frame {
-    inline-size: min(calc(var(--preset-width) + 2px), 100%);
-    block-size: min(calc(var(--preset-height) + 2px), 100%);
+    /* Native bounds round both edges inward. Center on whole pixels even in an odd-width pane. */
+    margin-inline-start: max(0px, round(down, (100% - var(--preset-width)) / 2, 1px));
+    inline-size: min(var(--preset-width), 100%);
+    block-size: min(var(--preset-height), 100%);
     min-inline-size: 0;
     min-block-size: 0;
     display: flex;
-    background: var(--paper);
-    border: 1px solid var(--bezel);
+    position: relative;
+  }
+  /* Keep the bezel outside the native bounds, including at exactly the preset width. */
+  .device-frame::before {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border: 1px solid var(--chrome-bezel);
+    border-radius: var(--r-chip);
+    background: linear-gradient(120deg, var(--chrome-glint), var(--chrome-bezel), var(--chrome-glint));
     box-shadow: var(--paper-shadow);
-    overflow: hidden;
+  }
+  .device-frame .native-placeholder { background: var(--paper); }
+  .emulated :global(.bubble-layer) {
+    inset-block-start: var(--caption-height);
+  }
+  @media (forced-colors: active) {
+    .device-frame::before { border-color: CanvasText; }
   }
 
   .native-placeholder {

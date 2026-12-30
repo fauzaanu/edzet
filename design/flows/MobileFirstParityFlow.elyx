@@ -16,7 +16,7 @@ positions = tokens {
   studio: 500,
   studioTop: 932,
   historyTop: 940,
-  modal: 2192,
+  modal: 2460,
   modalTop: 1064
 }
 

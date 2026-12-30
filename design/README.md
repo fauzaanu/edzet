@@ -45,7 +45,10 @@ Use project-root imports such as `import "design/controls/SearchInput.elyx" as s
 
 [DesktopWorkspace](screens/DesktopWorkspace.elyx) shows the 1440 × 900 reference layout.
 
-- Dock History, Files, Browser and Citations inside the workspace. Never float a tool panel over the writing sheet. More tools is a contextual command menu. Its panel actions open docks.
+- **Zero floating workspace toolbars / floating shell panels (hard rule):** Workspace tools, utility launchers (`Controls`), `Usage`, canvas drawing tools, and browser side tools must open as docked panels or live in the Contextual Left Tool Rail — never as floating pill toolbars inside a workspace or floating `More` popovers over the canvas. (Small contextual action menus like `+ New` or `PanelLayoutMenu` and the B2 bottom document status bar are distinct from workspace tool panels.)
+- **Contextual Left Tool Rail:** The left vertical rail adapts to the active workspace (Document tools, Canvas tools, Browser tools) with `Controls` anchored at the bottom.
+- **Standalone `Usage` and `Controls` panels:** `Usage` is an independent dockable, stackable, and detachable panel (never glued inside Projects), and `Controls` is the dedicated dockable/detachable panel for workspace settings, devices, and panels.
+- Dock History, Files, Browser, Citations, Usage and Controls inside the workspace. Never float a tool panel over the writing sheet.
 - Use `dock` and `workspaceHeader` from [WorkspaceHeader.elyx](blocks/WorkspaceHeader.elyx). Align every panel at the same top coordinate and keep the bar at `rhythm.height.workspaceHeader` (44 px).
 - Preserve a continuous four-sided metallic edge, including between Browser and Citations. Layer the bezel with a subtle reflection from `brand.aiGreen`, `brand.aiTeal` and `brand.aiLime`. Keep the recessed `surfaces.frame` visible around `surfaces.paper` in both appearances.
 

@@ -1,0 +1,231 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/blocks/WorkspaceHeader.elyx" as chrome
+import "design/resources/assets/plus.svg" as plusIcon
+import "design/controls/PanelFrame.elyx" as frames
+import "design/controls/ListRow.elyx" as rows
+import "design/resources/assets/file-text.svg" as filetextIcon
+import "design/resources/assets/sliders.svg" as slidersIcon
+import "design/resources/assets/sparkles.svg" as sparklesIcon
+import "design/resources/assets/folder.svg" as folderIcon
+import "design/resources/assets/check-circle.svg" as checkcircleIcon
+import "design/resources/assets/search.svg" as searchIcon
+import "design/resources/assets/send.svg" as sendIcon
+import "design/resources/assets/paperclip.svg" as paperclipIcon
+import "design/resources/assets/inbox.svg" as inboxIcon
+
+export controlsPanel = frame {
+  doc: "Dock workspace panels and device controls beside the editor. Keep the selection check in a fixed trailing slot.",
+  meta: {code: "frontend/src/lib/components/ControlsPanel.svelte"},
+  width: 268px,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  children: [header, commands, edge],
+
+  header = frame : chrome.workspaceHeader {
+    width: 100%,
+
+    title {
+      contents: "Controls"
+    }
+  }
+
+  commands = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.tight}},
+    padding: rhythm.spacing.base,
+    children: [
+      panels,
+      projects,
+      usage,
+      browser,
+      chat,
+      citations,
+      dictionary,
+      workspace,
+      appearance,
+      settings,
+      phone,
+      plugins,
+      setup,
+      connect,
+      palette
+    ],
+
+    panels = text {
+      fill: colors.ink.muted,
+      contents: "PANELS",
+      font-size: ts.fontSize.fs11,
+      font-style: "SemiBold"
+    }
+
+    projects = frame : rows.popoverRowSelected {
+      width: 100%,
+
+      glyph {
+        contents: folderIcon
+      }
+
+      label {
+        contents: "Projects"
+      }
+    }
+
+    usage = frame : rows.popoverRowSelected {
+      width: 100%,
+
+      glyph {
+        contents: checkcircleIcon
+      }
+
+      label {
+        contents: "Usage"
+      }
+    }
+
+    browser = frame : rows.popoverRowSelected {
+      width: 100%,
+
+      glyph {
+        contents: searchIcon
+      }
+
+      label {
+        contents: "Browser"
+      }
+    }
+
+    chat = frame : rows.popoverRowSelected {
+      width: 100%,
+
+      glyph {
+        contents: sendIcon
+      }
+
+      label {
+        contents: "Chat"
+      }
+    }
+
+    citations = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: paperclipIcon
+      }
+
+      label {
+        contents: "Citations"
+      }
+    }
+
+    dictionary = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: filetextIcon
+      }
+
+      label {
+        contents: "Dhivehi Dictionary"
+      }
+    }
+
+    workspace = text {
+      fill: colors.ink.muted,
+      contents: "WORKSPACE & DEVICES",
+      font-size: ts.fontSize.fs11,
+      font-style: "SemiBold"
+    }
+
+    appearance = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: slidersIcon
+      }
+
+      label {
+        contents: "Appearance"
+      }
+    }
+
+    settings = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: slidersIcon
+      }
+
+      label {
+        contents: "Settings"
+      }
+    }
+
+    phone = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: inboxIcon
+      }
+
+      label {
+        contents: "Phone"
+      }
+    }
+
+    plugins = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: plusIcon
+      }
+
+      label {
+        contents: "Plugins"
+      }
+    }
+
+    setup = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: sparklesIcon
+      }
+
+      label {
+        contents: "AI Setup"
+      }
+    }
+
+    connect = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: paperclipIcon
+      }
+
+      label {
+        contents: "Connect via MCP"
+      }
+    }
+
+    palette = frame : rows.popoverRow {
+      width: 100%,
+
+      glyph {
+        contents: searchIcon
+      }
+
+      label {
+        contents: "Command Palette"
+      }
+    }
+  }
+
+  edge = frame : frames.panelFrame {
+    width: 100%,
+    height: 100%
+  }
+}

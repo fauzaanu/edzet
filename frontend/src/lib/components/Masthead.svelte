@@ -1,11 +1,51 @@
 <script lang="ts">
-  import { Button, IconButton, PanelFrame, type Choice } from '../ui'
+  import { Button, IconButton, ListRow, PanelFrame, type Choice } from '../ui'
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Palette, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import {
+    ArrowUpRight,
+    ChevronsLeft,
+    ChevronsRight,
+    Crop,
+    Eraser,
+    FileCog,
+    FileDown,
+    Frame,
+    Globe,
+    Grid2x2,
+    Grip,
+    Hand,
+    History,
+    Layers,
+    LayoutTemplate,
+    MessageSquareText,
+    Monitor,
+    MousePointer2,
+    Paintbrush,
+    PanelLeft,
+    PanelLeftOpen,
+    PanelRightOpen,
+    Pencil,
+    Plus,
+    Redo2,
+    RotateCcw,
+    Search,
+    Shapes,
+    Shield,
+    SlidersHorizontal,
+    Smartphone,
+    Square,
+    SquarePlus,
+    StickyNote,
+    Tablet,
+    Type,
+    Undo2,
+  } from '@lucide/svelte'
+  import { captureActiveTabToCanvas } from '../browser/captureToCanvas'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
-  import { canvasStatus } from '../canvas/canvasStatus.svelte'
+  import { canvasRail } from '../canvas/canvasRail.svelte'
+  import CanvasOptionsPanel from '../canvas/CanvasOptionsPanel.svelte'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { phone } from '../stores/phone.svelte'
@@ -20,27 +60,49 @@
   import { printDocument } from '../api/exports'
   import { exportDocumentUnified } from '../export/pipeline'
   import { resolvePluginIcon } from '../plugins/icons'
+  import { mastheadPluginMenu } from '../plugins/mastheadMenu.svelte'
   import { ExportFormat } from '../api/workspace'
-  import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
+  import { plugins, type ExportFormatEntry, type MastheadButtonEntry } from '../plugins/runtime.svelte'
   import SaveAsSkillModal from './SaveAsSkillModal.svelte'
   import type { DocumentInput } from '../api/skills'
   import Modal from './Modal.svelte'
   import type { StudioViewId } from '../studioView'
-  import Popover from './Popover.svelte'
   import UpdateButton from '../updater/UpdateButton.svelte'
   import { updates } from '../updater/updates.svelte'
   import { lazy } from '../lazy.svelte'
-  import type { ToolPanel } from '../popovers/MoreOptions.svelte'
+  import type { ToolPanel } from './ControlsPanel.svelte'
 
   export type Panel = ToolPanel | 'mcp' | 'templates'
-  let { shell, toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, canvasExport, oncanvasundo, oncanvasredo, toolLayoutOptions, ontoollayout, ontooldrag, ontooldragend }: {
+  let {
+    shell,
+    toolsExpanded = $bindable(false),
+    toolWidth,
+    toolsOpen = false,
+    onopen,
+    onreview,
+    onmailmerge,
+    active: textOpen,
+    deck = false,
+    sheet = false,
+    canvas = false,
+    design = false,
+    page = '',
+    studioView,
+    studioViewTitle,
+    ontogglebrowser,
+    onexported,
+    canvasExport,
+    toolLayoutOptions,
+    ontoollayout,
+    ontooldrag,
+    ontooldragend,
+  }: {
     /** Keep one owner for dialogs and tool state while the shell moves the rail. */
     shell?: Snippet<[Snippet, Snippet<[boolean?, (PanelId | 'tools')?]>, Snippet]>
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
     onopen: (panel: Panel) => void
-    onphone: () => void
     onreview: () => void
     onmailmerge?: () => void
     /** A text document is open: export, print and HTML design apply to it. */
@@ -54,17 +116,12 @@
     design?: boolean
     /** A plugin's workspace tab or page fills the canvas: its title stands in for the file name. */
     page?: string
-    /** The studio view (Plugins, Benchmark) filling the canvas, and the title it shows here in place of the file name. */
+    /** The studio view (Plugins, Settings) filling the canvas, and the title it shows here in place of the file name. */
     studioView: StudioViewId | null
     studioViewTitle: string
-    ontoggleplugins: () => void
-    ontogglesettings: () => void
-    ontogglebenchmark: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
     canvasExport?: Snippet<[() => void]>
-    oncanvasundo?: () => void
-    oncanvasredo?: () => void
     toolLayoutOptions?: readonly Choice<string>[]
     ontoollayout?: (action: string) => void
     ontooldrag?: (id: LeftSlotId, event: DragEvent) => void
@@ -75,11 +132,11 @@
   const studioOpen = $derived(!!studioView)
   const active = $derived(textOpen && !studioOpen)
   const canvasOpen = $derived(canvas && !studioOpen)
-  // Outline applies to text documents; presentations/sheets/designs/canvases have their own structure.
-  const outlineShown = $derived(active)
+  const canvasRailActive = $derived(canvasOpen && canvasRail.active)
   // History is available for the file in the editor.
   const titleShown = $derived((textOpen || deck || sheet || canvas || design) && !studioOpen && !!studio.document)
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
+  const browserSideActive = $derived(browserFeature.enabled && browserStore.sidePaneOpen && !browserActive && !studioOpen)
   const docked = $derived(layout.visible('files'))
   const onRight = $derived(layout.isRight('files'))
   const toggleLabel = $derived(toolsExpanded ? 'Collapse workspace tools' : 'Expand workspace tools')
@@ -89,6 +146,30 @@
   const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || aiLocked)
   const restoreDisabled = $derived(studio.switching || editor.locked || aiLocked)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : design ? 'Untitled design' : canvas ? 'Untitled canvas' : t('untitled')))
+
+  const viewports = [
+    { id: 'desktop', label: 'Desktop', Icon: Monitor },
+    { id: 'tablet', label: 'Tablet · 768px', Icon: Tablet },
+    { id: 'mobile', label: 'Mobile · 390px', Icon: Smartphone },
+  ] as const
+  const activeViewport = $derived(
+    browserStore.activeViewportPreset === 'responsive' ? 'desktop' : browserStore.activeViewportPreset,
+  )
+  const browserNotesCount = $derived(browserStore.activeNodeAnnotations.length)
+  const browserTrailOpen = $derived(browserActive ? browserStore.workspaceTrailOpen : browserStore.sidePaneTrailOpen)
+  const browserHasUrl = $derived.by(() => {
+    const url = (browserStore.activeTab?.url ?? browserStore.activeTrailNode?.url ?? '').trim()
+    return Boolean(url && url !== 'about:blank')
+  })
+
+  const controlsOpen = $derived(layout.visible('controls'))
+  const controlsTitle = $derived.by(() => {
+    const parts = [t('controlsPanel')]
+    if (phone.state === 'connected') parts.push('Phone connected')
+    else if (phone.state === 'disconnected') parts.push('Phone offline')
+    if (updates.visible) parts.push('Update available')
+    return parts.join(' · ')
+  })
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
   async function showFiles() {
@@ -110,7 +191,6 @@
   let exportFailed = $state(false)
   let exportError = $state('')
   let historyError = $state('')
-  let moreError = $state('')
   let noticeTimer: ReturnType<typeof setTimeout>
 
   function loadExportOptions() {
@@ -127,12 +207,6 @@
     })
   }
 
-  function loadMoreOptions() {
-    moreError = ''
-    void moreOptions.load().catch(cause => {
-      moreError = errorMessage(cause) || 'Could not load more options.'
-    })
-  }
   let headerEl = $state<HTMLElement>()
   let noticeEl = $state<HTMLDivElement>()
 
@@ -185,10 +259,10 @@
       if (browserFeature.enabled) untrack(() => browserStore.requestBoundsSync())
     }
   })
+
   // The tool panels and version preview load on first use.
   const exportOptions = lazy(() => import('../popovers/ExportOptions.svelte'))
   const historyOptions = lazy(() => import('../popovers/HistoryOptions.svelte'))
-  const moreOptions = lazy(() => import('../popovers/MoreOptions.svelte'))
   const snapshotPreview = lazy(() => import('./SnapshotPreview.svelte'))
   let previewBusy = $state(false)
   let previewError = $state('')
@@ -293,6 +367,11 @@
   }
 
   const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
+  const activePluginMenuButton = $derived(
+    mastheadPluginMenu.activeKey
+      ? visibleButtons.find(button => button.key === mastheadPluginMenu.activeKey)
+      : undefined,
+  )
   // A view is offered for the open item, in the modes it names (Docs unless it says otherwise).
   const itemOpen = $derived((textOpen || deck || sheet || canvas || design) && !studioOpen)
   const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : design ? 'designs' as const : canvas ? 'canvases' as const : 'documents' as const)
@@ -332,8 +411,19 @@
     if (layout.tool === tool) document.querySelector<HTMLElement>('#workspace-tool header button')?.focus()
   }
 
+  function openPluginMenu(button: MastheadButtonEntry, el: HTMLElement | null) {
+    if (layout.tool === 'plugin-menu' && mastheadPluginMenu.activeKey === button.key) {
+      mastheadPluginMenu.clear()
+      layout.selectTool(null)
+      return
+    }
+    mastheadPluginMenu.open(button.key)
+    void selectTool('plugin-menu', el, false)
+  }
+
   async function closeTool() {
     const tool = layout.tool
+    if (tool === 'plugin-menu') mastheadPluginMenu.clear()
     layout.selectTool(null)
     await tick()
     if (layout.tool || document.querySelector('dialog[open]')) return
@@ -346,7 +436,7 @@
     if (!(event.target instanceof Element) || !event.target.closest('#workspace-tool') ||
         event.target.closest('dialog, :popover-open') || document.querySelector(':popover-open')) return
     event.preventDefault()
-    if (!preferencePanel?.dismiss()) closeTool()
+    if (!preferencePanel?.dismiss()) void closeTool()
   }
 
   export async function revealAppearance(control: string) {
@@ -369,8 +459,19 @@
     } else if (layout.tool === 'appearance') {
       loadPreferences()
       untrack(() => void settings.loadSystemFonts())
+    } else if (layout.tool === 'canvas-options') {
+      if (!canvasRailActive) layout.selectTool(null)
+    } else if (layout.tool === 'plugin-menu') {
+      if (!activePluginMenuButton) layout.selectTool(null)
     }
   })
+
+  function toolPanelTitle(tool: WorkspaceTool): string {
+    if (tool === 'appearance') return 'Appearance'
+    if (tool === 'canvas-options') return 'Canvas Options'
+    if (tool === 'plugin-menu') return activePluginMenuButton?.label ?? 'Plugin Actions'
+    return t(tool)
+  }
 </script>
 
 {#if skillDocument}
@@ -398,11 +499,314 @@
   {/if}
 {/snippet}
 
+{#snippet browserRailTools()}
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="pages"
+    aria-label="Pages"
+    aria-pressed={browserTrailOpen}
+    title={browserTrailOpen ? 'Collapse pages' : 'Show pages'}
+    onclick={() => browserStore.toggleTrailPanel(browserActive ? 'workspace' : 'side-pane')}
+  >
+    <PanelLeft size={16} strokeWidth={1.75} /><span class="action-label">Pages</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="notes"
+    aria-label={browserNotesCount > 0 ? `Page notes (${browserNotesCount})` : 'Page notes'}
+    aria-pressed={browserStore.commentsPanelOpen}
+    title={browserNotesCount > 0 ? `Page notes (${browserNotesCount})` : 'Page notes'}
+    onclick={() => browserStore.toggleCommentsPanel()}
+  >
+    <MessageSquareText size={16} strokeWidth={1.75} />
+    <span class="action-label">{browserNotesCount > 0 ? `Notes (${browserNotesCount})` : 'Notes'}</span>
+  </Button>
+
+  <hr class="rail-divider" aria-hidden="true" />
+  {#each viewports as preset (preset.id)}
+    <Button
+      variant="ghost"
+      class="labelled"
+      data-browser-tool="viewport"
+      data-browser-viewport={preset.id}
+      aria-label={`Viewport: ${preset.label}`}
+      aria-pressed={activeViewport === preset.id}
+      title={`Viewport: ${preset.label}`}
+      onclick={() => void browserStore.setViewportPreset(preset.id)}
+    >
+      <preset.Icon size={16} strokeWidth={1.75} />
+      <span class="action-label">{preset.label}</span>
+    </Button>
+  {/each}
+  <hr class="rail-divider" aria-hidden="true" />
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="clip"
+    aria-label={browserStore.clipModeActive ? 'Cancel element clip' : 'Clip element to Canvas'}
+    aria-pressed={browserStore.clipModeActive}
+    disabled={browserStore.clippingElement || !browserStore.activeTab || !browserHasUrl}
+    title={browserStore.clipModeActive ? 'Cancel element clip (Esc)' : 'Clip element to Canvas'}
+    onclick={() => void browserStore.startClipElementMode()}
+  >
+    <Crop size={16} strokeWidth={1.75} /><span class="action-label">Clip</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="add-to-canvas"
+    aria-label="Add page to Canvas"
+    disabled={!browserHasUrl}
+    title="Add page to Canvas"
+    onclick={() => void captureActiveTabToCanvas(browserStore)}
+  >
+    <SquarePlus size={16} strokeWidth={1.75} /><span class="action-label">To Canvas</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="find"
+    aria-label="Find in page"
+    aria-pressed={browserStore.findOpen}
+    title="Find in page (Cmd/Ctrl+F)"
+    onclick={() => {
+      if (browserStore.findOpen) void browserStore.closeFind()
+      else browserStore.openFind()
+    }}
+  >
+    <Search size={16} strokeWidth={1.75} /><span class="action-label">Find</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="adblock"
+    aria-label="Ad Blocker"
+    aria-pressed={browserStore.activeToolbarBar === 'adblock'}
+    title="Ad Blocker & Browser Settings"
+    onclick={() => browserStore.toggleToolbarBar('adblock')}
+  >
+    <Shield size={16} strokeWidth={1.75} /><span class="action-label">Ad Blocker</span>
+  </Button>
+{/snippet}
+
+{#snippet canvasRailTools()}
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="select"
+    data-canvas-tool="select"
+    aria-label="Select tool"
+    title="Select (V)"
+    aria-pressed={canvasRail.activeTool === 'select'}
+    onclick={() => canvasRail.selectTool('select')}
+  >
+    <MousePointer2 size={16} strokeWidth={1.75} /><span class="action-label">Select</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="hand"
+    data-canvas-tool="hand"
+    aria-label="Hand pan tool"
+    title="Hand pan (H or Space)"
+    aria-pressed={canvasRail.activeTool === 'hand'}
+    onclick={() => canvasRail.selectTool('hand')}
+  >
+    <Hand size={16} strokeWidth={1.75} /><span class="action-label">Hand</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="pen"
+    data-canvas-tool="pen"
+    disabled={canvasRail.readOnly}
+    aria-label="Pen tool"
+    title="Pen (P)"
+    aria-pressed={canvasRail.activeTool === 'pen'}
+    onclick={() => canvasRail.selectTool('pen')}
+  >
+    <Pencil size={16} strokeWidth={1.75} /><span class="action-label">Pen</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="eraser"
+    data-canvas-tool="eraser"
+    disabled={canvasRail.readOnly}
+    aria-label="Eraser tool"
+    title="Eraser (E)"
+    aria-pressed={canvasRail.activeTool === 'eraser'}
+    onclick={() => canvasRail.selectTool('eraser')}
+  >
+    <Eraser size={16} strokeWidth={1.75} /><span class="action-label">Eraser</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="text"
+    data-canvas-tool="text"
+    disabled={canvasRail.readOnly}
+    aria-label="Text tool"
+    title="Text (T)"
+    aria-pressed={canvasRail.activeTool === 'text'}
+    onclick={() => canvasRail.selectTool('text')}
+  >
+    <Type size={16} strokeWidth={1.75} /><span class="action-label">Text</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="note"
+    data-canvas-tool="note"
+    disabled={canvasRail.readOnly}
+    aria-label="Sticky note tool"
+    title="Sticky note (N)"
+    aria-pressed={canvasRail.activeTool === 'note'}
+    onclick={() => canvasRail.selectTool('note')}
+  >
+    <StickyNote size={16} strokeWidth={1.75} /><span class="action-label">Note</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="shape"
+    data-canvas-tool="shape"
+    disabled={canvasRail.readOnly}
+    aria-label="Shape tool"
+    title="Shape (S)"
+    aria-pressed={canvasRail.activeTool === 'shape'}
+    onclick={() => canvasRail.selectTool('shape')}
+  >
+    <Shapes size={16} strokeWidth={1.75} /><span class="action-label">Shape</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="connector"
+    data-canvas-tool="connector"
+    disabled={canvasRail.readOnly}
+    aria-label="Connector tool"
+    title="Connector (A)"
+    aria-pressed={canvasRail.activeTool === 'connector'}
+    onclick={() => canvasRail.selectTool('connector')}
+  >
+    <ArrowUpRight size={16} strokeWidth={1.75} /><span class="action-label">Connector</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="frame"
+    data-canvas-tool="frame"
+    disabled={canvasRail.readOnly}
+    aria-label="Frame tool"
+    title="Frame (F)"
+    aria-pressed={canvasRail.activeTool === 'frame'}
+    onclick={() => canvasRail.selectTool('frame')}
+  >
+    <Frame size={16} strokeWidth={1.75} /><span class="action-label">Frame</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-canvas-tool="insert"
+    disabled={canvasRail.readOnly}
+    aria-label="Insert card or import canvas"
+    title="Insert card, link, or import .canvas"
+    onclick={() => canvasRail.openInsert()}
+  >
+    <Plus size={16} strokeWidth={1.85} /><span class="action-label">Insert</span>
+  </Button>
+
+  <hr class="rail-divider" aria-hidden="true" />
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    disabled={canvasRail.readOnly || !canvasRail.canUndo}
+    aria-label="Undo"
+    title="Undo (Cmd/Ctrl+Z)"
+    onclick={() => canvasRail.undo()}
+  >
+    <Undo2 size={16} strokeWidth={1.75} /><span class="action-label">Undo</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    disabled={canvasRail.readOnly || !canvasRail.canRedo}
+    aria-label="Redo"
+    title="Redo (Cmd/Ctrl+Shift+Z)"
+    onclick={() => canvasRail.redo()}
+  >
+    <Redo2 size={16} strokeWidth={1.75} /><span class="action-label">Redo</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    disabled={canvasRail.readOnly}
+    aria-label={`Board background: ${canvasRail.background}`}
+    title={`Background: ${canvasRail.background} (click to cycle)`}
+    onclick={() => canvasRail.cycleBackground()}
+  >
+    {#if canvasRail.background === 'grid'}
+      <Grid2x2 size={16} strokeWidth={1.75} />
+    {:else if canvasRail.background === 'plain'}
+      <Square size={15} strokeWidth={1.75} />
+    {:else}
+      <Grip size={16} strokeWidth={1.75} />
+    {/if}
+    <span class="action-label">Background</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-tool="canvas-options"
+    aria-label="Canvas options"
+    title="Canvas tool & selection options"
+    aria-expanded={layout.tool === 'canvas-options'}
+    aria-controls={layout.tool === 'canvas-options' ? 'workspace-tool' : undefined}
+    onclick={event => void selectTool('canvas-options', event.currentTarget)}
+  >
+    <Paintbrush size={16} strokeWidth={1.75} /><span class="action-label">Options</span>
+  </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    aria-label="Canvas objects"
+    title="Objects (O)"
+    aria-pressed={canvasRail.showObjectList}
+    onclick={() => canvasRail.toggleObjectList()}
+  >
+    <Layers size={16} strokeWidth={1.75} /><span class="action-label">Objects</span>
+  </Button>
+
+  {@render exportMenu(true)}
+{/snippet}
+
 {#snippet toolDock(stacked = false, resizeId?: PanelId | 'tools')}
   {#if layout.tool && layout.toolStacked === stacked}
     {@const tool = layout.tool}
     <DockPanel id="tools" side="left" width={layout.toolWidth} {stacked} {resizeId}
-      label={tool === 'appearance' ? 'Appearance' : t(tool)}
+      label={toolPanelTitle(tool)}
       layoutOptions={toolLayoutOptions} onlayoutaction={ontoollayout}
       ondrag={ontooldrag} ondragend={ontooldragend}
       onclose={closeTool}>
@@ -431,6 +835,24 @@
             <p class="popover-empty" role="status">{t('loadingHistory')}</p>
           {/if}
         {/key}
+      {:else if tool === 'canvas-options'}
+        <CanvasOptionsPanel />
+      {:else if tool === 'plugin-menu'}
+        {#if activePluginMenuButton}
+          <div class="ui-row-stack">
+            {#each plugins.popoverItems(activePluginMenuButton) as item, index (index)}
+              {@const ItemIcon = item.icon ? resolvePluginIcon(item.icon) : null}
+              <ListRow density="compact" onclick={() => { plugins.runPopoverItem(activePluginMenuButton, item); void closeTool() }}>
+                {#if ItemIcon}<ItemIcon size={15} strokeWidth={1.75} />{/if}
+                <span dir="auto">{item.label}</span>
+              </ListRow>
+            {:else}
+              <p class="popover-empty">No actions</p>
+            {/each}
+          </div>
+        {:else}
+          <p class="popover-empty">No actions</p>
+        {/if}
       {:else if canvasOpen}
         {@render canvasExport?.(closeTool)}
       {:else if exportOptions.component}
@@ -472,6 +894,7 @@
 
 {#snippet toolbar()}
 <header class="masthead" class:docked class:expanded={docked && toolsExpanded} class:onRight
+  data-rail-context={browserActive ? 'browser' : canvasRailActive ? 'canvas' : 'document'}
   bind:this={headerEl} style:inline-size={docked ? toolWidth + 'px' : undefined}>
   {#if !docked}
     <div class="masthead-lead">
@@ -493,107 +916,79 @@
         aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
         {#if toolsExpanded !== onRight}<ChevronsLeft size={16} strokeWidth={1.75} />{:else}<ChevronsRight size={16} strokeWidth={1.75} />{/if}
       </IconButton>
+      {#if toolsExpanded}
+        <span class="rail-title">{browserActive ? 'Browser' : canvasRailActive ? 'Canvas' : 'Document'} tools</span>
+      {/if}
     </div>
   {/if}
   <nav class="masthead-actions" aria-label={t('studioTools')}>
-    <div class="masthead-group">
-      {@render exportMenu(true)}
-      {#each visibleViews as view (view.key)}
-        {@const ViewIcon = resolvePluginIcon(view.icon)}
-        <Button variant="ghost" class="labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
-          title={view.label} disabled={studio.switching}
-          onclick={() => plugins.openDocumentView(plugins.activeDocumentViewId === view.key ? null : view.key)}>
-          <ViewIcon size={15} strokeWidth={1.75} /><span class="action-label" dir="auto">{view.label}</span>
-        </Button>
-      {/each}
-      {#each visibleButtons as button (button.key)}
-        {@const ButtonIcon = button.icon || docked ? resolvePluginIcon(button.icon || 'Puzzle') : null}
-        {#if button.popover}
-          <Popover label={button.label} title={button.title || button.label} triggerClass="ghost labelled plugin-button" width="14rem">
-            {#snippet trigger()}{#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>{/snippet}
-            {#snippet children(close)}
-              {#each plugins.popoverItems(button) as item, index (index)}
-                {@const ItemIcon = item.icon ? resolvePluginIcon(item.icon) : null}
-                <Button variant="ghost" class="popover-row" onclick={() => { close(); plugins.runPopoverItem(button, item) }}>
-                  {#if ItemIcon}<ItemIcon size={15} strokeWidth={1.75} />{/if}<span dir="auto">{item.label}</span>
-                </Button>
-              {:else}
-                <p class="popover-empty">No actions</p>
-              {/each}
-            {/snippet}
-          </Popover>
-        {:else}
-          <Button variant="ghost" class="labelled plugin-button" title={button.title || button.label}
-            aria-label={button.title || button.label} aria-pressed={button.active ? plugins.isActive(button) : undefined}
-            onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
-            {#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>
+    <div class="masthead-group context-tools">
+      {#if browserActive}
+        {@render browserRailTools()}
+      {:else if canvasRailActive}
+        {@render canvasRailTools()}
+        {#if browserSideActive}
+          <hr class="rail-divider" aria-hidden="true" />
+          {@render browserRailTools()}
+        {/if}
+      {:else}
+        {@render exportMenu(true)}
+        {#each visibleViews as view (view.key)}
+          {@const ViewIcon = resolvePluginIcon(view.icon)}
+          <Button variant="ghost" class="labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
+            title={view.label} disabled={studio.switching}
+            onclick={() => plugins.openDocumentView(plugins.activeDocumentViewId === view.key ? null : view.key)}>
+            <ViewIcon size={15} strokeWidth={1.75} /><span class="action-label" dir="auto">{view.label}</span>
+          </Button>
+        {/each}
+        {#each visibleButtons as button (button.key)}
+          {@const ButtonIcon = button.icon || docked ? resolvePluginIcon(button.icon || 'Puzzle') : null}
+          {#if button.popover}
+            <Button
+              variant="ghost"
+              class="labelled plugin-button"
+              title={button.title || button.label}
+              aria-label={button.title || button.label}
+              aria-expanded={layout.tool === 'plugin-menu' && mastheadPluginMenu.activeKey === button.key}
+              aria-controls={layout.tool === 'plugin-menu' && mastheadPluginMenu.activeKey === button.key ? 'workspace-tool' : undefined}
+              onclick={event => openPluginMenu(button, event.currentTarget)}
+            >
+              {#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>
+            </Button>
+          {:else}
+            <Button variant="ghost" class="labelled plugin-button" title={button.title || button.label}
+              aria-label={button.title || button.label} aria-pressed={button.active ? plugins.isActive(button) : undefined}
+              onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
+              {#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>
+            </Button>
+          {/if}
+        {/each}
+        {#if showBrowserToggle}
+          <Button variant="ghost" class="labelled" id="browser-pane-toggle" aria-label="Toggle Browser side pane"
+            aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
+            onclick={() => { if (ontogglebrowser) ontogglebrowser(); else browserStore.toggleSidePane() }}>
+            <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
           </Button>
         {/if}
-      {/each}
-      {#if showBrowserToggle}
-        <Button variant="ghost" class="labelled" id="browser-pane-toggle" aria-label="Toggle Browser side pane"
-          aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
-          onclick={() => { if (ontogglebrowser) ontogglebrowser(); else browserStore.toggleSidePane() }}>
-          <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
-        </Button>
+        {#if !toolsOpen}{@render historyMenu(docked)}{/if}
+        {#if browserSideActive}
+          <hr class="rail-divider" aria-hidden="true" />
+          {@render browserRailTools()}
+        {/if}
       {/if}
-      {#if !toolsOpen}{@render historyMenu(docked)}{/if}
-      <UpdateButton {updates} />
     </div>
     <div class="masthead-group workspace-shortcuts">
-      <IconButton label="Appearance" data-tool="appearance" aria-expanded={layout.tool === 'appearance'}
-        aria-controls={layout.tool === 'appearance' ? 'workspace-tool' : undefined}
-        onclick={event => void selectTool('appearance', event.currentTarget)}>
-        <Palette size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">Appearance</span>{/if}
+      <UpdateButton {updates} />
+      <IconButton
+        id="controls-toggle"
+        label={t('controlsPanel')}
+        title={controlsTitle}
+        aria-pressed={controlsOpen}
+        onclick={() => layout.toggle('controls')}
+      >
+        <SlidersHorizontal size={16} strokeWidth={1.75} />
+        {#if docked}<span class="action-label">{t('controlsPanel')}</span>{/if}
       </IconButton>
-      <IconButton id="settings-toggle" aria-pressed={studioView === 'settings'}
-        title={t('settings')} label={t('settings')} onclick={ontogglesettings}>
-        <Settings size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('settings')}</span>{/if}
-      </IconButton>
-      <IconButton title={phone.label} label={phone.label} aria-pressed={phone.active}
-        disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
-        {#if phone.state === 'connected'}<SmartphoneNfc size={16} strokeWidth={1.75} />
-        {:else if phone.state === 'disconnected'}<WifiOff size={16} strokeWidth={1.75} />
-        {:else}<Smartphone size={16} strokeWidth={1.75} />{/if}
-        {#if docked}<span class="action-label">Phone</span>{/if}
-      </IconButton>
-      <IconButton id="plugins-toggle" label={t('plugins')} aria-pressed={studioView === 'plugins'}
-        title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
-        <Puzzle size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('plugins')}</span>{/if}
-      </IconButton>
-      <IconButton id="benchmark-toggle" label={t('benchmark')} aria-pressed={studioView === 'benchmark'}
-        title={t('benchmarkOpenTitle')} onclick={ontogglebenchmark}>
-        <Gauge size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('benchmark')}</span>{/if}
-      </IconButton>
-      <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="19rem"
-        onopen={loadMoreOptions}>
-        {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">More</span>{/if}{/snippet}
-        {#snippet children(close)}
-          {#if active && !toolsOpen}
-            <div class="edit-tools">{@render editingCommands(close, false)}</div>
-            <hr class="popover-divider" />
-          {:else if canvasOpen && (oncanvasundo || oncanvasredo)}
-            <div class="edit-tools">
-              <Button variant="ghost" class="popover-row" aria-label="Undo" title="Undo" disabled={studio.switching || !canvasStatus.canUndo}
-                onclick={() => { close(); oncanvasundo?.() }}><Undo2 size={15} />Undo</Button>
-              <Button variant="ghost" class="popover-row" aria-label="Redo" title="Redo" disabled={studio.switching || !canvasStatus.canRedo}
-                onclick={() => { close(); oncanvasredo?.() }}><Redo2 size={15} />Redo</Button>
-            </div>
-            <hr class="popover-divider" />
-          {/if}
-          {#if moreOptions.component}
-            <moreOptions.component outline={outlineShown} onclose={close} onselect={panel => {
-              close()
-              onopen(panel)
-            }} />
-          {:else if moreError}
-            <div class="more-load-error" role="alert">
-              <span>{moreError}</span>
-              <Button variant="ghost" size="sm" onclick={loadMoreOptions}>Retry</Button>
-            </div>
-          {/if}
-        {/snippet}
-      </Popover>
     </div>
   </nav>
   <div class="export-notice" class:error={exportFailed} bind:this={noticeEl} data-browser-cutout={notice ? '8' : undefined} popover="manual" dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
@@ -656,10 +1051,8 @@
 {/snippet}
 
 <style>
-  .edit-tools { display: flex; flex-wrap: wrap; gap: 2px; }
-  .edit-tools :global(button) { flex: 1 0 auto; inline-size: auto; justify-content: center; padding-inline: 4px; }
   .masthead:not(.docked) .masthead-actions { min-inline-size: 0; }
-  /* Keep every docked vertical rail button (including Browser and plugin buttons) identically aligned
+  /* Keep every docked vertical rail button (including Browser, Canvas, and plugin triggers) identically aligned
      despite the horizontal masthead container query in app.css. */
   .masthead.docked .masthead-group > :global(button.labelled:has(svg)),
   .masthead.docked .masthead-group > :global(button.plugin-button) {
@@ -674,6 +1067,30 @@
   .masthead.docked.expanded .masthead-group > :global(button.plugin-button) {
     padding-inline: 8px;
     justify-content: flex-start;
+  }
+  .rail-title {
+    flex: 1;
+    min-inline-size: 0;
+    padding-inline: 6px;
+    font-size: var(--fs-13);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .masthead:not(.onRight) .rail-title { order: -1; }
+  .rail-divider {
+    flex: none;
+    inline-size: 100%;
+    block-size: 1px;
+    margin: 2px 0;
+    border: 0;
+    background: var(--line);
+  }
+  .masthead:not(.docked) .rail-divider {
+    inline-size: 1px;
+    block-size: 18px;
+    margin: 0 2px;
   }
   .masthead :global(.plugin-button) { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
   .masthead :global(.plugin-button svg) { flex: none; }

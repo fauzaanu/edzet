@@ -26,7 +26,7 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(css, /\.docked \.masthead-actions \{[^}]*overflow-y: auto;/)
   assert.doesNotMatch(read('../src/lib/components/DocumentTree.svelte'), /\{@render footer\(\)\}/)
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
-  // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
+  // Studio views (Plugins, Settings) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
   assert.match(app, /<div class="canvas-primary">[^]*?\{#if !layout.visible\('files'\)\}\s*\{@render workspaceTools\(\)\}[^]*?class="document-header"/)
   assert.match(app, /<div class="canvas-stage">[^]*?\{#if studioView\}\s*<div class="studio-stage">/)
@@ -34,11 +34,14 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(read('../src/lib/browser/BrowserToolbar.svelte'), /\.browser-toolbar-wrap:not\(\.compact\) \{[^}]*block-size: var\(--h-workspace-header\);/)
   assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-header \{[^}]*min-block-size: var\(--h-workspace-header\);/)
   assert.match(read('../src/lib/ai/BottomChat.svelte'), /grid-template-rows: var\(--h-workspace-header\) minmax\(0, 1fr\) auto;/)
-  // The Files toggle, its shortcut and the Chat toggle stay in place.
+  // The Files toggle, its shortcut, Controls toggle and Chat toggle stay in place.
   const masthead = read('../src/lib/components/Masthead.svelte')
+  const controls = read('../src/lib/components/ControlsPanel.svelte')
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
-  assert.doesNotMatch(masthead, /chat-toggle|ontogglechat/)
-  assert.match(masthead, /onclick=\{ontogglesettings\}/)
+  assert.doesNotMatch(masthead, /chat-toggle|ontogglechat|<Popover\b/)
+  assert.match(masthead, /id="controls-toggle"/)
+  assert.match(controls, /ontogglesettings\?\.\(\)/)
+  assert.doesNotMatch(read('../src/lib/components/DocumentTree.svelte'), /<SidebarUsage/)
   assert.match(app, /id="chat-toggle"[^>]*aria-expanded=\{chatOpen\}/)
   assert.match(app, /if \(!event\.repeat\) void toggleFiles\(\)/)
 })
@@ -264,11 +267,12 @@ test('workspace tools use one in-flow dock with a header, Escape and focus retur
   assert.match(app, /\{@render toolDock\(\)\}\s*<div class="canvas-column"/)
   assert.match(masthead, /<DockPanel id="tools" side="left" width=\{layout.toolWidth\}/)
   assert.match(dock, /<PanelHeader \{title\} class="tool-header">\s*<IconButton label=\{'Close ' \+ title\}/)
-  for (const tool of ['history', 'export', 'appearance']) {
+  for (const tool of ['history', 'export', 'canvas-options']) {
     assert.ok(masthead.includes('data-tool="' + tool + '"'))
     assert.ok(masthead.includes("selectTool('" + tool + "', event.currentTarget)"))
   }
-  assert.doesNotMatch(masthead, /<Popover label=\{t\('(?:history|export|appearance)'\)/)
+  assert.match(read('../src/lib/components/ControlsPanel.svelte'), /data-tool="appearance"/)
+  assert.doesNotMatch(masthead, /<Popover\b/)
   assert.match(masthead, /\{:else if canvasOpen\}\s*\{@render canvasExport\?\.\(closeTool\)\}/)
   assert.match(app, /canvasExport=\{canvasWorkspace\?\.exportPanel\(\)\}/)
   assert.match(masthead, /event\.isComposing .*event\.key !== 'Escape'/)

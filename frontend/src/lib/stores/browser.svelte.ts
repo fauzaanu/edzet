@@ -340,6 +340,11 @@ export class BrowserStore {
 
   surfaceMode = $state<BrowserSurfaceMode>('hidden')
   sidePaneOpen = $state(false)
+  viewportPreset = $state<'desktop' | 'tablet' | 'mobile'>('desktop')
+  get activeViewportPreset(): BrowserViewportPreset {
+    return this.viewportPreset === 'desktop' ? this.activeTab?.viewportPreset ?? 'responsive' : this.viewportPreset
+  }
+
   get sidePaneWidth() { return appearance.value('browser-width') }
   trailPanelWidth = $state(loadSavedTrailPanelWidth())
   get commentsPanelWidth() { return appearance.value('notes-width') }
@@ -2407,7 +2412,13 @@ export class BrowserStore {
   }
 
   async setViewport(preset: BrowserViewportPreset, tabId = this.activeTab?.id): Promise<void> {
-    if (!tabId) return
+    this.viewportPreset = preset === 'mobile' || preset === 'tablet' ? preset : 'desktop'
+    const bridge = (globalThis as { __edzetElectron?: { setBrowserViewportPreset?: (p: 'desktop' | 'tablet' | 'mobile') => void | Promise<unknown> } }).__edzetElectron
+    void bridge?.setBrowserViewportPreset?.(this.viewportPreset)
+    if (!tabId) {
+      this.requestBoundsSync()
+      return
+    }
     const tab = this.tabs.find(item => item.id === tabId)
     if (tab) this.upsertTab({ ...tab, viewportPreset: preset })
     if (this.activeFile && tabId === this.activeTab?.id) {
@@ -2420,6 +2431,18 @@ export class BrowserStore {
       this.requestBoundsSync()
     } catch (cause) {
       this.error = errorMessage(cause)
+    }
+  }
+
+  async setViewportPreset(preset: 'desktop' | 'tablet' | 'mobile', tabId = this.activeTab?.id): Promise<void> {
+    this.viewportPreset = preset
+    const bridge = (globalThis as { __edzetElectron?: { setBrowserViewportPreset?: (p: 'desktop' | 'tablet' | 'mobile') => void | Promise<unknown> } }).__edzetElectron
+    void bridge?.setBrowserViewportPreset?.(preset)
+    const tabPreset: BrowserViewportPreset = preset === 'desktop' ? 'responsive' : preset
+    if (tabId) {
+      await this.setViewport(tabPreset, tabId)
+    } else {
+      this.requestBoundsSync()
     }
   }
 

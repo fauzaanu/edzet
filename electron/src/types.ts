@@ -264,3 +264,10 @@ export interface DockPanelBackResponse {
   panelId: string;
   detachedPanels: string[];
 }
+
+export type BrowserViewportPreset = 'desktop' | 'tablet' | 'mobile';
+
+export interface SetBrowserViewportPresetResponse {
+  ok: boolean;
+  preset: BrowserViewportPreset;
+}

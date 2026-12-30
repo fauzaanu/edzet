@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { Button } from '../ui'
+  import { Button, ListRow } from '../ui'
   import { untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { printDocument } from '../api/exports'
   import type { ExportFormat } from '../api/workspace'
+  import CanvasOptionsPanel from '../canvas/CanvasOptionsPanel.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
   import { t } from '../i18n.svelte'
   import { lazy } from '../lazy.svelte'
-  import type { ExportFormatEntry } from '../plugins/runtime.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { mastheadPluginMenu } from '../plugins/mastheadMenu.svelte'
+  import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import { editor } from '../stores/editor.svelte'
   import type { WorkspaceTool } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
@@ -30,6 +33,12 @@
   let loadError = $state('')
   let exportError = $state('')
   let hostEl = $state<HTMLDivElement>()
+
+  const activePluginButton = $derived(
+    mastheadPluginMenu.activeKey
+      ? plugins.mastheadButtons.find(button => button.key === mastheadPluginMenu.activeKey)
+      : undefined,
+  )
 
   function ensureLoaded(target: WorkspaceTool) {
     loadError = ''
@@ -92,6 +101,24 @@
       {/key}
     {:else}
       <p class="tool-status">Open a document to inspect version history.</p>
+    {/if}
+  {:else if tool === 'canvas-options'}
+    <CanvasOptionsPanel />
+  {:else if tool === 'plugin-menu'}
+    {#if activePluginButton}
+      <div class="ui-row-stack">
+        {#each plugins.popoverItems(activePluginButton) as item, index (index)}
+          {@const ItemIcon = item.icon ? resolvePluginIcon(item.icon) : null}
+          <ListRow density="compact" onclick={() => { plugins.runPopoverItem(activePluginButton, item); onclose?.() }}>
+            {#if ItemIcon}<ItemIcon size={15} strokeWidth={1.75} />{/if}
+            <span dir="auto">{item.label}</span>
+          </ListRow>
+        {:else}
+          <p class="tool-status">No actions</p>
+        {/each}
+      </div>
+    {:else}
+      <p class="tool-status">No plugin menu selected.</p>
     {/if}
   {:else if tool === 'export'}
     {#if exportError}

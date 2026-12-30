@@ -53,6 +53,15 @@ export function buildMobileBrowserUserAgent(chromiumVersion?: string): string {
 }
 
 /**
+ * Builds a clean tablet Chromium User-Agent string for tablet viewport
+ * emulation without leaking Electron or Edzet tokens.
+ */
+export function buildTabletBrowserUserAgent(chromiumVersion?: string): string {
+  const major = extractChromiumMajorVersion(chromiumVersion);
+  return `Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
+/**
  * Formats an Accept-Language header list from an OS/Electron locale string
  * (e.g. "en-US" -> "en-US,en").
  */

@@ -274,32 +274,11 @@ test('Domain 2 #3: SidebarUsage force-refreshes usage on onProvidersSynced after
   await waiter
   assert.equal(detectCalls, 1, 'whenHarnessesReady must share the active detection without issuing a duplicate call')
 
-  const sidebarSrc = read('../src/lib/components/SidebarUsage.svelte')
-  assert.doesNotMatch(sidebarSrc, /providerSignature/, 'must not suppress usage refresh via ID-only providerSignature')
-  assert.match(sidebarSrc, /onProvidersSynced\(\(\) => \{\s*void assistant\.whenHarnessesReady\(\)\.finally/)
-  assert.match(sidebarSrc, /void refresh\(true\)/)
-  assert.match(sidebarSrc, /await refreshUsage\(\)/)
-})
-
-// ---- Domain 2 #4, #6, #7: BenchmarkView & SetupPanel & Arena fixes ----
-
-test('Domain 2 #4, #6, #7: BenchmarkView refreshes background finished runs, keys Arena by summary.id, and handles empty/error states', () => {
-  const benchSrc = read('../src/lib/components/BenchmarkView.svelte')
-  // #4: background finished events still refreshRuns() even when viewing another run
-  assert.match(benchSrc, /if \(event\.phase === 'finished'\)/)
-  assert.match(benchSrc, /if \(event\.runId === summary\?\.id\)[\s\S]*?else \{\s*void refreshRuns\(\)/)
-  // #4: open(id) syncs runs entry with fresh detail.summary
-  assert.match(benchSrc, /const idx = runs\.findIndex\(run => run\.id === fresh\.id\)/)
-  // #6: catalog loading state with Retry action
-  assert.match(benchSrc, /let catalogLoading = \$state\(true\)/)
-  assert.match(benchSrc, /onclick=\{\(\) => void loadCatalog\(\)\}[\s\S]*?Retry/)
-  // #7: Arena keyed by summary.id
-  assert.match(benchSrc, /\{#key summary\.id\}<Arena /)
-
-  const setupPanelSrc = read('../src/lib/components/benchmark/SetupPanel.svelte')
-  // #6: per-harness loading state distinguishes loading from resolved empty models
-  assert.match(setupPanelSrc, /let modelLoading = \$state<Record<string, boolean>>\(\{\}\)/)
-  assert.match(setupPanelSrc, /\{:else if !rows\.length\}<span class="note">No models available<\/span>/)
+  const usageSrc = read('../src/lib/components/UsagePanel.svelte')
+  assert.doesNotMatch(usageSrc, /providerSignature/, 'must not suppress usage refresh via ID-only providerSignature')
+  assert.match(usageSrc, /onProvidersSynced\(\(\) => \{\s*void assistant\.whenHarnessesReady\(\)\.finally/)
+  assert.match(usageSrc, /void refresh\(true\)/)
+  assert.match(usageSrc, /await refreshUsage\(\)/)
 })
 
 // ---- Domain 2 #8: SkillsManager outside click does not steal focus back to trigger ----

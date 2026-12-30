@@ -3,6 +3,7 @@
   import { chromeShader } from '../ui/chromeShader'
   import { Tooltip as BitsTooltip } from 'bits-ui'
   import {
+    Activity,
     BookMarked,
     BookOpen,
     FileDown,
@@ -13,6 +14,8 @@
     MessageSquare,
     Minimize2,
     Palette,
+    Puzzle,
+    SlidersHorizontal,
   } from '@lucide/svelte'
   import { onMount, untrack } from 'svelte'
   import BottomChat from '../ai/BottomChat.svelte'
@@ -33,11 +36,13 @@
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import ContextMenu from './ContextMenu.svelte'
+  import ControlsPanel from './ControlsPanel.svelte'
   import DocumentTree from './DocumentTree.svelte'
   import Modal from './Modal.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
   import PluginPanel from './PluginPanel.svelte'
   import ToolPanelBody from './ToolPanelBody.svelte'
+  import UsagePanel from './UsagePanel.svelte'
 
   let { panelId }: { panelId: DetachablePanelId } = $props()
 
@@ -57,6 +62,8 @@
 
   const panelTitle = $derived.by(() => {
     if (panelId === 'files') return 'Projects'
+    if (panelId === 'usage') return t('usageTitle')
+    if (panelId === 'controls') return t('controlsPanel')
     if (panelId === 'chat') return 'Chat'
     if (panelId === 'outline') return t('outlinePanel')
     if (panelId === 'dictionary') return t('dhivehiDictionary')
@@ -64,12 +71,16 @@
     if (panelId === 'history') return 'History'
     if (panelId === 'export') return 'Export'
     if (panelId === 'appearance') return 'Appearance'
+    if (panelId === 'canvas-options') return 'Canvas Options'
+    if (panelId === 'plugin-menu') return 'Plugin Actions'
     if (panelId === 'browser') return 'Browser'
     return matchedPlugin?.title ?? panelId.slice('plugin:'.length)
   })
 
   const PanelIcon = $derived.by(() => {
     if (panelId === 'files') return FolderOpen
+    if (panelId === 'usage') return Activity
+    if (panelId === 'controls') return SlidersHorizontal
     if (panelId === 'chat') return MessageSquare
     if (panelId === 'outline') return ListTree
     if (panelId === 'dictionary') return BookOpen
@@ -77,6 +88,8 @@
     if (panelId === 'history') return History
     if (panelId === 'export') return FileDown
     if (panelId === 'appearance') return Palette
+    if (panelId === 'canvas-options') return SlidersHorizontal
+    if (panelId === 'plugin-menu') return Puzzle
     if (panelId === 'browser') return Globe
     return resolvePluginIcon(matchedPlugin?.icon, 'PanelRight')
   })
@@ -220,7 +233,7 @@
         <div
           class="detached-body"
           class:flush={panelId === 'files'}
-          class:tool-pad={panelId === 'history' || panelId === 'export' || panelId === 'appearance'}
+          class:tool-pad={panelId === 'history' || panelId === 'export' || panelId === 'appearance' || panelId === 'canvas-options' || panelId === 'plugin-menu'}
           class:appearance-bg={panelId === 'appearance'}
         >
           {#if panelId === 'files'}
@@ -233,6 +246,10 @@
               onimport={() => {}}
               onexported={() => {}}
             />
+          {:else if panelId === 'usage'}
+            <UsagePanel />
+          {:else if panelId === 'controls'}
+            <ControlsPanel onselect={() => { setupOpen = true }} />
           {:else if panelId === 'outline'}
             <OutlinePanel headings={outlineHeadings} onjump={() => {}} />
           {:else if panelId === 'dictionary'}
@@ -247,7 +264,7 @@
             {:else}
               <p class="detached-status" role="status">Loading Citations…</p>
             {/if}
-          {:else if panelId === 'history' || panelId === 'export' || panelId === 'appearance'}
+          {:else if panelId === 'history' || panelId === 'export' || panelId === 'appearance' || panelId === 'canvas-options' || panelId === 'plugin-menu'}
             <ToolPanelBody tool={panelId} onclose={() => void handleDockBack()} />
           {:else if isPluginPanel(panelId)}
             {#if recorderFeature.enabled && isRecorderPanelKey(matchedPlugin?.key)}

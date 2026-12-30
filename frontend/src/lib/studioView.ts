@@ -1,11 +1,10 @@
-// Studio views are full-canvas utility views (Plugins, Benchmark, Settings). One shows at a time, inside the
+// Studio views are full-canvas utility views (Plugins, Settings). One shows at a time, inside the
 // main content area under the top bar, and nothing else is highlighted while it shows.
 // A new view is one entry here plus its component in App.svelte.
 
 export const studioViews = {
   settings: { title: 'Settings', toggleId: 'settings-toggle' },
   plugins: { title: 'Plugins', toggleId: 'plugins-toggle' },
-  benchmark: { title: 'Benchmark', toggleId: 'benchmark-toggle' },
 } as const satisfies Record<string, { title: string; toggleId: string }>
 
 export type StudioViewId = keyof typeof studioViews
