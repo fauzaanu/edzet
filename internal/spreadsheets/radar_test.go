@@ -52,6 +52,7 @@ func (tc radarCase) source() (*Workbook, Chart) {
 }
 
 func TestRadarReference(t *testing.T) {
+	t.Parallel()
 	for _, tc := range radarCases(t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			wb, c := tc.source()
@@ -121,6 +122,7 @@ func TestRadarReference(t *testing.T) {
 }
 
 func TestRadarGaps(t *testing.T) {
+	t.Parallel()
 	// The seam from D to A stays intact, but neither side of B is joined.
 	if path, closed := radarPath([]string{"A", "", "C", "D"}); closed || path != "MC LD LA" {
 		t.Fatal(path)
@@ -143,6 +145,7 @@ func TestRadarGaps(t *testing.T) {
 }
 
 func TestRadarRejects(t *testing.T) {
+	t.Parallel()
 	wb, c := radarCases(t)[0].source()
 	for _, ref := range []string{"A1:A5", "A1:C3", "A1:C66", "A1:N5"} {
 		invalid := c
@@ -167,6 +170,7 @@ func TestRadarRejects(t *testing.T) {
 }
 
 func TestRadarDisjointSigned(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Source", true)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{"B4": "Item", "D4": "Cost", "B5": "Y", "B7": "Y", "C6": "99", "D5": "-4", "D6": "=-2", "D7": "=1/0"}
@@ -194,6 +198,7 @@ func TestRadarDisjointSigned(t *testing.T) {
 }
 
 func TestRadarExtremeScale(t *testing.T) {
+	t.Parallel()
 	scale := radarScale([]chartColumn{{values: []float64{-math.MaxFloat64, math.MaxFloat64}, gaps: []string{"", ""}}})
 	for i, v := range scale.Ticks {
 		if math.Abs(scale.Position(v)-float64(i)/4) > 1e-12 || math.IsNaN(scale.Position(v)) {

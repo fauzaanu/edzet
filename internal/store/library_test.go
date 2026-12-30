@@ -8,6 +8,7 @@ import (
 )
 
 func TestValidatePresentationTemplate(t *testing.T) {
+	t.Parallel()
 	s, err := Open(t.Context(), t.TempDir()+"/test.db")
 	if err != nil {
 		t.Fatal(err)

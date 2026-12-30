@@ -39,6 +39,7 @@ func fencedExamples(text string) (out []struct{ lang, body string }) {
 
 // Every rich document example a bundled skill teaches must parse cleanly.
 func TestBundledSkillExamplesParseWithoutWarnings(t *testing.T) {
+	t.Parallel()
 	counts := map[string]int{}
 	documents := 0
 	for _, source := range plugins.BundledSkills() {

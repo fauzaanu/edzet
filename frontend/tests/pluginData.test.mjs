@@ -21,7 +21,11 @@ const all = revision => [
   manifest('reader', { revision, permissions: ['editor:read'] }),
   manifest('online', { revision, permissions: ['network'] }),
 ]
-const pattern = size => Uint8Array.from({ length: size }, (_, index) => (index * 31 + (index >> 11)) & 255)
+const pattern = size => {
+  const out = new Uint8Array(size)
+  for (let i = 0; i < size; i++) out[i] = (i * 31 + (i >> 11)) & 255
+  return out
+}
 const lines = events => new Response(events.map(event => JSON.stringify(event) + '\n').join(''),
   { headers: { 'Content-Type': 'application/x-ndjson' } })
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })

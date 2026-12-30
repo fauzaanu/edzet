@@ -178,6 +178,7 @@ func TestStdioRunsHeadlessIndexDataAndWasmTools(t *testing.T) {
 // A long webview tool keeps its MCP call alive with heartbeats, and a client
 // that sent a progressToken receives them as notifications/progress.
 func TestPluginToolProgressReachesTheMCPClient(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	s, err := store.Open(ctx, dir)

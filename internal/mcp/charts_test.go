@@ -83,6 +83,7 @@ func TestChartToolsFullStdio(t *testing.T) {
 }
 
 func TestChartToolsHybridAccessAndFollow(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	ctx := t.Context()
 	doc, err := w.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{Title: "Chart follow", SheetName: "Data"})
@@ -200,6 +201,7 @@ func TestChartToolsHybridAccessAndFollow(t *testing.T) {
 }
 
 func TestChartCatalogMatchesRegistry(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	full := catalog(t, overHTTP(t, loop.URL+"?mode=full", loop.Token))
 	hybrid := overHTTP(t, loop.URL, loop.Token)

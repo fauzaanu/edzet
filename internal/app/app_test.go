@@ -14,15 +14,33 @@ import (
 	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/store"
+	"edzet/internal/testutil"
 )
 
-func workspaceFixture(t *testing.T) (*Workspace, *[]WorkspaceChangedEvent, string) {
+var appDBTemplate testutil.WorkspaceDBTemplate
+
+func openSeededStore(t testing.TB, dir string) *store.Store {
 	t.Helper()
-	dir := t.TempDir()
+	if _, err := os.Stat(filepath.Join(dir, "workspace.sqlite")); os.IsNotExist(err) {
+		appDBTemplate.Seed(t, dir, func(ctx context.Context, d string) error {
+			s, err := store.Open(ctx, d)
+			if err != nil {
+				return err
+			}
+			return s.Close()
+		})
+	}
 	s, err := store.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return s
+}
+
+func workspaceFixture(t *testing.T) (*Workspace, *[]WorkspaceChangedEvent, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := openSeededStore(t, dir)
 	t.Cleanup(func() { _ = s.Close() })
 	events := []WorkspaceChangedEvent{}
 	w := NewWorkspace(s, EventPublisher(func(event WorkspaceChangedEvent) {
@@ -61,6 +79,7 @@ func checkError(t *testing.T, got error, code model.ErrorCode) {
 }
 
 func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Edzet")
@@ -130,6 +149,7 @@ func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 }
 
 func TestFolderNestingRejectedEverywhere(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Flat")
@@ -172,6 +192,7 @@ func TestFolderNestingRejectedEverywhere(t *testing.T) {
 }
 
 func TestRevisionRestoreKeepsLegacyDetails(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Writing")
@@ -217,6 +238,7 @@ func TestRevisionRestoreKeepsLegacyDetails(t *testing.T) {
 }
 
 func TestSearchAndDuplicateDocuments(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Search")
@@ -267,6 +289,7 @@ func TestSearchAndDuplicateDocuments(t *testing.T) {
 }
 
 func TestLibrarySettingsAndBatch(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Library")
@@ -382,6 +405,7 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 }
 
 func TestExportDestinations(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, dir := workspaceFixture(t)
 	project := createProject(t, w, "Exports")
@@ -424,6 +448,7 @@ func TestExportDestinations(t *testing.T) {
 }
 
 func TestLegacyCustomDocumentsAndPlainAIContext(t *testing.T) {
+	t.Parallel()
 	w, _, _ := workspaceFixture(t)
 	ctx := t.Context()
 	project := createProject(t, w, "Research")

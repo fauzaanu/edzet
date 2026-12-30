@@ -10,6 +10,7 @@ import (
 )
 
 func TestXLSXIndependentPointFills(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_colors.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +70,7 @@ func TestXLSXIndependentPointFills(t *testing.T) {
 }
 
 func TestXLSXExplicitPalettes(t *testing.T) {
+	t.Parallel()
 	for _, mark := range []string{"column", "horizontal", "area", "line", "pie", "doughnut", "combo", "bubble", "scatter"} {
 		wb := NewWorkbook("Test", false)
 		sheet := wb.Sheets[0]

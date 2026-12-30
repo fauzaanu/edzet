@@ -37,6 +37,7 @@ func pluginSession(t *testing.T, m *Manager, id, permissions string, files map[s
 }
 
 func TestPluginDBLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []string{ScopeGlobal, ScopeVault} {
 		t.Run(scope, func(t *testing.T) {
 			m, _ := newManager(t)
@@ -131,6 +132,7 @@ func TestPluginDBLifecycle(t *testing.T) {
 }
 
 func TestPluginDBSecurity(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	db, ctx := m.DB(), t.Context()
 	s := pluginSession(t, m, "alpha", `"database","storage"`, nil)
@@ -209,6 +211,7 @@ func TestPluginDBSecurity(t *testing.T) {
 }
 
 func TestPluginDBPaths(t *testing.T) {
+	t.Parallel()
 	for _, part := range []string{"plugins-data", "alpha", "db", "main.sqlite", "main.sqlite-wal", "main.sqlite-shm", "main.sqlite-journal", "hardlink", "directory", "oversize"} {
 		t.Run(part, func(t *testing.T) {
 			m, _ := newManager(t)
@@ -256,6 +259,7 @@ func TestPluginDBPaths(t *testing.T) {
 }
 
 func TestPluginDBLimitsAndCleanup(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	s := pluginSession(t, m, "alpha", `"database"`, nil)
 	db, ctx := m.DB(), t.Context()
@@ -310,6 +314,7 @@ func TestPluginDBLimitsAndCleanup(t *testing.T) {
 }
 
 func TestPluginDBRevokeInFlight(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	s := pluginSession(t, m, "running", `"database"`, nil)
 	db := m.DB()

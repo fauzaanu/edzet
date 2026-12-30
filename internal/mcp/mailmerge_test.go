@@ -16,6 +16,7 @@ import (
 )
 
 func TestMailMergeSearchDiscoveryAndBudget(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 
@@ -88,6 +89,7 @@ func TestMailMergeSearchDiscoveryAndBudget(t *testing.T) {
 }
 
 func TestMailMergeReadOnlyGrants(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	rw := overHTTP(t, loop.URL, loop.Token)
 	doc := newDoc(t, rw, `{"title":"RO Template","body":"Hello {{recipient_name}}."}`)
@@ -128,6 +130,7 @@ func TestMailMergeReadOnlyGrants(t *testing.T) {
 }
 
 func TestMailMergeBlockEditAndSyntaxTopic(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 
@@ -167,6 +170,7 @@ func TestMailMergeBlockEditAndSyntaxTopic(t *testing.T) {
 }
 
 func TestMailMergeEndToEndWorkflow(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, dataDir := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 

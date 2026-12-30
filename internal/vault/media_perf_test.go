@@ -10,6 +10,7 @@ import (
 )
 
 func TestMediaMiddlewareETagAnd304(t *testing.T) {
+	t.Parallel()
 	root1 := t.TempDir()
 	disk1 := require[*vault.Disk](t)(vault.Open(root1))
 	defer disk1.Close()

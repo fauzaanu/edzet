@@ -60,6 +60,7 @@ func naiveMediaUsers(t *testing.T, w *Workspace, project, path string) []string 
 }
 
 func TestMediaReferencesMatchAFullScan(t *testing.T) {
+	t.Parallel()
 	w, project := mediaWorkspace(t)
 	ctx := t.Context()
 	media := map[string]string{}
@@ -190,6 +191,7 @@ func BenchmarkListMedia(b *testing.B) {
 
 // The one-call listing the sidebar loads must equal the per-folder listings.
 func TestListProjectDocumentsMatchesPerFolderListings(t *testing.T) {
+	t.Parallel()
 	w, project := mediaWorkspace(t)
 	ctx := t.Context()
 	var folders []model.Folder
@@ -250,6 +252,7 @@ func TestListProjectDocumentsMatchesPerFolderListings(t *testing.T) {
 }
 
 func TestCanvasMediaOrphanProtectionAndForceDelete(t *testing.T) {
+	t.Parallel()
 	w, project := mediaWorkspace(t)
 	ctx := t.Context()
 
@@ -323,6 +326,7 @@ func TestCanvasMediaOrphanProtectionAndForceDelete(t *testing.T) {
 }
 
 func TestImportMediaBackgroundSidebarVault(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {

@@ -119,6 +119,7 @@ func collectAllVisualPages(t *testing.T, out AnalysisOutput, index int) (*Analys
 }
 
 func TestAnalysisVisualMultiPageReassemblyMatchesDistributionStats(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	// 1,650 data rows spans multiple pages for 2 value fields + weight (limit = 4800/4 = 1200).
 	const dataRows = 1650
@@ -327,6 +328,7 @@ func TestAnalysisVisualMultiPageReassemblyMatchesDistributionStats(t *testing.T)
 }
 
 func TestAnalysisVisualWorstCase16FieldJSONBudget(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	// 4 group columns (256-byte labels filled with '<', expanding 6x to \u003c in JSON),
 	// 16 value columns with maximum-length finite floats, 1 weight column, 600 rows.
@@ -415,6 +417,7 @@ func TestAnalysisVisualWorstCase16FieldJSONBudget(t *testing.T) {
 }
 
 func TestAnalysisVisualStrictGroupBoundariesAndTypedKeys(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	// Distinct typed keys that could collide if untyped: empty, "", "1", 1, 0/-0, TRUE, #N/A, Dhivehi text.
 	rows := [][]string{
@@ -500,6 +503,7 @@ func TestAnalysisVisualStrictGroupBoundariesAndTypedKeys(t *testing.T) {
 }
 
 func TestAnalysisVisualMissingSemanticsAndMethods(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	rows := [][]string{
 		{"X", "Y", "W"},
@@ -596,6 +600,7 @@ func (c *countdownCancelContext) Err() error {
 }
 
 func TestAnalysisVisualContextCancellation(t *testing.T) {
+	t.Parallel()
 	rows := make([][]string, 0, 1025)
 	rows = append(rows, []string{"X", "Y"})
 	for i := 0; i < 1024; i++ {
@@ -630,6 +635,7 @@ func TestAnalysisVisualContextCancellation(t *testing.T) {
 }
 
 func TestVisualHelpersParity(t *testing.T) {
+	t.Parallel()
 	// Verify matchesAnalysisLabel matches analysisLabel across all Value kinds.
 	samples := []Value{
 		{},

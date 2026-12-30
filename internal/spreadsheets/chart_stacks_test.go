@@ -6,6 +6,7 @@ import (
 )
 
 func TestSignedChartStacks(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{
@@ -53,6 +54,7 @@ func TestSignedChartStacks(t *testing.T) {
 }
 
 func TestChartStackOverflow(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{"B1": "1e308", "C1": "1e308"}

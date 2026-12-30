@@ -13,6 +13,7 @@ import (
 )
 
 func TestDesignRenderBridgeLifecycle(t *testing.T) {
+	t.Parallel()
 	calls := make(chan DesignRenderNotice, 2)
 	b := NewDesignRenderBridge(func(n DesignRenderNotice) { calls <- n })
 	req := designRenderRequest{Scene: design.NewScene("ig-square", 0, 0), Format: "png", Scale: 1}
@@ -63,6 +64,7 @@ func TestDesignRenderBridgeLifecycle(t *testing.T) {
 }
 
 func TestDesignRenderMediaIsScoped(t *testing.T) {
+	t.Parallel()
 	w, _, project, _ := canvasTestWorkspace(t)
 	const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLNsAAAAASUVORK5CYII="
 	path, err := w.ImportMediaBytes("art.png", pixel)

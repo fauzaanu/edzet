@@ -14,6 +14,7 @@ import (
 )
 
 func TestFileLayoutKeepsUnknownKeys(t *testing.T) {
+	t.Parallel()
 	input := "---\nedzet: 1\ntitle: Notes\nkeep: {a: 1}\n# about the layout\nedzet_layout:\n  dialect: 2\n  page: {size: A4}\n  future: [x, 2]\n---\n\nBody\n"
 	file := require[vault.File](t)(vault.Parse("Notes.edzet", []byte(input)))
 	got := string(file.Layout())
@@ -53,6 +54,7 @@ func TestFileLayoutKeepsUnknownKeys(t *testing.T) {
 // Files of every format that the app reads but does not change keep every
 // byte, and documents saved through the app keep their unknown keys.
 func TestLayoutRoundTripThroughWorkspace(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx := t.Context()
 	files := map[string]string{
@@ -136,6 +138,7 @@ func TestLayoutRoundTripThroughWorkspace(t *testing.T) {
 }
 
 func TestNewDocumentsUseDialectTwoAndPresets(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx := t.Context()
 	plain := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: opened.Workspace.ID, Title: "Plain", Body: "Text"}))
@@ -183,6 +186,7 @@ func TestNewDocumentsUseDialectTwoAndPresets(t *testing.T) {
 }
 
 func TestPortableProfileSnapshot(t *testing.T) {
+	t.Parallel()
 	file := require[vault.File](t)(vault.Parse("Profile.edzet", []byte("---\nedzet: 1\ntitle: Profile\n---\n\n# Title\n")))
 	raw := json.RawMessage(`{"dialect":2,"profile":{"defaults":{},"id":"review","name":"Review","styles":{"Heading1":{"dvFont":"MV Waheed"}}}}`)
 	check(t, file.SetLayout(raw))

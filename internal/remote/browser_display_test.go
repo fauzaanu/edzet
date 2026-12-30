@@ -56,6 +56,7 @@ func (b *testDisplay) RemoteInput(_ context.Context, doc string, tab browser.Tab
 }
 
 func TestBrowserDisplay(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -240,6 +241,7 @@ func (b *testDisplayV2) RemoteKeyInput(_ context.Context, doc string, tab browse
 }
 
 func TestBrowserDisplayV2Features(t *testing.T) {
+	t.Parallel()
 	peer, disconnect := context.WithCancel(t.Context())
 	defer disconnect()
 	w := workspace(t)

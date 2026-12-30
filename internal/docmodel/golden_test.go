@@ -137,6 +137,7 @@ func goldenCases(t *testing.T) []string {
 }
 
 func TestGolden(t *testing.T) {
+	t.Parallel()
 	for _, name := range goldenCases(t) {
 		t.Run(name, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/" + name + ".edzet")
@@ -165,6 +166,7 @@ func TestGolden(t *testing.T) {
 }
 
 func TestExampleReportsHaveNoWarnings(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"report", "letter-dv"} {
 		data, _ := os.ReadFile("testdata/" + name + ".edzet")
 		out := render(splitCase(t, data))
@@ -175,6 +177,7 @@ func TestExampleReportsHaveNoWarnings(t *testing.T) {
 }
 
 func TestSecurityFixture(t *testing.T) {
+	t.Parallel()
 	data, _ := os.ReadFile("testdata/security.edzet")
 	out := render(splitCase(t, data))
 	html := out.HTML

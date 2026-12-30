@@ -14,6 +14,7 @@ import (
 )
 
 func TestCanonicalPermissionsAndManifestHardening(t *testing.T) {
+	t.Parallel()
 	perms := CanonicalPermissions()
 	if len(perms) != 18 {
 		t.Fatalf("expected 18 canonical permissions, got %d", len(perms))
@@ -70,6 +71,7 @@ func TestCanonicalPermissionsAndManifestHardening(t *testing.T) {
 }
 
 func TestValidateToolInput(t *testing.T) {
+	t.Parallel()
 	schema := map[string]any{
 		"type":                 "object",
 		"required":             []any{"title", "count"},
@@ -104,6 +106,7 @@ func TestValidateToolInput(t *testing.T) {
 }
 
 func TestHeadlessToolsAndPacksAndDocumentKinds(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	dir := writePlugin(t, `{
 		"apiVersion": 1,
@@ -177,6 +180,7 @@ func TestHeadlessToolsAndPacksAndDocumentKinds(t *testing.T) {
 }
 
 func TestVaultScopeOverridesAndScopedSettings(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	globalDir := writePlugin(t, `{"id":"global-one","name":"Global One"}`, nil)
 	if _, err := manager.AddLocal(globalDir); err != nil {
@@ -246,6 +250,7 @@ func TestVaultScopeOverridesAndScopedSettings(t *testing.T) {
 }
 
 func TestDependenciesCheckedOnEnable(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	depDir := writePlugin(t, `{"id":"base-lib","name":"Base Lib"}`, nil)
 	if _, err := manager.AddLocal(depDir); err != nil {
@@ -275,6 +280,7 @@ func TestDependenciesCheckedOnEnable(t *testing.T) {
 }
 
 func TestAllBundledManifestsHaveIconsAndCanonicalPermissions(t *testing.T) {
+	t.Parallel()
 	manager := NewManager(t.TempDir(), nil)
 	list, err := manager.List()
 	if err != nil {
@@ -301,6 +307,7 @@ func TestAllBundledManifestsHaveIconsAndCanonicalPermissions(t *testing.T) {
 }
 
 func TestPreviewUpdateAndPinRef(t *testing.T) {
+	t.Parallel()
 	fixtures := t.TempDir()
 	bare := filepath.Join(fixtures, "hello.git")
 	work := filepath.Join(fixtures, "work")
@@ -364,6 +371,7 @@ func TestPreviewUpdateAndPinRef(t *testing.T) {
 // An MCP client can write a plugin but cannot run it: enabling waits for the
 // user, and a file written over MCP pauses the plugin again.
 func TestMCPCannotRunUnreviewedCode(t *testing.T) {
+	t.Parallel()
 	manager, events := newManager(t)
 	created, err := manager.Create(CreateInput{ID: "word-goal", Name: "Word Goal", EntryCode: "export function activate() {}\n", Enabled: true})
 	if err != nil || created.Enabled || !created.PendingReview {
@@ -426,6 +434,7 @@ func TestMCPCannotRunUnreviewedCode(t *testing.T) {
 }
 
 func TestDuplicateRegistryEntryIsReported(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -450,6 +459,7 @@ func TestDuplicateRegistryEntryIsReported(t *testing.T) {
 }
 
 func TestInstallRefusesIDOfVaultPlugin(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	vault, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -468,6 +478,7 @@ func TestInstallRefusesIDOfVaultPlugin(t *testing.T) {
 }
 
 func TestSafeModePausesThirdPartyPlugins(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -522,6 +533,7 @@ func TestSafeModePausesThirdPartyPlugins(t *testing.T) {
 }
 
 func TestSettingsSchemaSectionsGroupsAndConditions(t *testing.T) {
+	t.Parallel()
 	m, err := parseManifest([]byte(`{"id":"p1","name":"P1","settingsSchema":[
 		{"key":"sync","label":"Sync","type":"boolean","section":" Sync ","group":"Account"},
 		{"key":"provider","label":"Provider","type":"select","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}],"section":"Sync"},

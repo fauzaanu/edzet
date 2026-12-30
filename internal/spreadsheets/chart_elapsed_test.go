@@ -7,6 +7,7 @@ import (
 )
 
 func TestChartElapsed(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Series", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{"A1": "Date", "B1": "Visitors", "A2": "2024-01-01", "A3": "2024-01-02", "A4": "2024-01-02", "A5": "2024-01-06", "A6": "2024-01-11", "B2": "1", "B3": "4", "B4": "2", "B6": "6"}

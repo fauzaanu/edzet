@@ -20,6 +20,7 @@ import (
 )
 
 func TestVaultMediaExport(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	disk, err := vault.Open(root)
 	if err != nil {
@@ -136,6 +137,7 @@ func testPNG(t testing.TB, width, height int) []byte {
 }
 
 func TestRepeatedImageIsEncodedOnceAndStaysCapped(t *testing.T) {
+	t.Parallel()
 	disk, err := vault.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +193,7 @@ func TestRepeatedImageIsEncodedOnceAndStaysCapped(t *testing.T) {
 
 // The renderer built per export must render exactly like the full engine.
 func TestExportRendererMatchesTheMarkdownEngine(t *testing.T) {
+	t.Parallel()
 	body := "# Heading\n\nText with **bold**, ~~struck~~, ==marked==, `code` and a hard\nwrap. ދިވެހި ލިޔުން\n\n" +
 		"- [x] done\n- [ ] todo\n\n1. one\n2. two\n\n| A | B |\n| :-- | --: |\n| 1 | 2 |\n\n> quote\n\n```go\nfmt.Println(\"<x>\")\n```\n\n" +
 		"<div>raw</div>\n\n[link](https://example.com) <https://example.org> www.example.net [bad](javascript:alert(1))\n\n" +

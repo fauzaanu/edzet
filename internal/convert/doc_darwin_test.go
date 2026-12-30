@@ -42,6 +42,7 @@ func odtFixture(tb testing.TB, contentBytes int) []byte {
 }
 
 func TestVerifiedODTIsStoredInAnOwnerOnlyFile(t *testing.T) {
+	t.Parallel()
 	data := odtFixture(t, 64<<10)
 	parts, err := archiveParts(data)
 	if err != nil {

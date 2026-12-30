@@ -23,6 +23,7 @@ type fixture struct {
 
 // TestFormulaFixtures runs the cases shared with the TypeScript engine.
 func TestFormulaFixtures(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/formulas.json")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +103,7 @@ func checkValue(t *testing.T, ref string, got Value, want any) {
 }
 
 func TestReferences(t *testing.T) {
+	t.Parallel()
 	for col, name := range map[int]string{0: "A", 25: "Z", 26: "AA", 701: "ZZ", 702: "AAA", 16383: "XFD"} {
 		if ColumnName(col) != name || ColumnIndex(name) != col {
 			t.Errorf("column %d <-> %s", col, name)
@@ -141,6 +143,7 @@ func TestReferences(t *testing.T) {
 }
 
 func TestNumberText(t *testing.T) {
+	t.Parallel()
 	for n, want := range map[float64]string{0: "0", 1: "1", -2.5: "-2.5", 0.1 + 0.2: "0.3", 1e21: "1e+21", 123456789012: "123456789012",
 		0.000001: "0.000001", 1.5e-7: "1.5e-7", 1.0 / 3: "0.333333333333333"} {
 		if got := NumberText(n); got != want {
@@ -156,6 +159,7 @@ func TestNumberText(t *testing.T) {
 }
 
 func TestEvaluateLargeSparseRange(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	cells := wb.Sheets[0].Cells
 	for i := 1; i <= 5000; i++ {
@@ -179,6 +183,7 @@ func TestEvaluateLargeSparseRange(t *testing.T) {
 func itoa(n int) string { return strings.TrimSpace(NumberText(float64(n))) }
 
 func TestDateSerial1900And1904(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		iso    string
 		serial float64
@@ -217,6 +222,7 @@ func TestDateSerial1900And1904(t *testing.T) {
 }
 
 func TestEvaluatorOptionsAndStandalone(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	fixed := time.Date(2026, 5, 10, 14, 30, 0, 0, time.UTC)
 	d1904 := true
@@ -245,6 +251,7 @@ func TestEvaluatorOptionsAndStandalone(t *testing.T) {
 }
 
 func TestSubtotalHiddenRows(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -274,6 +281,7 @@ func TestSubtotalHiddenRows(t *testing.T) {
 }
 
 func TestWave2VolatileAndDate1904(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	fixed := time.Date(2026, 5, 10, 14, 30, 0, 0, time.UTC)
 	seq := []float64{0.0, 0.5, 0.9999}
@@ -341,6 +349,7 @@ func TestWave2VolatileAndDate1904(t *testing.T) {
 }
 
 func TestWave4DynamicArraysBoundsAndSpills(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{

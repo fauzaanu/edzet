@@ -9,6 +9,7 @@ import (
 )
 
 func TestXLSXIndependentRowCharts(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_rows.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestXLSXIndependentRowCharts(t *testing.T) {
 }
 
 func TestXLSXRowsScaleAndDateAxis(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("View", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"A1": "Day", "B1": "45000", "C1": "45010", "D1": "45011", "A2": "Sales", "B2": "1", "C2": "2", "D2": "5", "A3": "Fees", "B3": "2", "C3": "4", "D3": "6"}
@@ -85,6 +87,7 @@ func TestXLSXRowsScaleAndDateAxis(t *testing.T) {
 }
 
 func TestXLSXRowExtents(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("History", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"A1": "9", "A50000": "8", "XFD50000": "11"}

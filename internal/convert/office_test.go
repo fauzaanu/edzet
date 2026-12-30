@@ -8,6 +8,7 @@ import (
 )
 
 func TestOfficeXMLRejectsInvalidSourcesBeforeConversion(t *testing.T) {
+	t.Parallel()
 	ods := zipped(t, part("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), part("content.xml", "<document/>"))
 	for _, tc := range []struct {
 		ext  string

@@ -6,6 +6,7 @@ import (
 )
 
 func TestChartPointIdentity(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"column", "horizontal", "pie", "doughnut"} {
 		wb, _ := monthlyCombo()
 		s := wb.Sheets[0]
@@ -52,6 +53,7 @@ func TestChartPointIdentity(t *testing.T) {
 }
 
 func TestChartThemeKeepsSeriesColor(t *testing.T) {
+	t.Parallel()
 	wb, c := monthlyCombo()
 	c.Theme = "ocean"
 	svg := testSVG(t, c, wb.Sheets[0].Cells)

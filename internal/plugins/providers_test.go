@@ -8,6 +8,7 @@ import (
 )
 
 func TestSyncProvidersRules(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	for _, manifest := range []string{
 		`{"id":"acme","name":"Acme","permissions":["ai:provider"]}`,
@@ -76,6 +77,7 @@ func TestSyncProvidersRules(t *testing.T) {
 }
 
 func TestProviderCallTimeoutAndDispatch(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	if _, err := manager.AddLocal(writePlugin(t, `{"id":"acme","name":"Acme","permissions":["ai:provider"]}`, map[string]string{"index.js": ""})); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestLegacyStyleFrontmatterSurvivesOpenAndSave(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := workspaceFixture(t)
 	dir := t.TempDir()

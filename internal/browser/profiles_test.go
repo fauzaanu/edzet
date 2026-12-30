@@ -12,6 +12,7 @@ import (
 )
 
 func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
+	t.Parallel()
 	appData := t.TempDir()
 	store, err := NewProfileStore(appData)
 	if err != nil {

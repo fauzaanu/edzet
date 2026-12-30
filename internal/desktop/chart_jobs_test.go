@@ -45,6 +45,7 @@ func chartJobDesktop(t testing.TB, rows int) (*SpreadsheetService, app.ChartJobR
 }
 
 func TestChartJobDesktopRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	service, req := chartJobDesktop(t, 200)
 	job, err := service.OpenChartJob(ctx, req)
@@ -102,6 +103,7 @@ func BenchmarkChartJobDesktop(b *testing.B) {
 }
 
 func TestChartJobDesktopRetention(t *testing.T) {
+	t.Parallel()
 	service, req := chartJobDesktop(t, 1000)
 	cycle := func() {
 		job, err := service.OpenChartJob(t.Context(), req)

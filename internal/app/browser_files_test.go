@@ -13,6 +13,7 @@ import (
 )
 
 func TestBrowserFilesVaultRoundTripAndOperations(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)
 	dir := opened.Path
@@ -281,6 +282,7 @@ func TestBrowserFilesVaultRoundTripAndOperations(t *testing.T) {
 }
 
 func TestEnsureBrowserDocumentConcurrentAndStrict(t *testing.T) {
+	t.Parallel()
 	w, opened, _ := spreadsheetWorkspace(t)
 	ctx := t.Context()
 	project := opened.Workspace.ID

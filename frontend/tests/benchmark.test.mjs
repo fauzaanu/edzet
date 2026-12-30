@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 
 // helpers.ts reuses the Model Picker grouping, whose provider list is a Svelte store
 // and whose bindings import the desktop runtime: compile runes and stub the runtime.
@@ -32,7 +31,8 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-benchmark', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntimePlugin, svelte({ compilerOptions: { runes: true } })],
+    plugins: [stubRuntimePlugin],
+    svelteOptions: { compilerOptions: { runes: true } },
   })
   h = await server.ssrLoadModule('/src/lib/benchmark/helpers.ts')
 })

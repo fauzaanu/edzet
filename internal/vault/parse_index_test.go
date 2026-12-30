@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseIndexLinksTagsTasksHeadings(t *testing.T) {
+	t.Parallel()
 	body := strings.Join([]string{
 		"# Project Plan #", // 1
 		"",                 // 2
@@ -66,6 +67,7 @@ func TestParseIndexLinksTagsTasksHeadings(t *testing.T) {
 }
 
 func TestParseIndexIgnoresCode(t *testing.T) {
+	t.Parallel()
 	body := strings.Join([]string{
 		"Real [[Alpha]] #real",
 		"```md",
@@ -103,6 +105,7 @@ func TestParseIndexIgnoresCode(t *testing.T) {
 }
 
 func TestParseIndexDhivehiAndUnicode(t *testing.T) {
+	t.Parallel()
 	body := strings.Join([]string{
 		"# ދިވެހި ސުރުޚީ",
 		"މިއީ [[ބަޖެޓް ރިޕޯޓް|ބަޖެޓް]] އަދި [[ނޯޓް#ފުރަތަމަ ބައި]] #ދިވެހި #މަސައްކަތް/ކުރިއަށް",
@@ -142,6 +145,7 @@ func TestParseIndexDhivehiAndUnicode(t *testing.T) {
 }
 
 func TestParseIndexEdges(t *testing.T) {
+	t.Parallel()
 	if got := ParseIndex(""); len(got.Links)+len(got.Tags)+len(got.Tasks)+len(got.Headings) != 0 {
 		t.Fatalf("empty body = %+v", got)
 	}

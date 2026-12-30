@@ -172,6 +172,7 @@ func longTwoGroupWorkbook(x, y []float64) (*Workbook, *Sheet, string) {
 }
 
 func TestInferenceReferenceAccuracy(t *testing.T) {
+	t.Parallel()
 	ref := loadInferenceReference(t)
 	ctx := context.Background()
 
@@ -491,6 +492,7 @@ func TestInferenceReferenceAccuracy(t *testing.T) {
 }
 
 func TestInferenceGuardrailsEdgeCasesAndResampling(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("paired_t rejects unpaired and duplicate PairIDs, reports excluded pairs", func(t *testing.T) {

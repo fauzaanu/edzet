@@ -11,6 +11,7 @@ import (
 // A real signed bundle, zipped the way CI zips it, unpacks and verifies with
 // the production checks, and stops verifying once altered.
 func TestRealBundleRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	app := filepath.Join(dir, "src", "Edzet Electron.app")
 	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {

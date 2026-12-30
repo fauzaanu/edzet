@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigration013FromSchema13(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
@@ -64,6 +65,7 @@ func TestMigration013FromSchema13(t *testing.T) {
 }
 
 func TestRevisionMetadataSummariesAndRunLookup(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := openTestStore(t, t.TempDir())
 	project, err := s.CreateProject(ctx, model.Project{Name: "History"})
@@ -171,6 +173,7 @@ func TestRevisionMetadataSummariesAndRunLookup(t *testing.T) {
 }
 
 func TestRevisionRetentionPruning(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := openTestStore(t, t.TempDir())
 	project, err := s.CreateProject(ctx, model.Project{Name: "Retention"})

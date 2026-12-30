@@ -4,16 +4,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server, lazy, warm
 before(async () => {
   server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-lazy', import.meta.url)),
     root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte()],
+    plugins: [],
     optimizeDeps: { noDiscovery: true },
   })
   ;({ lazy, warm } = await server.ssrLoadModule('/src/lib/lazy.svelte.ts'))

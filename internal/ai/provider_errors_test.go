@@ -192,10 +192,10 @@ while :; do sleep 0.05; done`)
 // An idle CLI fails with a clear message instead of wedging its session (#20).
 func TestIdleClaudeRunFails(t *testing.T) {
 	previous := idleTimeout
-	idleTimeout = 500 * time.Millisecond
+	idleTimeout = 150 * time.Millisecond
 	defer func() { idleTimeout = previous }()
 	writeFakeClaude(t, `printf '%s\n' '{"type":"system","subtype":"init","session_id":"idle-session"}'
-while :; do sleep 0.05; done`)
+while :; do sleep 0.02; done`)
 	run := runClaudeFixture(t, false)
 	if run.Status != "failed" || run.Events[len(run.Events)-1].Text != idleFailure() {
 		t.Fatalf("%s %q", run.Status, run.Events[len(run.Events)-1].Text)
@@ -205,13 +205,13 @@ while :; do sleep 0.05; done`)
 // Steady output keeps a long run alive past the idle timeout.
 func TestActiveRunOutlivesIdleTimeout(t *testing.T) {
 	previous := idleTimeout
-	idleTimeout = 800 * time.Millisecond
+	idleTimeout = 450 * time.Millisecond
 	defer func() { idleTimeout = previous }()
 	writeFakeClaude(t, `i=0
-while [ $i -lt 12 ]; do printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"."}}}'; sleep 0.1; i=$((i+1)); done
-printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done after 1.2s"}'`)
+while [ $i -lt 10 ]; do printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"."}}}'; sleep 0.08; i=$((i+1)); done
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done after 0.8s"}'`)
 	run := runClaudeFixture(t, false)
-	if run.Status != "done" || run.Text != "done after 1.2s" {
+	if run.Status != "done" || run.Text != "done after 0.8s" {
 		t.Fatalf("%s %q", run.Status, run.Text)
 	}
 }

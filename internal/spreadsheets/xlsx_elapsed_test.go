@@ -8,6 +8,7 @@ import (
 )
 
 func TestXLSXIndependentElapsed(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_elapsed.xlsx")
 	if err != nil {
 		t.Fatal(err)

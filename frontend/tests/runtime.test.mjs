@@ -6,8 +6,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 import { hostBridge } from './pluginHarness.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -180,7 +179,7 @@ const take = () => globalThis.__log.splice(0)
 before(async () => {
   server = await createServer({ cacheDir: fileURLToPath(new URL('../node_modules/.vite-runtime', import.meta.url)), root, configFile: false, logLevel: 'silent', appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
-    plugins: [servePlugins, svelte()] })
+    plugins: [servePlugins] })
   ;({ plugins } = await server.ssrLoadModule('/src/lib/plugins/runtime.svelte.ts'))
   ;({ hooks } = await server.ssrLoadModule('/src/lib/plugins/core.svelte.ts'))
   ;({ layout } = await server.ssrLoadModule('/src/lib/stores/layout.svelte.ts'))

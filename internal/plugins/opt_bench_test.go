@@ -38,6 +38,7 @@ func (b barrierSecretBackend) Delete(service, account string) error {
 }
 
 func TestSecretStoreNonBlockingAcrossPlugins(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -91,6 +92,7 @@ func TestSecretStoreNonBlockingAcrossPlugins(t *testing.T) {
 }
 
 func TestManagerRemoveDoesNotBlockIsEnabled(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager(t.TempDir(), nil)
 	entered := make(chan struct{})
 	release := make(chan struct{})

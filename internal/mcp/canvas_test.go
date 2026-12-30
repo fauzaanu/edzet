@@ -10,6 +10,7 @@ import (
 )
 
 func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
+	t.Parallel()
 	loop, workspace, _, _, _ := hybridLoopback(t)
 	events := make(chan ai.Event, 32)
 	loop.SetFollow(func(e ai.Event) { events <- e })
@@ -145,6 +146,7 @@ func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
 }
 
 func TestCanvasMCPAliasNormalizationAndSchemaDocs(t *testing.T) {
+	t.Parallel()
 	loop, workspace, _, _, _ := hybridLoopback(t)
 	loop.SetSubagents(nil)
 	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)

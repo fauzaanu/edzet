@@ -120,6 +120,7 @@ func (p *fakeCDPPeer) serve(t *testing.T) *cdp.ChannelTransport {
 }
 
 func TestCDPBridgeSnapshotActInvalidateWaitEvaluateDialog(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	peer := newFakeCDPPeer()
 
@@ -323,6 +324,7 @@ func TestCDPBridgeSnapshotActInvalidateWaitEvaluateDialog(t *testing.T) {
 }
 
 func TestNewCDPBridgeRejectsNonLoopbackEndpoint(t *testing.T) {
+	t.Parallel()
 	bridge := NewCDPBridge(nil)
 	defer bridge.Close()
 
@@ -333,6 +335,7 @@ func TestNewCDPBridgeRejectsNonLoopbackEndpoint(t *testing.T) {
 }
 
 func TestCDPBridgeDragResizeAppearanceAndUploadRejected(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	peer := newFakeCDPPeer()
 	peer.handle("DOM.resolveNode", func(json.RawMessage) (any, *cdp.ProtocolError) {
@@ -401,6 +404,7 @@ func TestCDPBridgeDragResizeAppearanceAndUploadRejected(t *testing.T) {
 }
 
 func TestCDPBridgeOverlayAndBindingEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	peer := newFakeCDPPeer()
 	tr := peer.serve(t)

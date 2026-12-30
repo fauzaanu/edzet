@@ -23,6 +23,7 @@ func (settingsDriver) ListModels(context.Context) ([]ai.Model, error) {
 }
 
 func TestChatSettings(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	driver := settingsDriver{&phoneDriver{started: make(chan ai.Request, 1), finish: make(chan struct{}, 1)}}

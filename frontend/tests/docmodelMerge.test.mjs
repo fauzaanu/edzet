@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-
+import { createTsLoaderServer as createServer } from './tsLoader.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const testdata = fileURLToPath(new URL('../../internal/docmodel/testdata/', import.meta.url))
 

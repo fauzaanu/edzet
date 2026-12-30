@@ -11,6 +11,7 @@ import (
 )
 
 func TestStreamIncrementalRedactionSplitSecret(t *testing.T) {
+	t.Parallel()
 	const token = "edzet-bearer-0123456789abcdef0123456789abcdef0123456789abcdef01"
 	const secret = "sk-or-v1-secret-9876543210fedcba"
 	var emitted []Event
@@ -72,6 +73,7 @@ func (d *countModelDriver) Run(_ context.Context, _ Request, emit func(Event)) e
 }
 
 func TestRunnerListModelsTTLSingleflight(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(t.TempDir(), nil, nil, nil)
 	defer r.Close()
 	d := &countModelDriver{id: "fast-custom", delay: 40 * time.Millisecond}
@@ -105,6 +107,7 @@ func TestRunnerListModelsTTLSingleflight(t *testing.T) {
 }
 
 func TestRunnerRunsBoundedEviction(t *testing.T) {
+	t.Parallel()
 	r := NewRunner(t.TempDir(), nil, nil, nil)
 	defer r.Close()
 	d := &countModelDriver{id: "evict-drv"}

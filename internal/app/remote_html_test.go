@@ -15,6 +15,7 @@ import (
 )
 
 func TestRemoteHTML(t *testing.T) {
+	t.Parallel()
 	w, id := mediaWorkspace(t)
 	folder, err := w.GetOpenFolder(t.Context())
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 )
 
 func TestXLSXIndependentCrossSheet(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_cross_sheet.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestXLSXIndependentCrossSheet(t *testing.T) {
 }
 
 func TestXLSXCrossSheetDefenses(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_cross_sheet.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +77,7 @@ func TestXLSXCrossSheetDefenses(t *testing.T) {
 }
 
 func TestXLSXCrossSheetDomainChecks(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Board", false)
 	board := wb.Sheets[0]
 	sales := NewSheet("Sales", false)

@@ -29,6 +29,7 @@ func (b *failingBackend) Set(service, account, value string) error {
 }
 
 func TestMigrateOpenRouterKey(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -146,6 +147,7 @@ func TestMigrateOpenRouterKey(t *testing.T) {
 }
 
 func TestExistingRegistryEnablesOpenRouter(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, registryName), []byte(`{"version":1,"plugins":[{"plugin":{"id":"reading-stats","source":"bundled","enabled":true,"revision":2}}]}`), 0o600); err != nil {
 		t.Fatal(err)

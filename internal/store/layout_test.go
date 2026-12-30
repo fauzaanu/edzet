@@ -9,6 +9,7 @@ import (
 // A schema-12 workspace gains the layout column without losing documents,
 // and layouts then round-trip through updates, revisions and restores.
 func TestDocumentLayoutMigrationAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	s := openTestStore(t, dir)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestValidateNavigationURL(t *testing.T) {
+	t.Parallel()
 	allowed := []struct {
 		in   string
 		want string
@@ -56,6 +57,7 @@ func TestValidateNavigationURL(t *testing.T) {
 }
 
 func TestURLPolicyBlocksMCPLoopbackOrigin(t *testing.T) {
+	t.Parallel()
 	policy := NewURLPolicy()
 	if err := policy.BlockLoopbackURL("http://127.0.0.1:49152/mcp"); err != nil {
 		t.Fatalf("BlockLoopbackURL failed: %v", err)
@@ -105,6 +107,7 @@ func TestURLPolicyBlocksMCPLoopbackOrigin(t *testing.T) {
 }
 
 func TestNormalizeAddressInput(t *testing.T) {
+	t.Parallel()
 	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
 
 	cases := []struct {
@@ -156,6 +159,7 @@ func TestNormalizeAddressInput(t *testing.T) {
 }
 
 func TestRedactionHelpers(t *testing.T) {
+	t.Parallel()
 	raw := "Authorization: Bearer super_secret_tok123\nCookie: sid=abc999; pref=dark\nhttps://alice:hunter2@example.com/api?token=xyz&ok=1"
 	redacted := RedactSecrets(raw, "custom-secret-val")
 	for _, leak := range []string{"super_secret_tok123", "abc999", "hunter2", "alice:hunter2"} {
@@ -176,6 +180,7 @@ func TestRedactionHelpers(t *testing.T) {
 }
 
 func TestURLPolicyBlocksAllFourLoopbackBypasses(t *testing.T) {
+	t.Parallel()
 	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
 
 	bypasses := []string{
@@ -247,6 +252,7 @@ func TestURLPolicyBlocksAllFourLoopbackBypasses(t *testing.T) {
 }
 
 func TestCustomSearchURLAndBlockedSchemesNeverFallThroughToSearch(t *testing.T) {
+	t.Parallel()
 	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
 
 	// Both {query} and %s placeholders expand cleanly.
@@ -292,6 +298,7 @@ func TestCustomSearchURLAndBlockedSchemesNeverFallThroughToSearch(t *testing.T) 
 }
 
 func TestValidateFaviconURL(t *testing.T) {
+	t.Parallel()
 	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
 
 	for _, allowed := range []string{

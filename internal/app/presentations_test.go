@@ -16,6 +16,7 @@ import (
 )
 
 func TestPresentationVaultRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -103,6 +104,7 @@ func TestPresentationVaultRoundTrip(t *testing.T) {
 }
 
 func TestEditPresentationPublishesChange(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -140,6 +142,7 @@ func TestEditPresentationPublishesChange(t *testing.T) {
 }
 
 func TestDeckDesignsRegistryAndV2UpgradeSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {

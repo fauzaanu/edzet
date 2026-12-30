@@ -29,6 +29,7 @@ func explainPlan(t *testing.T, s *Store, query string, args ...any) string {
 }
 
 func TestPerformanceQueryPlansAndIndexes(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 
@@ -104,6 +105,7 @@ func TestPerformanceQueryPlansAndIndexes(t *testing.T) {
 }
 
 func TestListDocumentMetaAndSiblingHelpers(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	p := createProject(t, s, "Meta")

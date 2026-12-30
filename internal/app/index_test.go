@@ -103,6 +103,7 @@ func sorted(ids ...string) []string {
 }
 
 func TestVaultIndexFollowsEveryMutation(t *testing.T) {
+	t.Parallel()
 	f := newIndexFixture(t)
 	ctx, w := t.Context(), f.w
 	expectDeltas(t, f, "vault_open:"+f.project)
@@ -282,6 +283,7 @@ func TestVaultIndexFollowsEveryMutation(t *testing.T) {
 }
 
 func TestVaultIndexFollowsDiskChangesAndVaultSwitch(t *testing.T) {
+	t.Parallel()
 	f := newIndexFixture(t)
 	ctx, w := t.Context(), f.w
 	f.deltas()
@@ -358,6 +360,7 @@ func TestVaultIndexFollowsDiskChangesAndVaultSwitch(t *testing.T) {
 }
 
 func TestVaultIndexQueryValidationAndSort(t *testing.T) {
+	t.Parallel()
 	f := newIndexFixture(t)
 	w := f.w
 	b := f.create(t, "b", "", nil)
@@ -384,6 +387,7 @@ func TestVaultIndexQueryValidationAndSort(t *testing.T) {
 
 // Readers and writers share the index without a data race.
 func TestVaultIndexConcurrentReadsAndWrites(t *testing.T) {
+	t.Parallel()
 	f := newIndexFixture(t)
 	w := f.w
 	seed := f.create(t, "Seed", "[[Seed]] #seed\n- [ ] one", nil)

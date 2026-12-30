@@ -50,6 +50,7 @@ func (p editProvider) Call(ctx context.Context, plugin, provider, op string, pay
 }
 
 func TestDesignEditImageLayer(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, dir := hybridLoopback(t)
 	runner := ai.NewRunner(dir, nil, nil, nil)
 	defer runner.Close()
@@ -203,6 +204,7 @@ func (p splitChatProvider) Call(ctx context.Context, plugin, provider, op string
 }
 
 func TestSplitLayersAutoSelectsOnlyNanoBanana3(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, dir := hybridLoopback(t)
 	runner := ai.NewRunner(dir, loop.Grant, nil, nil)
 	defer runner.Close()

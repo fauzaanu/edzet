@@ -12,6 +12,7 @@ import (
 // A chat in a blank folder knows the folder and runs inside it, with or without
 // a project in the request.
 func TestChatRunWorksInTheFolderOnScreen(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, first, _ := spreadsheetWorkspace(t)
 	a := &AI{workspace: w}
@@ -60,6 +61,7 @@ func TestChatRunWorksInTheFolderOnScreen(t *testing.T) {
 }
 
 func TestBrowserGuidanceFollowsChatPermissions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, _ := spreadsheetWorkspace(t)
 	a := &AI{workspace: w}

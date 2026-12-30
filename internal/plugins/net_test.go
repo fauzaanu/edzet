@@ -105,6 +105,7 @@ func netCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
 }
 
 func TestNetProxyAuthenticatesBySessionAndPermission(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -176,6 +177,7 @@ func TestNetProxyAuthenticatesBySessionAndPermission(t *testing.T) {
 }
 
 func TestNetProxyMultipartBody(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -201,6 +203,7 @@ func TestNetProxyMultipartBody(t *testing.T) {
 }
 
 func TestNetProxyRateLimitAndConcurrency(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	release := make(chan struct{})
 	var inFlight atomic.Int32
@@ -267,6 +270,7 @@ func TestNetProxyRateLimitAndConcurrency(t *testing.T) {
 }
 
 func TestNetProxyResponseAndUploadCaps(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 4096))
@@ -331,6 +335,7 @@ func readFrames(t *testing.T, raw []byte) (data []byte, failure string) {
 }
 
 func TestNetProxyStreamsServerSentEvents(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -356,6 +361,7 @@ func TestNetProxyStreamsServerSentEvents(t *testing.T) {
 }
 
 func TestNetProxyBlocksEdzetAndUnsafeAddresses(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	var hits atomic.Int32
 	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -404,6 +410,7 @@ func TestNetProxyBlocksEdzetAndUnsafeAddresses(t *testing.T) {
 }
 
 func TestNetProxyBlocksCDPLoopbackPort(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	var hits atomic.Int32
 	cdpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -476,6 +483,7 @@ func mustPort(t *testing.T, raw string) string {
 }
 
 func TestNetProxyCancelsOnAbortAndRevocation(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	started := make(chan struct{}, 4)
 	gone := make(chan struct{}, 4)
@@ -527,6 +535,7 @@ func TestNetProxyCancelsOnAbortAndRevocation(t *testing.T) {
 }
 
 func TestNetProxyTimeout(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer upstream.Close()
@@ -558,6 +567,7 @@ func (p *pipeRecorder) Write(data []byte) (int, error) {
 }
 
 func TestNetProxyWebSocketRelay(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer ws" {
@@ -720,6 +730,7 @@ func downloadEvents(t *testing.T, recorder *httptest.ResponseRecorder) (events [
 }
 
 func TestNetDownloadsStraightIntoPluginData(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	session := syncSession(t, f)
 	content := pattern(20<<20 + 777)
@@ -879,6 +890,7 @@ func TestNetDownloadsStraightIntoPluginData(t *testing.T) {
 }
 
 func TestNetMultipartStreamsFromPluginData(t *testing.T) {
+	t.Parallel()
 	f := newNetFixture(t)
 	session := syncSession(t, f)
 	content := pattern(20<<20 + 99)

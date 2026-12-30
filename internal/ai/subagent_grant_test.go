@@ -24,6 +24,7 @@ func (d stubDriver) Run(_ context.Context, _ Request, emit func(Event)) error {
 
 // The grant of a run carries its thread, its run id and its sub-agent rights.
 func TestGrantContextCarriesThreadAndDelegation(t *testing.T) {
+	t.Parallel()
 	options := func(req Request) (GrantOptions, bool) {
 		return GrantOptionsFromContext(req.grantContext(t.Context()))
 	}
@@ -45,6 +46,7 @@ func TestGrantContextCarriesThreadAndDelegation(t *testing.T) {
 // Observers hear of each ended run once, with the whole reply, after its
 // terminal event.
 func TestOnTerminalReportsEndedRuns(t *testing.T) {
+	t.Parallel()
 	events := make(chan Event, 64)
 	runner := NewRunner(t.TempDir(), nil, func(event Event) { events <- event }, nil)
 	defer runner.Close()
@@ -91,6 +93,7 @@ func TestOnTerminalReportsEndedRuns(t *testing.T) {
 }
 
 func TestDelegationPromptHintAndResultsBlock(t *testing.T) {
+	t.Parallel()
 	plain := ChatPrompt(WritingContext{}, Scope{ProjectID: "p"}, "Hi")
 	if strings.Contains(plain, "edzet_delegate_task") || strings.Contains(plain, "Sub-agent results") {
 		t.Fatalf("a chat without sub-agents mentions them:\n%s", plain)

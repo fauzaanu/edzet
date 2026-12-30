@@ -14,6 +14,7 @@ import (
 )
 
 func TestPDFImportIntoDocs(t *testing.T) {
+	t.Parallel()
 	testutil.RequireDesktopSession(t)
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)

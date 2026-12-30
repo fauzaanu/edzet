@@ -5,9 +5,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server
 let BrowserStore
 let browserApiModule
@@ -31,7 +29,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte()],
+    plugins: [],
     optimizeDeps: { noDiscovery: true },
   })
   const load = path => server.ssrLoadModule(path)

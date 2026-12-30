@@ -10,6 +10,7 @@ import (
 )
 
 func TestXLSXNativeSparklines(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_sparks.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +54,7 @@ func TestXLSXNativeSparklines(t *testing.T) {
 }
 
 func TestXLSXSparklineUntrustedReferences(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	for _, source := range []string{"A1:A2,42)", "[book]Data!A1:B1", "Other!A1:A2", "A1:B2", "A1:A257"} {
 		if _, err := (xlsxSpark{source: source}).formula(wb, "Data"); err == nil {

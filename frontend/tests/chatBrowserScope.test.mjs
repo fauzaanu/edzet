@@ -3,9 +3,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server
 let render
 let chatScopeMod
@@ -27,7 +25,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte(), {
+    plugins: [{
       name: 'chat-project-fixture',
       transform(_, id) {
         if (!id.endsWith('/desktop/chatservice.ts')) return

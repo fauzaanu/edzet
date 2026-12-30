@@ -22,6 +22,7 @@ func xlsxFixture(t *testing.T) []byte {
 }
 
 func TestXLSXIndependentChartFixture(t *testing.T) {
+	t.Parallel()
 	wb, report, err := ReadXLSXWithReport(xlsxFixture(t))
 	if err != nil || report.Charts != 3 || len(report.Losses) != 0 {
 		t.Fatalf("chart import: %+v, %v", report, err)
@@ -68,6 +69,7 @@ func TestXLSXIndependentChartFixture(t *testing.T) {
 }
 
 func TestXLSXComboChart(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Monthly", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"B4": "Month", "C4": "Sales", "D4": "Margin", "B5": "Jan", "B6": "Feb", "C5": "2000", "C6": "2400", "D5": "0.3", "D6": "0.4"}
@@ -146,6 +148,7 @@ func changeXLSXPart(t *testing.T, raw []byte, part, from, to string) []byte {
 }
 
 func TestXLSXChartDefenses(t *testing.T) {
+	t.Parallel()
 	const chart = "xl/charts/chart1.xml"
 	const rels = "xl/drawings/_rels/drawing1.xml.rels"
 	for _, tc := range []struct{ part, from, to string }{
@@ -180,6 +183,7 @@ func TestXLSXChartDefenses(t *testing.T) {
 }
 
 func TestXLSXChartExtensionLoss(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	wb.Sheets[0].Charts[0].Extra = map[string]any{"vendor": "opaque"}
 	if err := WriteXLSX(io.Discard, wb); err == nil {
@@ -193,6 +197,7 @@ func TestXLSXChartExtensionLoss(t *testing.T) {
 }
 
 func TestXLSXIndependentOfficeCharts(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_office.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +233,7 @@ func TestXLSXIndependentOfficeCharts(t *testing.T) {
 }
 
 func TestXLSXChartLossPolicy(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	sheet := wb.Sheets[0]
 	sheet.Cells["C1"] = "Other"
@@ -247,6 +253,7 @@ func TestXLSXChartLossPolicy(t *testing.T) {
 }
 
 func TestXLSXSharedDrawingBudget(t *testing.T) {
+	t.Parallel()
 	budget := 10
 	first := chartPartWriter{dst: io.Discard, remaining: 6, budget: &budget}
 	second := chartPartWriter{dst: io.Discard, remaining: 6, budget: &budget}
@@ -264,6 +271,7 @@ func TestXLSXSharedDrawingBudget(t *testing.T) {
 	}
 }
 func TestXLSXChartWithOtherDrawings(t *testing.T) {
+	t.Parallel()
 	raw := changeXLSX(t, "xl/drawings/drawing1.xml", "</xdr:wsDr>", "<xdr:twoCellAnchor><xdr:pic/><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>")
 	wb, err := ReadXLSX(raw)
 	if err != nil || len(wb.Sheets[0].Charts) != 3 {
@@ -272,6 +280,7 @@ func TestXLSXChartWithOtherDrawings(t *testing.T) {
 }
 
 func TestXLSXSingleMarkCombo(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	c := &wb.Sheets[0].Charts[0]
 	c.Type = "combo"
@@ -291,6 +300,7 @@ func TestXLSXSingleMarkCombo(t *testing.T) {
 }
 
 func TestXLSXPercentImportWarnings(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	sheet := wb.Sheets[0]
 	sheet.Cells["C1"] = "Other"
@@ -310,6 +320,7 @@ func TestXLSXPercentImportWarnings(t *testing.T) {
 }
 
 func TestXLSXChartStylePersistence(t *testing.T) {
+	t.Parallel()
 	wb, err := ReadXLSX(xlsxFixture(t))
 	if err != nil {
 		t.Fatal(err)
@@ -333,6 +344,7 @@ func TestXLSXChartStylePersistence(t *testing.T) {
 }
 
 func TestDistributionXLSXLoss(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	sh := wb.Sheets[0]
 	other := sh.Charts[0]

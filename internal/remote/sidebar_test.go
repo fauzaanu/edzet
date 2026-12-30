@@ -12,6 +12,7 @@ import (
 )
 
 func TestSidebarProjection(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	p := f.Workspace.ID
@@ -68,6 +69,7 @@ func TestSidebarProjection(t *testing.T) {
 }
 
 func TestSidebarEventScope(t *testing.T) {
+	t.Parallel()
 	var receive func(any)
 	off := false
 	read := SidebarEvents(func(fn func(any)) func() { receive = fn; return func() { off = true } }, func(name string, args ...any) bool {

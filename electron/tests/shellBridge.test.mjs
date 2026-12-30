@@ -105,7 +105,7 @@ test('ShellBridge handles outbound RPC calls, errors, timeouts, and out-of-order
       if (msg.method === 'slow.ok') {
         setTimeout(() => {
           ws.send(JSON.stringify({ id: msg.id, result: { value: msg.params.n * 2 } }));
-        }, 40);
+        }, 12);
       } else if (msg.method === 'fast.ok') {
         ws.send(JSON.stringify({ id: msg.id, result: { value: msg.params.n + 1 } }));
       } else if (msg.method === 'fail.me') {
@@ -132,7 +132,7 @@ test('ShellBridge handles outbound RPC calls, errors, timeouts, and out-of-order
     await assert.rejects(() => bridge.call('fail.string', {}), /legacy string error/);
 
     // Timeout
-    await assert.rejects(() => bridge.call('never.replies', {}, 60), /timeout/i);
+    await assert.rejects(() => bridge.call('never.replies', {}, 25), /timeout/i);
 
     bridge.close();
   } finally {
@@ -162,8 +162,11 @@ test('ShellBridge handles outbound notifications and inbound requests/notificati
     });
 
     const inboundNotifs = [];
+    let notifyWaiter = null;
     const unsubscribe = bridge.onNotification('app.themeChanged', (params) => {
       inboundNotifs.push(params);
+      notifyWaiter?.();
+      notifyWaiter = null;
     });
 
     await bridge.connect(2000);
@@ -200,13 +203,15 @@ test('ShellBridge handles outbound notifications and inbound requests/notificati
     assert.match(unknownResp.error.message, /unknown shell method/);
 
     // Inbound notification
+    const gotFirstNotif = new Promise((resolve) => { notifyWaiter = resolve; });
     serverSocket.send(JSON.stringify({ method: 'app.themeChanged', params: { theme: 'dark' } }));
-    await new Promise((r) => setTimeout(r, 30));
+    await gotFirstNotif;
     assert.deepEqual(inboundNotifs, [{ theme: 'dark' }]);
 
     unsubscribe();
     serverSocket.send(JSON.stringify({ method: 'app.themeChanged', params: { theme: 'light' } }));
-    await new Promise((r) => setTimeout(r, 30));
+    // Round-trip a request over the same WebSocket to ensure the preceding notification frame was processed.
+    await sendInboundRequest('go-4', 'dialog.openFile', { title: 'sync' });
     assert.equal(inboundNotifs.length, 1);
 
     // Verify outbound notification arrived without id
@@ -236,7 +241,7 @@ test('ShellBridge rejects pending calls when connection drops', async () => {
     const pending = bridge.call('hanging.call', {}, 5000);
     setTimeout(() => {
       serverSocket?.close(1011, 'going away');
-    }, 20);
+    }, 5);
 
     await assert.rejects(() => pending, /disconnected/i);
     bridge.close();

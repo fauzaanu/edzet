@@ -8,6 +8,7 @@ import (
 func intPtr(v int) *int { return &v }
 
 func TestCurrencySymbol(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in   string
 		want string
@@ -34,6 +35,7 @@ func TestCurrencySymbol(t *testing.T) {
 }
 
 func TestFormatValueNonNumbers(t *testing.T) {
+	t.Parallel()
 	currencyStyle := Style{Format: "currency", Currency: "MVR"}
 	dateStyle := Style{Format: "date"}
 
@@ -62,6 +64,7 @@ func TestFormatValueNonNumbers(t *testing.T) {
 }
 
 func TestFormatValueNumbers(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		num   float64
@@ -154,6 +157,7 @@ func TestFormatValueNumbers(t *testing.T) {
 }
 
 func TestFormatCell(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Invoices", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{
@@ -247,6 +251,7 @@ func TestFormatCell(t *testing.T) {
 }
 
 func TestFormatNumberWithSpec(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		num    float64

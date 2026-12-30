@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -323,22 +324,80 @@ func fixtureImage() string {
 	return base64.StdEncoding.EncodeToString(data.Bytes())
 }
 
+func fakeCodexScenarioDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fake CLI")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	dir := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"if [ -f .scenario ]; then read -r scenario < .scenario; else read -r scenario < ../.scenario; fi\n" +
+		"exec " + quote(self) + " -test.run='^TestCodexAppServerProcess$' -- \"$scenario\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func runCodexInDir(t *testing.T, dir string, req Request) (Run, []Event) {
+	t.Helper()
+	events := make(chan Event, 256)
+	runner := NewRunner(dir, func(context.Context, bool, []AttachedFile, func(Event)) (Access, func()) {
+		return Access{URL: "http://127.0.0.1:12345/mcp", Token: fakeACPToken}, func() {}
+	}, func(event Event) { events <- event }, nil)
+	defer runner.Close()
+	req.Harness = "codex"
+	id, err := runner.Start(req)
+	if err != nil {
+		t.Errorf("start codex: %v", err)
+		return Run{}, nil
+	}
+	var published []Event
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case event := <-events:
+			published = append(published, event)
+			if event.Kind == "status" && event.Status != "running" && event.Status != "queued" {
+				run, err := runner.Get(id)
+				if err != nil {
+					t.Errorf("get codex run: %v", err)
+					return Run{}, published
+				}
+				return run, published
+			}
+		case <-deadline:
+			t.Errorf("Codex fixture run did not finish")
+			return Run{}, published
+		}
+	}
+}
+
 func TestCodexAppServerImages(t *testing.T) {
+	t.Setenv("PATH", fakeCodexScenarioDir(t)+":/usr/bin:/bin")
+	var wg sync.WaitGroup
 	for _, scenario := range []string{"image", "image-lost"} {
-		t.Run(scenario, func(t *testing.T) {
+		dir := runnerDirWithScenario(t, scenario)
+		wg.Go(func() {
 			var saved []string
-			run, published := runCodexFixture(t, scenario, Request{Prompt: "Add two images",
+			run, published := runCodexInDir(t, dir, Request{Prompt: "Add two images",
 				ImageStore: func(_ context.Context, filename, _ string) (string, error) {
 					saved = append(saved, "assets/"+filename)
 					return "assets/" + filename, nil
 				}})
 			if run.Status != "done" || len(saved) != 2 || !strings.HasPrefix(run.Text, "placed") {
-				t.Fatalf("%s %q %v %q", run.Status, run.Text, saved, published[len(published)-1].Text)
+				t.Errorf("%s: %s %q %v", scenario, run.Status, run.Text, saved)
+				return
 			}
 			// Images the model never learned of stay reachable in the reply.
 			for _, path := range saved {
 				if strings.Contains(run.Text, path) != (scenario == "image-lost") {
-					t.Fatalf("unexpected reply %q", run.Text)
+					t.Errorf("%s: unexpected reply %q", scenario, run.Text)
 				}
 			}
 			var activity []string
@@ -348,10 +407,11 @@ func TestCodexAppServerImages(t *testing.T) {
 				}
 			}
 			if !slices.Equal(activity, []string{"Running", "Done", "Running", "Done"}) {
-				t.Fatalf("activity %v", activity)
+				t.Errorf("%s: activity %v", scenario, activity)
 			}
 		})
 	}
+	wg.Wait()
 }
 
 func TestCodexImageStoreOnlyForCodex(t *testing.T) {
@@ -428,31 +488,39 @@ func TestCodexAppServerChat(t *testing.T) {
 }
 
 func TestCodexAppServerFailures(t *testing.T) {
-	for _, tc := range []struct{ scenario, status, want string }{
+	t.Setenv("PATH", fakeCodexScenarioDir(t)+":/usr/bin:/bin")
+	cases := []struct{ scenario, status, want string }{
 		{"error", "failed", "Codex: The 'x' model is not supported."},
 		{"clash", "failed", "Codex config.toml defines its own edzet MCP server"},
 		{"shell", "done", ""},
 		{"approval", "done", ""},
-	} {
-		t.Run(tc.scenario, func(t *testing.T) {
-			run, published := runCodexFixture(t, tc.scenario, Request{Prompt: "Hello"})
+	}
+	var wg sync.WaitGroup
+	for _, tc := range cases {
+		dir := runnerDirWithScenario(t, tc.scenario)
+		wg.Go(func() {
+			run, published := runCodexInDir(t, dir, Request{Prompt: "Hello"})
+			if len(published) == 0 {
+				return
+			}
 			failure := published[len(published)-1].Text
 			if run.Status != tc.status || !strings.HasPrefix(failure, tc.want) {
-				t.Fatalf("status %s, failure %q", run.Status, failure)
+				t.Errorf("%s: status %s, failure %q", tc.scenario, run.Status, failure)
 			}
 			if strings.Contains(failure, fakeACPToken) || strings.Contains(failure, "Reconnecting") {
-				t.Fatalf("failure leaked a secret or a retried error: %q", failure)
+				t.Errorf("%s: failure leaked a secret or a retried error: %q", tc.scenario, failure)
 			}
 			if tc.status == "failed" && run.Text != "" {
-				t.Fatal("a failed run kept reply text")
+				t.Errorf("%s: a failed run kept reply text", tc.scenario)
 			}
 		})
 	}
+	wg.Wait()
 }
 
 func TestCodexAppServerIdleTimeout(t *testing.T) {
 	previous := idleTimeout
-	idleTimeout = 400 * time.Millisecond
+	idleTimeout = 150 * time.Millisecond
 	defer func() { idleTimeout = previous }()
 	run, published := runCodexFixture(t, "silent", Request{Prompt: "Hello"})
 	if run.Status != "failed" || published[len(published)-1].Text != idleFailure() {

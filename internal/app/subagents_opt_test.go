@@ -75,6 +75,7 @@ func (r *timingChildRunner) Start(req ai.Request) (string, error) {
 }
 
 func TestSubagentCapabilitiesParallelAndBatchImagesParallel(t *testing.T) {
+	t.Parallel()
 	ws, folder, _ := spreadsheetWorkspace(t)
 	chats := NewChats(ws, nil)
 	runner := &timingChildRunner{

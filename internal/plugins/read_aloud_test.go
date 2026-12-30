@@ -14,6 +14,7 @@ import (
 // ships small text files only: the Kokoro model, its runtime and the voices
 // are downloaded into the plugin's own data, never embedded in the binary.
 func TestReadAloudIsBundledDisabledAndShipsNoModel(t *testing.T) {
+	t.Parallel()
 	const id = "read-aloud"
 	if enabledByDefault[id] {
 		t.Fatal("read-aloud must start disabled")

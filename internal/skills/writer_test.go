@@ -13,6 +13,7 @@ import (
 )
 
 func TestWriterMetadata(t *testing.T) {
+	t.Parallel()
 	m := NewManager(t.TempDir(), nil, nil)
 	in := CreateInput{Name: "writer", Description: "My skill", Body: "Write.", License: "MIT", Compatibility: "Edzet", AllowedTools: []string{"Read", "Bash(git status)"}, DefaultFor: []string{"note", "presentation"}, Metadata: map[string]string{"custom": "one: two"}}
 	created, err := m.Create(in)
@@ -45,6 +46,7 @@ func TestWriterMetadata(t *testing.T) {
 }
 
 func TestCompanionMutations(t *testing.T) {
+	t.Parallel()
 	var events []ChangedEvent
 	base := t.TempDir()
 	m := NewManager(base, nil, func(e ChangedEvent) { events = append(events, e) })
@@ -103,6 +105,7 @@ func TestCompanionMutations(t *testing.T) {
 }
 
 func TestForkEverySource(t *testing.T) {
+	t.Parallel()
 	vault, plugin := t.TempDir(), t.TempDir()
 	writeDiskSkill(t, filepath.Join(vault, ".edzet", "skills"), "local", "Vault")
 	writeDiskSkill(t, plugin, "plugin-notes", "Plugin")
@@ -135,6 +138,7 @@ func TestForkEverySource(t *testing.T) {
 }
 
 func TestSaveDocumentAsSkill(t *testing.T) {
+	t.Parallel()
 	vault, dir := t.TempDir(), t.TempDir()
 	writeDiskSkill(t, filepath.Join(vault, ".edzet", "skills"), "sample-skill", "Vault")
 	m := NewManager(dir, func() string { return vault }, nil)

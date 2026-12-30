@@ -57,6 +57,7 @@ const editorGrants = `"ui:chrome","workspace:read","workspace:write"`
 func encodedFile(data string) string { return base64.StdEncoding.EncodeToString([]byte(data)) }
 
 func TestPluginVaultFileLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root, dir := t.TempDir(), t.TempDir()
 	f, closeDB := fileFixture(t, dir, root)
@@ -127,6 +128,7 @@ func TestPluginVaultFileLifecycle(t *testing.T) {
 }
 
 func TestPluginVaultFileAccess(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	f, closeDB := fileFixture(t, t.TempDir(), root)
@@ -211,6 +213,7 @@ func TestPluginVaultFileAccess(t *testing.T) {
 }
 
 func TestPluginVaultFileConflictAndDisable(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	f, closeDB := fileFixture(t, t.TempDir(), root)
@@ -257,6 +260,7 @@ func TestPluginVaultFileConflictAndDisable(t *testing.T) {
 }
 
 func TestPluginFileCloseGuard(t *testing.T) {
+	t.Parallel()
 	s := NewWorkspaceService(NewTestCoreGate(), nil, nil, nil, nil)
 	requested, closed := make(chan bool, 2), make(chan bool, 2)
 	canClose := GuardPluginFileClose(s, func() { requested <- true }, func(quit bool) { closed <- quit })

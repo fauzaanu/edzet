@@ -21,6 +21,7 @@ import (
 )
 
 func TestGeoMapAuthorizedAssetConfinementAndSecurity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, _ := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "LocalMap", SheetName: "Data"}))
@@ -176,6 +177,7 @@ func TestGeoMapAuthorizedAssetConfinementAndSecurity(t *testing.T) {
 }
 
 func TestMapChartLifecycleCameraPatchAndExport(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, _ := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Maps", SheetName: "Data", RTL: true}))
@@ -311,6 +313,7 @@ func TestMapChartLifecycleCameraPatchAndExport(t *testing.T) {
 }
 
 func TestChartJobsMapPagingConflictAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, _ := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "JobMap", SheetName: "Data"}))

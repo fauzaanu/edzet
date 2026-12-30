@@ -23,6 +23,7 @@ import (
 )
 
 func TestSemverCompare(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		a, b string
 		want int
@@ -45,6 +46,7 @@ func TestSemverCompare(t *testing.T) {
 }
 
 func TestAssetMatching(t *testing.T) {
+	t.Parallel()
 	var assets []releaseAsset
 	for _, name := range []string{"SHA256SUMS.txt", "Edzet-linux-amd64.tar.gz", "Edzet-linux-arm64.tar.gz", "Edzet-windows-amd64.zip",
 		"Edzet-macos-arm64.dmg", "Edzet-macos-arm64.zip", "Edzet-macos-amd64.zip", "edzet-source.zip"} {
@@ -65,6 +67,7 @@ func TestAssetMatching(t *testing.T) {
 
 // The names CI publishes are the names the updater looks for.
 func TestAssetNamesMatchCI(t *testing.T) {
+	t.Parallel()
 	read := func(path string) string {
 		data, err := os.ReadFile(filepath.Join("..", "..", path))
 		if err != nil {
@@ -100,6 +103,7 @@ func TestAssetNamesMatchCI(t *testing.T) {
 // installers (.dmg, .deb, -setup.exe). Even when installers appear first in
 // the release JSON, every platform selects its exact self-update archive.
 func TestAssetMatchingFullRelease(t *testing.T) {
+	t.Parallel()
 	allAssets := []string{
 		"SHA256SUMS.txt",
 		"Edzet-macos-arm64.dmg",
@@ -155,6 +159,7 @@ func TestAssetMatchingFullRelease(t *testing.T) {
 }
 
 func TestOfficialOriginsOnly(t *testing.T) {
+	t.Parallel()
 	s, err := newSource(nil, "", "0.1.0")
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +199,7 @@ func TestOfficialOriginsOnly(t *testing.T) {
 }
 
 func TestRedirectToUntrustedHostIsRefused(t *testing.T) {
+	t.Parallel()
 	var reached bool
 	evil := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	defer evil.Close()
@@ -257,6 +263,7 @@ func tarBytes(t *testing.T, headers []tar.Header, bodies []string) []byte {
 }
 
 func TestExtractionRefusesEscapesLinksAndBombs(t *testing.T) {
+	t.Parallel()
 	link := func(kind byte, to string) []byte {
 		return tarBytes(t, []tar.Header{{Name: "link", Typeflag: kind, Linkname: to, Mode: 0o777}}, []string{""})
 	}
@@ -467,6 +474,7 @@ func (f *fixture) clean() {
 }
 
 func TestCheckStates(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, "darwin", appZip(t, bundleID, "0.2.0", "new"))
 	result := f.updater.Check(t.Context())
 	if result.CurrentVersion != "0.1.0" || result.LatestVersion != "0.2.0" || result.AssetName != "Edzet-macos-arm64.zip" ||
@@ -490,6 +498,7 @@ func TestCheckStates(t *testing.T) {
 }
 
 func TestNoReleaseAndPrereleaseChannel(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/fauzaanu/edzet/releases" {
 			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0"},{"tag_name":"v0.3.0-rc.1","prerelease":true},
@@ -510,6 +519,7 @@ func TestNoReleaseAndPrereleaseChannel(t *testing.T) {
 }
 
 func TestInstallBundle(t *testing.T) {
+	t.Parallel()
 	for _, atomicSwap := range []bool{true, false} {
 		data := appZip(t, bundleID, "0.2.0", "new")
 		f := newFixture(t, "darwin", data)
@@ -552,6 +562,7 @@ func stateNames(states []State) []string {
 }
 
 func TestInstallRefusals(t *testing.T) {
+	t.Parallel()
 	good := appZip(t, bundleID, "0.2.0", "new")
 	zeros := strings.Repeat("0", 64)
 	cases := map[string]struct {
@@ -602,6 +613,7 @@ func TestInstallRefusals(t *testing.T) {
 }
 
 func TestFailedSwapRollsBack(t *testing.T) {
+	t.Parallel()
 	// The installed copy fails verification after the swap, or a rename fails.
 	secondVerify := func(f *fixture) {
 		calls := 0
@@ -644,6 +656,7 @@ func TestFailedSwapRollsBack(t *testing.T) {
 }
 
 func TestInstallBinaries(t *testing.T) {
+	t.Parallel()
 	for _, goos := range []string{"linux", "windows"} {
 		for _, program := range []string{"new", "corrupt"} {
 			var data []byte
@@ -670,6 +683,7 @@ func TestInstallBinaries(t *testing.T) {
 }
 
 func TestBinaryRollbackAfterSwap(t *testing.T) {
+	t.Parallel()
 	for _, goos := range []string{"linux", "windows"} {
 		dir := t.TempDir()
 		installed, staged := filepath.Join(dir, "edzet"), filepath.Join(dir, "next")
@@ -690,6 +704,7 @@ func TestBinaryRollbackAfterSwap(t *testing.T) {
 }
 
 func TestCancelDownload(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, "darwin", appZip(t, bundleID, "0.2.0", "new"))
 	started := make(chan struct{})
 	f.served = func(w http.ResponseWriter, r *http.Request) {
@@ -720,6 +735,7 @@ func TestCancelDownload(t *testing.T) {
 }
 
 func TestStalledDownloadFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, "darwin", appZip(t, bundleID, "0.2.0", "new"))
 	f.updater.idleTimeout = 100 * time.Millisecond
 	f.served = func(w http.ResponseWriter, r *http.Request) {
@@ -732,6 +748,7 @@ func TestStalledDownloadFails(t *testing.T) {
 }
 
 func TestDevelopmentBuildsAreNeverReplaced(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ goos, path string }{
 		{"darwin", "/Users/x/edzet/build/bin/edzet"},
 		{"darwin", "/usr/local/bin/edzet"},
@@ -760,6 +777,7 @@ func TestDevelopmentBuildsAreNeverReplaced(t *testing.T) {
 }
 
 func TestCleanUpRemovesOnlyUpdateLeftovers(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, "darwin", nil)
 	dir := filepath.Dir(f.installed)
 	for _, name := range []string{"Edzet.app.edzet-backup", ".edzet-update-123", "Other.app", ".edzet-package.1"} {

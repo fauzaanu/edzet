@@ -27,8 +27,10 @@ import (
 // Both routes run the same encrypted phone protocol and desktop dispatch.
 // The provider and visible page are synthetic. Timings exclude UI scheduling.
 func TestRemoteRoundTrips(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"direct", "relay"} {
 		t.Run(route, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			w := workspace(t)
@@ -195,8 +197,9 @@ func TestRemoteRoundTrips(t *testing.T) {
 				if call(messages, "").Running {
 					t.Fatal("still running")
 				}
-				// Stay below the relay's rate limit and separate consecutive turns.
-				time.Sleep(130 * time.Millisecond)
+				// Separate consecutive turns while staying well below the relay's
+				// 128-frame token-bucket burst capacity.
+				time.Sleep(5 * time.Millisecond)
 			}
 			for _, metric := range []string{"open", "activity", "stream", "tap"} {
 				times := samples[metric]

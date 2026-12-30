@@ -18,6 +18,7 @@ import (
 // helper process: paginator injected with content JavaScript off, one
 // capture per page, redrawn at 0.75 scale with link annotations restored.
 func TestNativeRichPDF(t *testing.T) {
+	t.Parallel()
 	var body strings.Builder
 	body.WriteString("# Opening {#opening}\n\nSee [the web](https://edzet.com) and [the end](#closing).\n\n")
 	for i := 0; i < 60; i++ {
@@ -68,6 +69,7 @@ func TestNativeRichPDF(t *testing.T) {
 // WebKit includes that hanging space in Range.getClientRects(). All twelve
 // lines fit on a single page even though the text rectangles look too wide.
 func TestRichPDFHangingSpacesDoNotBreakPages(t *testing.T) {
+	t.Parallel()
 	d := Document{
 		Title: "Wrapped lines", Language: "en", Dialect: 2,
 		Typography: Typography{English: "Courier New"},

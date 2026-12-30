@@ -19,6 +19,7 @@ type historyAssistant struct {
 func (a *historyAssistant) GetRun(string) (ai.Run, error) { return a.run, nil }
 
 func TestChatHistoryActions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -96,6 +97,7 @@ func TestChatHistoryActions(t *testing.T) {
 }
 
 func TestChatHistoryPagination(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)

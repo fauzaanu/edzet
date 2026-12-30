@@ -62,6 +62,7 @@ func TestModelPreferencesDiscovery(t *testing.T) {
 }
 
 func TestModelPreferenceEvents(t *testing.T) {
+	t.Parallel()
 	var receive func(any)
 	off := false
 	read := ModelPreferenceEvents(func(fn func(any)) func() { receive = fn; return func() { off = true } }, func(name string, args ...any) bool {
@@ -91,6 +92,7 @@ func TestModelPreferenceEvents(t *testing.T) {
 }
 
 func TestModelPreferenceBatches(t *testing.T) {
+	t.Parallel()
 	const count = 8193
 	models := make([]chatModel, count)
 	for i := 1; i < count; i++ {
@@ -151,6 +153,7 @@ func TestModelPreferenceBatches(t *testing.T) {
 }
 
 func TestModelPreferenceProviderBatches(t *testing.T) {
+	t.Parallel()
 	providers := make([]chatProvider, 4097)
 	providers[4096] = chatProvider{Available: true, ID: "codex"}
 	var receive func(any)
@@ -170,6 +173,7 @@ func TestModelPreferenceProviderBatches(t *testing.T) {
 }
 
 func TestModelPreferenceBatchFailureDiscardsAll(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"cancel", "malformed", "null", "emit"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

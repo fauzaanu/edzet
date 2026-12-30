@@ -47,6 +47,7 @@ func checkDistributionSVG(t *testing.T, c Chart, p *ChartPreview) string {
 }
 
 func TestDistributionReference(t *testing.T) {
+	t.Parallel()
 	var fixture struct {
 		Histograms []struct {
 			Values  []float64
@@ -119,6 +120,7 @@ func TestDistributionReference(t *testing.T) {
 }
 
 func TestDistributionScaleAndLimits(t *testing.T) {
+	t.Parallel()
 	c, p := previewValues(t, "histogram", DistributionOptions{Bins: 2}, []float64{-math.MaxFloat64, 0, math.MaxFloat64})
 	if p.Distribution.Bins[0].Count != 2 || *p.Distribution.Bins[0].Upper != 0 {
 		t.Fatal(p.Distribution)
@@ -149,6 +151,7 @@ func TestDistributionScaleAndLimits(t *testing.T) {
 }
 
 func TestDistributionProjectionAndInputs(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Overview", false)
 	data := NewSheet("O'Brien", false)
 	wb.Sheets = append(wb.Sheets, data)
@@ -186,6 +189,7 @@ func TestDistributionProjectionAndInputs(t *testing.T) {
 	}
 }
 func TestDistributionInvalidOptions(t *testing.T) {
+	t.Parallel()
 	u, v := 2.0, 1.0
 	for _, o := range []DistributionOptions{{Bins: 101}, {Bins: -1}, {Width: -2}, {Width: math.Inf(1)}, {Edges: []float64{1, 1}}, {Edges: []float64{math.NaN()}}, {Edges: []float64{1}, Width: 1}, {Bins: 3, Width: 1}, {Binning: "frequency", Width: 1}, {Underflow: &u, Overflow: &v}, {ShowMean: true}, {Binning: "fake"}} {
 		c := Chart{Schema: ChartSchema, ID: "x", Type: "histogram", Range: "A1:A20", Distribution: &o}
@@ -201,6 +205,7 @@ func TestDistributionInvalidOptions(t *testing.T) {
 }
 
 func TestDistributionFullPopulation(t *testing.T) {
+	t.Parallel()
 	values := make([]float64, MaxChartCells)
 	for i := range values {
 		values[i] = float64(i % 100)
@@ -227,6 +232,7 @@ func TestDistributionFullPopulation(t *testing.T) {
 }
 
 func TestDistributionOutlierDrillAndRefresh(t *testing.T) {
+	t.Parallel()
 	values := []float64{50, 1, 2, 3, 4, 5, 6}
 	c, p := previewValues(t, "box", DistributionOptions{Quartiles: "inclusive"}, values)
 	if got := p.Distribution.Boxes[0]; got.Low != 1 || got.High != 6 || got.Q1 != 2.5 || got.Median != 4 || got.Q3 != 5.5 || got.Outliers != 1 {

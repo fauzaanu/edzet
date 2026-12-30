@@ -91,6 +91,7 @@ func buildDashboardTestWorkbook() (*Workbook, *Sheet) {
 }
 
 func TestDashboardSlicerTimelinePivotXYAndNoFormulaMutation(t *testing.T) {
+	t.Parallel()
 	wb, s := buildDashboardTestWorkbook()
 	ctx := context.Background()
 
@@ -218,6 +219,7 @@ func TestDashboardSlicerTimelinePivotXYAndNoFormulaMutation(t *testing.T) {
 }
 
 func TestDashboardRefitModelsTrueVsFalse(t *testing.T) {
+	t.Parallel()
 	wb, s := buildDashboardTestWorkbook()
 	ctx := context.Background()
 
@@ -273,6 +275,7 @@ func TestDashboardRefitModelsTrueVsFalse(t *testing.T) {
 }
 
 func TestDashboardCrossFilterCycleDetection(t *testing.T) {
+	t.Parallel()
 	wb, s := buildDashboardTestWorkbook()
 	_ = wb
 
@@ -408,6 +411,7 @@ func TestDashboardCrossFilterCycleDetection(t *testing.T) {
 }
 
 func TestDashboardGaugeStatusesOverLimitUnderLimitMissing(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("KPI", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -473,6 +477,7 @@ func TestDashboardGaugeStatusesOverLimitUnderLimitMissing(t *testing.T) {
 }
 
 func TestStoryExportAuditStripsHiddenColumnsAndSanitizesMarkup(t *testing.T) {
+	t.Parallel()
 	wb, s := buildDashboardTestWorkbook()
 	// Add Thaana text + adversarial XSS/URL payloads to verify safe escaping and BiDi.
 	s.Cells["A2"] = "މާލެ <script>alert(1)</script>"
@@ -551,6 +556,7 @@ func TestStoryExportAuditStripsHiddenColumnsAndSanitizesMarkup(t *testing.T) {
 }
 
 func TestDashboardStoryPersistenceRoundTripAndDiff(t *testing.T) {
+	t.Parallel()
 	wb, s := buildDashboardTestWorkbook()
 	dash := DashboardSpec{
 		Schema: DashboardSchema,
@@ -625,6 +631,7 @@ func TestDashboardStoryPersistenceRoundTripAndDiff(t *testing.T) {
 }
 
 func TestEvaluateDashboardLinkedChartPanelBrushValuesWithoutSlicer(t *testing.T) {
+	t.Parallel()
 	wb, s := buildDashboardTestWorkbook()
 	dash := DashboardSpec{
 		Schema: DashboardSchema,
@@ -680,6 +687,7 @@ func TestEvaluateDashboardLinkedChartPanelBrushValuesWithoutSlicer(t *testing.T)
 }
 
 func TestEvaluateDashboardTypedAnalysisCrossFilterValues(t *testing.T) {
+	t.Parallel()
 	s := NewSheet("Data", false)
 	s.Cells = map[string]string{
 		"A1": "Year", "B1": "Active", "C1": "Notes", "D1": "Amount",

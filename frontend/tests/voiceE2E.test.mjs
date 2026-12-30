@@ -138,14 +138,20 @@ function createMockMicEnv() {
   URL.createObjectURL = () => 'blob:mock-worklet'
   URL.revokeObjectURL = () => {}
 
+  const origDateNow = Date.now
+  let clockOffsetMs = 0
+  Date.now = () => origDateNow() + clockOffsetMs
+
   const feedAudio = async (durationSec = 0.4, amplitude = 0.25) => {
     const samples = new Float32Array(Math.round(16000 * durationSec))
     for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin((2 * Math.PI * 440 * i) / 16000)
     state.workletPort?.onmessage?.({ data: samples })
-    await new Promise(resolve => setTimeout(resolve, 180))
+    clockOffsetMs += Math.max(180, Math.round(durationSec * 1000))
+    await new Promise(resolve => setImmediate(resolve))
   }
 
   const restore = () => {
+    Date.now = origDateNow
     if (origNav) Object.defineProperty(globalThis, 'navigator', origNav)
     else delete globalThis.navigator
     if (origAC !== undefined) globalThis.AudioContext = origAC

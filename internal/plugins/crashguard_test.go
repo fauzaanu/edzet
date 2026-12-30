@@ -8,6 +8,7 @@ import (
 )
 
 func TestCrashGuardEntersSafeModeAfterTwoUnhealthyBoots(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	saved := func() startupGuard {
 		t.Helper()
@@ -54,6 +55,7 @@ func TestCrashGuardEntersSafeModeAfterTwoUnhealthyBoots(t *testing.T) {
 }
 
 func TestCrashGuardSafeModeOnRequest(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	guard := NewCrashGuard(dir)
 	if safe, err := guard.Begin(true); err != nil || !safe {

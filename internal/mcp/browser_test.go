@@ -118,7 +118,7 @@ func setupBrowserMCPWithEvents(t *testing.T, backend browser.Backend, changed fu
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	seedMCPStore(t, dir)
 
 	db, err := store.Open(ctx, dir)
 	if err != nil {
@@ -127,7 +127,7 @@ func setupBrowserMCPWithEvents(t *testing.T, backend browser.Backend, changed fu
 	t.Cleanup(func() { _ = db.Close() })
 
 	w := app.NewWorkspace(db, nil)
-	if err := w.InitVault(ctx); err != nil {
+	if _, err := w.OpenFolder(ctx, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	exports := app.NewExports(w, dir)
@@ -195,6 +195,7 @@ func browserErrorCode(t *testing.T, res *sdk.CallToolResult) model.ErrorCode {
 }
 
 func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	loop, pm, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 
@@ -357,6 +358,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 }
 
 func TestBrowserMCPEngineNotConfiguredReturnsNotInstalled(t *testing.T) {
+	t.Parallel()
 	// With no backend configured, status reports not_installed and open returns engine_not_installed.
 	loop, _, mgr := setupBrowserMCPTest(t, nil)
 	sess := overHTTP(t, loop.URL, loop.Token)
@@ -379,6 +381,7 @@ func TestBrowserMCPEngineNotConfiguredReturnsNotInstalled(t *testing.T) {
 }
 
 func TestBrowserMCPAIDisabledAndURLBlocking(t *testing.T) {
+	t.Parallel()
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 	sess := overHTTP(t, loop.URL, loop.Token)
 
@@ -435,6 +438,7 @@ func TestBrowserMCPAIDisabledAndURLBlocking(t *testing.T) {
 }
 
 func TestBrowserMCPRejectsUploadAndVerifiesHonestSchemas(t *testing.T) {
+	t.Parallel()
 	backend := newMCPStubBrowserBackend()
 	loop, _, _ := setupBrowserMCPTest(t, backend)
 	searchSess := overHTTP(t, loop.URL, loop.Token)
@@ -499,6 +503,7 @@ func TestBrowserMCPRejectsUploadAndVerifiesHonestSchemas(t *testing.T) {
 }
 
 func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 
@@ -588,6 +593,7 @@ func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
 }
 
 func TestBrowserMCPAnnotationsToolsAndLayoutRejection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 	sess := overHTTP(t, loop.URL, loop.Token)
@@ -864,6 +870,7 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 }
 
 func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
+	t.Parallel()
 	pages := make(chan browser.ChangedEvent, 8)
 	loop, pm, mgr := setupBrowserMCPWithEvents(t, newMCPStubBrowserBackend(), func(ev browser.ChangedEvent) {
 		if ev.AgentProjectID != "" {
@@ -950,6 +957,7 @@ func (b *fileCheckingBackend) OpenTab(ctx context.Context, req browser.OpenTabRe
 }
 
 func TestBrowserDispatchRequiresDurableFile(t *testing.T) {
+	t.Parallel()
 	backend := &fileCheckingBackend{mcpStubBrowserBackend: newMCPStubBrowserBackend()}
 	loop, _, mgr := setupBrowserMCPTest(t, backend)
 	ctx := t.Context()
@@ -1041,6 +1049,7 @@ func (b *researchBackend) SetVisible(_ context.Context, id string, visible bool)
 }
 
 func TestBrowserResearchOpensFollowEachSource(t *testing.T) {
+	t.Parallel()
 	backend := &researchBackend{mcpStubBrowserBackend: newMCPStubBrowserBackend()}
 	pages := make(chan string, 8)
 	loop, _, mgr := setupBrowserMCPWithEvents(t, backend, func(ev browser.ChangedEvent) {
@@ -1086,6 +1095,7 @@ func TestBrowserResearchOpensFollowEachSource(t *testing.T) {
 }
 
 func TestDelegatedBrowserStreams(t *testing.T) {
+	t.Parallel()
 	backend := newMCPStubBrowserBackend()
 	loop, _, mgr := setupBrowserMCPTest(t, backend)
 	ctx := t.Context()
@@ -1179,6 +1189,7 @@ func TestDelegatedBrowserStreams(t *testing.T) {
 }
 
 func TestChildBrowserDefaultsAcrossTransports(t *testing.T) {
+	t.Parallel()
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 	ctx := t.Context()
 	folder, err := loop.workspace.GetOpenFolder(ctx)
@@ -1211,6 +1222,7 @@ func TestChildBrowserDefaultsAcrossTransports(t *testing.T) {
 }
 
 func TestResearchRequiresNamedFileBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 	ctx := t.Context()
 	session := overHTTP(t, loop.URL, loop.Token)
@@ -1301,6 +1313,7 @@ func (b *mcpDiagnosticsBackend) emitDiagnostic(tabID string, ev browser.Diagnost
 }
 
 func TestBrowserMCPDiagnosticsAccessModesSubAgentsAndFollowing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var (
 		evMu     sync.Mutex
@@ -1425,6 +1438,7 @@ func TestBrowserMCPDiagnosticsAccessModesSubAgentsAndFollowing(t *testing.T) {
 }
 
 func TestBackgroundProjectBrowserScoping(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	loop, w, _, _, dir := hybridLoopback(t)
 	mgr, err := browser.NewManager(browser.ManagerOptions{
@@ -1481,6 +1495,7 @@ func TestBackgroundProjectBrowserScoping(t *testing.T) {
 }
 
 func TestBackgroundProjectBrowserDownloadAndVisualScoping(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	loop, w, _, _, dir := hybridLoopback(t)
 	mgr, err := browser.NewManager(browser.ManagerOptions{

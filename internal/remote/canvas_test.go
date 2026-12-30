@@ -52,6 +52,7 @@ func unpackReply(t *testing.T, raw []byte) []byte {
 }
 
 func TestCanvasProjectionAllObjectTypesAndCards(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	foreign := openFolder(t, w)
@@ -602,6 +603,7 @@ func TestCanvasProjectionAllObjectTypesAndCards(t *testing.T) {
 }
 
 func TestCanvasTruncationAndStrokePointBudget(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -691,6 +693,7 @@ func TestCanvasTruncationAndStrokePointBudget(t *testing.T) {
 }
 
 func TestCanvasCorruptReadOnlyAndErrors(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -755,6 +758,7 @@ func TestCanvasCorruptReadOnlyAndErrors(t *testing.T) {
 }
 
 func TestCanvasActionsAddEditConflictAndGuards(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -1017,6 +1021,7 @@ func TestCanvasActionsAddEditConflictAndGuards(t *testing.T) {
 }
 
 func TestCanvasSupportingRemoteEndpoints(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -1131,6 +1136,7 @@ func TestCanvasSupportingRemoteEndpoints(t *testing.T) {
 }
 
 func TestCanvasSpreadsheetChartCardsAndCacheInvalidation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -1365,6 +1371,7 @@ func TestCanvasSpreadsheetChartCardsAndCacheInvalidation(t *testing.T) {
 }
 
 func TestCanvasChartSVGBudgetEnforcement(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)

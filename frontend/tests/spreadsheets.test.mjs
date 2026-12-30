@@ -6,9 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const fixture = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/formulas.json', import.meta.url), 'utf8'))
 
@@ -54,7 +52,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntimePlugin, svelte()],
+    plugins: [stubRuntimePlugin],
   })
   F = await server.ssrLoadModule('/src/lib/spreadsheets/formula.ts')
   FC = await server.ssrLoadModule('/src/lib/spreadsheets/formulaCatalog.ts')

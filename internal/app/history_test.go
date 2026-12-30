@@ -16,6 +16,7 @@ import (
 )
 
 func TestAITurnCheckpointsDocsSlidesSheetsAndRestore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "AI History")
@@ -143,6 +144,7 @@ func TestAITurnCheckpointsDocsSlidesSheetsAndRestore(t *testing.T) {
 }
 
 func TestSubagentAndExternalMCPCheckpoints(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := workspaceFixture(t)
 	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
@@ -213,6 +215,7 @@ func TestSubagentAndExternalMCPCheckpoints(t *testing.T) {
 }
 
 func TestHumanAutoSnapshotsAndVaultDiskProtection(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := workspaceFixture(t)
 	now := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
@@ -294,6 +297,7 @@ func TestHumanAutoSnapshotsAndVaultDiskProtection(t *testing.T) {
 }
 
 func TestModeAwarePreviewAndDiff(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := workspaceFixture(t)
 	project := createProject(t, w, "Diff")

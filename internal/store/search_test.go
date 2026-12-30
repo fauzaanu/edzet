@@ -14,6 +14,7 @@ import (
 )
 
 func TestSearchDocumentsTitleBodyFolderAndLimits(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	p := createProject(t, s, "Search")
@@ -101,6 +102,7 @@ func searchIDs(t *testing.T, s *Store, project, query string) []string {
 }
 
 func TestSearchIndexFollowsEveryDocumentWrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()
@@ -213,6 +215,7 @@ func TestSearchIndexFollowsEveryDocumentWrite(t *testing.T) {
 }
 
 func TestSearchUsesTheFullTextIndex(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	plan := func(filter string) string {
@@ -315,6 +318,7 @@ func BenchmarkSearchDocuments(b *testing.B) {
 }
 
 func TestSearchCanvasExcludesGeometryAndIndexesVisibleText(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	p := createProject(t, s, "CanvasSearch")

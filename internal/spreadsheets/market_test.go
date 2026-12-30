@@ -12,6 +12,7 @@ import (
 )
 
 func TestMarketReferences(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/market_reference.json")
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +132,7 @@ func marketExample(mode string, n int) (*Workbook, Chart) {
 }
 
 func TestMarketVariants(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hlc", "ohlc", "vhlc", "vohlc", "candles", "vcandles"} {
 		t.Run(mode, func(t *testing.T) {
 			wb, c := marketExample(mode, 8)
@@ -178,6 +180,7 @@ func TestMarketVariants(t *testing.T) {
 }
 
 func TestMarketInvalid(t *testing.T) {
+	t.Parallel()
 	for _, edit := range []func(*Chart){
 		func(c *Chart) { c.Market = nil }, func(c *Chart) { c.Market.Close = "" }, func(c *Chart) { c.Market.Low = "d" }, func(c *Chart) { c.Market.High = "E" }, func(c *Chart) { c.Market.High = "A" }, func(c *Chart) { c.Market.High = "G" }, func(c *Chart) { c.Market.Volume = "" }, func(c *Chart) { c.Market.Open = "" }, func(c *Chart) { c.Type = "line" }, func(c *Chart) { c.Orientation = "rows" },
 	} {
@@ -199,6 +202,7 @@ func TestMarketInvalid(t *testing.T) {
 }
 
 func TestMarketGapsAndLimits(t *testing.T) {
+	t.Parallel()
 	wb, c := marketExample("hlc", 4)
 	s := wb.Sheets[0]
 	s.Cells["A2"] = "=1/0"
@@ -234,6 +238,7 @@ func TestMarketGapsAndLimits(t *testing.T) {
 }
 
 func TestMarketFlatAndExtreme(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"0", "-1", "1.7976931348623157e308", "5e-324"} {
 		wb, c := marketExample("vcandles", 2)
 		s := wb.Sheets[0]

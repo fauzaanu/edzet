@@ -34,6 +34,7 @@ func chartSetup(t *testing.T) (*Workspace, ChartPreviewRequest, *[]WorkspaceChan
 }
 
 func TestChartBatchReplayAndRestore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, req, events, path := chartSetup(t)
 	n := len(*events)
@@ -82,6 +83,7 @@ func TestChartBatchReplayAndRestore(t *testing.T) {
 }
 
 func TestChartFailureIsAtomic(t *testing.T) {
+	t.Parallel()
 	w, req, events, _ := chartSetup(t)
 	ctx := t.Context()
 	count := len(*events)
@@ -116,6 +118,7 @@ func TestChartFailureIsAtomic(t *testing.T) {
 }
 
 func TestChartAgentTurn(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	ctx := model.WithMutationActor(t.Context(), model.MutationActor{Source: model.RevisionAI, RunID: "chart-turn", ToolName: "edzet_apply_chart_changes"})
 	var revision string
@@ -138,6 +141,7 @@ func TestChartAgentTurn(t *testing.T) {
 }
 
 func TestChartConcurrentRetry(t *testing.T) {
+	t.Parallel()
 	w, req, events, _ := chartSetup(t)
 	ctx := t.Context()
 	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
@@ -165,6 +169,7 @@ func TestChartConcurrentRetry(t *testing.T) {
 }
 
 func TestChartWriteRollsBackWithVault(t *testing.T) {
+	t.Parallel()
 	w, req, events, path := chartSetup(t)
 	ctx := t.Context()
 	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
@@ -192,6 +197,7 @@ func TestChartWriteRollsBackWithVault(t *testing.T) {
 }
 
 func TestChartRefusesEmptyCrossSheetBinding(t *testing.T) {
+	t.Parallel()
 	w, req, events, _ := chartSetup(t)
 	ctx := t.Context()
 	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
@@ -212,6 +218,7 @@ func TestChartRefusesEmptyCrossSheetBinding(t *testing.T) {
 }
 
 func TestDistributionProfileAndEdit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, req, _, _ := chartSetup(t)
 	index := 0
@@ -245,6 +252,7 @@ func TestDistributionProfileAndEdit(t *testing.T) {
 }
 
 func TestWaterfallBatchWithSubtotal(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	ctx := t.Context()
 	req.Version = must[WriteRangeResult](t)(w.WriteRange(ctx, WriteRangeRequest{ID: req.ID, Version: req.Version, Range: "A1", Values: [][]string{{"Stage", "Change"}, {"Opening", "10"}, {"Sales", "7"}, {"Subtotal", "17"}, {"Costs", "-4"}}})).Version
@@ -269,6 +277,7 @@ func TestWaterfallBatchWithSubtotal(t *testing.T) {
 }
 
 func TestStockExplicitRolesAndProfile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, req, _, _ := chartSetup(t)
 	req.Version = must[WriteRangeResult](t)(w.WriteRange(ctx, WriteRangeRequest{ID: req.ID, Version: req.Version, Range: "A1", Values: [][]string{{"Day", "Volume", "Close", "Low", "High", "Open"}, {"Jun", "900000", "80", "70", "90", "84"}, {"=1/0", "100", "18", "10", "26", "12"}}})).Version

@@ -17,6 +17,7 @@ import (
 )
 
 func TestExportedFileAllowlist(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -98,6 +99,7 @@ func assertExportActionsRejected(t *testing.T, service *ExportService, path stri
 }
 
 func TestStyledAndCustomExports(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -209,6 +211,7 @@ func TestStyledAndCustomExports(t *testing.T) {
 }
 
 func TestDesktopMailMergeService(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	appDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -369,6 +372,7 @@ func TestDesktopMailMergeService(t *testing.T) {
 }
 
 func TestExportServicePrintDocumentDelegatesToPrinter(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

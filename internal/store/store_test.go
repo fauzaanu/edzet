@@ -14,11 +14,33 @@ import (
 
 	"edzet/internal/chat"
 	"edzet/internal/model"
+	"edzet/internal/testutil"
 	"github.com/google/uuid"
 )
 
+var storeDBTemplate testutil.WorkspaceDBTemplate
+
+func openFreshTestStore(t *testing.T, dir string) *Store {
+	t.Helper()
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
 func openTestStore(t *testing.T, dir string) *Store {
 	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, databaseName)); os.IsNotExist(err) {
+		storeDBTemplate.Seed(t, dir, func(ctx context.Context, d string) error {
+			s, err := Open(ctx, d)
+			if err != nil {
+				return err
+			}
+			return s.Close()
+		})
+	}
 	s, err := Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -35,9 +57,10 @@ func wantError(t *testing.T, expected model.ErrorCode, err error) {
 }
 
 func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "workspace #1")
-	s := openTestStore(t, dir)
+	s := openFreshTestStore(t, dir)
 	workspace, err := s.GetWorkspace(ctx)
 	if err != nil || !workspace.Ready || workspace.SchemaVersion != schemaVersion {
 		t.Fatalf("workspace = %+v, err = %v", workspace, err)
@@ -100,8 +123,9 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 }
 
 func TestRejectsUnknownSchemaAndRollsBackBrokenMigration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	s := openTestStore(t, dir)
+	s := openFreshTestStore(t, dir)
 	if _, err := s.db.ExecContext(t.Context(), "PRAGMA user_version = 99"); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +162,7 @@ func TestRejectsUnknownSchemaAndRollsBackBrokenMigration(t *testing.T) {
 }
 
 func TestWorkspaceCRUDVersionsAndVisibility(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	p := createProject(t, s, "މަޝްރޫޢު")
@@ -190,6 +215,7 @@ func TestWorkspaceCRUDVersionsAndVisibility(t *testing.T) {
 // Legacy letter, outline and section rows have no editing services, but
 // snapshots still capture them so older documents keep their history.
 func TestDocumentAggregateAndImmutableHistory(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	p := createProject(t, s, "Writing")
@@ -228,6 +254,7 @@ func TestDocumentAggregateAndImmutableHistory(t *testing.T) {
 }
 
 func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()
@@ -345,6 +372,7 @@ func createDocument(t *testing.T, s *Store, projectID string, folderID *string, 
 }
 
 func TestOneOfTwoConcurrentEditsWins(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	p := createProject(t, s, "Original")
 	results := make(chan error, 2)
@@ -367,6 +395,7 @@ func TestOneOfTwoConcurrentEditsWins(t *testing.T) {
 }
 
 func TestEnglishSeedsReplaceUneditedLegacyStarters(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()
@@ -403,6 +432,7 @@ func TestEnglishSeedsReplaceUneditedLegacyStarters(t *testing.T) {
 }
 
 func TestSQLiteFileURI(t *testing.T) {
+	t.Parallel()
 	query := url.Values{}
 	query.Add("_pragma", "busy_timeout(3000)")
 	query.Add("_pragma", "foreign_keys(1)")
@@ -475,6 +505,7 @@ func TestSQLiteFileURI(t *testing.T) {
 }
 
 func TestOpenStoreWithSpecialDirectoryNames(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, folder := range []string{
 		"The Work Never ends #1",
@@ -499,6 +530,7 @@ func TestOpenStoreWithSpecialDirectoryNames(t *testing.T) {
 }
 
 func TestRetiredStyleAssignmentsStayInert(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()
@@ -546,6 +578,7 @@ func TestRetiredStyleAssignmentsStayInert(t *testing.T) {
 
 // A version 11 workspace gains the chat tables and keeps its rows.
 func TestChatThreadsMigrationKeepsExistingRows(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()

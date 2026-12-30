@@ -34,6 +34,7 @@ func (s *testRemoteSurface) PagePointer(_ context.Context, _, _ string, _, _, _,
 }
 
 func TestRemotePageBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	surface := &testRemoteSurface{mockBackend: newMockBackend()}
 	m, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: surface, ResolveFile: testBrowserFile})
@@ -74,6 +75,7 @@ func TestRemotePageBinding(t *testing.T) {
 }
 
 func TestRemoteFrameBound(t *testing.T) {
+	t.Parallel()
 	src := image.NewGray(image.Rect(0, 0, 1800, 1200))
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := range src.Pix {

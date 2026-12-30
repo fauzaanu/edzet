@@ -58,10 +58,9 @@ func without(list []string, names ...string) []string {
 
 func hybridLoopback(t *testing.T) (*Loopback, *app.Workspace, *plugins.Manager, *skills.Manager, string) {
 	t.Helper()
-	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
-	if err := w.InitVault(t.Context()); err != nil {
+	if _, err := w.OpenFolder(t.Context(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	pm := plugins.NewManager(dir, nil)
@@ -103,6 +102,7 @@ func errorText(t *testing.T, result *sdk.CallToolResult) string {
 }
 
 func TestHybridSearchModeCoreAndSecondaryTools(t *testing.T) {
+	t.Parallel()
 	loop, _, pm, _, _ := hybridLoopback(t)
 	session := overHTTP(t, loop.URL, loop.Token)
 	wantTools(t, catalog(t, session), hybridWrite...)
@@ -159,6 +159,7 @@ func TestHybridSearchModeCoreAndSecondaryTools(t *testing.T) {
 }
 
 func TestDirectToolCallsEmitActivity(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	events := make(chan ai.Event, 8)
 	access, revoke := loop.Grant(t.Context(), false, nil, func(e ai.Event) { events <- e })
@@ -184,6 +185,7 @@ func TestDirectToolCallsEmitActivity(t *testing.T) {
 }
 
 func TestManualSkillModeRemovesSkillTools(t *testing.T) {
+	t.Parallel()
 	loop, _, _, sm, _ := hybridLoopback(t)
 	events := make(chan ai.Event, 32)
 	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeManual})
@@ -238,6 +240,7 @@ func TestManualSkillModeRemovesSkillTools(t *testing.T) {
 }
 
 func TestAutoSkillModeReadsOnlyAllowedSkills(t *testing.T) {
+	t.Parallel()
 	loop, _, _, sm, _ := hybridLoopback(t)
 	if _, err := sm.Toggle("plugin-builder", false); err != nil {
 		t.Fatal(err)
@@ -325,6 +328,7 @@ func TestRunnerAppliesSkillModeToGrant(t *testing.T) {
 // The sub-agent tools are core tools of a chat run that may delegate, and of
 // no other run.
 func TestHybridListsDelegationToolsOnlyForDelegatingChats(t *testing.T) {
+	t.Parallel()
 	f := delegationLoopback(t)
 	thread := f.thread(t)
 	core := []string{capabilitiesToolName, delegateToolName, taskStatusToolName}

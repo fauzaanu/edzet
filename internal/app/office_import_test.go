@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"edzet/internal/convert"
@@ -18,61 +19,103 @@ import (
 // The fixtures are original bilingual slides (python-pptx) and a two-sheet
 // workbook (XlsxWriter), exported by LibreOffice to both source formats.
 func TestDesktopOfficeImports(t *testing.T) {
+	t.Parallel()
 	available := convert.OfficeAvailable()
 	filters := strings.Split(ImportFilter(), ";")
-	ctx := t.Context()
-	w, opened, _ := spreadsheetWorkspace(t)
-	project := opened.Workspace.ID
 	fixtures, err := zip.OpenReader("testdata/office-import.zip")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixtures.Close()
+	type fixtureFile struct {
+		name string
+		data []byte
+	}
+	var files []fixtureFile
 	for _, f := range fixtures.File {
-		t.Run(f.Name, func(t *testing.T) {
-			ext := strings.ToLower(filepath.Ext(f.Name))
+		r, err := f.Open()
+		if err != nil {
+			fixtures.Close()
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(r)
+		_ = r.Close()
+		if err != nil {
+			fixtures.Close()
+			t.Fatal(err)
+		}
+		files = append(files, fixtureFile{name: f.Name, data: data})
+	}
+	_ = fixtures.Close()
+
+	for _, f := range files {
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			db := openSeededStore(t, t.TempDir())
+			t.Cleanup(func() { _ = db.Close() })
+			w := NewWorkspace(db, nil)
+			opened, err := w.OpenFolder(ctx, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := opened.Workspace.ID
+
+			ext := strings.ToLower(filepath.Ext(f.name))
 			if slices.Contains(filters, "*"+ext) != available {
 				t.Fatal("picker and installed converter disagree")
 			}
-			r, err := f.Open()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer r.Close()
-			data, err := io.ReadAll(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(opened.Path, f.Name)
-			if err := os.WriteFile(path, data, 0600); err != nil {
+			path := filepath.Join(opened.Path, f.name)
+			if err := os.WriteFile(path, f.data, 0600); err != nil {
 				t.Fatal(err)
 			}
 			sources, err := w.ListImportSources(ctx, project)
 			if err != nil {
 				t.Fatal(err)
 			}
-			i := slices.IndexFunc(sources, func(s ImportSource) bool { return s.Name == f.Name })
+			i := slices.IndexFunc(sources, func(s ImportSource) bool { return s.Name == f.name })
 			if (i >= 0) != available {
 				t.Fatal("discovery and installed converter disagree")
 			}
-			encoded := base64.StdEncoding.EncodeToString(data)
-			drop, err := w.ImportDocumentBytes(ctx, "", f.Name, encoded)
+			encoded := base64.StdEncoding.EncodeToString(f.data)
 			if !available {
+				_, err := w.ImportDocumentBytes(ctx, "", f.name, encoded)
 				if err == nil || !strings.Contains(err.Error(), "LibreOffice") {
 					t.Fatal(err)
 				}
 				t.Skip("LibreOffice unavailable, checked missing dependency")
 			}
-			if err != nil {
-				t.Fatal(err)
+
+			var (
+				drop    model.Document
+				picked  model.Document
+				id      string
+				dropErr error
+				pickErr error
+				projErr error
+				wg      sync.WaitGroup
+			)
+			wg.Add(3)
+			go func() {
+				defer wg.Done()
+				drop, dropErr = w.ImportDocumentBytes(ctx, "", f.name, encoded)
+			}()
+			go func() {
+				defer wg.Done()
+				picked, pickErr = w.ImportDocument(ctx, "", path, opened.Path)
+			}()
+			go func() {
+				defer wg.Done()
+				id, projErr = w.ImportProjectFile(ctx, project, sources[i].Key)
+			}()
+			wg.Wait()
+			if dropErr != nil {
+				t.Fatal(dropErr)
 			}
-			picked, err := w.ImportDocument(ctx, "", path, opened.Path)
-			if err != nil {
-				t.Fatal(err)
+			if pickErr != nil {
+				t.Fatal(pickErr)
 			}
-			id, err := w.ImportProjectFile(ctx, project, sources[i].Key)
-			if err != nil {
-				t.Fatal(err)
+			if projErr != nil {
+				t.Fatal(projErr)
 			}
 			if id == picked.ID || id == drop.ID || picked.ID == drop.ID {
 				t.Fatal("colliding imports overwrote a copy")
@@ -117,7 +160,7 @@ func TestDesktopOfficeImports(t *testing.T) {
 					}
 				}
 			}
-			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, f.data) {
 				t.Fatal("source modified")
 			}
 		})

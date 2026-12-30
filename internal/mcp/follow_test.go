@@ -9,6 +9,7 @@ import (
 )
 
 func TestLiveFollowAcrossDesktopTransports(t *testing.T) {
+	t.Parallel()
 	loop, workspace, _, _, _ := hybridLoopback(t)
 	events := make(chan ai.Event, 20)
 	loop.SetFollow(func(e ai.Event) { events <- e })
@@ -47,6 +48,7 @@ func TestLiveFollowAcrossDesktopTransports(t *testing.T) {
 }
 
 func TestDesktopOwnerBrowserFollowsCurrentProject(t *testing.T) {
+	t.Parallel()
 	pages := make(chan browser.ChangedEvent, 4)
 	loop, _, _ := setupBrowserMCPWithEvents(t, newMCPStubBrowserBackend(), func(event browser.ChangedEvent) {
 		if event.AgentProjectID != "" {

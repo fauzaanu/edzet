@@ -14,6 +14,7 @@ import (
 )
 
 func TestAttachmentPointerValidation(t *testing.T) {
+	t.Parallel()
 	runner := NewRunner(t.TempDir(), nil, nil, nil)
 	defer runner.Close()
 	encoded := base64.StdEncoding.EncodeToString([]byte("hello"))
@@ -76,6 +77,7 @@ func TestAttachmentPointerValidation(t *testing.T) {
 }
 
 func TestPluginProviderAttachmentParts(t *testing.T) {
+	t.Parallel()
 	const pixelPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLNsAAAAASUVORK5CYII="
 	runner := NewRunner(t.TempDir(), nil, nil, nil)
 	defer runner.Close()

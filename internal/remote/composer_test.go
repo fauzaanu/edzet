@@ -12,6 +12,7 @@ import (
 )
 
 func TestPhoneComposer(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	driver := &phoneDriver{started: make(chan ai.Request, 1), finish: make(chan struct{}, 1)}
@@ -90,6 +91,7 @@ func TestPhoneComposer(t *testing.T) {
 }
 
 func TestPhoneUploadDiscardAndRevocation(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	dir := t.TempDir()

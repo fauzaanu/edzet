@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,14 +18,32 @@ import (
 	"edzet/internal/remote/transport"
 	"edzet/internal/remote/transport/transporttest"
 	"edzet/internal/store"
+	"edzet/internal/testutil"
 )
 
-func workspace(t *testing.T) *app.Workspace {
+var remoteDBTemplate testutil.WorkspaceDBTemplate
+
+func openSeededStore(t testing.TB, dir string) *store.Store {
 	t.Helper()
-	db, err := store.Open(t.Context(), t.TempDir())
+	if _, err := os.Stat(filepath.Join(dir, "workspace.sqlite")); os.IsNotExist(err) {
+		remoteDBTemplate.Seed(t, dir, func(ctx context.Context, d string) error {
+			s, err := store.Open(ctx, d)
+			if err != nil {
+				return err
+			}
+			return s.Close()
+		})
+	}
+	db, err := store.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func workspace(t *testing.T) *app.Workspace {
+	t.Helper()
+	db := openSeededStore(t, t.TempDir())
 	t.Cleanup(func() { db.Close() })
 	return app.NewWorkspace(db, nil)
 }
@@ -55,6 +75,7 @@ func (s *Session) testProjectID() string {
 // Exercise the real SQLite-backed owner, relay and encrypted transport. Only
 // the platform-specific editor callback is replaced by an acknowledgement.
 func TestEncryptedWorkspace(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	foreign := openFolder(t, w)
 	outside := create(t, w, foreign.Workspace.ID, model.DocumentNote, "private")
@@ -162,6 +183,7 @@ func TestEncryptedWorkspace(t *testing.T) {
 }
 
 func TestCommandsFailClosed(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	p := f.Workspace.ID
@@ -194,6 +216,7 @@ func TestCommandsFailClosed(t *testing.T) {
 }
 
 func TestReaderDispatchAndStaleCommands(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)

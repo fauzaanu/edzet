@@ -73,6 +73,7 @@ func checkPivotParity(t *testing.T, s AnalysisSpec, d analysisData, reject bool)
 }
 
 func TestPivotParitySparse(t *testing.T) {
+	t.Parallel()
 	d := analysisData{firstRow: 37, rows: 8, fields: map[string][]Value{
 		"A": {Text("(Other)"), Bool(true), Text("(Other)"), Bool(true), {}, Text(""), Error("#N/A"), Bool(true)},
 		"B": {Number(1), Text("1"), Text("1"), Bool(false), {}, Number(0), Number(math.Copysign(0, -1)), Text("1")},
@@ -102,6 +103,7 @@ func TestPivotParitySparse(t *testing.T) {
 }
 
 func TestPivotParityOperands(t *testing.T) {
+	t.Parallel()
 	d := analysisData{firstRow: 91, rows: 9, fields: map[string][]Value{
 		"A": {Number(2), Number(60), Number(61), Number(45351.5), Number(2958465), Number(2), Number(2), Number(61), Number(61)},
 		"B": {Number(1), Number(math.NaN()), {}, Number(3), Number(math.MaxFloat64), Number(math.SmallestNonzeroFloat64), Number(2), Number(4), Number(5)},
@@ -122,6 +124,7 @@ func TestPivotParityOperands(t *testing.T) {
 }
 
 func TestPivotParityLimits(t *testing.T) {
+	t.Parallel()
 	s := AnalysisSpec{Groups: []string{"A"}, Values: []string{"B"}, Measures: []string{"sum", "count"}, Totals: true, Sort: "source", ShowAs: "value"}
 	d := analysisData{firstRow: 12, rows: 512, fields: map[string][]Value{"A": make([]Value, 512), "B": make([]Value, 512)}}
 	for i := range d.rows {
@@ -143,6 +146,7 @@ func TestPivotParityLimits(t *testing.T) {
 // These cases distinguish numerical safeguards from regressions in the shared
 // contract. Keep the safer result when the production reducer changes.
 func TestPivotParityUnderflow(t *testing.T) {
+	t.Parallel()
 	s := AnalysisSpec{Groups: []string{"A"}, Values: []string{"B"}, Measures: []string{"sum"}, Sort: "source", ShowAs: "percent"}
 	d := analysisData{firstRow: 5, rows: 3, fields: map[string][]Value{
 		"A": {Text("tiny"), Text("tiny"), Text("large")},
@@ -159,6 +163,7 @@ func TestPivotParityUnderflow(t *testing.T) {
 	}
 }
 func TestPivotParityValueKinds(t *testing.T) {
+	t.Parallel()
 	for i, v := range []Value{{}, Number(1), Text("a"), Bool(true), Error("#N/A")} {
 		if pivotengine.Kind(v.Kind) != []pivotengine.Kind{pivotengine.Empty, pivotengine.Number, pivotengine.Text, pivotengine.Bool, pivotengine.Error}[i] {
 			t.Fatalf("kind mismatch %d", i)

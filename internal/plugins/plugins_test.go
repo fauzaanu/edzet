@@ -74,6 +74,7 @@ func wantCode(t *testing.T, err error, code model.ErrorCode) {
 }
 
 func TestManifestValidation(t *testing.T) {
+	t.Parallel()
 	manifest, err := ReadManifest(writePlugin(t, `{"id":"a","name":"  Plain  "}`, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +131,7 @@ func TestManifestValidation(t *testing.T) {
 }
 
 func TestSymlinksCannotLeavePluginFolder(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "secret.js")
 	if err := os.WriteFile(secret, []byte("export const secret = 1\n"), 0644); err != nil {
@@ -178,6 +180,7 @@ func TestSymlinksCannotLeavePluginFolder(t *testing.T) {
 }
 
 func TestLocalPluginLinkReloadAndSafeRemoval(t *testing.T) {
+	t.Parallel()
 	manager, events := newManager(t)
 	source := writePlugin(t, validManifest, map[string]string{"index.js": "export const v = 1\n", "notes/readme.txt": "keep me"})
 
@@ -248,6 +251,7 @@ func TestLocalPluginLinkReloadAndSafeRemoval(t *testing.T) {
 }
 
 func TestRegistryAndSettingsPersist(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	source := writePlugin(t, validManifest, nil)
 	if _, err := manager.AddLocal(source); err != nil {
@@ -310,6 +314,7 @@ func TestRegistryAndSettingsPersist(t *testing.T) {
 }
 
 func TestAssetRoute(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "secret.js"), []byte("secret"), 0644); err != nil {
@@ -432,6 +437,7 @@ func TestAssetRoute(t *testing.T) {
 }
 
 func TestParseRepoAndRef(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"acme/hello", " acme/hello ", "https://github.com/acme/hello", "https://github.com/acme/hello.git",
 		"https://github.com/acme/hello/", "github.com/acme/hello", "https://www.github.com/acme/hello"} {
 		owner, repo, err := ParseRepo(input)
@@ -479,6 +485,7 @@ func git(t *testing.T, dir string, args ...string) string {
 // TestGitHubInstallUpdateRemove drives the clone flow against a local bare
 // repository, so it needs git but no network.
 func TestGitHubInstallUpdateRemove(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -633,6 +640,7 @@ func TestGitHubInstallUpdateRemove(t *testing.T) {
 }
 
 func TestRemoveRefusesUnmanagedGitHubPath(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	victim := writePlugin(t, validManifest, map[string]string{"index.js": "", "precious.txt": "keep"})
 	// Forge a registry entry that claims a user folder is a managed clone.

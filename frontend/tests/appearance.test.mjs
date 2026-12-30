@@ -1,17 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 
 function createViteServer() {
   const root = fileURLToPath(new URL('..', import.meta.url))
-  return createServer({
-    root,
-    cacheDir: root + '/node_modules/.vite-appearance',
-    logLevel: 'silent',
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
-  })
+  return createServer({ root })
 }
 
 function makeFakeDOM() {

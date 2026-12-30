@@ -4,8 +4,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 import {
   batchScope, isEmptyScope, isFullScope, mergeBatches, mergeChanges, operationScope,
 } from '../src/lib/stores/changeBatch.ts'
@@ -66,7 +65,7 @@ function createMockWebSocketClass() {
   return { MockWebSocket, sockets }
 }
 
-test('native runtime: capability bootstrap, HTTP RPC, error mapping, cancellation, WebSocket events, and Electron fallbacks', async () => {
+test('native runtime: capability bootstrap, HTTP RPC, error mapping, cancellation, WebSocket events, and Electron fallbacks', async t => {
   const token = 'a'.repeat(64)
   const requests = []
   let nextResponse = null
@@ -98,6 +97,7 @@ test('native runtime: capability bootstrap, HTTP RPC, error mapping, cancellatio
   const server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-core-runtime', import.meta.url)),
     root,
+    useSvelte: false,
     configFile: false,
     appType: 'custom',
     logLevel: 'silent',
@@ -213,8 +213,11 @@ test('native runtime: capability bootstrap, HTTP RPC, error mapping, cancellatio
     // 5. Reconnect with backoff when socket closes while listeners exist.
     const afterReconnect = []
     const offRe = rt.Events.On('ping:ev', ev => afterReconnect.push(ev))
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     ws.close()
-    await new Promise(r => setTimeout(r, 320))
+    t.mock.timers.tick(320)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    t.mock.timers.reset()
     assert.equal(sockets.length, 2, 'auto-reconnects after close')
     sockets[1].open()
     assert.deepEqual(JSON.parse(sockets[1].sent[0]), { type: 'auth', token, windowName: 'main' })
@@ -313,6 +316,7 @@ test('HTTP/1.1 priority lanes: background polling caps at 3 in-flight while inte
   const server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-core-runtime-lanes', import.meta.url)),
     root,
+    useSvelte: false,
     configFile: false,
     appType: 'custom',
     logLevel: 'silent',
@@ -371,7 +375,7 @@ test('HTTP/1.1 priority lanes: background polling caps at 3 in-flight while inte
   }
 })
 
-test('WebSocket events: listener error isolation, unsubscribe safety, dead-socket emit recovery, and no duplicate listeners on reconnect', async () => {
+test('WebSocket events: listener error isolation, unsubscribe safety, dead-socket emit recovery, and no duplicate listeners on reconnect', async t => {
   const token = 'd'.repeat(64)
   const { MockWebSocket, sockets } = createMockWebSocketClass()
   const origFetch = globalThis.fetch
@@ -393,6 +397,7 @@ test('WebSocket events: listener error isolation, unsubscribe safety, dead-socke
   const server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-core-runtime-ws', import.meta.url)),
     root,
+    useSvelte: false,
     configFile: false,
     appType: 'custom',
     logLevel: 'silent',
@@ -430,9 +435,12 @@ test('WebSocket events: listener error isolation, unsubscribe safety, dead-socke
 
     // Simulate a socket that silently drops to CLOSING without firing close yet:
     // Events.Emit must NOT silently return true; it must detect send()===false, queue, reconnect, and deliver!
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     ws1.readyState = MockWebSocket.CLOSING
     const recoveredEmit = rt.Events.Emit('remote:opened', { requestId: 'rec-1', opened: true })
-    await new Promise(r => setTimeout(r, 320))
+    t.mock.timers.tick(320)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    t.mock.timers.reset()
     assert.equal(sockets.length, 2, 'dead socket triggers reconnect')
     const ws2 = sockets[1]
     ws2.open()
@@ -478,7 +486,7 @@ test('workspace changeBatch: ai_checkpoint and set_document_meta stay narrow and
   assert.deepEqual(batchScope(merged), { shell: false, tree: 'documents', library: false })
 })
 
-test('workspace store under heavy agent activity: coalesces bursts, aborts superseded refreshes, preserves open doc, and queues rapid selectDocument', async () => {
+test('workspace store under heavy agent activity: coalesces bursts, aborts superseded refreshes, preserves open doc, and queues rapid selectDocument', async t => {
   const calls = []
   const cancelledCalls = []
   const held = new Map()
@@ -577,7 +585,7 @@ test('workspace store under heavy agent activity: coalesces bursts, aborts super
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntimePlugin, svelte()],
+    plugins: [stubRuntimePlugin],
     optimizeDeps: { noDiscovery: true },
   })
 
@@ -586,8 +594,14 @@ test('workspace store under heavy agent activity: coalesces bursts, aborts super
     const { editor } = await server.ssrLoadModule('/src/lib/stores/editor.svelte.ts')
     const { listenRemoteNavigation } = await server.ssrLoadModule('/src/lib/remoteNavigation.ts')
 
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    const advance = async ms => {
+      t.mock.timers.tick(ms)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
+    }
+
     const disconnect = studio.connect()
-    await new Promise(r => setTimeout(r, 120))
+    await advance(120)
     await studio.selectDocument('a1')
     assert.equal(editor.draft?.document.id, 'a1')
 
@@ -600,7 +614,7 @@ test('workspace store under heavy agent activity: coalesces bursts, aborts super
     await globalThis.__edzetEmit('workspace:changed', {
       operation: 'update_document', projectIds: ['p'], documentIds: ['a2'], entityIds: ['a2'], versions: { a2: 2 },
     })
-    await new Promise(r => setTimeout(r, 90))
+    await advance(90)
     assert.equal(calls.filter(c => c === 'ListDocuments').length, 1, 'first refresh is in flight')
 
     // While first refresh is in flight, emit two more bursts + media event.
@@ -608,16 +622,16 @@ test('workspace store under heavy agent activity: coalesces bursts, aborts super
     await globalThis.__edzetEmit('workspace:changed', {
       operation: 'ai_checkpoint', projectIds: ['p'], documentIds: ['a2'], entityIds: ['a2'], versions: { a2: 3 },
     })
-    await new Promise(r => setTimeout(r, 90))
+    await advance(90)
     await globalThis.__edzetEmit('workspace:changed', {
       operation: 'import_media', projectIds: ['p'], documentIds: [], entityIds: [], versions: {},
     })
-    await new Promise(r => setTimeout(r, 90))
+    await advance(90)
     assert.equal(calls.filter(c => c === 'ListDocuments').length, 1, 'follow-up bursts wait and coalesce instead of aborting in-flight refresh')
     assert.equal(calls.filter(c => c === 'GetOpenFolder').length, 0, 'ai_checkpoint must not trigger full shell reload')
 
     releaseLists()
-    await new Promise(r => setTimeout(r, 100))
+    await advance(100)
     assert.equal(calls.filter(c => c === 'ListDocuments').length, 2, 'single trailing coalesced refresh ran after first finished')
     assert.equal(calls.filter(c => c === 'GetDocument').length, 0, 'untouched open document a1 was never needlessly reloaded')
     assert.equal(editor.draft?.document.id, 'a1', 'user open document remained preserved')
@@ -627,7 +641,7 @@ test('workspace store under heavy agent activity: coalesces bursts, aborts super
     cancelledCalls.length = 0
     const releaseTree = hold('ListProjectDocuments')
     const r1 = studio.refresh()
-    await new Promise(r => setTimeout(r, 10))
+    await advance(10)
     const r2 = studio.refresh()
     assert.ok(cancelledCalls.includes('ListProjectDocuments'), 'superseded refresh cancels its in-flight RPC handles')
     releaseTree()
@@ -637,11 +651,12 @@ test('workspace store under heavy agent activity: coalesces bursts, aborts super
     // 3. Rapid user selectDocument clicks queue the latest target instead of silently dropping it.
     const releaseDoc = hold('GetDocument')
     const firstClick = studio.selectDocument('b1')
-    await new Promise(r => setTimeout(r, 10))
+    await advance(10)
     assert.equal(studio.switching, true)
     const secondClick = studio.selectDocument('c1')
     releaseDoc()
     await Promise.all([firstClick, secondClick])
+    t.mock.timers.reset()
     assert.equal(studio.switching, false)
     assert.equal(editor.draft?.document.id, 'c1', 'latest user navigation click landed cleanly')
 

@@ -18,6 +18,7 @@ import (
 )
 
 func TestDesignImageEditsAreGatedAtomicAndUndoable(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {

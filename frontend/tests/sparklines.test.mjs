@@ -2,8 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-
+import { createTsLoaderServer as createServer } from './tsLoader.mjs'
 const fixture = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/sparklines.json', import.meta.url), 'utf8'))
 let server, F, S, W
 before(async () => {

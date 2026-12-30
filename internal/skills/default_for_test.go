@@ -10,6 +10,7 @@ import (
 )
 
 func TestParseDefaultFor(t *testing.T) {
+	t.Parallel()
 	raw := `---
 name: slide-craft
 description: Design slide decks
@@ -30,6 +31,7 @@ Body text.
 }
 
 func TestDefaultSkillsForKind(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	vaultDir := t.TempDir()
 	pluginSkillsDir := filepath.Join(t.TempDir(), "plugin-skills")
@@ -127,6 +129,7 @@ Vault instructions.
 }
 
 func TestMoodboardDesignerCanvasDefault(t *testing.T) {
+	t.Parallel()
 	m := NewManager(t.TempDir(), nil, nil)
 	const name = "moodboard-designer"
 	if plugins.SkillOwner(name) != name || !slices.Equal(m.DefaultSkillsForKind("canvas"), []string{name}) {

@@ -9,8 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 import { DocHistory, detectTypingBoundary } from '../src/lib/editor/history.ts'
 import {
   compactModelName,
@@ -318,7 +317,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-edit-history', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntime, svelte()],
+    plugins: [stubRuntime],
     optimizeDeps: { noDiscovery: true },
   })
   editor = (await server.ssrLoadModule('/src/lib/stores/editor.svelte.ts')).editor

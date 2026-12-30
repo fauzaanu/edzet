@@ -38,6 +38,7 @@ func skillNamed(t *testing.T, m *Manager, name string) (Skill, bool) {
 }
 
 func TestDiskScanIsCachedAndInvalidated(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	vaultA, vaultB := t.TempDir(), t.TempDir()
 	writeDiskSkill(t, filepath.Join(vaultA, ".edzet", "skills"), "vault-a", "From vault A")
@@ -161,6 +162,7 @@ func TestDiskScanIsCachedAndInvalidated(t *testing.T) {
 }
 
 func TestCachedScanKeepsSymlinksOut(t *testing.T) {
+	t.Parallel()
 	dir, outside := t.TempDir(), t.TempDir()
 	writeDiskSkill(t, outside, "escaped", "Outside the skills folder")
 	userDir := filepath.Join(dir, userSkillsDir)

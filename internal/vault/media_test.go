@@ -16,6 +16,7 @@ import (
 )
 
 func TestImportMedia(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	disk := require[*vault.Disk](t)(vault.Open(root))
 	defer disk.Close()
@@ -59,6 +60,7 @@ func TestImportMedia(t *testing.T) {
 }
 
 func TestConcurrentMediaImport(t *testing.T) {
+	t.Parallel()
 	disk := require[*vault.Disk](t)(vault.Open(t.TempDir()))
 	defer disk.Close()
 
@@ -91,6 +93,7 @@ func TestConcurrentMediaImport(t *testing.T) {
 }
 
 func TestMediaSymlinks(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	external := filepath.Join(outside, "outside.mp4")
 	check(t, os.WriteFile(external, []byte("outside"), 0600))
@@ -117,6 +120,7 @@ func TestMediaSymlinks(t *testing.T) {
 }
 
 func TestMediaHTTP(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	disk := require[*vault.Disk](t)(vault.Open(root))
 	defer disk.Close()
@@ -160,6 +164,7 @@ func TestMediaHTTP(t *testing.T) {
 }
 
 func TestListAndDeleteMediaConfinedToAssets(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	disk := require[*vault.Disk](t)(vault.Open(root))
 	defer disk.Close()
@@ -204,6 +209,7 @@ func TestListAndDeleteMediaConfinedToAssets(t *testing.T) {
 }
 
 func TestMediaSymlinkedAssetsFolderIsNotListed(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	check(t, os.WriteFile(filepath.Join(outside, "photo.png"), []byte("outside"), 0600))
 	check(t, os.Symlink(outside, filepath.Join(root, "assets")))

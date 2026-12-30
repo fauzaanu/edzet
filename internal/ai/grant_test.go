@@ -9,6 +9,7 @@ import (
 )
 
 func TestChatPromptSkillModes(t *testing.T) {
+	t.Parallel()
 	skills := []SkillSummary{{Name: "writing-assistant", Description: "Helps", Body: "# Rules\nBe brief."}}
 	manual := ChatPrompt(WritingContext{SkillMode: SkillModeManual, Skills: skills}, Scope{ProjectID: "p"}, "Hi")
 	for _, want := range []string{"Active skills (user-selected):", "--- BEGIN SKILL writing-assistant ---\n# Rules\nBe brief.\n--- END SKILL writing-assistant ---", "directly, without searching"} {
@@ -31,6 +32,7 @@ func TestChatPromptSkillModes(t *testing.T) {
 // Plugin providers list their tools from the grant, so the grant must carry
 // the mode.
 func TestPluginProviderGrantCarriesSkillMode(t *testing.T) {
+	t.Parallel()
 	var got GrantOptions
 	var present bool
 	runner := NewRunner(t.TempDir(), func(ctx context.Context, _ bool, _ []AttachedFile, _ func(Event)) (Access, func()) {

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server, M, Jobs, ChartMod, MapFields, parseRange
 
 before(async () => {
@@ -27,7 +25,6 @@ before(async () => {
           }
         },
       },
-      svelte(),
     ],
   })
   M = await server.ssrLoadModule('/src/lib/spreadsheets/chartMap.ts')

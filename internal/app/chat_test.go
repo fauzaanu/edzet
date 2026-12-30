@@ -15,6 +15,7 @@ import (
 )
 
 func TestChatThreadsCreateListRenameArchiveDelete(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	project := b.folder.Workspace.ID
@@ -162,6 +163,7 @@ func TestChatThreadsCreateListRenameArchiveDelete(t *testing.T) {
 // A turn of a stored thread saves both messages and the provider session, and
 // the next turn gets its history and session from the thread.
 func TestChatTurnsArePersistedOnTheirThread(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -255,6 +257,7 @@ func TestChatTurnsArePersistedOnTheirThread(t *testing.T) {
 }
 
 func TestImportLegacyChats(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	project := b.folder.Workspace.ID
@@ -342,6 +345,7 @@ func TestImportLegacyChats(t *testing.T) {
 }
 
 func TestCreateThreadDefaultSkillsForKind(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	project := b.folder.Workspace.ID
@@ -434,6 +438,7 @@ func TestCreateThreadDefaultSkillsForKind(t *testing.T) {
 }
 
 func TestProjectChatFollowsEachTurnWithoutLosingHistory(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	project := b.folder.Workspace.ID
@@ -487,6 +492,7 @@ func TestProjectChatFollowsEachTurnWithoutLosingHistory(t *testing.T) {
 }
 
 func TestStoredDelegationTimeline(t *testing.T) {
+	t.Parallel()
 	run := ai.Run{Status: chat.StatusDone, Events: []ai.Event{
 		{Kind: "thinking", Text: "First"},
 		{Kind: "mcp", ToolName: "edzet_delegate_task", CallID: "delegate-a", Status: "Running", Arguments: `{"title":"Review"}`},

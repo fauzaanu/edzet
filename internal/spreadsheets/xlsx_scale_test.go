@@ -10,6 +10,7 @@ import (
 )
 
 func TestXLSXIndependentValueScales(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_scale.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,7 @@ func TestXLSXIndependentValueScales(t *testing.T) {
 }
 
 func TestXLSXScaleDefenses(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_scale.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +93,7 @@ func TestXLSXScaleDefenses(t *testing.T) {
 }
 
 func TestXLSXScaleNumberFormats(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"number", "currency", "scientific", "percent"} {
 		for decimals := 0; decimals <= 6; decimals++ {
 			s := ChartScale{Format: format, Decimals: &decimals}

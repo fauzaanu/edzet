@@ -19,6 +19,7 @@ func (s stubConverter) Convert(_ context.Context, _ string, data []byte, _ Asset
 }
 
 func TestRegistryRegisterUnregisterAndConvert(t *testing.T) {
+	t.Parallel()
 	reg := NewRegistry()
 	if reg.Supports("deck.csv") {
 		t.Fatal("empty registry should not support .csv")
@@ -53,6 +54,7 @@ func TestRegistryRegisterUnregisterAndConvert(t *testing.T) {
 }
 
 func TestDefaultRegistryBuiltinParity(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"a.md", "b.markdown", "c.txt", "d.edzet", "e.fuse", "f.dives", "g.docx", "h.html", "i.htm", "j.pdf", "k.odt", "l.doc", "m.rtf", "n.webarchive"} {
 		if !Supported(name) {
 			t.Errorf("DefaultRegistry should support %s", name)

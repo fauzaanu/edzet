@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
 
 func TestClockDarwinMonotonic(t *testing.T) {
+	t.Parallel()
 	if got := HostClockDomain(); got != ClockDomainMacOS {
 		t.Fatalf("expected clock domain %q, got %q", ClockDomainMacOS, got)
 	}
@@ -28,6 +30,7 @@ func TestClockDarwinMonotonic(t *testing.T) {
 }
 
 func TestDarwinCapabilities(t *testing.T) {
+	t.Parallel()
 	eng := NewPlatformEngine()
 	if eng == nil {
 		t.Fatal("expected non-nil darwin platform engine")
@@ -45,6 +48,7 @@ func TestDarwinCapabilities(t *testing.T) {
 }
 
 func TestDarwinMetalExport16x9And9x16Camera(t *testing.T) {
+	t.Parallel()
 	eng := NewPlatformEngine()
 	if eng == nil {
 		t.Fatal("expected non-nil darwin platform engine")
@@ -57,133 +61,149 @@ func TestDarwinMetalExport16x9And9x16Camera(t *testing.T) {
 		t.Fatalf("create synthetic mov: %v", err)
 	}
 
-	// Case 1: 16:9 with gradient background, rounded corners, elevated shadow, one cut (500..1000ms), one 2x speed (1000..2000ms -> 500ms)
-	// Total output duration = 500ms + 500ms = 1000ms (shorter than 2000ms raw)
-	out16x9 := filepath.Join(tmpDir, "export_16x9.mp4")
-	cuts1 := DefaultCutsSpec("test_take_1", 2000)
-	cuts1.Canvas = CanvasSpec{
-		AspectRatio:     Aspect16x9,
-		VerticalFraming: FramingFit,
-		Background: BackgroundSpec{
-			Kind:     "gradient",
-			PresetID: "sunset-coral",
-			Colors:   []string{"#4c1d95", "#be185d", "#fb923c"},
-			AngleDeg: 135,
-		},
-		PaddingPct:     0.10,
-		CornerRadiusPx: 20,
-		Shadow:         ShadowElevated,
-	}
-	plan1 := CompiledEDL{
-		OutWidth:   1280,
-		OutHeight:  720,
-		FPS:        30,
-		TotalOutMs: 1000,
-		Segments: []CompiledSegment{
-			{ID: "s1", SrcStartMs: 0, SrcEndMs: 500, OutStartMs: 0, OutEndMs: 500, Speed: 1.0, CrossfadeInMs: 25, CrossfadeOutMs: 25},
-			{ID: "s3", SrcStartMs: 1000, SrcEndMs: 2000, OutStartMs: 500, OutEndMs: 1000, Speed: 2.0, CrossfadeInMs: 25, CrossfadeOutMs: 25},
-		},
-	}
-
-	var lastProg float64
-	res1, err := eng.ExportTake(context.Background(), EngineExportRequest{
-		TakeDir:    tmpDir,
-		RawMovPath: rawMov,
-		OutputPath: out16x9,
-		Cuts:       cuts1,
-		Plan:       plan1,
-		Quality:    "standard",
-	}, func(p float64) {
-		if p < lastProg-0.001 {
-			t.Errorf("progress went backwards: %f -> %f", lastProg, p)
+	// Run Case 1 (16:9) and Case 2 (9:16) concurrently against the shared read-only rawMov.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		// Case 1: 16:9 with gradient background, rounded corners, elevated shadow, one cut (500..1000ms), one 2x speed (1000..2000ms -> 500ms)
+		// Total output duration = 500ms + 500ms = 1000ms (shorter than 2000ms raw)
+		out16x9 := filepath.Join(tmpDir, "export_16x9.mp4")
+		cuts1 := DefaultCutsSpec("test_take_1", 2000)
+		cuts1.Canvas = CanvasSpec{
+			AspectRatio:     Aspect16x9,
+			VerticalFraming: FramingFit,
+			Background: BackgroundSpec{
+				Kind:     "gradient",
+				PresetID: "sunset-coral",
+				Colors:   []string{"#4c1d95", "#be185d", "#fb923c"},
+				AngleDeg: 135,
+			},
+			PaddingPct:     0.10,
+			CornerRadiusPx: 20,
+			Shadow:         ShadowElevated,
 		}
-		lastProg = p
-	})
-	if err != nil {
-		t.Fatalf("ExportTake 16:9 failed: %v", err)
-	}
-	if res1.Bytes <= 0 || res1.FrameCount < 25 {
-		t.Fatalf("unexpected export result: %+v", res1)
-	}
+		plan1 := CompiledEDL{
+			OutWidth:   1280,
+			OutHeight:  720,
+			FPS:        30,
+			TotalOutMs: 1000,
+			Segments: []CompiledSegment{
+				{ID: "s1", SrcStartMs: 0, SrcEndMs: 500, OutStartMs: 0, OutEndMs: 500, Speed: 1.0, CrossfadeInMs: 25, CrossfadeOutMs: 25},
+				{ID: "s3", SrcStartMs: 1000, SrcEndMs: 2000, OutStartMs: 500, OutEndMs: 1000, Speed: 2.0, CrossfadeInMs: 25, CrossfadeOutMs: 25},
+			},
+		}
 
-	insp1, err := testInspectMP4(out16x9, 0.25)
-	if err != nil {
-		t.Fatalf("inspect 16:9 mp4: %v", err)
-	}
-	if insp1.Width != 1280 || insp1.Height != 720 {
-		t.Fatalf("expected 1280x720, got %dx%d", insp1.Width, insp1.Height)
-	}
-	if insp1.DurationSec <= 0.5 || insp1.DurationSec >= 1.5 {
-		t.Fatalf("expected duration ~1.0s (shorter than 2.0s raw), got %.3fs", insp1.DurationSec)
-	}
-	if !insp1.HasAudio {
-		t.Fatalf("expected non-empty audio track in exported 16:9 MP4")
-	}
-	// Padded corner should show non-black gradient background (sunset-coral purple/orange)
-	if insp1.CornerRGBA[0] == 0 && insp1.CornerRGBA[1] == 0 && insp1.CornerRGBA[2] == 0 {
-		t.Fatalf("expected non-black gradient pixel in padded corner, got %v", insp1.CornerRGBA)
-	}
+		var lastProg float64
+		res1, err := eng.ExportTake(context.Background(), EngineExportRequest{
+			TakeDir:    tmpDir,
+			RawMovPath: rawMov,
+			OutputPath: out16x9,
+			Cuts:       cuts1,
+			Plan:       plan1,
+			Quality:    "standard",
+		}, func(p float64) {
+			if p < lastProg-0.001 {
+				t.Errorf("progress went backwards: %f -> %f", lastProg, p)
+			}
+			lastProg = p
+		})
+		if err != nil {
+			t.Errorf("ExportTake 16:9 failed: %v", err)
+			return
+		}
+		if res1.Bytes <= 0 || res1.FrameCount < 25 {
+			t.Errorf("unexpected export result: %+v", res1)
+			return
+		}
 
-	// Case 2: 9:16 (540x960 for fast headless test) with auto-follow camera zooming to top-left RED quadrant at t=0
-	// and panning to top-right BLUE quadrant at t=1000ms.
-	out9x16 := filepath.Join(tmpDir, "export_9x16.mp4")
-	cuts2 := DefaultCutsSpec("test_take_2", 2000)
-	cuts2.Canvas = CanvasSpec{
-		AspectRatio:     Aspect9x16,
-		VerticalFraming: FramingAutoFollow,
-		Background: BackgroundSpec{
-			Kind:   "solid",
-			Colors: []string{"#111318"},
-		},
-		PaddingPct:     0.04,
-		CornerRadiusPx: 12,
-		Shadow:         ShadowSubtle,
-	}
-	plan2 := CompiledEDL{
-		OutWidth:   540,
-		OutHeight:  960,
-		FPS:        30,
-		TotalOutMs: 2000,
-		Segments: []CompiledSegment{
-			{ID: "s1", SrcStartMs: 0, SrcEndMs: 2000, OutStartMs: 0, OutEndMs: 2000, Speed: 1.0},
-		},
-		Camera: []CameraKeyframe{
-			{SrcTimeMs: 0, Zoom: 2.2, CX: 0.20, CY: 0.20, EaseMs: 0},    // Top-left Red quadrant
-			{SrcTimeMs: 800, Zoom: 2.2, CX: 0.80, CY: 0.20, EaseMs: 300}, // Top-right Blue quadrant
-		},
-	}
+		insp1, err := testInspectMP4(out16x9, 0.25)
+		if err != nil {
+			t.Errorf("inspect 16:9 mp4: %v", err)
+			return
+		}
+		if insp1.Width != 1280 || insp1.Height != 720 {
+			t.Errorf("expected 1280x720, got %dx%d", insp1.Width, insp1.Height)
+		}
+		if insp1.DurationSec <= 0.5 || insp1.DurationSec >= 1.5 {
+			t.Errorf("expected duration ~1.0s (shorter than 2.0s raw), got %.3fs", insp1.DurationSec)
+		}
+		if !insp1.HasAudio {
+			t.Errorf("expected non-empty audio track in exported 16:9 MP4")
+		}
+		// Padded corner should show non-black gradient background (sunset-coral purple/orange)
+		if insp1.CornerRGBA[0] == 0 && insp1.CornerRGBA[1] == 0 && insp1.CornerRGBA[2] == 0 {
+			t.Errorf("expected non-black gradient pixel in padded corner, got %v", insp1.CornerRGBA)
+		}
+	}()
 
-	if _, err := eng.ExportTake(context.Background(), EngineExportRequest{
-		TakeDir:    tmpDir,
-		RawMovPath: rawMov,
-		OutputPath: out9x16,
-		Cuts:       cuts2,
-		Plan:       plan2,
-		Quality:    "standard",
-	}, nil); err != nil {
-		t.Fatalf("ExportTake 9:16 failed: %v", err)
-	}
+	go func() {
+		defer wg.Done()
+		// Case 2: 9:16 (540x960 for fast headless test) with auto-follow camera zooming to top-left RED quadrant at t=0
+		// and panning to top-right BLUE quadrant at t=1000ms.
+		out9x16 := filepath.Join(tmpDir, "export_9x16.mp4")
+		cuts2 := DefaultCutsSpec("test_take_2", 2000)
+		cuts2.Canvas = CanvasSpec{
+			AspectRatio:     Aspect9x16,
+			VerticalFraming: FramingAutoFollow,
+			Background: BackgroundSpec{
+				Kind:   "solid",
+				Colors: []string{"#111318"},
+			},
+			PaddingPct:     0.04,
+			CornerRadiusPx: 12,
+			Shadow:         ShadowSubtle,
+		}
+		plan2 := CompiledEDL{
+			OutWidth:   540,
+			OutHeight:  960,
+			FPS:        30,
+			TotalOutMs: 2000,
+			Segments: []CompiledSegment{
+				{ID: "s1", SrcStartMs: 0, SrcEndMs: 2000, OutStartMs: 0, OutEndMs: 2000, Speed: 1.0},
+			},
+			Camera: []CameraKeyframe{
+				{SrcTimeMs: 0, Zoom: 2.2, CX: 0.20, CY: 0.20, EaseMs: 0},    // Top-left Red quadrant
+				{SrcTimeMs: 800, Zoom: 2.2, CX: 0.80, CY: 0.20, EaseMs: 300}, // Top-right Blue quadrant
+			},
+		}
 
-	early, err := testInspectMP4(out9x16, 0.20)
-	if err != nil {
-		t.Fatalf("inspect 9:16 early: %v", err)
-	}
-	late, err := testInspectMP4(out9x16, 1.50)
-	if err != nil {
-		t.Fatalf("inspect 9:16 late: %v", err)
-	}
+		if _, err := eng.ExportTake(context.Background(), EngineExportRequest{
+			TakeDir:    tmpDir,
+			RawMovPath: rawMov,
+			OutputPath: out9x16,
+			Cuts:       cuts2,
+			Plan:       plan2,
+			Quality:    "standard",
+		}, nil); err != nil {
+			t.Errorf("ExportTake 9:16 failed: %v", err)
+			return
+		}
 
-	if early.Width != 540 || early.Height != 960 {
-		t.Fatalf("expected 540x960, got %dx%d", early.Width, early.Height)
-	}
-	// Early center pixel should be predominantly RED (R > B + 80)
-	if int(early.CenterRGBA[0]) <= int(early.CenterRGBA[2])+80 {
-		t.Fatalf("expected early 9:16 center pixel to be RED, got RGBA=%v", early.CenterRGBA)
-	}
-	// Late center pixel should be predominantly BLUE (B > R + 80)
-	if int(late.CenterRGBA[2]) <= int(late.CenterRGBA[0])+80 {
-		t.Fatalf("expected late 9:16 center pixel to be BLUE, got RGBA=%v", late.CenterRGBA)
-	}
+		early, err := testInspectMP4(out9x16, 0.20)
+		if err != nil {
+			t.Errorf("inspect 9:16 early: %v", err)
+			return
+		}
+		late, err := testInspectMP4(out9x16, 1.50)
+		if err != nil {
+			t.Errorf("inspect 9:16 late: %v", err)
+			return
+		}
+
+		if early.Width != 540 || early.Height != 960 {
+			t.Errorf("expected 540x960, got %dx%d", early.Width, early.Height)
+		}
+		// Early center pixel should be predominantly RED (R > B + 80)
+		if int(early.CenterRGBA[0]) <= int(early.CenterRGBA[2])+80 {
+			t.Errorf("expected early 9:16 center pixel to be RED, got RGBA=%v", early.CenterRGBA)
+		}
+		// Late center pixel should be predominantly BLUE (B > R + 80)
+		if int(late.CenterRGBA[2]) <= int(late.CenterRGBA[0])+80 {
+			t.Errorf("expected late 9:16 center pixel to be BLUE, got RGBA=%v", late.CenterRGBA)
+		}
+	}()
+	wg.Wait()
 }
 
 // TestDarwinStartCaptureInitializesCoreGraphicsWithoutNSApp guards against the
@@ -191,6 +211,7 @@ func TestDarwinMetalExport16x9And9x16Camera(t *testing.T) {
 // Electron provides TargetScaleFactor > 0 (bypassing edzet_display_scale_for_rect)
 // and against TCC SIGABRT when Microphone is enabled without an embedded Info.plist.
 func TestDarwinStartCaptureInitializesCoreGraphicsWithoutNSApp(t *testing.T) {
+	t.Parallel()
 	if targetStr := os.Getenv("EDZET_TEST_CGS_SUBPROCESS_WIN_ID"); targetStr != "" {
 		winID64, err := strconv.ParseUint(targetStr, 10, 32)
 		if err != nil {

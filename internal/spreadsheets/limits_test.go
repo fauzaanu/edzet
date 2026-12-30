@@ -3,13 +3,16 @@ package spreadsheets
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
 func TestDeepFormulaChainFailsCleanly(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Deep", false)
 	const last = 100_000
 	wb.Sheets[0].Cells["A1"] = "1"
@@ -37,6 +40,7 @@ func TestDeepFormulaChainFailsCleanly(t *testing.T) {
 }
 
 func TestDeeplyNestedFormulasFailCleanly(t *testing.T) {
+	t.Parallel()
 	nested := func(open, close string, levels int) string {
 		return strings.Repeat(open, levels) + "1" + strings.Repeat(close, levels)
 	}
@@ -64,9 +68,17 @@ func TestDeeplyNestedFormulasFailCleanly(t *testing.T) {
 }
 
 func TestReadXLSXByteBudget(t *testing.T) {
+	t.Parallel()
+	// Repeated XML comments keep xml.Decoder's per-token buffer tiny instead of
+	// allocating a single 64 MiB CharData slice while still streaming the exact
+	// uncompressed byte count through xlsxPart.Read.
+	commentChunk := []byte("<!--" + strings.Repeat(" ", 8185) + "-->") // 8192 bytes
 	archive := func(sheets int, padding int) []byte {
 		var buf bytes.Buffer
 		z := zip.NewWriter(&buf)
+		z.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
+			return flate.NewWriter(out, flate.BestSpeed)
+		})
 		add := func(name, body string) {
 			w, _ := z.Create(name)
 			_, _ = io.WriteString(w, body)
@@ -77,21 +89,42 @@ func TestReadXLSXByteBudget(t *testing.T) {
 		}
 		add("xl/workbook.xml", `<workbook xmlns="`+nsMain+`" xmlns:r="`+nsRelationships+`"><sheets>`+entries+`</sheets></workbook>`)
 		add("xl/_rels/workbook.xml.rels", `<Relationships xmlns="`+nsPackageRels+`"><Relationship Id="rId1" Type="`+relWorksheet+`" Target="worksheets/data.xml"/></Relationships>`)
-		add("xl/worksheets/data.xml", `<worksheet xmlns="`+nsMain+`">`+strings.Repeat(" ", padding)+`</worksheet>`)
+		w, _ := z.Create("xl/worksheets/data.xml")
+		_, _ = io.WriteString(w, `<worksheet xmlns="`+nsMain+`">`)
+		for rem := padding; rem > 0; {
+			if rem >= len(commentChunk) {
+				_, _ = w.Write(commentChunk)
+				rem -= len(commentChunk)
+			} else {
+				_, _ = w.Write(bytes.Repeat([]byte{' '}, rem))
+				rem = 0
+			}
+		}
+		_, _ = io.WriteString(w, `</worksheet>`)
 		_ = z.Close()
 		return buf.Bytes()
 	}
-	if _, err := ReadXLSX(archive(MaxSheets+1, 0)); err == nil || !strings.Contains(err.Error(), "sheets") {
-		t.Fatalf("expected a sheet limit error instead of a partial workbook: %v", err)
-	}
-	if _, err := ReadXLSX(archive(2, 1<<20)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadXLSX(archive(1, maxXLSXPart)); err == nil || !strings.Contains(err.Error(), "64 MiB") {
-		t.Fatalf("oversized part: %v", err)
-	}
-	// Each part is within its own bound; together they pass the total.
-	if _, err := ReadXLSX(archive(3, 50<<20)); err == nil || !strings.Contains(err.Error(), "128 MiB") {
-		t.Fatalf("total budget: %v", err)
-	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := ReadXLSX(archive(MaxSheets+1, 0)); err == nil || !strings.Contains(err.Error(), "sheets") {
+			t.Errorf("expected a sheet limit error instead of a partial workbook: %v", err)
+		}
+	})
+	wg.Go(func() {
+		if _, err := ReadXLSX(archive(2, 1<<20)); err != nil {
+			t.Error(err)
+		}
+	})
+	wg.Go(func() {
+		if _, err := ReadXLSX(archive(1, maxXLSXPart)); err == nil || !strings.Contains(err.Error(), "64 MiB") {
+			t.Errorf("oversized part: %v", err)
+		}
+	})
+	wg.Go(func() {
+		// Each part is within its own bound; together they pass the total.
+		if _, err := ReadXLSX(archive(3, 50<<20)); err == nil || !strings.Contains(err.Error(), "128 MiB") {
+			t.Errorf("total budget: %v", err)
+		}
+	})
+	wg.Wait()
 }

@@ -282,6 +282,7 @@ func wantReason(t *testing.T, err error, reason string) {
 // A sub-agent that settles while its chat is still answering waits: the chat
 // is woken once, after its run ends, with the result in its prompt.
 func TestSubagentWakesBusyParentAfterItsRun(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	release := b.driver.hold("parent")
@@ -335,6 +336,7 @@ func TestSubagentWakesBusyParentAfterItsRun(t *testing.T) {
 
 // A chat that is idle when its sub-agent settles is woken at once.
 func TestSubagentWakesIdleParentAtOnce(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.ai.SetBrowserAccess(func() ai.BrowserAccess { return ai.BrowserInteractive })
 	thread := b.thread()
@@ -389,6 +391,7 @@ func TestSubagentWakesIdleParentAtOnce(t *testing.T) {
 // A chat its user stopped is left alone: the result arrives with the user's
 // next message instead.
 func TestStoppedParentIsNotWokenAndGetsResultsOnNextTurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	releaseParent, releaseChild := b.driver.hold("parent"), b.driver.hold("child")
@@ -436,6 +439,7 @@ func TestStoppedParentIsNotWokenAndGetsResultsOnNextTurn(t *testing.T) {
 // Reading a settled result through task status delivers it, so the chat is
 // not woken for it.
 func TestTaskStatusDeliversOnceAndPreventsWake(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	release := b.driver.hold("parent")
@@ -472,6 +476,7 @@ func TestTaskStatusDeliversOnceAndPreventsWake(t *testing.T) {
 }
 
 func TestWaitModeReturnsResultOrTimesOutWithoutCancelling(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	done := b.delegate(thread.ID, DelegateRequest{Task: "Quick", Mode: chat.ModeWait, TimeoutMs: 20000})
@@ -512,6 +517,7 @@ func TestWaitModeReturnsResultOrTimesOutWithoutCancelling(t *testing.T) {
 }
 
 func TestSubagentLimitsAndDuplicateRequests(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	release := b.driver.hold("busy")
@@ -551,6 +557,7 @@ func TestSubagentLimitsAndDuplicateRequests(t *testing.T) {
 }
 
 func TestDelegationRefusals(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	ctx := t.Context()
@@ -651,6 +658,7 @@ func TestDelegationRefusals(t *testing.T) {
 // Any available provider can be the target: an image task goes to a provider
 // that generates images, through the vault's image writer.
 func TestCrossProviderImageSubagent(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	status := b.delegate(thread.ID, DelegateRequest{Task: "A lighthouse at dawn", Role: "image", Harness: "fakeimg", Mode: chat.ModeWait, TimeoutMs: 20000})
@@ -669,6 +677,7 @@ func TestCrossProviderImageSubagent(t *testing.T) {
 }
 
 func TestCancelFailureAndResultCap(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	ctx := t.Context()
@@ -728,6 +737,7 @@ func TestCancelFailureAndResultCap(t *testing.T) {
 
 // Tasks a previous session left running are settled as failed at startup.
 func TestRecoverFailsLiveTasks(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	ctx := t.Context()
@@ -762,6 +772,7 @@ func TestRecoverFailsLiveTasks(t *testing.T) {
 
 // Deleting a chat stops its sub-agents and removes their threads.
 func TestDeleteChatStopsItsSubagents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	release := b.driver.hold("child")
@@ -788,6 +799,7 @@ func TestDeleteChatStopsItsSubagents(t *testing.T) {
 
 // An archived chat is not woken. Its result waits for the user.
 func TestArchivedChatIsNotWoken(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	release := b.driver.hold("child")
@@ -804,6 +816,7 @@ func TestArchivedChatIsNotWoken(t *testing.T) {
 }
 
 func TestCapabilitiesStaySmallAndFilter(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	for i := range 600 {
@@ -838,6 +851,7 @@ func TestCapabilitiesStaySmallAndFilter(t *testing.T) {
 }
 
 func TestImageBatchAndPartialFailure(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	ctx := t.Context()
@@ -912,6 +926,7 @@ func TestImageBatchAndPartialFailure(t *testing.T) {
 }
 
 func TestIllustrationFallbackAndChildSkillsIntersection(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	ctx := t.Context()
@@ -996,6 +1011,7 @@ func TestIllustrationFallbackAndChildSkillsIntersection(t *testing.T) {
 }
 
 func TestNamedResearchDelegation(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	const id = "gpt-5.6-luna"
@@ -1089,6 +1105,7 @@ func (r slowBenchRunner) ListHarnesses() []ai.Harness {
 }
 
 func TestCancelQueuedSubagentDuringSlowStartDoesNotBlockOrFail(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	slow := &slowStartDriver{id: "slowstart", started: make(chan struct{})}
 	b.runner.Runner.RegisterHarness(slow)
@@ -1164,6 +1181,7 @@ done:
 }
 
 func TestCancelRunningSubagentUnblocksWaitModeAndOrphanedAndBatch(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	thread := b.thread()
 	ctx := t.Context()

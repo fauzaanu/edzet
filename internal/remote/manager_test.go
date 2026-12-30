@@ -19,6 +19,7 @@ import (
 )
 
 func TestPairingLifecycle(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	ctx := t.Context()
@@ -68,6 +69,7 @@ func TestPairingLifecycle(t *testing.T) {
 }
 
 func TestPairedActionsBoundToLiveProject(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	w := workspace(t)
@@ -167,6 +169,7 @@ func TestPairedActionsBoundToLiveProject(t *testing.T) {
 }
 
 func TestPairingSaveFailureDeniesActions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	openFolder(t, w)
@@ -267,6 +270,7 @@ func pickFreePort(t *testing.T) int {
 }
 
 func TestCloudflareQuickTunnelEndToEndAndCrash(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -353,6 +357,7 @@ func TestCloudflareQuickTunnelEndToEndAndCrash(t *testing.T) {
 }
 
 func TestCloudflareCancelWhileStarting(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
@@ -386,6 +391,7 @@ func TestCloudflareCancelWhileStarting(t *testing.T) {
 }
 
 func TestCloudflareNamedTunnelPersistRestoreCrashRecoveryAndRevoke(t *testing.T) {
+	t.Parallel()
 	origBackoffs := namedTunnelBackoffs
 	namedTunnelBackoffs = []time.Duration{20 * time.Millisecond, 40 * time.Millisecond}
 	t.Cleanup(func() { namedTunnelBackoffs = origBackoffs })
@@ -537,6 +543,7 @@ func TestCloudflareNamedTunnelPersistRestoreCrashRecoveryAndRevoke(t *testing.T)
 }
 
 func TestStartWithOptionsAllowsNoOpenProject(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	w := workspace(t)
@@ -590,6 +597,7 @@ func TestStartWithOptionsAllowsNoOpenProject(t *testing.T) {
 }
 
 func TestRelayDialErrorSurfacedWhileWaiting(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 

@@ -9,6 +9,7 @@ import (
 )
 
 func TestRemoteSlidesPDF(t *testing.T) {
+	t.Parallel()
 	RequirePDFBrowser(t)
 	for _, name := range []string{"deck", "theme_v2"} {
 		deck := remoteSlideFixture(t, name)

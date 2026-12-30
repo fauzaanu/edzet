@@ -8,6 +8,7 @@ import (
 )
 
 func TestChatPromptStatesActiveFolderAndWorkspaceRules(t *testing.T) {
+	t.Parallel()
 	folder := &ActiveFolder{Name: "dhivehi letter", Path: "/Users/writer/Documents/dhivehi letter"}
 	blank := ChatPrompt(WritingContext{Folder: folder, HTMLDesign: true}, Scope{ProjectID: "project-1"}, "Write a letter")
 	for _, want := range []string{
@@ -43,6 +44,7 @@ func TestChatPromptStatesActiveFolderAndWorkspaceRules(t *testing.T) {
 }
 
 func TestHTMLDesignPromptExplainsCSSRestrictions(t *testing.T) {
+	t.Parallel()
 	prompt := HTMLDesignPrompt(WritingContext{}, model.DocumentNote, "Report", "Make it readable")
 	for _, want := range []string{"UTF-8", "64 KiB", "<", "backslashes", "controls", "@import", "javascript:", "url()", "local/data", "src()", "image()", "image-set()"} {
 		if !strings.Contains(prompt, want) {
@@ -52,6 +54,7 @@ func TestHTMLDesignPromptExplainsCSSRestrictions(t *testing.T) {
 }
 
 func TestBrowserInstructionsReachProviderSystemPrompt(t *testing.T) {
+	t.Parallel()
 	const message = "Which flights are cheapest today?"
 	for _, access := range []BrowserAccess{BrowserInteractive, BrowserReadOnly, BrowserDisabled, BrowserUnavailable} {
 		system, user := splitProviderPrompt(ChatPrompt(WritingContext{BrowserAccess: access}, Scope{}, message), true)
@@ -88,6 +91,7 @@ func TestBrowserInstructionsReachProviderSystemPrompt(t *testing.T) {
 }
 
 func TestInlineBrowserInstructionsStayReadOnly(t *testing.T) {
+	t.Parallel()
 	c := WritingContext{BrowserAccess: BrowserInteractive}
 	for _, prompt := range []string{
 		InlinePrompt(c, "rewrite", "", "Verify dates", "Draft"),
@@ -101,6 +105,7 @@ func TestInlineBrowserInstructionsStayReadOnly(t *testing.T) {
 }
 
 func TestDesignChatPromptRoutesSplitsToNativeTool(t *testing.T) {
+	t.Parallel()
 	for _, item := range []*OpenItem{nil, {ID: "d", Title: "Image", DesignLayers: 1}} {
 		prompt := ChatPrompt(WritingContext{Kind: model.DocumentDesign, Open: item}, Scope{DocumentID: "d"}, "Split the photo")
 		system, user := splitProviderPrompt(prompt, true)
@@ -113,6 +118,7 @@ func TestDesignChatPromptRoutesSplitsToNativeTool(t *testing.T) {
 }
 
 func TestScheduledPromptsSlimContinuationAndPreserveFreshScope(t *testing.T) {
+	t.Parallel()
 	ctx := WritingContext{
 		Folder:        &ActiveFolder{Name: "Notes", Path: "/tmp/notes"},
 		Open:          &OpenItem{ID: "doc-1", Title: "Weekly Plan"},

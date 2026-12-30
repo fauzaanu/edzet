@@ -23,6 +23,7 @@ func rowChartFixture(t *testing.T) (*Workbook, Chart) {
 }
 
 func TestChartOrientationRowDrillAndReopen(t *testing.T) {
+	t.Parallel()
 	wb, c := rowChartFixture(t)
 	owner := wb.Sheets[0]
 	owner.Charts = []Chart{c}
@@ -65,6 +66,7 @@ func TestChartOrientationRowDrillAndReopen(t *testing.T) {
 }
 
 func TestChartOrientationHeadersAndWideSources(t *testing.T) {
+	t.Parallel()
 	wb, c := rowChartFixture(t)
 	c.Headers = "none"
 	p, err := PreviewChart(wb, wb.Sheets[0], c)
@@ -108,6 +110,7 @@ func TestChartOrientationHeadersAndWideSources(t *testing.T) {
 }
 
 func TestChartOrientationRefusalsAndStalePreview(t *testing.T) {
+	t.Parallel()
 	wb, c := rowChartFixture(t)
 	for _, kind := range []string{"bubble", "scatter", "combo"} {
 		bad := c
@@ -150,6 +153,7 @@ func TestChartOrientationRefusalsAndStalePreview(t *testing.T) {
 }
 
 func TestChartOrientationErrorsUsePhysicalCells(t *testing.T) {
+	t.Parallel()
 	wb, c := rowChartFixture(t)
 	s := wb.Sheets[1]
 	check := func(ref string) {
@@ -185,6 +189,7 @@ func TestChartOrientationErrorsUsePhysicalCells(t *testing.T) {
 }
 
 func TestChartOrientationSVG(t *testing.T) {
+	t.Parallel()
 	wb, c := rowChartFixture(t)
 	for _, kind := range []string{"column", "horizontal", "line", "area", "step", "pie", "doughnut"} {
 		c.Type = kind

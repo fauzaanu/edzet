@@ -39,6 +39,7 @@ func (d *benchDriver) Run(ctx context.Context, req Request, emit func(Event)) er
 }
 
 func TestRunSyncIsSilentAndCapturesTheReply(t *testing.T) {
+	t.Parallel()
 	var published atomic.Int32
 	runner := NewRunner(t.TempDir(), nil, func(Event) { published.Add(1) }, nil)
 	ended := make(chan Terminal, 1)
@@ -71,6 +72,7 @@ func TestRunSyncIsSilentAndCapturesTheReply(t *testing.T) {
 }
 
 func TestStartWithoutSilentStillPublishes(t *testing.T) {
+	t.Parallel()
 	var published atomic.Int32
 	runner := NewRunner(t.TempDir(), nil, func(Event) { published.Add(1) }, nil)
 	runner.RegisterHarness(&benchDriver{})
@@ -85,6 +87,7 @@ func TestStartWithoutSilentStillPublishes(t *testing.T) {
 }
 
 func TestRunSyncReportsFailure(t *testing.T) {
+	t.Parallel()
 	runner := NewRunner(t.TempDir(), nil, nil, nil)
 	defer runner.Close()
 	runner.RegisterHarness(&benchDriver{fail: "quota reached"})
@@ -99,6 +102,7 @@ func TestRunSyncReportsFailure(t *testing.T) {
 }
 
 func TestRunSyncCancels(t *testing.T) {
+	t.Parallel()
 	var published atomic.Int32
 	runner := NewRunner(t.TempDir(), nil, func(Event) { published.Add(1) }, nil)
 	defer runner.Close()

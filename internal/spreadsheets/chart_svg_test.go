@@ -49,6 +49,7 @@ func testSVG(t *testing.T, chart Chart, cells map[string]string) []byte {
 }
 
 func TestChartSVGLineGapsAndEscaping(t *testing.T) {
+	t.Parallel()
 	cells := map[string]string{
 		"A1": "Month", "B1": "އަދަދު", "A2": "<script>", "B2": "1", "A3": "Jan", "B3": "=1/0", "A4": "Feb", "B4": "0", "A5": "Mar", "B5": "-5",
 	}
@@ -65,6 +66,7 @@ func TestChartSVGLineGapsAndEscaping(t *testing.T) {
 }
 
 func TestChartSVGPieAllCategories(t *testing.T) {
+	t.Parallel()
 	cells := map[string]string{"B1": "Amount", "C1": "Private"}
 	for i := 2; i <= 16; i++ {
 		num := strconv.Itoa(i)
@@ -84,6 +86,7 @@ func TestChartSVGPieAllCategories(t *testing.T) {
 }
 
 func TestChartSVGRefusals(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	s := wb.Sheets[0]
 	c := Chart{ID: "c", Type: "pie", Range: "A1:B3"}
@@ -105,6 +108,7 @@ func TestChartSVGRefusals(t *testing.T) {
 }
 
 func TestChartSVGFiniteCoordinates(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"column", "line"} {
 		chart := Chart{ID: "c", Type: kind, Range: "A1:A2"}
 		data := string(testSVG(t, chart, map[string]string{"A1": "-1.7e308", "A2": "1.7e308"}))
@@ -115,6 +119,7 @@ func TestChartSVGFiniteCoordinates(t *testing.T) {
 }
 
 func TestChartSVGDenseSpike(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/chart_mixed.json")
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +140,7 @@ func TestChartSVGDenseSpike(t *testing.T) {
 }
 
 func TestChartSVGOutputLimits(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	s := wb.Sheets[0]
 	c := Chart{ID: "c", Type: "pie", Range: "A1:A1025"}

@@ -18,6 +18,7 @@ import (
 )
 
 func TestWorkbookPreview(t *testing.T) {
+	t.Parallel()
 	wb := spreadsheets.NewWorkbook("Costs", false)
 	wb.Sheets[0].Cells["A1"] = "120"
 	for i := 1; i <= 5; i++ {
@@ -64,6 +65,7 @@ func TestWorkbookPreview(t *testing.T) {
 }
 
 func TestWorkbookPreviewLimits(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if !bytes.Equal(workbookPreview(ctx, model.Document{}), failure("cancelled")) {
@@ -80,6 +82,7 @@ func TestWorkbookPreviewLimits(t *testing.T) {
 }
 
 func TestEncryptedWorkbookTransfer(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	project := f.Workspace.ID

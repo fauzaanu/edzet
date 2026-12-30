@@ -37,6 +37,7 @@ func sidebarCall(t *testing.T, s *Session, q command, wantError string) sidebarR
 }
 
 func TestSidebarActions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -118,6 +119,7 @@ func TestSidebarActions(t *testing.T) {
 }
 
 func TestSidebarBoundaries(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	other := openFolder(t, w)
@@ -191,6 +193,7 @@ func TestSidebarBoundaries(t *testing.T) {
 }
 
 func TestSidebarExternalConflict(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	s, err := NewSession(w, func(context.Context, string, string) error { return nil })

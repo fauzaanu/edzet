@@ -45,6 +45,7 @@ func encodeCanvasTestPNG(t *testing.T, w, h int) string {
 }
 
 func TestCanvasServiceExportImageAndPDF(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

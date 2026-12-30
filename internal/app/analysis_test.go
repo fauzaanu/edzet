@@ -14,6 +14,7 @@ import (
 )
 
 func TestAnalysisAtomicRecipeLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, req, events, path := chartSetup(t)
 	n := len(*events)
@@ -83,6 +84,7 @@ func TestAnalysisAtomicRecipeLifecycle(t *testing.T) {
 }
 
 func TestAnalysisRegressionDiagnosticsPage(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	rows := make([][]string, 202)
 	for i := range rows {
@@ -113,6 +115,7 @@ func TestAnalysisRegressionDiagnosticsPage(t *testing.T) {
 }
 
 func TestProjectedAnalysisAdapters(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, req, _, _ := chartSetup(t)
 	rows := [][]string{{"Month", "Group", "Count", "Time"}}

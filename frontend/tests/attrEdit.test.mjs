@@ -3,9 +3,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true, value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
 })
@@ -13,7 +11,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 let server, edit, table, md, preview
 before(async () => {
   server = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, appType: 'custom',
-    logLevel: 'silent', plugins: [svelte()], server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    logLevel: 'silent', plugins: [], server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-attr', import.meta.url)), optimizeDeps: { noDiscovery: true } })
   edit = await server.ssrLoadModule('/src/lib/editor/attrEdit.ts')
   table = await server.ssrLoadModule('/src/lib/editor/tableModel.ts')

@@ -126,6 +126,7 @@ func (b *visualStubBrowserBackend) Evaluate(_ context.Context, _ string, req bro
 }
 
 func TestBrowserVisualInspectionScreenshotHistoryAndClipToCanvasE2E(t *testing.T) {
+	t.Parallel()
 	backend := newVisualStubBrowserBackend(t, 600, 300)
 	var (
 		browserFollowEvents []browser.ChangedEvent
@@ -350,6 +351,7 @@ func TestBrowserVisualInspectionScreenshotHistoryAndClipToCanvasE2E(t *testing.T
 }
 
 func TestBrowserVisualAccessBoundariesAndReadOnlySubagents(t *testing.T) {
+	t.Parallel()
 	backend := newVisualStubBrowserBackend(t, 320, 200)
 	loop, _, _ := setupBrowserMCPTest(t, backend)
 	folder, err := loop.workspace.GetOpenFolder(t.Context())
@@ -438,6 +440,7 @@ func TestBrowserVisualAccessBoundariesAndReadOnlySubagents(t *testing.T) {
 }
 
 func TestPrepareInlineScreenshotPreviewCapsSize(t *testing.T) {
+	t.Parallel()
 	// Small valid PNG stays PNG unchanged.
 	img := image.NewRGBA(image.Rect(0, 0, 120, 80))
 	var buf bytes.Buffer

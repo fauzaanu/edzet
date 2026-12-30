@@ -4,9 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -20,7 +18,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte()],
+    plugins: [],
     optimizeDeps: { noDiscovery: true },
   })
   deckMod = await server.ssrLoadModule('/src/lib/presentations/deck.ts')

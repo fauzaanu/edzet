@@ -13,6 +13,7 @@ import (
 )
 
 func TestBrowserTrailProjection(t *testing.T) {
+	t.Parallel()
 	doc := trail.NewDocument()
 	root := doc.AddRoot("https://example.invalid/private", "Coral atlas")
 	child, err := doc.NavigateFrom(root.ID, "https://example.invalid/private?data=hidden", "")
@@ -34,6 +35,7 @@ func TestBrowserTrailProjection(t *testing.T) {
 }
 
 func TestBrowserSessionListPreviewAndOpen(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -79,6 +81,7 @@ func TestBrowserSessionListPreviewAndOpen(t *testing.T) {
 }
 
 func TestPagesBoundToConnectionProjectVersionAndOrder(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	project := f.Workspace.ID

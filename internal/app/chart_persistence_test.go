@@ -11,6 +11,7 @@ import (
 )
 
 func TestChartOnlyVaultResyncAndRestore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, _ := spreadsheetWorkspace(t)
 	created := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Chart", SheetName: "Data", RTL: true}))
@@ -58,6 +59,7 @@ func TestChartOnlyVaultResyncAndRestore(t *testing.T) {
 }
 
 func TestFutureChartCannotBeDroppedByOlderClient(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, events := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Future"}))

@@ -19,6 +19,7 @@ import (
 var starterPlugins = []string{"academic-research", "browser", "callouts", "data-notebook", "design-studio", "dhivehi-thaana", "editorial-theme", "html-design", "moodboard-designer", "openrouter", "openrouter-voice", "plugin-builder", "read-aloud", "reading-stats", "recorder", "slide-design", "toc-generator", "whisper-voice", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +58,7 @@ func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
 }
 
 func TestBrowserPluginStartsEnabledAndToggles(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +94,7 @@ func TestBrowserPluginStartsEnabledAndToggles(t *testing.T) {
 }
 
 func TestBundledPluginsStartDisabledAndCannotBeChanged(t *testing.T) {
+	t.Parallel()
 	if got := builtins().list(); !reflect.DeepEqual(got, starterPlugins) {
 		t.Fatalf("built-in plugins: %v", got)
 	}
@@ -183,6 +186,7 @@ func ignore[T any](_ T, err error) error { return err }
 const authoredEntry = "export function activate(api) { api.ui.notify('hi') }\n"
 
 func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
+	t.Parallel()
 	manager, events := newManager(t)
 	plugin, err := manager.Create(CreateInput{ID: "word-goal", Name: "  Word Goal ", Description: "Tracks a goal",
 		Author: "AI chat", EntryCode: authoredEntry, StylesCSS: ".goal { color: var(--accent) }", Enabled: true})
@@ -327,6 +331,7 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 }
 
 func TestAuthoringRefusesASymlinkedPluginFolder(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	if _, err := manager.Create(CreateInput{ID: "word-goal", Name: "Word Goal", EntryCode: authoredEntry}); err != nil {
 		t.Fatal(err)

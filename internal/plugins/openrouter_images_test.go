@@ -8,6 +8,7 @@ import (
 // Exercise the bundled module directly, without a webview, provider login or
 // outbound requests. The frontend suite also covers the plugin bridge.
 func TestOpenRouterImageOptions(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node.js is needed for bundled provider tests")

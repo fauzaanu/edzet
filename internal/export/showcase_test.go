@@ -276,6 +276,7 @@ The full figures are in the appendix.
 }
 
 func TestShowcaseDocuments(t *testing.T) {
+	t.Parallel()
 	for _, item := range showcases {
 		t.Run(item.name, func(t *testing.T) {
 			var layout map[string]any

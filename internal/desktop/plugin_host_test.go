@@ -13,7 +13,6 @@ import (
 	"edzet/internal/app"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
-	"edzet/internal/store"
 )
 
 type hostFixture struct {
@@ -28,21 +27,14 @@ type hostFixture struct {
 func newHost(t *testing.T) hostFixture {
 	t.Helper()
 	ctx := t.Context()
-	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openSeededDesktopStore(t, ctx, dir)
 	t.Cleanup(func() { _ = db.Close() })
 	workspace := app.NewWorkspace(db, nil)
-	if err := workspace.InitVault(ctx); err != nil {
-		t.Fatal(err)
-	}
-	folder, err := workspace.GetOpenFolder(ctx)
+	folder, err := workspace.OpenFolder(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +78,7 @@ func unauthorized(t *testing.T, what string, err error) {
 }
 
 func TestPluginHostTakesIdentityFromTheSession(t *testing.T) {
+	t.Parallel()
 	fixture := newHost(t)
 	host, ctx := fixture.host, t.Context()
 	alpha, beta := fixture.token(t, "alpha"), fixture.token(t, "beta")
@@ -156,6 +149,7 @@ func TestPluginHostTakesIdentityFromTheSession(t *testing.T) {
 }
 
 func TestPluginHostEnforcesManifestPermissions(t *testing.T) {
+	t.Parallel()
 	fixture := newHost(t)
 	host, ctx := fixture.host, t.Context()
 	alpha, beta := fixture.token(t, "alpha"), fixture.token(t, "beta")
@@ -195,6 +189,7 @@ func TestPluginHostEnforcesManifestPermissions(t *testing.T) {
 }
 
 func TestPluginHostRefusesRevokedSessionsAndUngatedCalls(t *testing.T) {
+	t.Parallel()
 	fixture := newHost(t)
 	host, ctx := fixture.host, t.Context()
 	alpha := fixture.token(t, "alpha")
@@ -244,6 +239,7 @@ func TestPluginHostRefusesRevokedSessionsAndUngatedCalls(t *testing.T) {
 }
 
 func TestHostSecretsAreScopedToTheSession(t *testing.T) {
+	t.Parallel()
 	f := newHost(t)
 	ctx := t.Context()
 	alpha, beta := f.token(t, "alpha"), f.token(t, "beta")
@@ -289,6 +285,7 @@ func TestHostSecretsAreScopedToTheSession(t *testing.T) {
 }
 
 func TestHostOpenExternalAndOAuthNeedTheirGrants(t *testing.T) {
+	t.Parallel()
 	f := newHost(t)
 	ctx := t.Context()
 	alpha := f.token(t, "alpha")
@@ -320,6 +317,7 @@ func TestHostOpenExternalAndOAuthNeedTheirGrants(t *testing.T) {
 }
 
 func TestHostDataIsConfinedToTheCallingPlugin(t *testing.T) {
+	t.Parallel()
 	fixture := newHost(t)
 	host, ctx := fixture.host, t.Context()
 	vaultPath := fixture.workspace.OpenVaultPath()
@@ -421,6 +419,7 @@ func TestHostDataIsConfinedToTheCallingPlugin(t *testing.T) {
 // Plugin files that are not media belong in plugin data. The vault's assets
 // folder keeps refusing them.
 func TestVaultAssetsStillRefuseNonMedia(t *testing.T) {
+	t.Parallel()
 	fixture := newHost(t)
 	payload := base64.StdEncoding.EncodeToString([]byte("not media"))
 	for _, name := range []string{"model.bin", "runtime.wasm", "paper.pdf", "backup.zip", "MODEL.BIN", "tool.exe"} {
@@ -438,6 +437,7 @@ func TestVaultAssetsStillRefuseNonMedia(t *testing.T) {
 }
 
 func TestHostVaultIndexNeedsWorkspaceRead(t *testing.T) {
+	t.Parallel()
 	fixture := newHost(t)
 	host, ctx := fixture.host, t.Context()
 	alpha, beta := fixture.token(t, "alpha"), fixture.token(t, "beta")

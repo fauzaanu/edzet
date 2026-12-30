@@ -22,11 +22,28 @@ import (
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
 	"edzet/internal/store"
+	"edzet/internal/testutil"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+var mcpDBTemplate testutil.WorkspaceDBTemplate
+
+func seedMCPStore(t testing.TB, dir string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, "workspace.sqlite")); os.IsNotExist(err) {
+		mcpDBTemplate.Seed(t, dir, func(ctx context.Context, d string) error {
+			s, err := store.Open(ctx, d)
+			if err != nil {
+				return err
+			}
+			return s.Close()
+		})
+	}
+}
+
 func testWorkspace(t testing.TB, dir string) (*app.Workspace, *app.Exports, <-chan app.WorkspaceChangedEvent) {
 	t.Helper()
+	seedMCPStore(t, dir)
 	db, err := store.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +74,7 @@ func stdioFull(t *testing.T, dir string) *sdk.ClientSession {
 
 func stdioMode(t *testing.T, dir string, mode CatalogMode) *sdk.ClientSession {
 	t.Helper()
+	seedMCPStore(t, dir)
 	clientInput, serverOutput := io.Pipe()
 	serverInput, clientOutput := io.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -333,6 +351,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 }
 
 func TestScopedActivityAndStaleOwner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "workspace-owner.json"), []byte(`{"pid":2147483647,"url":"stale"}`), 0600); err != nil {
 		t.Fatal(err)
@@ -511,6 +530,7 @@ func TestSearchDuplicateAndMediaTools(t *testing.T) {
 }
 
 func TestPluginTools(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
 	var changes []plugins.ChangedEvent
@@ -590,6 +610,7 @@ func TestPluginTools(t *testing.T) {
 // TestPluginAuthoringTools covers the tools AI chat uses to build plugins and
 // to run the tools that loaded plugins expose.
 func TestPluginAuthoringTools(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
 	var changes []string

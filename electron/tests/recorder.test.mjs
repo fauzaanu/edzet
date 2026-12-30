@@ -293,15 +293,12 @@ test('RecorderTrayController formats titles, manages tray lifecycle, emits trayA
     assert.notEqual(cancelItem.enabled, false);
     cancelItem.click();
 
-    // Allow WebSocket notifications to flush
-    await new Promise((r) => setTimeout(r, 30));
+    // Idle / processing destroys tray cleanly (also flushes preceding WebSocket notifications in order)
+    await pair.callElectron('recorder.trayUpdate', { status: 'processing', elapsedMs: 0, markerCount: 0 });
     const actions = pair.receivedFromElectron
       .filter((m) => m.method === 'recorder.trayAction')
       .map((m) => m.params.action);
     assert.deepEqual(actions, ['pause', 'resume', 'marker', 'stop', 'cancel']);
-
-    // Idle / processing destroys tray cleanly
-    await pair.callElectron('recorder.trayUpdate', { status: 'processing', elapsedMs: 0, markerCount: 0 });
     assert.equal(trayDestroys, 1);
     assert.equal(trayCtrl.getStatus(), 'idle');
 

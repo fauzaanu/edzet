@@ -29,6 +29,7 @@ func sampleWorkbook() *Workbook {
 }
 
 func TestStoredRoundTrip(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	stored, err := Stored(wb)
 	if err != nil {
@@ -56,6 +57,7 @@ func TestStoredRoundTrip(t *testing.T) {
 }
 
 func TestDecodeIsLenient(t *testing.T) {
+	t.Parallel()
 	// Cells before any heading land on a first sheet; stray lines are kept.
 	wb := Decode(Meta{}, "A1\t5\nnot a cell line\n## Two\nB2\t=A1\n## Two\n")
 	if len(wb.Sheets) != 3 || wb.Sheets[0].Name != "Sheet1" || wb.Sheets[0].Cells["A1"] != "5" || wb.Sheets[2].Name != "Two 2" {
@@ -76,6 +78,7 @@ func TestDecodeIsLenient(t *testing.T) {
 }
 
 func TestValidateSheetNames(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	for _, bad := range []string{"", " Data", "data", "a/b", "'quoted'", strings.Repeat("x", 101), "two\nlines"} {
 		if wb.ValidateSheetName(bad, -1) == nil {
@@ -91,6 +94,7 @@ func TestValidateSheetNames(t *testing.T) {
 }
 
 func TestDelimitedRoundTrip(t *testing.T) {
+	t.Parallel()
 	input := "\xef\xbb\xbfname,amount,note\r\n\"Ali, Jr\",12,\"says \"\"hi\"\"\"\r\nނަން,=1+1,\r\n\r\nlast,,x\r\n"
 	sheet, err := ImportDelimited(strings.NewReader(input), ',', "Data")
 	if err != nil {
@@ -124,6 +128,7 @@ func TestDelimitedRoundTrip(t *testing.T) {
 }
 
 func TestDelimitedStreamsLargeInput(t *testing.T) {
+	t.Parallel()
 	reader, writer := io.Pipe()
 	go func() {
 		for i := 0; i < 50000; i++ {
@@ -138,6 +143,7 @@ func TestDelimitedStreamsLargeInput(t *testing.T) {
 }
 
 func TestXLSXRoundTrip(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	wb.Sheets[0].Cells["C1"] = "'0042"
 	wb.Sheets[0].Cells["C2"] = "2024-03-15"
@@ -206,6 +212,7 @@ func TestXLSXRoundTrip(t *testing.T) {
 }
 
 func TestReadXLSXSharedStringsAndFormulas(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	add := func(name, body string) {
@@ -234,6 +241,7 @@ func TestReadXLSXSharedStringsAndFormulas(t *testing.T) {
 }
 
 func TestReadAndWriteRange(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	read, err := ReadRange(wb, "Budget", "A1:B3", 0)
 	if err != nil {
@@ -273,6 +281,7 @@ func TestReadAndWriteRange(t *testing.T) {
 }
 
 func TestXLSXXlfnRoundTrip(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -444,6 +453,7 @@ func TestXLSXXlfnRoundTrip(t *testing.T) {
 }
 
 func TestXLSXDate1904RoundTrip(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	wb.Date1904 = true
 	wb.Sheets[0].Cells = map[string]string{

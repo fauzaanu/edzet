@@ -8,6 +8,7 @@ import (
 )
 
 func TestRemoteSlidesRejectsUnrelatedOrStaleRows(t *testing.T) {
+	t.Parallel()
 	w, project := mediaWorkspace(t)
 	ctx := t.Context()
 	deck, err := presentations.Parse("# First\n\n---\n\n# Second")

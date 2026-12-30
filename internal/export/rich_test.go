@@ -33,6 +33,7 @@ func richFixtures(t *testing.T) []string {
 }
 
 func TestRichMarkdownGolden(t *testing.T) {
+	t.Parallel()
 	for _, name := range richFixtures(t) {
 		t.Run(name, func(t *testing.T) {
 			d := fixtureDocument(t, name)
@@ -64,6 +65,7 @@ func TestRichMarkdownGolden(t *testing.T) {
 }
 
 func TestClassicMarkdownUnchanged(t *testing.T) {
+	t.Parallel()
 	d := Document{Title: "T", Blocks: []Block{{Text: "Hello {.lead}"}}, Dialect: 1}
 	got, _, err := RenderWithWarnings(context.Background(), d, model.ExportMarkdown, "")
 	if err != nil || string(got) != string(Markdown(d)) {
@@ -72,6 +74,7 @@ func TestClassicMarkdownUnchanged(t *testing.T) {
 }
 
 func TestRichHTMLFlow(t *testing.T) {
+	t.Parallel()
 	for _, name := range richFixtures(t) {
 		t.Run(name, func(t *testing.T) {
 			d := fixtureDocument(t, name)
@@ -103,6 +106,7 @@ func TestRichHTMLFlow(t *testing.T) {
 }
 
 func TestRichHTMLWithoutDesignHasNoDesignCSS(t *testing.T) {
+	t.Parallel()
 	d := fixtureDocument(t, "report")
 	d.Dialect = 2
 	out, _, err := RenderWithWarnings(context.Background(), d, model.ExportHTML, "")
@@ -115,6 +119,7 @@ func TestRichHTMLWithoutDesignHasNoDesignCSS(t *testing.T) {
 }
 
 func TestClassicHTMLUnchanged(t *testing.T) {
+	t.Parallel()
 	d := Document{Title: "Classic", Language: "en", Direction: "ltr", Blocks: []Block{{Text: "Plain **text**."}}, Dialect: 1}
 	via, _, err := RenderWithWarnings(context.Background(), d, model.ExportHTML, "")
 	if err != nil {
@@ -129,6 +134,7 @@ func TestClassicHTMLUnchanged(t *testing.T) {
 var configAttr = regexp.MustCompile(`<template id="ez-pages" data-config="([^"]*)"`)
 
 func TestRichPagedHTML(t *testing.T) {
+	t.Parallel()
 	d := fixtureDocument(t, "report")
 	d.Dialect = 2
 	d.Layout = map[string]any{
@@ -187,6 +193,7 @@ func TestRichPagedHTML(t *testing.T) {
 }
 
 func TestRichHTMLUsesSanitizedWebviewRendering(t *testing.T) {
+	t.Parallel()
 	d := fixtureDocument(t, "report")
 	d.Dialect = 2
 	d.RenderedHTML = `<div class="ez-doc" dir="rtl"><p class="ez-p" style="color:#112233;background:url(x)">From plugin</p><script>alert(1)</script></div>`
@@ -201,6 +208,7 @@ func TestRichHTMLUsesSanitizedWebviewRendering(t *testing.T) {
 }
 
 func TestStripPageRules(t *testing.T) {
+	t.Parallel()
 	got, found := stripPageRules("p{color:red}\n@page { margin: 0; @top-center { content: \"}\" } }\n/* @page { */\nh1{color:blue}\n@PAGE wide { size: A3 }")
 	if !found || strings.Contains(strings.ToLower(got), "@page") || !strings.Contains(got, "p{color:red}") || !strings.Contains(got, "h1{color:blue}") || strings.Contains(got, "content") {
 		t.Fatalf("stripped = %q (found %v)", got, found)
@@ -217,6 +225,7 @@ func TestStripPageRules(t *testing.T) {
 }
 
 func TestProfileExportFonts(t *testing.T) {
+	t.Parallel()
 	d := Document{Dialect: 2, Source: "# ސުރުޚީ\n\nދިވެހި English", ExplicitDirection: "rtl"}
 	for _, mode := range []htmlMode{modeFlow, modePagedInjected, modePagedScript} {
 		html, _, err := richHTML(d, "", mode)

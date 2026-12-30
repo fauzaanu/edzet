@@ -10,6 +10,7 @@ import (
 )
 
 func TestXLSXIndependentStackedCombo(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_combo_stack.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +54,7 @@ func TestXLSXIndependentStackedCombo(t *testing.T) {
 }
 
 func TestXLSXSeparateInterleavedAreaGroups(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"A1": "one", "A2": "two", "B1": "3", "B2": "4", "C1": "8", "C2": "12", "D1": "2", "D2": "6", "E1": "-2", "E2": "-4", "F1": "12", "F2": "24", "G1": "-6", "G2": "-8"}
@@ -93,6 +95,7 @@ func TestXLSXSeparateInterleavedAreaGroups(t *testing.T) {
 }
 
 func TestXLSXComboAxisScaleLoss(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_office.xlsx")
 	if err != nil {
 		t.Fatal(err)

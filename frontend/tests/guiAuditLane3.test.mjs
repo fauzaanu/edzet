@@ -4,9 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 Object.defineProperty(globalThis, 'localStorage', {
@@ -29,7 +27,7 @@ before(async () => {
     configFile: false,
     appType: 'custom',
     logLevel: 'silent',
-    plugins: [svelte()],
+    plugins: [],
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-lane3', import.meta.url)),
     optimizeDeps: { noDiscovery: true },

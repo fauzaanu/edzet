@@ -13,6 +13,7 @@ import (
 // A chat scoped to an open presentation or spreadsheet is told to edit that
 // item in place instead of creating a duplicate.
 func TestChatPromptEditsOpenPresentationAndSpreadsheetInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)
 	a := &AI{workspace: w}
@@ -72,6 +73,7 @@ func TestChatPromptEditsOpenPresentationAndSpreadsheetInPlace(t *testing.T) {
 }
 
 func TestChatThreadAndPromptScopedToBrowserDocument(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	b := newBench(t)
 	project := b.folder.Workspace.ID

@@ -9,6 +9,7 @@ import (
 )
 
 func TestPluginSkillsFollowTheirPlugin(t *testing.T) {
+	t.Parallel()
 	dir, folder := t.TempDir(), t.TempDir()
 	writeDiskSkill(t, filepath.Join(folder, "skills"), "shipped", "From a plugin")
 	writeDiskSkill(t, filepath.Join(folder, "skills"), "writing-assistant", "Installed override")

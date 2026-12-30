@@ -492,7 +492,6 @@ test('ShellBridge carries app.openHttpUrl and default browser RPC handlers clean
       openedSettings: true,
     });
 
-    await new Promise((r) => setTimeout(r, 20));
     const httpMsg = receivedFromElectron.find((m) => m.method === 'app.openHttpUrl');
     assert.deepEqual(httpMsg?.params, { url: 'https://edzet.com/' });
   } finally {

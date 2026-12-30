@@ -8,6 +8,7 @@ import (
 )
 
 func TestChartPatchTheme(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	ctx := t.Context()
 	points := []spreadsheets.ChartPoint{{Column: "O", Category: "އައްޑޫ", Color: "#883344"}}
@@ -32,6 +33,7 @@ func TestChartPatchTheme(t *testing.T) {
 }
 
 func TestChartPatchScale(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	ctx := t.Context()
 	upper := 100000.
@@ -56,6 +58,7 @@ func TestChartPatchScale(t *testing.T) {
 }
 
 func TestChartOrientationProfileAndBind(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	ctx := t.Context()
 	orientation, ref := "rows", "A1:D3"

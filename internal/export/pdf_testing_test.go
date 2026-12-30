@@ -7,6 +7,7 @@ import (
 )
 
 func TestPDFBrowserDecision(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name          string
 		available     bool

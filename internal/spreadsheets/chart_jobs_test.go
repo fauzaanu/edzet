@@ -11,6 +11,7 @@ import (
 )
 
 func TestChartPageEscapingAndCoverage(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	s := wb.Sheets[0]
 	labels := []string{strings.Repeat("&", MaxCellText), strings.Repeat("\u2028", MaxCellText), strings.Repeat("މ", MaxCellText), "end"}
@@ -65,6 +66,7 @@ func TestChartPageEscapingAndCoverage(t *testing.T) {
 }
 
 func TestChartPageXYAndStack(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{"A1": "1", "B1": "3", "C1": "9", "A2": "2", "B2": "=1/0", "C2": "2"}
@@ -110,6 +112,7 @@ func (ctx *chartCancelContext) Err() error {
 }
 
 func TestChartCancelBetweenChunks(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

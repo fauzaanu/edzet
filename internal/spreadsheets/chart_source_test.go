@@ -6,6 +6,7 @@ import (
 )
 
 func TestChartDisjointSource(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{"A1": "Island", "A2": "އައްޑޫ", "A3": "Male", "B1": "Omitted", "B2": "999999", "C1": "Revenue", "C2": "8", "C3": "3", "O1": "Sales", "O2": "bad", "O3": "90000"}
@@ -45,6 +46,7 @@ func TestChartDisjointSource(t *testing.T) {
 }
 
 func TestChartCrossSheetLifecycle(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Report", false)
 	owner := wb.Sheets[0]
 	owner.Cells = map[string]string{"A1": "Owner only", "B2": "9999"}

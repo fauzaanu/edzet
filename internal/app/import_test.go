@@ -20,6 +20,7 @@ import (
 )
 
 func TestImportDocumentIntoVault(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -121,6 +122,7 @@ func testDOCXAsset(t *testing.T) string {
 }
 
 func TestImportDOCXAssetsConfinedToVault(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -163,6 +165,7 @@ func TestImportDOCXAssetsConfinedToVault(t *testing.T) {
 }
 
 func TestNewDocumentLanguageDefaults(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -209,6 +212,7 @@ func TestNewDocumentLanguageDefaults(t *testing.T) {
 }
 
 func TestProjectImportSources(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -272,6 +276,7 @@ func TestProjectImportSources(t *testing.T) {
 }
 
 func TestOfficeImportRoutes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)
 	project := opened.Workspace.ID

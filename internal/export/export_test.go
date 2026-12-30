@@ -17,6 +17,7 @@ import (
 )
 
 func TestWritingFormats(t *testing.T) {
+	t.Parallel()
 	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentLetter, Title: "ސިޓީ & Letter",
 		Body:   "ދިވެހި English (2026) <script>alert(1)</script>",
 		Letter: &model.LetterMetadata{Variant: model.LetterOfficial, Sender: "މާލެ", Recipient: "Reader", Subject: "Test", Closing: "ޝުކުރިއްޔާ"},
@@ -87,6 +88,7 @@ func TestWritingFormats(t *testing.T) {
 }
 
 func TestStoryOrder(t *testing.T) {
+	t.Parallel()
 	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentStory, Title: "ވާހަކަ",
 		Outline:  &model.StoryOutline{Plot: "The plot", Outline: "The outline"},
 		Sections: []model.Section{{Title: "First chapter", Body: "ދިވެހި"}, {Title: "Second chapter", Body: "English"}},
@@ -103,6 +105,7 @@ func TestStoryOrder(t *testing.T) {
 }
 
 func TestNativePDF(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("requires macOS WebKit")
 	}
@@ -138,6 +141,7 @@ func TestNativePDF(t *testing.T) {
 }
 
 func TestCustomContentTypeExport(t *testing.T) {
+	t.Parallel()
 	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentKindCustom, CustomTypeName: "Reports & Reviews", Body: "ދިވެހި"})
 	for _, test := range []struct {
 		format model.ExportFormat
@@ -186,6 +190,7 @@ const richManuscript = "# ދިވެހި\n\n## Research\n\n### Three\n\n#### Four\
 	"![Image alt](https://example.com/private.png)\n\n<script>literal sample</script>"
 
 func TestMarkdownManuscriptExports(t *testing.T) {
+	t.Parallel()
 	d := FromSnapshot(model.DocumentSnapshot{Title: "A *literal* title", Body: richManuscript})
 	md, err := Render(t.Context(), d, model.ExportMarkdown)
 	if err != nil {
@@ -302,6 +307,7 @@ func requireMarkup(t *testing.T, markup string, present, absent []string) {
 }
 
 func TestEnglishDocumentExportsLeftToRight(t *testing.T) {
+	t.Parallel()
 	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentNote, Title: "Notes", Body: "Plain English text"})
 	if d.Language != "en" || d.Direction != "ltr" {
 		t.Fatalf("English document exported as %s/%s", d.Language, d.Direction)
@@ -313,6 +319,7 @@ func TestEnglishDocumentExportsLeftToRight(t *testing.T) {
 }
 
 func TestExplicitDocumentDirectionExports(t *testing.T) {
+	t.Parallel()
 	rtlEnglish := FromSnapshot(model.DocumentSnapshot{
 		Kind:      model.DocumentNote,
 		Title:     "Worksheet",
@@ -359,6 +366,7 @@ func TestExplicitDocumentDirectionExports(t *testing.T) {
 }
 
 func TestTypographyExports(t *testing.T) {
+	t.Parallel()
 	// Automatic defaults.
 	auto := Typography{}
 	wantAuto := `"Source Serif 4", system-ui, -apple-system, "Segoe UI", "Faruma", "MV Faseyha", "Noto Sans Thaana", sans-serif`

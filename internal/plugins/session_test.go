@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionIssueResolveAndRevoke(t *testing.T) {
+	t.Parallel()
 	registered := map[string]Plugin{
 		"alpha": {ID: "alpha", Enabled: true, Revision: 3, Permissions: []string{"storage", "workspace:read"}},
 		"beta":  {ID: "beta", Enabled: true, Revision: 1},
@@ -101,6 +102,7 @@ func TestSessionIssueResolveAndRevoke(t *testing.T) {
 }
 
 func TestManagerRevokesSessionsWithThePlugin(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	if _, err := manager.AddLocal(writePlugin(t, validManifest, nil)); err != nil {
 		t.Fatal(err)

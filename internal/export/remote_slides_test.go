@@ -28,6 +28,7 @@ func remoteSlideFixture(t *testing.T, name string) presentations.Deck {
 }
 
 func TestRemoteSlidesDesktopRenderer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		want []string
@@ -59,6 +60,7 @@ func TestRemoteSlidesDesktopRenderer(t *testing.T) {
 }
 
 func TestRemoteSlidesAssets(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "assets"), 0700); err != nil {
 		t.Fatal(err)
@@ -86,6 +88,7 @@ func TestRemoteSlidesAssets(t *testing.T) {
 }
 
 func TestRemoteSlidesLimits(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := remoteSlideHTML(ctx, remoteSlideFixture(t, "deck"), nil); !errors.Is(err, context.Canceled) {
