@@ -66,6 +66,7 @@
     oncanvasundo?: () => void
     oncanvasredo?: () => void
   } = $props()
+
   // Document tools step aside while a studio view fills the canvas.
   const studioOpen = $derived(!!studioView)
   const active = $derived(textOpen && !studioOpen)
