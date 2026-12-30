@@ -71,6 +71,54 @@ func (e *scannedEntry) design() (css, layout bool, direction model.DocumentDirec
 	return e.File.HTMLCSS() != nil, e.File.Layout() != nil, e.File.Direction()
 }
 
+// scanVaultFull lists and reads every document in disk without touching
+// Workspace state, so callers can run the full disk scan outside vaultMu.
+func scanVaultFull(disk *vault.Disk, project string, changes uint64) ([]scannedEntry, *vaultSnapshot, error) {
+	taken := time.Now().UnixNano()
+	metas, err := disk.ScanMeta()
+	if err != nil {
+		return nil, nil, err
+	}
+	next := &vaultSnapshot{
+		path:    disk.Path,
+		project: project,
+		changes: changes,
+		taken:   taken,
+		files:   make(map[string]*fileState, len(metas)),
+	}
+	racyAfter := taken - int64(racyWindow)
+	for _, meta := range metas {
+		if meta.ModTime >= racyAfter {
+			next.racy = true
+		}
+	}
+	entries := make([]scannedEntry, 0, len(metas))
+	var folder *vault.Meta // a folder is listed once it is known to hold a document
+	for i := range metas {
+		meta := metas[i]
+		state := &fileState{meta: meta}
+		next.files[meta.Path] = state
+		if meta.Directory {
+			folder = nil
+			if meta.Path != "." {
+				folder = &metas[i]
+			}
+			continue
+		}
+		if folder != nil && filepath.Dir(meta.Path) == folder.Path {
+			entries = append(entries, scannedEntry{Entry: vault.Entry{Path: folder.Path, Key: folder.Key, Directory: true}})
+			folder = nil
+		}
+		entry, err := disk.ReadEntry(meta.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		state.known, state.hash, state.css, state.layout, state.direction = true, entry.Hash, entry.File.HTMLCSS() != nil, entry.File.Layout() != nil, entry.File.Direction()
+		entries = append(entries, scannedEntry{Entry: entry})
+	}
+	return entries, next, nil
+}
+
 // scanVault lists the open folder for a sync. With reuse it compares the
 // folder with the last sync by directory entries alone. unchanged reports
 // that no file or folder was added, removed, renamed or modified and that
@@ -78,26 +126,27 @@ func (e *scannedEntry) design() (css, layout bool, direction model.DocumentDirec
 // the entries are returned in vault.Disk.Scan order, reading only the
 // documents that changed. next is the snapshot to keep once the sync succeeds.
 func (w *Workspace) scanVault(disk *vault.Disk, reuse bool) (entries []scannedEntry, next *vaultSnapshot, unchanged bool, err error) {
+	var previous *vaultSnapshot
+	if reuse && w.snapshot != nil && w.snapshot.path == disk.Path && w.snapshot.project == w.activeProject {
+		previous = w.snapshot
+	}
+	if previous == nil {
+		entries, next, err = scanVaultFull(disk, w.activeProject, w.changes.Load())
+		return entries, next, false, err
+	}
 	taken := time.Now().UnixNano()
 	metas, err := disk.ScanMeta()
 	if err != nil {
 		return nil, nil, false, err
 	}
-	var previous *vaultSnapshot
-	if reuse && w.snapshot != nil && w.snapshot.path == disk.Path && w.snapshot.project == w.activeProject {
-		previous = w.snapshot
-	}
 	next = &vaultSnapshot{path: disk.Path, project: w.activeProject, changes: w.changes.Load(), taken: taken,
 		files: make(map[string]*fileState, len(metas))}
-	same := previous != nil && len(previous.files) == len(metas)
+	same := len(previous.files) == len(metas)
 	racyAfter := taken - int64(racyWindow)
 	for _, meta := range metas {
-		var old *fileState
-		if previous != nil {
-			old = previous.files[meta.Path]
-			if old == nil || old.meta != meta {
-				same = false
-			}
+		old := previous.files[meta.Path]
+		if old == nil || old.meta != meta {
+			same = false
 		}
 		// A modification time ahead of the clock is never trusted, unless
 		// this exact stat was produced by Edzet's own write.
@@ -126,14 +175,12 @@ func (w *Workspace) scanVault(disk *vault.Disk, reuse bool) (entries []scannedEn
 			entries = append(entries, scannedEntry{Entry: vault.Entry{Path: folder.Path, Key: folder.Key, Directory: true}})
 			folder = nil
 		}
-		if previous != nil {
-			// Reuse what the last sync read, unless the file was modified
-			// too recently then for its size and time to prove it unchanged.
-			if old := previous.files[meta.Path]; old != nil && old.known && old.meta == meta && meta.ModTime < previous.taken-int64(racyWindow) {
-				state.known, state.hash, state.css, state.layout, state.direction = true, old.hash, old.css, old.layout, old.direction
-				entries = append(entries, scannedEntry{Entry: vault.Entry{Path: meta.Path, Key: meta.Key, Hash: old.hash}, cached: state})
-				continue
-			}
+		// Reuse what the last sync read, unless the file was modified
+		// too recently then for its size and time to prove it unchanged.
+		if old := previous.files[meta.Path]; old != nil && old.known && old.meta == meta && meta.ModTime < previous.taken-int64(racyWindow) {
+			state.known, state.hash, state.css, state.layout, state.direction = true, old.hash, old.css, old.layout, old.direction
+			entries = append(entries, scannedEntry{Entry: vault.Entry{Path: meta.Path, Key: meta.Key, Hash: old.hash}, cached: state})
+			continue
 		}
 		entry, err := disk.ReadEntry(meta.Path)
 		if err != nil {

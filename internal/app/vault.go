@@ -29,10 +29,10 @@ const (
 	compatibilityDir                  = ".edzet-workspaces"
 )
 
-func (w *Workspace) InitVault(ctx context.Context) error {
+func (w *Workspace) resolveInitVaultPath(ctx context.Context) (string, bool, error) {
 	saved, err := readVaultSetting[*string](ctx, w.store, vaultPathKey)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	path := legacy.Getenv("VAULT_DIR")
 	if path == "" && saved != nil {
@@ -40,34 +40,317 @@ func (w *Workspace) InitVault(ctx context.Context) error {
 		// means the user closed the active project.
 		path = *saved
 		if path == "" {
-			return nil
+			return "", false, nil
 		}
 	}
 	if path == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		path = legacy.Directory(filepath.Join(home, "Documents"), "")
 	}
 	if err := os.MkdirAll(path, 0755); err != nil {
+		return "", false, err
+	}
+	return path, true, nil
+}
+
+func (w *Workspace) InitVault(ctx context.Context) error {
+	path, ok, err := w.resolveInitVaultPath(ctx)
+	if err != nil || !ok {
 		return err
 	}
 	_, err = w.openFolder(ctx, path, true)
 	return err
 }
 
-func (w *Workspace) WatchVault(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			_, _ = w.refreshVault(ctx, true)
+// InitVaultFast resolves and activates the vault from SQLite without scanning
+// or hashing files on disk, keeping startup off the blocking I/O path.
+// It returns needsSync=true whenever an active vault should be reconciled
+// asynchronously via SyncVaultBackground, and false when no vault is open.
+func (w *Workspace) InitVaultFast(ctx context.Context) (bool, error) {
+	path, ok, err := w.resolveInitVaultPath(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		w.watchRuntime().clearPendingSync()
+		return false, nil
+	}
+	disk, err := vault.Open(path)
+	if err != nil {
+		return false, vaultFailure(err)
+	}
+	defer disk.Close()
+
+	var notifyVault string
+	var notifyFn func(string)
+
+	w.vaultMu.Lock()
+	roots, err := w.store.VaultRoots(ctx)
+	if err != nil {
+		w.vaultMu.Unlock()
+		return false, vaultFailure(err)
+	}
+	var project model.Project
+	var storedRoot string
+	for id, candidate := range roots {
+		if disk.SameRoot(candidate) {
+			project, err = w.store.GetProject(ctx, id)
+			if err != nil {
+				w.vaultMu.Unlock()
+				return false, vaultFailure(err)
+			}
+			storedRoot = candidate
+			break
 		}
 	}
+
+	pendingMigrate := false
+	if project.ID == "" {
+		if len(roots) == 0 {
+			legacyProjects, err := w.store.ListProjects(ctx)
+			if err != nil {
+				w.vaultMu.Unlock()
+				return false, vaultFailure(err)
+			}
+			if len(legacyProjects) > 0 {
+				// Pre-vault database: expose the primary project from SQLite now
+				// and defer file materialization to SyncVaultBackground.
+				project = legacyProjects[0]
+				pendingMigrate = true
+			}
+		}
+		if !pendingMigrate {
+			name := filepath.Base(disk.Path)
+			err = w.store.Atomic(ctx, func(tx *store.Store) error {
+				var createErr error
+				project, createErr = tx.CreateProject(ctx, model.Project{Name: name})
+				if createErr != nil {
+					return createErr
+				}
+				if err := tx.SetVaultRoot(ctx, project.ID, disk.Path, false); err != nil {
+					return err
+				}
+				return ensureVaultSettings(ctx, tx, disk)
+			})
+			if err != nil {
+				w.vaultMu.Unlock()
+				return false, vaultFailure(err)
+			}
+		}
+	} else {
+		if err := w.ensureIndexedVaultSettings(ctx, disk, project.ID, storedRoot); err != nil {
+			w.vaultMu.Unlock()
+			return false, vaultFailure(err)
+		}
+	}
+
+	w.pendingFolders = nil
+	w.pluginRevisions = nil
+	w.opened = disk.Path
+	w.activeProject = project.ID
+	w.activeSnap.Store(&activeFolderState{Path: disk.Path, Project: project})
+	w.setMediaVaultPath(disk.Path)
+	w.invalidateFolderCardCache(disk.Path)
+	w.snapshot = nil
+	notifyVault = disk.Path
+	notifyFn = w.onVaultChange
+	w.vaultMu.Unlock()
+
+	rt := w.watchRuntime()
+	rt.setPendingSync(disk.Path, pendingMigrate)
+	rt.notifyWake()
+
+	if notifyFn != nil {
+		notifyFn(notifyVault)
+	}
+	return true, nil
+}
+
+// SyncVaultBackground performs full disk scan, SQLite reconciliation, watcher
+// snapshot population, and VaultIndex hydration (plus any deferred first-time
+// legacy migration) asynchronously after InitVaultFast.
+func (w *Workspace) SyncVaultBackground(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rt := w.watchRuntime()
+	rt.syncMu.Lock()
+	defer rt.syncMu.Unlock()
+	return w.syncVaultBackgroundLocked(ctx, rt)
+}
+
+// TriggerVaultSync nudges an immediate safe vault reconciliation (for example,
+// when the desktop window regains focus).
+func (w *Workspace) TriggerVaultSync(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rt := w.watchRuntime()
+	rt.syncMu.Lock()
+	defer rt.syncMu.Unlock()
+	if pending, _, _ := rt.pendingState(); pending {
+		return w.syncVaultBackgroundLocked(ctx, rt)
+	}
+	_, err := w.refreshVault(ctx, true)
+	rt.notifyWake()
+	return err
+}
+
+func (w *Workspace) syncVaultBackgroundLocked(ctx context.Context, rt *vaultWatchRuntime) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pending, pendingPath, pendingMigrate := rt.pendingState()
+	if pending && pendingMigrate {
+		w.vaultMu.Lock()
+		stillSame := w.opened == pendingPath
+		w.vaultMu.Unlock()
+		if !stillSame {
+			rt.clearPendingSyncIfPath(pendingPath)
+			return nil
+		}
+		_, err := w.openFolder(ctx, pendingPath, true)
+		return err
+	}
+
+	w.vaultMu.Lock()
+	opened := w.opened
+	activeProject := w.activeProject
+	hasSnapshot := w.snapshot != nil && w.snapshot.path == opened && w.snapshot.project == activeProject
+	changesBefore := w.changes.Load()
+	w.vaultMu.Unlock()
+
+	if opened == "" {
+		rt.clearPendingSync()
+		return nil
+	}
+	if !pending && hasSnapshot {
+		_, err := w.refreshVault(ctx, true)
+		return err
+	}
+
+	disk, err := vault.Open(opened)
+	if err != nil {
+		return vaultFailure(err)
+	}
+	defer disk.Close()
+	if disk.Path != opened {
+		return invalid("open folder now resolves to a different location")
+	}
+
+	// Scan the vault off vaultMu so concurrent reads and mutations stay unblocked.
+	scanned, nextSnap, err := scanVaultFull(disk, activeProject, changesBefore)
+	if err != nil {
+		return vaultFailure(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	event := change("refresh_vault")
+	w.vaultMu.Lock()
+	if w.opened != opened || w.activeProject != activeProject {
+		w.vaultMu.Unlock()
+		return nil
+	}
+	if w.changes.Load() != changesBefore {
+		// A concurrent mutation landed during our unlocked scan; re-scan under
+		// vaultMu so we never reconcile stale file bytes over a newer write.
+		scanned, nextSnap, _, err = w.scanVault(disk, false)
+		if err != nil {
+			w.snapshot = nil
+			w.vaultMu.Unlock()
+			return vaultFailure(err)
+		}
+	}
+	pendingFolders := maps.Clone(w.pendingFolders)
+	err = w.store.Atomic(ctx, func(tx *store.Store) error {
+		return w.resyncVault(ctx, tx, disk, activeProject, &event, pendingFolders, scanned)
+	})
+	if err != nil {
+		w.snapshot = nil
+		w.vaultMu.Unlock()
+		return vaultFailure(err)
+	}
+	nextSnap.project = activeProject
+	nextSnap.changes = w.changes.Load()
+	w.snapshot = nextSnap
+	w.pendingFolders = pendingFolders
+	w.invalidateFolderCardCache(opened)
+	w.vaultMu.Unlock()
+
+	rt.clearPendingSyncIfPath(opened)
+	rt.notifyWake()
+
+	// Hydrate VaultIndex from the already-parsed files (zero extra disk reads)
+	// and publish WorkspaceChanged only if anything changed or newly loaded.
+	event.Changes = w.syncIndex(&event)
+	if len(event.EntityIDs) > 0 && w.events != nil {
+		w.events.Publish(event.WorkspaceChangedEvent)
+	}
+	return nil
+}
+
+func ensureVaultSettings(ctx context.Context, tx *store.Store, disk *vault.Disk) error {
+	recent, err := readVaultSetting[[]string](ctx, tx, recentVaultsKey)
+	if err != nil {
+		return err
+	}
+	recent = slices.DeleteFunc(recent, disk.SameRoot)
+	recent = append([]string{disk.Path}, recent...)
+	if len(recent) > 10 {
+		recent = recent[:10]
+	}
+	cards, err := readVaultSetting[[]string](ctx, tx, openVaultsKey)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(cards, disk.SameRoot) {
+		cards = append(cards, disk.Path)
+		if len(cards) > 32 {
+			cards = cards[len(cards)-32:]
+		}
+		if err := writeVaultSetting(ctx, tx, openVaultsKey, cards); err != nil {
+			return err
+		}
+	}
+	if err := writeVaultSetting(ctx, tx, vaultPathKey, disk.Path); err != nil {
+		return err
+	}
+	return writeVaultSetting(ctx, tx, recentVaultsKey, recent)
+}
+
+func (w *Workspace) ensureIndexedVaultSettings(ctx context.Context, disk *vault.Disk, projectID, storedRoot string) error {
+	savedPath, err := readVaultSetting[*string](ctx, w.store, vaultPathKey)
+	if err != nil {
+		return err
+	}
+	recent, err := readVaultSetting[[]string](ctx, w.store, recentVaultsKey)
+	if err != nil {
+		return err
+	}
+	cards, err := readVaultSetting[[]string](ctx, w.store, openVaultsKey)
+	if err != nil {
+		return err
+	}
+	needsWrite := storedRoot != disk.Path ||
+		savedPath == nil || *savedPath != disk.Path ||
+		len(recent) == 0 || !disk.SameRoot(recent[0]) ||
+		!slices.ContainsFunc(cards, disk.SameRoot)
+	if !needsWrite {
+		return nil
+	}
+	return w.store.Atomic(ctx, func(tx *store.Store) error {
+		if storedRoot != disk.Path {
+			if err := tx.SetVaultRoot(ctx, projectID, disk.Path, false); err != nil {
+				return err
+			}
+		}
+		return ensureVaultSettings(ctx, tx, disk)
+	})
 }
 
 func (w *Workspace) OpenFolder(ctx context.Context, path string) (model.OpenFolder, error) {
@@ -87,6 +370,9 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	defer func() {
 		w.vaultMu.Unlock()
 		if publish {
+			rt := w.watchRuntime()
+			rt.clearPendingSync()
+			rt.notifyWake()
 			if notifyFn != nil {
 				notifyFn(notifyVault)
 			}
@@ -502,6 +788,11 @@ func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 	w.vaultMu.Unlock()
 	if err != nil {
 		return err
+	}
+	if closing {
+		rt := w.watchRuntime()
+		rt.clearPendingSync()
+		rt.notifyWake()
 	}
 	if notify != nil {
 		notify("")

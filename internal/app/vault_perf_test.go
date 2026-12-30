@@ -164,6 +164,44 @@ func BenchmarkOpenFolderSteadyState(b *testing.B) {
 	}
 }
 
+func BenchmarkInitVaultFastSteadyState(b *testing.B) {
+	ctx := b.Context()
+	dbDir := b.TempDir()
+	db, err := store.Open(ctx, dbDir)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+
+	root := b.TempDir()
+	b.Setenv("EDZET_VAULT_DIR", root)
+	body := "---\nedzet: 1\n---\n" + strings.Repeat("Steady state vault note content. ދިވެހި ލިޔުން.\n\n", 40)
+	for i := range 200 {
+		folder := ""
+		if i%3 == 0 {
+			folder = fmt.Sprintf("Folder %d/", i%5)
+		}
+		writeVaultFile(b, root, fmt.Sprintf("%sNote %03d.edzet", folder, i), body)
+	}
+	settle(b, root)
+
+	seed := NewWorkspace(db, nil)
+	if err := seed.InitVault(ctx); err != nil {
+		b.Fatal(err)
+	}
+	seed.CloseMediaVault()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		w := NewWorkspace(db, nil)
+		needsSync, err := w.InitVaultFast(ctx)
+		if err != nil || !needsSync {
+			b.Fatalf("InitVaultFast: needsSync=%v err=%v", needsSync, err)
+		}
+		w.CloseMediaVault()
+	}
+}
+
 func BenchmarkUpdateDocumentInVault(b *testing.B) {
 	ctx := b.Context()
 	db, err := store.Open(ctx, b.TempDir())
