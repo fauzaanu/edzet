@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -90,14 +91,18 @@ func (a *allowlistSet) matches(host string) bool {
 }
 
 // Engine evaluates network requests and produces cosmetic hiding CSS using
-// lock-free atomic snapshots so hot-path CEF callbacks never block on locks.
+// lock-free atomic snapshots so hot-path callbacks never block on locks.
 type Engine struct {
 	enabled   atomic.Bool
+	version   atomic.Uint64
 	rules     atomic.Pointer[compiledRuleSet]
 	allowlist atomic.Pointer[allowlistSet]
 	tabCounts sync.Map // map[string]*atomic.Int64
 
-	mu sync.Mutex // serializes updates to rules and allowlist only
+	onChangeMu sync.RWMutex
+	onChange   func()
+
+	mu sync.Mutex // serializes updates to enabled, rules, allowlist, and version
 }
 
 // NewEngine creates an ad-blocker Engine initialized with Edzet's built-in
@@ -114,6 +119,7 @@ func NewEngine(opts Options) *Engine {
 
 	if opts.FiltersDir != "" {
 		if err := e.LoadFromDir(opts.FiltersDir); err == nil {
+			e.version.Store(1)
 			return e
 		}
 	}
@@ -121,7 +127,39 @@ func NewEngine(opts Options) *Engine {
 	b := newRuleBuilder()
 	b.parseString(defaultFilterList)
 	e.rules.Store(b.build())
+	e.version.Store(1)
 	return e
+}
+
+// SetOnChange registers an optional callback invoked whenever ad-block
+// configuration, allowlist, or compiled rules change.
+func (e *Engine) SetOnChange(fn func()) {
+	if e == nil {
+		return
+	}
+	e.onChangeMu.Lock()
+	e.onChange = fn
+	e.onChangeMu.Unlock()
+}
+
+func (e *Engine) notifyChanged() {
+	if e == nil {
+		return
+	}
+	e.onChangeMu.RLock()
+	fn := e.onChange
+	e.onChangeMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// Version returns the monotonically increasing snapshot generation counter.
+func (e *Engine) Version() uint64 {
+	if e == nil {
+		return 0
+	}
+	return e.version.Load()
 }
 
 // Enabled reports whether ad blocking is currently active.
@@ -137,7 +175,15 @@ func (e *Engine) SetEnabled(enabled bool) {
 	if e == nil {
 		return
 	}
-	e.enabled.Store(enabled)
+	e.mu.Lock()
+	changed := e.enabled.Swap(enabled) != enabled
+	if changed {
+		e.version.Add(1)
+	}
+	e.mu.Unlock()
+	if changed {
+		e.notifyChanged()
+	}
 }
 
 // Allowlist returns a sorted copy of all paused site hosts.
@@ -166,9 +212,18 @@ func (e *Engine) SetAllowlist(domains []string) {
 			set[h] = struct{}{}
 		}
 	}
+	next := newAllowlistSet(set)
 	e.mu.Lock()
-	e.allowlist.Store(newAllowlistSet(set))
+	prev := e.allowlist.Load()
+	changed := prev == nil || !slices.Equal(prev.sorted, next.sorted)
+	e.allowlist.Store(next)
+	if changed {
+		e.version.Add(1)
+	}
 	e.mu.Unlock()
+	if changed {
+		e.notifyChanged()
+	}
 }
 
 // PauseSite normalizes rawURLOrHost to a lowercase host without port, adds it
@@ -179,9 +234,13 @@ func (e *Engine) PauseSite(rawURLOrHost string) string {
 		return host
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	cur := e.allowlist.Load()
+	if cur != nil {
+		if _, exists := cur.domains[host]; exists {
+			e.mu.Unlock()
+			return host
+		}
+	}
 	next := make(map[string]struct{}, 1)
 	if cur != nil {
 		next = make(map[string]struct{}, len(cur.domains)+1)
@@ -191,6 +250,9 @@ func (e *Engine) PauseSite(rawURLOrHost string) string {
 	}
 	next[host] = struct{}{}
 	e.allowlist.Store(newAllowlistSet(next))
+	e.version.Add(1)
+	e.mu.Unlock()
+	e.notifyChanged()
 	return host
 }
 
@@ -202,13 +264,13 @@ func (e *Engine) ResumeSite(rawURLOrHost string) string {
 		return host
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	cur := e.allowlist.Load()
 	if cur == nil || len(cur.domains) == 0 {
+		e.mu.Unlock()
 		return host
 	}
 	if _, exists := cur.domains[host]; !exists {
+		e.mu.Unlock()
 		return host
 	}
 	next := make(map[string]struct{}, len(cur.domains)-1)
@@ -218,6 +280,9 @@ func (e *Engine) ResumeSite(rawURLOrHost string) string {
 		}
 	}
 	e.allowlist.Store(newAllowlistSet(next))
+	e.version.Add(1)
+	e.mu.Unlock()
+	e.notifyChanged()
 	return host
 }
 
@@ -359,17 +424,25 @@ func (rs *compiledRuleSet) isDocumentExcepted(pageURL, pageHost string) bool {
 }
 
 func (e *Engine) incrementTabCount(tabID string) {
-	if tabID == "" {
+	e.RecordBlocked(tabID, 1)
+}
+
+// RecordBlocked adds count blocked requests to the per-tab counter for tabID.
+// Used both internally by ShouldBlock and by in-process backends (such as
+// Electron) flushing batched blocked-request telemetry back to Go.
+func (e *Engine) RecordBlocked(tabID string, count int) {
+	if e == nil || tabID == "" || count <= 0 {
 		return
 	}
+	delta := int64(count)
 	if v, ok := e.tabCounts.Load(tabID); ok {
-		v.(*atomic.Int64).Add(1)
+		v.(*atomic.Int64).Add(delta)
 		return
 	}
 	counter := &atomic.Int64{}
-	counter.Store(1)
+	counter.Store(delta)
 	if actual, loaded := e.tabCounts.LoadOrStore(tabID, counter); loaded {
-		actual.(*atomic.Int64).Add(1)
+		actual.(*atomic.Int64).Add(delta)
 	}
 }
 
@@ -441,6 +514,135 @@ func (e *Engine) Stats() EngineStats {
 		stats.CosmeticRuleCount = rs.cosmeticRules
 	}
 	return stats
+}
+
+// CompiledRule is a JSON-serializable representation of a single compiled
+// network blocking or exception rule preserving full matching fidelity for
+// synchronous in-process evaluation in Electron.
+type CompiledRule struct {
+	Segments          []string `json:"segments,omitempty"`
+	AnchorStart       bool     `json:"anchorStart,omitempty"`
+	AnchorEnd         bool     `json:"anchorEnd,omitempty"`
+	DomainAnchor      bool     `json:"domainAnchor,omitempty"`
+	MatchRawAfterHost bool     `json:"matchRawAfterHost,omitempty"`
+	MatchCase         bool     `json:"matchCase,omitempty"`
+	Party             uint8    `json:"party,omitempty"`        // 0=any, 1=third-party, 2=first-party
+	IncludeTypes      uint16   `json:"includeTypes,omitempty"` // resourceTypeMask bitmask
+	ExcludeTypes      uint16   `json:"excludeTypes,omitempty"` // resourceTypeMask bitmask
+	IncludeDomains    []string `json:"includeDomains,omitempty"`
+	ExcludeDomains    []string `json:"excludeDomains,omitempty"`
+}
+
+// CompiledSnapshot is a deterministic, JSON-serializable snapshot of Engine's
+// active state, allowlist, and compiled network rules for in-process evaluation.
+type CompiledSnapshot struct {
+	Version           uint64                    `json:"version"`
+	Enabled           bool                      `json:"enabled"`
+	Allowlist         []string                  `json:"allowlist"`
+	PlainBlockDomains []string                  `json:"plainBlockDomains"`
+	PlainAllowDomains []string                  `json:"plainAllowDomains"`
+	OptBlockDomains   map[string][]CompiledRule `json:"optBlockDomains,omitempty"`
+	OptAllowDomains   map[string][]CompiledRule `json:"optAllowDomains,omitempty"`
+	DocAllowDomains   map[string][]CompiledRule `json:"docAllowDomains,omitempty"`
+	DocAllowPatterns  []CompiledRule            `json:"docAllowPatterns,omitempty"`
+	PatternBlock      []CompiledRule            `json:"patternBlock,omitempty"`
+	PatternAllow      []CompiledRule            `json:"patternAllow,omitempty"`
+}
+
+// Snapshot returns a deterministic, JSON-serializable export of the engine's
+// current enabled state, allowlist, generation version, and compiled network
+// rules so an in-process matcher (such as Electron main) can evaluate requests
+// synchronously with full parity.
+func (e *Engine) Snapshot() CompiledSnapshot {
+	snap := CompiledSnapshot{
+		Allowlist:         []string{},
+		PlainBlockDomains: []string{},
+		PlainAllowDomains: []string{},
+	}
+	if e == nil {
+		return snap
+	}
+
+	e.mu.Lock()
+	snap.Version = e.version.Load()
+	snap.Enabled = e.enabled.Load()
+	al := e.allowlist.Load()
+	rs := e.rules.Load()
+	e.mu.Unlock()
+
+	if al != nil && len(al.sorted) > 0 {
+		snap.Allowlist = append([]string(nil), al.sorted...)
+	}
+	if rs == nil {
+		return snap
+	}
+
+	snap.PlainBlockDomains = sortedMapKeys(rs.plainBlockDomains)
+	snap.PlainAllowDomains = sortedMapKeys(rs.plainAllowDomains)
+	snap.OptBlockDomains = exportCompiledDomainRules(rs.optBlockDomains)
+	snap.OptAllowDomains = exportCompiledDomainRules(rs.optAllowDomains)
+	snap.DocAllowDomains = exportCompiledDomainRules(rs.docAllowDomains)
+	snap.DocAllowPatterns = exportCompiledRuleSlice(rs.docAllowPatterns.rules)
+	snap.PatternBlock = exportCompiledRuleSlice(rs.patternBlock.rules)
+	snap.PatternAllow = exportCompiledRuleSlice(rs.patternAllow.rules)
+	return snap
+}
+
+func exportCompiledDomainRules(src map[string][]networkRule) map[string][]CompiledRule {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string][]CompiledRule, len(src))
+	for domain, rules := range src {
+		if len(rules) == 0 {
+			continue
+		}
+		out[domain] = exportCompiledRuleSlice(rules)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func exportCompiledRuleSlice(rules []networkRule) []CompiledRule {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]CompiledRule, len(rules))
+	for i, r := range rules {
+		out[i] = toCompiledRule(r)
+	}
+	return out
+}
+
+func toCompiledRule(r networkRule) CompiledRule {
+	var segs []string
+	if len(r.segments) > 0 {
+		segs = append([]string(nil), r.segments...)
+	}
+	var incDomains, excDomains []string
+	if len(r.domains.include) > 0 {
+		incDomains = append([]string(nil), r.domains.include...)
+		sort.Strings(incDomains)
+	}
+	if len(r.domains.exclude) > 0 {
+		excDomains = append([]string(nil), r.domains.exclude...)
+		sort.Strings(excDomains)
+	}
+	return CompiledRule{
+		Segments:          segs,
+		AnchorStart:       r.anchorStart,
+		AnchorEnd:         r.anchorEnd,
+		DomainAnchor:      r.domainAnchor,
+		MatchRawAfterHost: r.matchRawAfterHost,
+		MatchCase:         r.matchCase,
+		Party:             uint8(r.party),
+		IncludeTypes:      uint16(r.includeTypes),
+		ExcludeTypes:      uint16(r.excludeTypes),
+		IncludeDomains:    incDomains,
+		ExcludeDomains:    excDomains,
+	}
 }
 
 // ContentBlockerParty specifies first-party vs third-party load matching for
@@ -726,7 +928,9 @@ func (e *Engine) loadFromDirWithLimits(dir string, maxFiles int, maxFileBytes, m
 	compiled := b.build()
 	e.mu.Lock()
 	e.rules.Store(compiled)
+	e.version.Add(1)
 	e.mu.Unlock()
+	e.notifyChanged()
 	return nil
 }
 
@@ -744,7 +948,9 @@ func (e *Engine) LoadRules(rawLists ...string) {
 	compiled := b.build()
 	e.mu.Lock()
 	e.rules.Store(compiled)
+	e.version.Add(1)
 	e.mu.Unlock()
+	e.notifyChanged()
 }
 
 // loadOnlyCustomRules replaces the engine's rule set with only the provided
@@ -757,7 +963,9 @@ func (e *Engine) loadOnlyCustomRules(rawLists ...string) {
 	compiled := b.build()
 	e.mu.Lock()
 	e.rules.Store(compiled)
+	e.version.Add(1)
 	e.mu.Unlock()
+	e.notifyChanged()
 }
 
 // NormalizeHost extracts and normalizes a hostname from a full URL or bare host

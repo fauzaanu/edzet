@@ -161,6 +161,9 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	if m.cdp != nil {
 		m.wireCDPHandlers(m.cdp)
 	}
+	if m.adblock != nil {
+		m.adblock.SetOnChange(m.syncAdBlockSnapshotAsync)
+	}
 
 	m.control = NewSessionControl(
 		func() bool {
@@ -375,6 +378,7 @@ func (m *Manager) UpdateSettings(next BrowserSettings) (BrowserSettings, error) 
 		m.adblock.SetAllowlist(updated.AdBlockAllowlist)
 	}
 	if prev.AdBlockEnabled != updated.AdBlockEnabled || !slices.Equal(prev.AdBlockAllowlist, updated.AdBlockAllowlist) {
+		m.syncAdBlockSnapshot(context.Background())
 		m.resyncCosmeticCSSAllTabs(context.Background())
 	}
 	if prev.HideAnnotationPins != updated.HideAnnotationPins {
@@ -421,6 +425,7 @@ func (m *Manager) SetAdBlockEnabled(ctx context.Context, enabled bool) (AdBlockS
 	if m.adblock != nil {
 		m.adblock.SetEnabled(enabled)
 	}
+	m.syncAdBlockSnapshot(ctx)
 	m.resyncCosmeticCSSAllTabs(ctx)
 	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
 	if activeID := m.ActiveTabID(); activeID != "" {
@@ -448,6 +453,7 @@ func (m *Manager) ToggleAdBlockSite(ctx context.Context, rawURLOrHost string) (A
 		return AdBlockStatus{}, err
 	}
 
+	m.syncAdBlockSnapshot(ctx)
 	m.resyncCosmeticCSSAllTabs(ctx)
 	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
 	activeID := m.ActiveTabID()
@@ -1611,6 +1617,9 @@ func (m *Manager) Close() error {
 	cdp := m.cdp
 	m.mu.Unlock()
 
+	if m.adblock != nil {
+		m.adblock.SetOnChange(nil)
+	}
 	m.cancelAllBlockedCountTimers()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1719,7 +1728,18 @@ func (m *Manager) ensureBackendInitialized(ctx context.Context) (Backend, error)
 			}
 			m.handlePopupRequested(req)
 		},
-		OnAdBlockCheck: m.handleAdBlockCheck,
+		OnAdBlockCheck:        m.handleAdBlockCheck,
+		OnAdBlockBlockedBatch: m.handleAdBlockBlockedBatch,
+		GetAdBlockSnapshot: func() adblock.CompiledSnapshot {
+			if m.adblock == nil {
+				return adblock.CompiledSnapshot{
+					Allowlist:         []string{},
+					PlainBlockDomains: []string{},
+					PlainAllowDomains: []string{},
+				}
+			}
+			return m.adblock.Snapshot()
+		},
 		OnContextMenuAddNote: func(tabID string, x, y int) {
 			m.handleContextMenuAddNote(tabID, x, y)
 		},
@@ -1757,6 +1777,66 @@ func (m *Manager) handleAdBlockCheck(tabID, reqURL, pageURL, resourceType string
 		m.scheduleBlockedCountEmit(tabID)
 	}
 	return blocked
+}
+
+func (m *Manager) handleAdBlockBlockedBatch(counts map[string]int) {
+	if m.adblock == nil || len(counts) == 0 {
+		return
+	}
+	for tabID, count := range counts {
+		if tabID == "" || count <= 0 {
+			continue
+		}
+		m.mu.RLock()
+		closed := m.closed
+		_, exists := m.tabs[tabID]
+		m.mu.RUnlock()
+		if closed || !exists {
+			continue
+		}
+		m.adblock.RecordBlocked(tabID, count)
+		m.scheduleBlockedCountEmit(tabID)
+	}
+}
+
+func (m *Manager) syncAdBlockSnapshot(ctx context.Context) {
+	if m.adblock == nil {
+		return
+	}
+	m.mu.RLock()
+	be := m.backend
+	ready := m.backendReady
+	closed := m.closed
+	m.mu.RUnlock()
+	if closed || !ready || be == nil {
+		return
+	}
+	ab, ok := be.(AdBlockSnapshotBackend)
+	if !ok {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_ = ab.SyncAdBlockSnapshot(ctx, m.adblock.Snapshot())
+}
+
+func (m *Manager) syncAdBlockSnapshotAsync() {
+	m.mu.RLock()
+	closed := m.closed || !m.backendReady
+	be := m.backend
+	m.mu.RUnlock()
+	if closed || be == nil {
+		return
+	}
+	if _, ok := be.(AdBlockSnapshotBackend); !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		m.syncAdBlockSnapshot(ctx)
+	}()
 }
 
 func (m *Manager) handleContextMenuAddNote(tabID string, x, y int) {

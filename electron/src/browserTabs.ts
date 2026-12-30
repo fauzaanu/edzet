@@ -22,9 +22,13 @@ import {
 import {
   OriginPolicy,
   isLikelyOAuthUrl,
-  normalizeElectronResourceType,
   sanitizeProfilePartition,
 } from './urlPolicy';
+import {
+  AdBlockMatcher,
+  AdBlockTelemetryBatcher,
+  CompiledAdBlockSnapshot,
+} from './adblock';
 import {
   buildAcceptLanguages,
   buildCleanBrowserUserAgent,
@@ -83,7 +87,7 @@ export interface BrowserTabManagerOptions {
   isHeadlessTest: boolean;
 }
 
-const ADBLOCK_RPC_TIMEOUT_MS = 400;
+const ADBLOCK_BATCH_FLUSH_INTERVAL_MS = 300;
 const BEFORE_DOWNLOAD_TIMEOUT_MS = 4_000;
 const FIND_IN_PAGE_TIMEOUT_MS = 1_500;
 
@@ -94,6 +98,8 @@ export class BrowserTabManager {
   private readonly originPolicy: OriginPolicy;
   private readonly isHeadlessTest: boolean;
   private readonly cleanUserAgent: string;
+  private readonly adBlockMatcher = new AdBlockMatcher();
+  private readonly adBlockTelemetry: AdBlockTelemetryBatcher;
 
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly tabsByWebContentsId = new Map<number, ManagedTab>();
@@ -111,6 +117,10 @@ export class BrowserTabManager {
     this.originPolicy = options.originPolicy;
     this.isHeadlessTest = options.isHeadlessTest;
     this.cleanUserAgent = buildCleanBrowserUserAgent(process.versions.chrome);
+    this.adBlockTelemetry = new AdBlockTelemetryBatcher({
+      flushIntervalMs: ADBLOCK_BATCH_FLUSH_INTERVAL_MS,
+      onFlush: (counts) => this.bridge.notify('browser.adBlockBlockedBatch', { counts }),
+    });
   }
 
   /** Registers every browser.* RPC method on the ShellBridge. */
@@ -135,6 +145,10 @@ export class BrowserTabManager {
     this.bridge.handle('browser.handleDialog', (params) => this.handleDialog(params));
     this.bridge.handle('browser.clearBrowsingData', (params) => this.handleClearBrowsingData(params));
     this.bridge.handle('browser.devToolsEndpoint', (params) => this.handleDevToolsEndpoint(params));
+    this.bridge.handle('browser.setAdBlockSnapshot', (params) => this.handleSetAdBlockSnapshot(params));
+    this.bridge.onNotification('browser.setAdBlockSnapshot', (params) => {
+      this.handleSetAdBlockSnapshot(params);
+    });
   }
 
   /**
@@ -200,10 +214,12 @@ export class BrowserTabManager {
   /** Tears down all active WebContentsView tabs (e.g. on app quit). */
   shutdownAll(): void {
     this.detachMainWindow();
+    this.adBlockTelemetry.flush(true);
     const ids = Array.from(this.tabs.keys());
     for (const tabId of ids) {
       this.destroyTab(tabId, false);
     }
+    this.adBlockTelemetry.flush(true);
   }
 
   private async handleInit(rawParams: unknown): Promise<{
@@ -221,6 +237,9 @@ export class BrowserTabManager {
         }
       }
     }
+    if (params.adBlockSnapshot && typeof params.adBlockSnapshot === 'object') {
+      this.adBlockMatcher.applySnapshot(params.adBlockSnapshot as CompiledAdBlockSnapshot);
+    }
 
     if (this.cdpPort <= 0) {
       this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
@@ -229,6 +248,21 @@ export class BrowserTabManager {
     return {
       cdpBaseUrl: `http://127.0.0.1:${this.cdpPort}`,
       chromiumVersion: process.versions.chrome ?? '',
+    };
+  }
+
+  private handleSetAdBlockSnapshot(rawParams: unknown): {
+    ok: boolean;
+    applied: boolean;
+    version: number;
+  } {
+    const applied = this.adBlockMatcher.applySnapshot(
+      rawParams as CompiledAdBlockSnapshot,
+    );
+    return {
+      ok: true,
+      applied,
+      version: this.adBlockMatcher.getVersion(),
     };
   }
 
@@ -762,6 +796,7 @@ export class BrowserTabManager {
     wc.on('did-navigate', (_event, url) => {
       if (tab.closed) return;
       tab.url = url;
+      this.adBlockTelemetry.resetTab(tab.tabId);
       this.emitTabEvent(tab, {
         kind: 'navigated',
         url,
@@ -771,6 +806,7 @@ export class BrowserTabManager {
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (tab.closed || !isMainFrame) return;
       tab.url = url;
+      this.adBlockTelemetry.resetTab(tab.tabId);
       this.emitTabEvent(tab, {
         kind: 'navigated',
         url,
@@ -962,6 +998,7 @@ export class BrowserTabManager {
       }
       if (!tab.closed) {
         tab.closed = true;
+        this.adBlockTelemetry.flushTab(tab.tabId);
         this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
         this.emitTabEvent(tab, { kind: 'closed' });
       }
@@ -1011,49 +1048,22 @@ export class BrowserTabManager {
         return;
       }
 
-      // Main-frame navigations and non-HTTP(S) schemes bypass ad-blocking.
-      if (isMainFrame || (!details.url.startsWith('http://') && !details.url.startsWith('https://'))) {
-        callback({ cancel: false });
-        return;
-      }
-
-      if (!this.bridge.isConnected()) {
+      // Main-frame navigations never get ad-blocked; disabled matcher exits in O(1).
+      if (isMainFrame || !this.adBlockMatcher.isEnabled()) {
         callback({ cancel: false });
         return;
       }
 
       const pageUrl = !tab.webContents.isDestroyed() ? tab.webContents.getURL() || tab.url : tab.url;
-      const resourceType = normalizeElectronResourceType(details.resourceType);
-
-      let done = false;
-      const finish = (cancel: boolean) => {
-        if (done) return;
-        done = true;
-        callback({ cancel });
-      };
-
-      void this.bridge
-        .call<boolean | { blocked?: boolean; block?: boolean }>(
-          'browser.adBlockCheck',
-          {
-            tabId: tab.tabId,
-            url: details.url,
-            pageUrl,
-            resourceType,
-          },
-          ADBLOCK_RPC_TIMEOUT_MS,
-        )
-        .then((res) => {
-          const blocked =
-            typeof res === 'boolean'
-              ? res
-              : Boolean(res && (res.blocked || res.block));
-          finish(blocked);
-        })
-        .catch(() => {
-          // Never stall page loading on an adBlock RPC timeout/disconnect.
-          finish(false);
-        });
+      const blocked = this.adBlockMatcher.shouldBlock(
+        details.url,
+        pageUrl,
+        details.resourceType,
+      );
+      if (blocked) {
+        this.adBlockTelemetry.record(tab.tabId, 1);
+      }
+      callback({ cancel: blocked });
     });
 
     sess.on('will-download', (_event, item, webContents) => {
@@ -1239,6 +1249,7 @@ export class BrowserTabManager {
     if (!tab) return;
 
     tab.closed = true;
+    this.adBlockTelemetry.flushTab(tabId);
     this.tabs.delete(tabId);
     this.tabsByWebContentsId.delete(tab.webContents.id);
     this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });

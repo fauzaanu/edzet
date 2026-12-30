@@ -1,6 +1,9 @@
 package adblock
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func BenchmarkShouldBlock_AllowedBenign(b *testing.B) {
 	eng := NewEngine(Options{})
@@ -84,5 +87,27 @@ func BenchmarkCosmeticCSS_GenericFastPath(b *testing.B) {
 		if eng.CosmeticCSS(page) == "" {
 			b.Fatal("expected non-empty CSS")
 		}
+	}
+}
+
+func BenchmarkSnapshotExportAndJSON(b *testing.B) {
+	eng := NewEngine(Options{})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		snap := eng.Snapshot()
+		if _, err := json.Marshal(snap); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkRecordBlocked(b *testing.B) {
+	eng := NewEngine(Options{})
+	eng.RecordBlocked("tab-1", 1)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		eng.RecordBlocked("tab-1", 5)
 	}
 }

@@ -14,15 +14,17 @@ import (
 	"time"
 
 	"edzet/internal/browser"
+	"edzet/internal/browser/adblock"
 	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
 )
 
-// Compile-time checks that *Backend implements browser.Backend and
-// browser.DiagnosticsBackend.
+// Compile-time checks that *Backend implements browser.Backend,
+// browser.DiagnosticsBackend, and browser.AdBlockSnapshotBackend.
 var (
-	_ browser.Backend            = (*Backend)(nil)
-	_ browser.DiagnosticsBackend = (*Backend)(nil)
+	_ browser.Backend                = (*Backend)(nil)
+	_ browser.DiagnosticsBackend     = (*Backend)(nil)
+	_ browser.AdBlockSnapshotBackend = (*Backend)(nil)
 )
 
 type electronTab struct {
@@ -49,6 +51,12 @@ type Backend struct {
 	cfg          browser.BackendConfig
 	onDiagnostic func(tabID, instanceToken string, ev browser.DiagnosticEvent)
 	tabs         map[string]*electronTab
+
+	snapshotMu        sync.Mutex
+	lastSnapshot      *adblock.CompiledSnapshot
+	lastPushedVersion uint64
+	reconnectCancel   context.CancelFunc
+	reconnectDone     chan struct{}
 }
 
 // NewBackend creates an Electron browser backend bound to bridge.
@@ -139,7 +147,138 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 	b.mu.Lock()
 	b.initialized = true
 	b.mu.Unlock()
+
+	if snap, ok := b.currentAdBlockSnapshot(); ok {
+		if err := b.SyncAdBlockSnapshot(ctx, snap); err != nil {
+			b.mu.Lock()
+			b.initialized = false
+			b.mu.Unlock()
+			return err
+		}
+	}
+	b.startReconnectWatcher()
 	return nil
+}
+
+// SyncAdBlockSnapshot implements browser.AdBlockSnapshotBackend by pushing a
+// compiled ad-block snapshot to Electron main over ShellBridge so request
+// filtering runs synchronously in-process.
+func (b *Backend) SyncAdBlockSnapshot(ctx context.Context, snap adblock.CompiledSnapshot) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	b.snapshotMu.Lock()
+	defer b.snapshotMu.Unlock()
+
+	snapCopy := snap
+	b.lastSnapshot = &snapCopy
+
+	b.mu.RLock()
+	init := b.initialized
+	b.mu.RUnlock()
+	if !init || b.bridge == nil || !b.bridge.Connected() {
+		return nil
+	}
+	if snap.Version > 0 && snap.Version <= b.lastPushedVersion {
+		return nil
+	}
+
+	if err := b.bridge.Call(ctx, "browser.setAdBlockSnapshot", snap, nil); err != nil {
+		if !b.bridge.Connected() {
+			b.lastPushedVersion = 0
+		}
+		return err
+	}
+	if snap.Version > 0 {
+		b.lastPushedVersion = snap.Version
+	}
+	return nil
+}
+
+func (b *Backend) currentAdBlockSnapshot() (adblock.CompiledSnapshot, bool) {
+	b.mu.RLock()
+	getter := b.cfg.GetAdBlockSnapshot
+	b.mu.RUnlock()
+	if getter != nil {
+		return getter(), true
+	}
+	b.snapshotMu.Lock()
+	defer b.snapshotMu.Unlock()
+	if b.lastSnapshot != nil {
+		return *b.lastSnapshot, true
+	}
+	return adblock.CompiledSnapshot{}, false
+}
+
+func (b *Backend) resetPushedSnapshotVersion() {
+	b.snapshotMu.Lock()
+	b.lastPushedVersion = 0
+	b.snapshotMu.Unlock()
+}
+
+func (b *Backend) pushLatestAdBlockSnapshot(ctx context.Context) error {
+	snap, ok := b.currentAdBlockSnapshot()
+	if !ok {
+		return nil
+	}
+	return b.SyncAdBlockSnapshot(ctx, snap)
+}
+
+func (b *Backend) startReconnectWatcher() {
+	if b.bridge == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.reconnectCancel != nil {
+		b.mu.Unlock()
+		return
+	}
+	watchCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	b.reconnectCancel = cancel
+	b.reconnectDone = done
+	b.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+
+		for {
+			if !b.bridge.Connected() {
+				b.resetPushedSnapshotVersion()
+				if err := b.bridge.WaitConnected(watchCtx); err != nil {
+					return
+				}
+				pushCtx, pushCancel := context.WithTimeout(watchCtx, 5*time.Second)
+				_ = b.pushLatestAdBlockSnapshot(pushCtx)
+				pushCancel()
+				continue
+			}
+			select {
+			case <-watchCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func (b *Backend) stopReconnectWatcher() {
+	b.mu.Lock()
+	cancel := b.reconnectCancel
+	done := b.reconnectDone
+	b.reconnectCancel = nil
+	b.reconnectDone = nil
+	b.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // Shutdown closes local tab tracking and instructs Electron to shut down its
@@ -148,6 +287,9 @@ func (b *Backend) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	b.stopReconnectWatcher()
+	b.resetPushedSnapshotVersion()
 
 	b.mu.Lock()
 	wasInit := b.initialized
@@ -663,6 +805,8 @@ func (b *Backend) registerShellHandlers() {
 	b.bridge.HandleNotification("browser.tabEvent", b.handleTabEventNotification)
 	b.bridge.HandleNotification("browser.popupRequested", b.handlePopupNotification)
 	b.bridge.HandleRequest("browser.adBlockCheck", b.handleAdBlockCheckRequest)
+	b.bridge.HandleNotification("browser.adBlockBlockedBatch", b.handleAdBlockBlockedBatchNotification)
+	b.bridge.HandleRequest("browser.getAdBlockSnapshot", b.handleGetAdBlockSnapshotRequest)
 	b.bridge.HandleRequest("browser.beforeDownload", b.handleBeforeDownloadRequest)
 	b.bridge.HandleNotification("browser.downloadUpdated", b.handleDownloadUpdatedNotification)
 	b.bridge.HandleNotification("browser.contextMenuAddNote", b.handleContextMenuAddNoteNotification)
@@ -823,6 +967,43 @@ func (b *Backend) handleAdBlockCheckRequest(_ context.Context, params json.RawMe
 
 	blocked := onAdBlock != nil && onAdBlock(req.TabID, req.URL, pageURL, req.ResourceType)
 	return map[string]bool{"block": blocked}, nil
+}
+
+func (b *Backend) handleAdBlockBlockedBatchNotification(params json.RawMessage) {
+	var req struct {
+		Counts map[string]int `json:"counts"`
+	}
+	if err := json.Unmarshal(params, &req); err != nil || len(req.Counts) == 0 {
+		return
+	}
+	filtered := make(map[string]int, len(req.Counts))
+	for tabID, count := range req.Counts {
+		tabID = strings.TrimSpace(tabID)
+		if tabID == "" || count <= 0 {
+			continue
+		}
+		filtered[tabID] = count
+	}
+	if len(filtered) == 0 {
+		return
+	}
+	b.mu.RLock()
+	cb := b.cfg.OnAdBlockBlockedBatch
+	b.mu.RUnlock()
+	if cb != nil {
+		cb(filtered)
+	}
+}
+
+func (b *Backend) handleGetAdBlockSnapshotRequest(_ context.Context, _ json.RawMessage) (any, error) {
+	if snap, ok := b.currentAdBlockSnapshot(); ok {
+		return snap, nil
+	}
+	return adblock.CompiledSnapshot{
+		Allowlist:         []string{},
+		PlainBlockDomains: []string{},
+		PlainAllowDomains: []string{},
+	}, nil
 }
 
 func (b *Backend) handleBeforeDownloadRequest(_ context.Context, params json.RawMessage) (any, error) {

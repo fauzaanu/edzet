@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 
+	"edzet/internal/browser/adblock"
 	"edzet/internal/browser/annotations"
 )
 
@@ -62,6 +63,8 @@ type BackendConfig struct {
 	OnTabEvent                 func(TabEvent)
 	OnPopupRequested           func(PopupRequest)
 	OnAdBlockCheck             func(tabID, reqURL, pageURL, resourceType string) bool
+	OnAdBlockBlockedBatch      func(counts map[string]int)
+	GetAdBlockSnapshot         func() adblock.CompiledSnapshot
 	OnContextMenuAddNote       func(tabID string, x, y int)
 	OnBeforeDownload           func(tabID, downloadURL, suggestedName string) (destPath string, allow bool)
 	OnDownloadUpdated          func(tabID, fullPath, state string, receivedBytes int64)
@@ -203,4 +206,11 @@ type CDPScreenshotProvider interface {
 // without a CDP WebSocket.
 type ScreenshotBackend interface {
 	CaptureScreenshot(ctx context.Context, tabID string, opts ScreenshotOptions) (ScreenshotResult, error)
+}
+
+// AdBlockSnapshotBackend is an optional capability interface for backends
+// (such as Electron) that evaluate ad-blocking synchronously in-process from
+// compiled rule snapshots pushed by Manager.
+type AdBlockSnapshotBackend interface {
+	SyncAdBlockSnapshot(ctx context.Context, snap adblock.CompiledSnapshot) error
 }

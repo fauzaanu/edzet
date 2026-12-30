@@ -1,10 +1,15 @@
 package adblock
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -647,4 +652,326 @@ func TestConcurrentAccessRaceFree(t *testing.T) {
 	}()
 
 	wg.Wait()
+}
+
+func TestSnapshotExportVersionAndMutations(t *testing.T) {
+	eng := NewEngine(Options{Allowlist: []string{"https://Paused.Example.COM:443/page"}})
+	if got := eng.Version(); got != 1 {
+		t.Fatalf("initial Version() = %d, want 1", got)
+	}
+
+	var changes atomic.Int64
+	eng.SetOnChange(func() {
+		changes.Add(1)
+	})
+
+	snap := eng.Snapshot()
+	if snap.Version != 1 || !snap.Enabled {
+		t.Fatalf("unexpected initial snapshot header: version=%d enabled=%v", snap.Version, snap.Enabled)
+	}
+	if !slices.Equal(snap.Allowlist, []string{"paused.example.com"}) {
+		t.Fatalf("unexpected snapshot allowlist: %v", snap.Allowlist)
+	}
+	if !slices.Contains(snap.PlainBlockDomains, "doubleclick.net") {
+		t.Fatalf("expected doubleclick.net in PlainBlockDomains")
+	}
+	if !slices.IsSorted(snap.PlainBlockDomains) {
+		t.Fatalf("PlainBlockDomains must be sorted")
+	}
+	if len(snap.OptBlockDomains["hotjar.com"]) == 0 {
+		t.Fatalf("expected third-party opt rule for hotjar.com in OptBlockDomains")
+	}
+	if len(snap.PatternBlock) == 0 {
+		t.Fatalf("expected pattern block rules in PatternBlock")
+	}
+
+	// JSON round-trip preserves full snapshot cleanly.
+	encoded, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("json.Marshal(snap): %v", err)
+	}
+	var decoded CompiledSnapshot
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(snap): %v", err)
+	}
+	if decoded.Version != snap.Version || decoded.Enabled != snap.Enabled ||
+		len(decoded.PlainBlockDomains) != len(snap.PlainBlockDomains) ||
+		len(decoded.OptBlockDomains) != len(snap.OptBlockDomains) ||
+		len(decoded.PatternBlock) != len(snap.PatternBlock) {
+		t.Fatalf("JSON round-trip mismatch: got %+v", decoded)
+	}
+
+	// No-op mutations must not bump version or fire onChange.
+	eng.SetEnabled(true)
+	eng.PauseSite("paused.example.com")
+	eng.ResumeSite("not-paused.example.com")
+	eng.SetAllowlist([]string{"PAUSED.EXAMPLE.COM"})
+	if eng.Version() != 1 || changes.Load() != 0 {
+		t.Fatalf("no-op mutations should not bump version (%d) or fire onChange (%d)", eng.Version(), changes.Load())
+	}
+
+	// Real mutations monotonically bump version and invoke onChange.
+	eng.SetEnabled(false)
+	if eng.Version() != 2 || eng.Snapshot().Enabled {
+		t.Fatalf("SetEnabled(false) did not update version/enabled: v=%d enabled=%v", eng.Version(), eng.Snapshot().Enabled)
+	}
+	eng.PauseSite("news.example.org")
+	if eng.Version() != 3 || !slices.Equal(eng.Snapshot().Allowlist, []string{"news.example.org", "paused.example.com"}) {
+		t.Fatalf("PauseSite snapshot mismatch: v=%d allowlist=%v", eng.Version(), eng.Snapshot().Allowlist)
+	}
+	eng.ResumeSite("paused.example.com")
+	if eng.Version() != 4 || !slices.Equal(eng.Snapshot().Allowlist, []string{"news.example.org"}) {
+		t.Fatalf("ResumeSite snapshot mismatch: v=%d allowlist=%v", eng.Version(), eng.Snapshot().Allowlist)
+	}
+	eng.SetAllowlist([]string{"alpha.example.net"})
+	if eng.Version() != 5 || !slices.Equal(eng.Snapshot().Allowlist, []string{"alpha.example.net"}) {
+		t.Fatalf("SetAllowlist snapshot mismatch: v=%d allowlist=%v", eng.Version(), eng.Snapshot().Allowlist)
+	}
+	eng.LoadRules("||extra-ad.example.test^\n")
+	if eng.Version() != 6 || !slices.Contains(eng.Snapshot().PlainBlockDomains, "extra-ad.example.test") {
+		t.Fatalf("LoadRules snapshot mismatch: v=%d", eng.Version())
+	}
+	if changes.Load() != 5 {
+		t.Fatalf("expected 5 onChange notifications, got %d", changes.Load())
+	}
+
+	// Clearing onChange stops notifications.
+	eng.SetOnChange(nil)
+	eng.SetEnabled(true)
+	if eng.Version() != 7 || changes.Load() != 5 {
+		t.Fatalf("expected cleared onChange not to fire: v=%d changes=%d", eng.Version(), changes.Load())
+	}
+}
+
+func TestSnapshotExportsAllRuleVariants(t *testing.T) {
+	eng := NewEngine(Options{})
+	eng.loadOnlyCustomRules(`
+||plain-block.example.com^
+@@||plain-allow.example.com^
+||opt-block.example.com/path/*.js$script,third-party,domain=news.com|~safe.news.com
+||port-rule.example.com:8443/ad^
+@@||opt-allow.example.com/safe.js$script
+@@||doc-allow.example.com^$document
+@@|https://doc-pat.example.org/allow*$document
+||prefix-anchor*ad.js$image
+/CaseOnly/Banner*.gif|$match-case,~third-party,~font
+@@/allowed-pattern.js$xhr
+`)
+
+	snap := eng.Snapshot()
+	if !slices.Equal(snap.PlainBlockDomains, []string{"plain-block.example.com"}) {
+		t.Fatalf("PlainBlockDomains = %v", snap.PlainBlockDomains)
+	}
+	if !slices.Equal(snap.PlainAllowDomains, []string{"plain-allow.example.com"}) {
+		t.Fatalf("PlainAllowDomains = %v", snap.PlainAllowDomains)
+	}
+	optBlock := snap.OptBlockDomains["opt-block.example.com"]
+	if len(optBlock) != 1 || optBlock[0].Party != uint8(partyThird) || optBlock[0].IncludeTypes != uint16(resScript) ||
+		!slices.Equal(optBlock[0].IncludeDomains, []string{"news.com"}) ||
+		!slices.Equal(optBlock[0].ExcludeDomains, []string{"safe.news.com"}) {
+		t.Fatalf("unexpected opt-block rule: %+v", optBlock)
+	}
+	portRule := snap.OptBlockDomains["port-rule.example.com"]
+	if len(portRule) != 1 || !portRule[0].MatchRawAfterHost || !portRule[0].AnchorStart {
+		t.Fatalf("unexpected port rule: %+v", portRule)
+	}
+	if len(snap.OptAllowDomains["opt-allow.example.com"]) != 1 {
+		t.Fatalf("expected opt-allow rule: %+v", snap.OptAllowDomains)
+	}
+	if len(snap.DocAllowDomains["doc-allow.example.com"]) != 1 {
+		t.Fatalf("expected doc-allow domain rule: %+v", snap.DocAllowDomains)
+	}
+	if len(snap.DocAllowPatterns) != 1 || !snap.DocAllowPatterns[0].AnchorStart {
+		t.Fatalf("expected doc-allow pattern rule: %+v", snap.DocAllowPatterns)
+	}
+	if len(snap.PatternBlock) != 2 {
+		t.Fatalf("expected 2 pattern block rules, got %+v", snap.PatternBlock)
+	}
+	if !snap.PatternBlock[0].DomainAnchor || snap.PatternBlock[0].IncludeTypes != uint16(resImage) {
+		t.Fatalf("expected domainAnchor pattern block rule, got %+v", snap.PatternBlock[0])
+	}
+	if !snap.PatternBlock[1].MatchCase || !snap.PatternBlock[1].AnchorEnd ||
+		snap.PatternBlock[1].Party != uint8(partyFirst) || snap.PatternBlock[1].ExcludeTypes != uint16(resFont) {
+		t.Fatalf("unexpected case/end/party pattern block rule: %+v", snap.PatternBlock[1])
+	}
+	if len(snap.PatternAllow) != 1 || snap.PatternAllow[0].IncludeTypes != uint16(resXHR) {
+		t.Fatalf("unexpected pattern allow rule: %+v", snap.PatternAllow)
+	}
+}
+
+func TestRecordBlockedTelemetry(t *testing.T) {
+	eng := NewEngine(Options{})
+	eng.RecordBlocked("", 5)
+	eng.RecordBlocked("tab-1", 0)
+	eng.RecordBlocked("tab-1", -3)
+	if got := eng.BlockedCount("tab-1"); got != 0 {
+		t.Fatalf("expected 0 for ignored RecordBlocked calls, got %d", got)
+	}
+
+	eng.RecordBlocked("tab-1", 4)
+	eng.RecordBlocked("tab-1", 7)
+	eng.RecordBlocked("tab-2", 3)
+	if got := eng.BlockedCount("tab-1"); got != 11 {
+		t.Fatalf("tab-1 BlockedCount = %d, want 11", got)
+	}
+	if got := eng.BlockedCount("tab-2"); got != 3 {
+		t.Fatalf("tab-2 BlockedCount = %d, want 3", got)
+	}
+
+	eng.ResetTab("tab-1")
+	if got := eng.BlockedCount("tab-1"); got != 0 {
+		t.Fatalf("tab-1 after ResetTab = %d, want 0", got)
+	}
+	eng.RemoveTab("tab-2")
+	if got := eng.BlockedCount("tab-2"); got != 0 {
+		t.Fatalf("tab-2 after RemoveTab = %d, want 0", got)
+	}
+}
+
+func TestCrossLanguageElectronParity(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	adblockModule := filepath.Join("..", "..", "..", "electron", "dist", "adblock.js")
+	absModule, err := filepath.Abs(adblockModule)
+	if err != nil {
+		t.Skip("cannot resolve electron/dist/adblock.js")
+	}
+	if _, err := os.Stat(absModule); err != nil {
+		t.Skipf("electron/dist/adblock.js not built yet: %v", err)
+	}
+
+	type parityCase struct {
+		Req       string `json:"req"`
+		Page      string `json:"page"`
+		RT        string `json:"rt"`
+		GoBlocked bool   `json:"goBlocked"`
+	}
+	type paritySuite struct {
+		Name     string           `json:"name"`
+		Snapshot CompiledSnapshot `json:"snapshot"`
+		Cases    []parityCase     `json:"cases"`
+	}
+
+	defEng := NewEngine(Options{Allowlist: []string{"paused-news.example.com"}})
+	defCases := []parityCase{
+		{Req: "https://securepubads.g.doubleclick.net/tag/js/gpt.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://www.googleadservices.com/pagead/conversion.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://ib.adnxs.com/ut/v3/prebid", Page: "https://news.example.com/article", RT: "xhr"},
+		{Req: "https://cdn.taboola.com/libtrc/site/loader.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://widgets.outbrain.com/outbrain.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://static.criteo.net/js/ld/publishertag.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://www.facebook.com/tr?id=12345&ev=PageView", Page: "https://news.example.com/article", RT: "image"},
+		{Req: "https://www.facebook.com/images/logo.png", Page: "https://www.facebook.com/", RT: "image"},
+		{Req: "https://static.hotjar.com/c/hotjar-123.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://static.hotjar.com/app.js", Page: "https://www.hotjar.com/pricing", RT: "script"},
+		{Req: "https://www.google-analytics.com/g/collect?v=2", Page: "https://news.example.com/article", RT: "ping"},
+		{Req: "https://www.google.com/pagead/js/foo.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://www.youtube.com/api/stats/ads?foo=1", Page: "https://www.youtube.com/watch?v=1", RT: "xhr"},
+		{Req: "https://cdn.example.com/gpt/pubads_impl_2026.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://cdn.other.net/prebid.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://news.example.com/prebid.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://github.com/fauzaanu/edzet", Page: "https://news.example.com/article", RT: "xhr"},
+		{Req: "https://cdn.jsdelivr.net/npm/svelte@5/index.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "https://fonts.googleapis.com/css2?family=Inter", Page: "https://news.example.com/article", RT: "stylesheet"},
+		{Req: "https://securepubads.g.doubleclick.net/tag/js/gpt.js", Page: "https://sub.paused-news.example.com/story", RT: "script"},
+		{Req: "https://securepubads.g.doubleclick.net/tag/js/gpt.js", Page: "https://news.example.com/article", RT: "main_frame"},
+		{Req: "http://127.0.0.1:8080/doubleclick.net/ad.js", Page: "https://news.example.com/article", RT: "script"},
+		{Req: "about:blank", Page: "https://news.example.com/article", RT: "script"},
+	}
+	for i := range defCases {
+		defCases[i].GoBlocked = defEng.ShouldBlock("t", defCases[i].Req, defCases[i].Page, defCases[i].RT)
+	}
+
+	customEng := NewEngine(Options{})
+	customEng.loadOnlyCustomRules(`
+||ads.example.com^
+@@||allowed.ads.example.com^
+@@||ads.example.com^$domain=trusted.example.org
+@@||ads.example.com/safe-sdk.js
+@@||whitelisted-site.example.com^$document
+||tracker.bbc.co.uk^$third-party
+||tracker.news.com.mv^$third-party
+||firstonly.example.org^$~third-party
+||metrics.cdn.net^$domain=alpha.com|beta.com|~safe.alpha.com
+||port-ad.example.com:8443/ad^
+||prefix-ad*banner.js$script
+|https://exact-start.example.net/track
+/pixel.gif|
+/CaseOnly/Ad.js$match-case
+||no-img.example.com^$~image
+`)
+	customCases := []parityCase{
+		{Req: "https://ads.example.com/ad.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://allowed.ads.example.com/ad.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://ads.example.com/ad.js", Page: "https://sub.trusted.example.org/p", RT: "script"},
+		{Req: "https://ads.example.com/safe-sdk.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://ads.example.com/ad.js", Page: "https://whitelisted-site.example.com/home", RT: "script"},
+		{Req: "https://tracker.bbc.co.uk/t.js", Page: "https://news.bbc.co.uk/", RT: "script"},
+		{Req: "https://tracker.bbc.co.uk/t.js", Page: "https://other.co.uk/", RT: "script"},
+		{Req: "https://tracker.news.com.mv/t.js", Page: "https://www.news.com.mv/", RT: "script"},
+		{Req: "https://tracker.news.com.mv/t.js", Page: "https://other.com.mv/", RT: "script"},
+		{Req: "https://firstonly.example.org/p.js", Page: "https://www.example.org/", RT: "script"},
+		{Req: "https://firstonly.example.org/p.js", Page: "https://external.net/", RT: "script"},
+		{Req: "https://metrics.cdn.net/m.js", Page: "https://www.alpha.com/", RT: "script"},
+		{Req: "https://metrics.cdn.net/m.js", Page: "https://safe.alpha.com/", RT: "script"},
+		{Req: "https://metrics.cdn.net/m.js", Page: "https://gamma.com/", RT: "script"},
+		{Req: "https://port-ad.example.com:8443/ad?x=1", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://port-ad.example.com:9443/ad?x=1", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://sub.prefix-ads.example.net/banner.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://exact-start.example.net/track/1", Page: "https://news.example.org/", RT: "xhr"},
+		{Req: "http://exact-start.example.net/track/1", Page: "https://news.example.org/", RT: "xhr"},
+		{Req: "https://cdn.org/a/pixel.gif", Page: "https://news.example.org/", RT: "image"},
+		{Req: "https://cdn.org/a/pixel.gif?v=1", Page: "https://news.example.org/", RT: "image"},
+		{Req: "https://cdn.org/CaseOnly/Ad.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://cdn.org/caseonly/ad.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://no-img.example.com/a.js", Page: "https://news.example.org/", RT: "script"},
+		{Req: "https://no-img.example.com/a.png", Page: "https://news.example.org/", RT: "image"},
+	}
+	for i := range customCases {
+		customCases[i].GoBlocked = customEng.ShouldBlock("t", customCases[i].Req, customCases[i].Page, customCases[i].RT)
+	}
+
+	payload, err := json.Marshal([]paritySuite{
+		{Name: "default", Snapshot: defEng.Snapshot(), Cases: defCases},
+		{Name: "custom", Snapshot: customEng.Snapshot(), Cases: customCases},
+	})
+	if err != nil {
+		t.Fatalf("marshal parity payload: %v", err)
+	}
+
+	jsScript := `
+const fs = require("fs");
+const { AdBlockMatcher } = require(process.argv[1]);
+const suites = JSON.parse(fs.readFileSync(0, "utf8"));
+const mismatches = [];
+let total = 0;
+for (const s of suites) {
+  const m = new AdBlockMatcher();
+  m.applySnapshot(s.snapshot);
+  for (const c of s.cases) {
+    total++;
+    const jsBlocked = m.shouldBlock(c.req, c.page, c.rt);
+    if (jsBlocked !== c.goBlocked) {
+      mismatches.push({ suite: s.name, ...c, jsBlocked });
+    }
+  }
+}
+if (mismatches.length > 0) {
+  console.error(JSON.stringify(mismatches, null, 2));
+  process.exit(1);
+}
+console.log("parity_ok:" + total);
+`
+	cmd := exec.Command(nodePath, "-e", jsScript, absModule)
+	cmd.Stdin = bytes.NewReader(payload)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Go<->Electron parity mismatch: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "parity_ok:") {
+		t.Fatalf("unexpected parity output: %s", string(out))
+	}
 }
