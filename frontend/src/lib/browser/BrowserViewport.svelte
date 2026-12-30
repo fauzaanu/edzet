@@ -241,7 +241,7 @@
       return true
     }
     const parent = target.parentElement
-    if (parent && parent.matches('.workspace, .workspace-region, .canvas-stage, .canvas-workspace, .dock-slot, .dock-column')) {
+    if (parent && parent.matches('.workspace, .workspace-region, .canvas-stage, .canvas-workspace, .dock-slot, .dock-column, .edge-host, .edge-host-row, .edge-host-cell, .left-extra-slot, .detached-shell')) {
       return true
     }
     return false

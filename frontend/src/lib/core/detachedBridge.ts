@@ -1,0 +1,141 @@
+import { isDetachablePanelId, type DetachablePanelId } from '../stores/layout.svelte'
+
+export type DetachedPanelChangeEvent = {
+  panelId: string
+  action: 'opened' | 'closed' | 'docked-back'
+  detachedPanels: string[]
+}
+
+export interface DetachedElectronBridge {
+  platform?: string
+  openDetachedPanel?: (
+    panelId: string,
+    title?: string,
+  ) => Promise<{ ok: boolean; panelId: string; focused: boolean; detachedPanels: string[] }>
+  dockPanelBack?: (
+    panelId: string,
+  ) => Promise<{ ok: boolean; panelId: string; detachedPanels: string[] }>
+  listDetachedPanels?: () => Promise<string[]>
+  onDetachedPanelChanged?: (listener: (payload: DetachedPanelChangeEvent) => void) => () => void
+}
+
+const CHANNEL_NAME = 'edzet:detached-panels'
+
+function getBridge(): DetachedElectronBridge | undefined {
+  if (typeof globalThis === 'undefined') return undefined
+  return (globalThis as unknown as { __edzetElectron?: DetachedElectronBridge }).__edzetElectron
+}
+
+export function isMacPlatform(): boolean {
+  const platform = getBridge()?.platform
+  if (platform) return platform === 'darwin'
+  if (typeof navigator !== 'undefined') {
+    return /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+  }
+  return false
+}
+
+export function hasDetachedWindowBridge(): boolean {
+  return typeof getBridge()?.openDetachedPanel === 'function'
+}
+
+/** Parses and strictly validates `?detachedPanel=<panelId>` from location.search. */
+export function getDetachedPanelParam(search = typeof location !== 'undefined' ? location.search : ''): DetachablePanelId | null {
+  try {
+    const params = new URLSearchParams(search)
+    const raw = params.get('detachedPanel')
+    if (raw && isDetachablePanelId(raw)) return raw
+  } catch {
+    // ignore malformed query strings
+  }
+  return null
+}
+
+function postBroadcast(event: DetachedPanelChangeEvent) {
+  if (typeof BroadcastChannel === 'undefined') return
+  try {
+    const ch = new BroadcastChannel(CHANNEL_NAME)
+    ch.postMessage(event)
+    ch.close()
+  } catch {
+    // BroadcastChannel may be unavailable in restricted contexts.
+  }
+}
+
+export async function openDetachedPanelWindow(
+  panelId: DetachablePanelId,
+  title?: string,
+): Promise<{ ok: boolean; focused: boolean; detachedPanels: DetachablePanelId[] }> {
+  if (!isDetachablePanelId(panelId)) {
+    throw new Error(`Invalid panel ID: ${String(panelId)}`)
+  }
+  const bridge = getBridge()
+  if (typeof bridge?.openDetachedPanel === 'function') {
+    const res = await bridge.openDetachedPanel(panelId, title)
+    const list = Array.isArray(res?.detachedPanels)
+      ? res.detachedPanels.filter(isDetachablePanelId)
+      : [panelId]
+    return { ok: Boolean(res?.ok ?? true), focused: Boolean(res?.focused), detachedPanels: list }
+  }
+  postBroadcast({ panelId, action: 'opened', detachedPanels: [panelId] })
+  return { ok: true, focused: false, detachedPanels: [panelId] }
+}
+
+export async function dockDetachedPanelBack(
+  panelId: DetachablePanelId,
+): Promise<{ ok: boolean; detachedPanels: DetachablePanelId[] }> {
+  if (!isDetachablePanelId(panelId)) {
+    throw new Error(`Invalid panel ID: ${String(panelId)}`)
+  }
+  const bridge = getBridge()
+  if (typeof bridge?.dockPanelBack === 'function') {
+    const res = await bridge.dockPanelBack(panelId)
+    const list = Array.isArray(res?.detachedPanels)
+      ? res.detachedPanels.filter(isDetachablePanelId)
+      : []
+    return { ok: Boolean(res?.ok ?? true), detachedPanels: list }
+  }
+  postBroadcast({ panelId, action: 'docked-back', detachedPanels: [] })
+  return { ok: true, detachedPanels: [] }
+}
+
+export async function listDetachedPanelWindows(): Promise<DetachablePanelId[]> {
+  const bridge = getBridge()
+  if (typeof bridge?.listDetachedPanels === 'function') {
+    const list = await bridge.listDetachedPanels()
+    return Array.isArray(list) ? list.filter(isDetachablePanelId) : []
+  }
+  return []
+}
+
+export function subscribeDetachedPanelChanges(
+  listener: (event: DetachedPanelChangeEvent) => void,
+): () => void {
+  const cleanups: (() => void)[] = []
+  const bridge = getBridge()
+  if (typeof bridge?.onDetachedPanelChanged === 'function') {
+    cleanups.push(bridge.onDetachedPanelChanged(listener))
+  }
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(CHANNEL_NAME)
+      const onMsg = (msg: MessageEvent<DetachedPanelChangeEvent>) => {
+        if (msg.data && typeof msg.data.panelId === 'string') {
+          listener(msg.data)
+        }
+      }
+      ch.addEventListener('message', onMsg)
+      cleanups.push(() => {
+        ch.removeEventListener('message', onMsg)
+        ch.close()
+      })
+    } catch {
+      // ignore if BroadcastChannel is unavailable
+    }
+  }
+  return () => {
+    for (const fn of cleanups) {
+      try { fn() } catch { /* ignore */ }
+    }
+  }
+}

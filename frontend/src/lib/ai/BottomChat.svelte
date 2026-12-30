@@ -17,7 +17,7 @@
 
 <script lang="ts">
   import { PanelFrame, Button, IconButton, Textarea } from '../ui'
-  import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, Layers, MessageSquarePlus, Mic, Paperclip, PenLine, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, Layers, MessageSquarePlus, Mic, Minimize2, Paperclip, PenLine, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import PanelLayoutMenu from '../components/PanelLayoutMenu.svelte'
   import RowSplitter from '../components/RowSplitter.svelte'
@@ -105,6 +105,10 @@
     ondragend,
     onsplitresize,
     onsplitreset,
+    embedded = false,
+    detached = false,
+    macTrafficLights = false,
+    ondockback,
   }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onremote?: () => void; onclose: () => void; onsetup: () => void
@@ -128,6 +132,13 @@
     ondragend?: () => void
     onsplitresize?: (dividerIndex: number, firstRatio: number, persist: boolean) => void
     onsplitreset?: () => void
+    /** When true, fills its container (bottom/top/left host or detached window) without the sidebar resize handle. */
+    embedded?: boolean
+    /** True when hosted inside a detached multi-monitor OS window. */
+    detached?: boolean
+    /** Adds macOS traffic-light safe leading inset in a hiddenInset detached window. */
+    macTrafficLights?: boolean
+    ondockback?: () => void
   } = $props()
 
   const isStacked = $derived((rightOrder?.length ?? 1) > 1)
@@ -986,15 +997,17 @@
 
 <svelte:window bind:innerWidth={viewportWidth} onkeydown={windowKeydown} />
 
-<section id="bottom-chat" class="bottom-chat" class:resizing class:stacked={isStacked} aria-label={open && !isStacked ? 'AI Chat' : panelTitle || 'Sidebar'} hidden={!sidebarOpen}
-  style:--chat-width={width + 'px'}>
-  {#if !isStacked}<PanelFrame />{/if}
+<section id={embedded ? undefined : 'bottom-chat'} class="bottom-chat" class:embedded class:resizing class:stacked={!embedded && isStacked} aria-label={open && !isStacked ? 'AI Chat' : panelTitle || 'Sidebar'} hidden={!sidebarOpen}
+  style:--chat-width={embedded ? undefined : width + 'px'}>
+  {#if !embedded && !isStacked}<PanelFrame />{/if}
+  {#if !embedded}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
   <div class="resize" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical"
     title="Drag to resize sidebar"
     aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
     onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize}
     onpointerup={endResize} onpointercancel={endResize} onlostpointercapture={endResize}></div>
+  {/if}
   {#if isStacked}
     {#each stackedPanels as item (item.id)}
       <div
@@ -1107,8 +1120,10 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
   <header
     class="chat-header"
-    class:draggable={!!ondragstart}
-    draggable={!!ondragstart}
+    class:draggable={!!ondragstart && !detached}
+    class:detached
+    class:mac-inset={detached && macTrafficLights}
+    draggable={!!ondragstart && !detached}
     ondragstart={event => ondragstart?.('chat', event)}
     {ondragend}
   >
@@ -1137,7 +1152,12 @@
       {/if}
     </div>
     <div class="header-actions">
-      {#if chatLayoutOptions?.length && onchatlayoutaction}
+      {#if detached && ondockback}
+        <Button variant="ghost" size="sm" class="dock-back-btn" title="Dock back to main window" onclick={ondockback}>
+          <Minimize2 size={13} strokeWidth={1.85} aria-hidden="true" />
+          <span>Dock back</span>
+        </Button>
+      {:else if chatLayoutOptions?.length && onchatlayoutaction}
         <PanelLayoutMenu label="Chat panel layout" options={chatLayoutOptions} onselect={onchatlayoutaction} />
       {/if}
       <IconButton size="sm" title={editingHistory ? 'Close history editor' : 'Edit conversation history'}
@@ -1156,9 +1176,11 @@
         onclick={newChat}>
         <MessageSquarePlus size={16} strokeWidth={1.9} aria-hidden="true" />
       </IconButton>
-      <IconButton size="sm" title="Close chat" label="Close chat" onclick={onclose}>
-        <X size={16} strokeWidth={1.9} aria-hidden="true" />
-      </IconButton>
+      {#if !detached}
+        <IconButton size="sm" title="Close chat" label="Close chat" onclick={onclose}>
+          <X size={16} strokeWidth={1.9} aria-hidden="true" />
+        </IconButton>
+      {/if}
     </div>
   </header>
 
@@ -1489,6 +1511,10 @@
     padding-block-end: 12px;
     background: var(--chrome);
   }
+  .bottom-chat.embedded {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
   .bottom-chat.stacked {
     display: flex;
     flex-direction: column;
@@ -1535,6 +1561,16 @@
   .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }
   .chat-header.draggable { cursor: grab; user-select: none; }
   .chat-header.draggable:active { cursor: grabbing; }
+  .chat-header.detached { -webkit-app-region: drag; }
+  .chat-header.detached.mac-inset { padding-inline-start: 78px; }
+  .chat-header.detached :global(button) { -webkit-app-region: no-drag; }
+  .header-actions :global(.dock-back-btn) {
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: var(--fs-12);
+    font-weight: 500;
+    color: var(--ink);
+  }
 
   /* Resize grip: a quiet 36x3 handle on a 12px hit area. */
   .resize {

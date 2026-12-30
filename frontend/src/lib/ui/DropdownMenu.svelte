@@ -24,7 +24,14 @@
     <Menu.Content class="ui-menu" {dir} aria-label={label} sideOffset={6} collisionPadding={12}
       strategy="fixed" preventScroll={false} loop>
       {#each options as item (item.id)}
+        {#if item.separatorBefore}
+          <Menu.Separator class="ui-menu-separator" />
+        {/if}
         <Menu.Item title={item.title} disabled={item.disabled} onSelect={() => onselect(item.id)}>
+          {#if item.icon}
+            {@const ItemIcon = item.icon}
+            <ItemIcon size={14} strokeWidth={1.75} aria-hidden="true" />
+          {/if}
           <bdi>{item.label}</bdi>
         </Menu.Item>
       {/each}

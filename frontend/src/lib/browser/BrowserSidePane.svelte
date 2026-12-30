@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { PanelFrame, Button, IconButton } from '../ui'
-  import { ArrowLeftRight, ArrowUpDown, Columns2, Globe, Maximize2, Rows2, X } from '@lucide/svelte'
+  import { PanelFrame, Button, IconButton, type Choice } from '../ui'
+  import { ArrowLeftRight, ArrowUpDown, Columns2, Globe, Maximize2, Minimize2, Rows2, X } from '@lucide/svelte'
   import { onMount, untrack } from 'svelte'
+  import PanelLayoutMenu from '../components/PanelLayoutMenu.svelte'
   import {
     browserStore,
     DEFAULT_SIDE_PANE_WIDTH,
@@ -21,17 +22,33 @@
     store = browserStore,
     orientation = 'horizontal',
     swapped = false,
+    embedded = false,
+    detached = false,
+    macTrafficLights = false,
+    layoutOptions,
+    onlayoutaction,
+    ondragstart,
+    ondragend,
     ontoggleorientation,
     onswap,
     onpoptotab,
+    ondockback,
     onclose,
   }: {
     store?: BrowserStore
     orientation?: CenterSplitOrientation
     swapped?: boolean
+    embedded?: boolean
+    detached?: boolean
+    macTrafficLights?: boolean
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
+    ondragstart?: (event: DragEvent) => void
+    ondragend?: () => void
     ontoggleorientation?: () => void
     onswap?: () => void
     onpoptotab?: () => void
+    ondockback?: () => void
     onclose?: () => void
   } = $props()
 
@@ -153,14 +170,15 @@
   bind:this={paneEl}
   class="browser-side-pane"
   class:dragging
+  class:embedded
   class:vertical={orientation === 'vertical'}
-  style:--browser-pane-width={`${store.sidePaneWidth}px`}
+  style:--browser-pane-width={embedded ? undefined : `${store.sidePaneWidth}px`}
   aria-label="Browser side pane"
   data-browser-surface="side-pane"
   data-split-orientation={orientation}
   onkeydown={handleKeydown}
 >
-  {#if orientation === 'horizontal'}
+  {#if !embedded && orientation === 'horizontal'}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
@@ -184,14 +202,31 @@
     ></div>
   {/if}
 
-  <PanelFrame />
+  {#if !embedded}<PanelFrame />{/if}
   <div class="pane-inner">
-    <header class="pane-header">
+    <!-- svelte-ignore a11y_no_static_element_interactions (Draggable brushed chrome header; keyboard users use PanelLayoutMenu.) -->
+    <header
+      class="pane-header"
+      class:draggable={!!ondragstart && !detached}
+      class:detached
+      class:mac-inset={detached && macTrafficLights}
+      draggable={!!ondragstart && !detached}
+      {ondragstart}
+      {ondragend}
+    >
       <div class="pane-title">
         <Globe size={14} strokeWidth={1.75} />
         <span>Browser</span>
       </div>
       <div class="pane-actions">
+        {#if detached && ondockback}
+          <Button variant="ghost" size="sm" class="dock-back-btn" title="Dock back to main window" onclick={ondockback}>
+            <Minimize2 size={13} strokeWidth={1.85} aria-hidden="true" />
+            <span>Dock back</span>
+          </Button>
+        {:else if layoutOptions?.length && onlayoutaction}
+          <PanelLayoutMenu label="Browser panel layout" options={layoutOptions} onselect={onlayoutaction} />
+        {/if}
         {#if ontoggleorientation}
           <IconButton
             size="sm"
@@ -220,22 +255,24 @@
             {/if}
           </IconButton>
         {/if}
-        <IconButton
-          size="sm"
-          label="Open in full tab"
-          title="Open in full tab"
-          onclick={popToTab}
-        >
-          <Maximize2 size={13} strokeWidth={1.75} />
-        </IconButton>
-        <IconButton
-          size="sm"
-          label="Close browser side pane"
-          title="Close side pane"
-          onclick={closePane}
-        >
-          <X size={14} strokeWidth={1.75} />
-        </IconButton>
+        {#if !detached}
+          <IconButton
+            size="sm"
+            label="Open in full tab"
+            title="Open in full tab"
+            onclick={popToTab}
+          >
+            <Maximize2 size={13} strokeWidth={1.75} />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label="Close browser side pane"
+            title="Close side pane"
+            onclick={closePane}
+          >
+            <X size={14} strokeWidth={1.75} />
+          </IconButton>
+        {/if}
       </div>
     </header>
 
@@ -285,8 +322,10 @@
     padding-block-end: 1px;
     overflow: hidden;
   }
-  .browser-side-pane.vertical {
+  .browser-side-pane.vertical,
+  .browser-side-pane.embedded {
     inline-size: 100%;
+    padding: 0;
   }
   .browser-side-pane.dragging {
     cursor: col-resize;
@@ -363,6 +402,29 @@
     display: flex;
     align-items: center;
     gap: 2px;
+  }
+  .pane-header.draggable {
+    cursor: grab;
+    user-select: none;
+  }
+  .pane-header.draggable:active {
+    cursor: grabbing;
+  }
+  .pane-header.detached {
+    -webkit-app-region: drag;
+  }
+  .pane-header.detached.mac-inset {
+    padding-inline-start: 78px;
+  }
+  .pane-header.detached :global(button) {
+    -webkit-app-region: no-drag;
+  }
+  .pane-actions :global(.dock-back-btn) {
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: var(--fs-12);
+    font-weight: 500;
+    color: var(--ink);
   }
 
 
