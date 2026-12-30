@@ -20,6 +20,8 @@
 <script lang="ts">
   // The exact page layout, read only: a sandboxed frame running the paginator.
   import { onMount } from 'svelte'
+  import { getDocumentCitations } from '../api/citations'
+  import type { Library } from '../citations'
   import { richContext, richParse, type MarkdownDirection } from '../markdown'
   import { ensureMathEngine, isMathEngineLoaded, mathEngineVersion, onMathEngineReady } from '../docmodel/math'
   import { documentFontCSS } from '../documentFonts'
@@ -28,19 +30,43 @@
   import { cleanStylesheet } from '../plugins/sanitize'
   import { previewDocument } from './previewPage'
 
-  let { body, layout, title = '', direction = 'auto', htmlCss = '', baseFonts }: {
+  let { body, layout, title = '', direction = 'auto', htmlCss = '', baseFonts, documentId = '', documentVersion = 0, citations }: {
     body: string
     layout: unknown
     title?: string
     direction?: MarkdownDirection
     htmlCss?: string
     baseFonts?: { dhivehiFont?: string; englishFont?: string; lineHeight?: number }
+    documentId?: string
+    documentVersion?: number
+    citations?: Library
   } = $props()
 
   let mathVersion = $state(mathEngineVersion())
+  let fetchedCitations = $state.raw<Library | undefined>(undefined)
   onMount(() => onMathEngineReady(() => { mathVersion = mathEngineVersion() }))
   $effect(() => {
     if (!isMathEngineLoaded() && body.includes('$')) void ensureMathEngine()
+  })
+  $effect(() => {
+    if (citations !== undefined) return
+    const id = documentId
+    const _ver = documentVersion
+    void _ver
+    if (!id || (!body.includes('@') && !body.includes('bibliography'))) {
+      fetchedCitations = undefined
+      return
+    }
+    let cancelled = false
+    void getDocumentCitations(id)
+      .then(res => {
+        if (cancelled) return
+        fetchedCitations = res.library.items.length > 0 ? res.library : undefined
+      })
+      .catch(() => {
+        if (!cancelled) fetchedCitations = undefined
+      })
+    return () => { cancelled = true }
   })
 
   // The sandbox cannot inherit app tokens. Leave its desk transparent and
@@ -89,11 +115,13 @@
   const layoutKey = $derived(JSON.stringify(layout ?? null))
   const baseFontsKey = $derived(JSON.stringify(baseFonts ?? null))
   const effectiveHtmlCss = $derived(htmlDesign.enabled && htmlCss ? htmlCss : '')
+  const effectiveCitations = $derived(citations ?? fetchedCitations)
+  const citationsKey = $derived(effectiveCitations ? JSON.stringify(effectiveCitations) : '')
 
   const source = $derived.by(() => {
     const date = new Date().toISOString().slice(0, 10)
     const mver = mathVersion
-    const cacheKey = `${date}\u0000${direction}\u0000${title}\u0000${mver}\u0000${layoutKey}\u0000${baseFontsKey}\u0000${effectiveHtmlCss}\u0000${body}`
+    const cacheKey = `${date}\u0000${direction}\u0000${title}\u0000${mver}\u0000${layoutKey}\u0000${baseFontsKey}\u0000${effectiveHtmlCss}\u0000${citationsKey}\u0000${body}`
     const hit = previewSrcdocCache.get(cacheKey)
     if (hit !== undefined) {
       cacheSet(previewSrcdocCache, cacheKey, hit)
@@ -119,6 +147,7 @@
         const media = localMarkdownMedia(path)
         return media ? new URL(media.url, window.location.href).href : path
       },
+      citations: effectiveCitations,
     }).replace('</head>', decorate + '</head>')
 
     if (isMathEngineLoaded() || !html.includes('ez-math-pending')) {

@@ -3,7 +3,7 @@
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
-  import { ArrowLeft, FolderOpen, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
+  import { ArrowLeft, FolderOpen, BookMarked, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -83,10 +83,12 @@
     if (id === 'files') return 'Projects'
     if (id === 'outline') return t('outlinePanel')
     if (id === 'dictionary') return t('dhivehiDictionary')
+    if (id === 'citations') return t('citationsPanel')
     return railPanel(id)?.title ?? id
   }
   function railTooltip(id: PanelId) {
     if (id === 'dictionary') return 'Radheef & Spell Check'
+    if (id === 'citations') return 'Citations & Academic Integrity'
     const pluginPanel = railPanel(id)
     if (pluginPanel) {
       if (pluginPanel.tooltip) return pluginPanel.tooltip
@@ -103,6 +105,7 @@
     if (id === 'files') return FolderOpen
     if (id === 'outline') return ListTree
     if (id === 'dictionary') return BookOpen
+    if (id === 'citations') return BookMarked
     return resolvePluginIcon(railPanel(id)?.icon, 'PanelRight')
   }
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
@@ -151,7 +154,7 @@
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
   // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
-  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
+  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && ((item.id !== 'outline' && item.id !== 'citations') || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
   const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
   const otherLeftWidth = $derived(leftPanels.reduce((sum, panel) =>
@@ -793,6 +796,7 @@
   const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
   const settingsView = lazy(() => import('./lib/components/SettingsView.svelte'))
   const dictionaryPanel = lazy(() => import('./lib/components/DictionaryPanel.svelte'))
+  const citationsPanel = lazy(() => import('./lib/components/CitationsPanel.svelte'))
   const commandPalette = lazy(() => import('./lib/components/CommandPalette.svelte'))
   const pageStyles = lazy(() => import('./lib/modals/PageStyles.svelte'))
   let settingsPanel = $state<{ revealAppearance(control: string): Promise<void>; revealSkills(name?: string): Promise<void>; revealSchedules(id?: string): Promise<void> }>()
@@ -1302,6 +1306,14 @@
   $effect(() => {
     if (rightPanel?.id === 'dictionary' || docks.some(dock => dock.id === 'dictionary')) {
       void dictionaryPanel.load().catch(loadFailed)
+    }
+  })
+  $effect(() => {
+    layout.setCitationsRail(Boolean(editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))
+  })
+  $effect(() => {
+    if (rightPanel?.id === 'citations' || docks.some(dock => dock.id === 'citations')) {
+      void citationsPanel.load().catch(loadFailed)
     }
   })
   $effect(() => {
@@ -1933,7 +1945,7 @@
                         </fieldset>
                       </article>
                       {#if editor.pagesView && !hostView && !replacing}
-                        <PagePreview body={document.body} layout={document.layout} title={document.title}
+                        <PagePreview documentId={document.id} documentVersion={document.version} body={document.body} layout={document.layout} title={document.title}
                           direction={normalizeDocumentDirection(document.direction)} htmlCss={document.htmlCss ?? ''}
                           baseFonts={{ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily, lineHeight: settings.appearance.lineHeight }} />
                       {/if}
@@ -2023,6 +2035,8 @@
                   <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
                 {:else if item.id === 'dictionary'}
                   {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
+                {:else if item.id === 'citations'}
+                  {#if citationsPanel.component}<citationsPanel.component />{/if}
                 {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
                   {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
                 {:else if pluginPanel}
@@ -2102,6 +2116,8 @@
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
     {:else if rightPanel?.id === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
+    {:else if rightPanel?.id === 'citations'}
+      {#if citationsPanel.component}<citationsPanel.component />{/if}
     {:else if recorderEnabled && isRecorderPanelKey(rightPluginPanel?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if rightPluginPanel}

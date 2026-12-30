@@ -194,9 +194,10 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_plugin_tools call_plugin_tool
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill discover_skills preview_discoverable_skill install_discoverable_skill
  get_update_status check_updates
- lookup_dhivehi search_dhivehi_dictionary check_dhivehi`
+ lookup_dhivehi search_dhivehi_dictionary check_dhivehi
+ list_references audit_citations check_phrase_overlap extract_exact_phrases add_reference update_reference remove_reference import_bibtex format_citations`
 	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",
-		"create_glossary_entry", "list_styles", "get_style", "create_style", "update_style", "delete_style", "list_references", "create_content_type", "reorder_sections"} {
+		"create_glossary_entry", "list_styles", "get_style", "create_style", "update_style", "delete_style", "create_content_type", "reorder_sections"} {
 		if _, ok := actual["edzet_"+removed]; ok {
 			t.Errorf("obsolete tool %s is still advertised", removed)
 		}
@@ -524,7 +525,7 @@ func TestPluginTools(t *testing.T) {
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in plugins: Browser, HTML Design,
 	// OpenRouter, OpenRouter Voice, Whisper Voice and the skill plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 20 {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 21 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
@@ -544,8 +545,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 21 ||
-		listed.Items[20].ID != "word-count" || listed.Items[20].Source != plugins.SourceLocal || !listed.Items[20].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 22 ||
+		listed.Items[21].ID != "word-count" || listed.Items[21].Source != plugins.SourceLocal || !listed.Items[21].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

@@ -40,6 +40,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "workspace", Description: "workspace status and project settings"},
 	{Name: "folders", Description: "one-level vault folders"},
 	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting, merge fields and fonts"},
+	{Name: "academic", Description: "citations, bibliographies (APA/MLA/Chicago/Harvard/IEEE/Vancouver), integrity audits, and exact-phrase overlap checks"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
 	{Name: "design", Description: "editable single-artboard social posts, layers, safe zones, previews, image exports and HTML Design publication CSS"},
 	{Name: "canvas", Description: "infinite canvas boards: notes, text, shapes, frames, connectors, linked cards and strokes"},
@@ -165,6 +166,7 @@ func buildCatalogWithMarketplace(workspace *app.Workspace, exports *app.Exports,
 		cat.marketplace = skills.NewMarketplace(skillsManager)
 	}
 	registerTools(cat, workspace, exports, manager, skillsManager)
+	registerAcademicTools(cat, workspace)
 	registerDhivehiTools(cat)
 	registerBrowserTools(cat)
 	registerRecorderTools(cat, rec)
@@ -290,6 +292,7 @@ func readTool(name string) bool {
 		name == "browser_diagnostics" ||
 		name == "recorder_status" || name == "recorder_list_takes" || name == "recorder_get_markers" ||
 		name == "discover_skills" || name == "preview_discoverable_skill" ||
+		name == "audit_citations" || name == "check_phrase_overlap" || name == "extract_exact_phrases" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
 

@@ -38,14 +38,18 @@ export function pluginWidthControl(id: string) {
   return length(pluginWidthId(id), 'Left dock width · ' + name, 264, minPanelWidth, maxPanelWidth)
 }
 
-export function builtinDockWidthId(id: 'outline' | 'dictionary') {
+export function builtinDockWidthId(id: 'outline' | 'dictionary' | 'citations') {
   return `plugin-dock-${id}-width`
 }
 
-export function builtinDockWidthControl(id: 'outline' | 'dictionary') {
-  return id === 'outline'
-    ? length(builtinDockWidthId('outline'), 'Left docked outline width', 224, minPanelWidth, maxPanelWidth)
-    : length(builtinDockWidthId('dictionary'), 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth)
+export function builtinDockWidthControl(id: 'outline' | 'dictionary' | 'citations') {
+  if (id === 'outline') {
+    return length(builtinDockWidthId('outline'), 'Left docked outline width', 224, minPanelWidth, maxPanelWidth)
+  }
+  if (id === 'citations') {
+    return length(builtinDockWidthId('citations'), 'Left docked citations width', 340, minPanelWidth, maxPanelWidth)
+  }
+  return length(builtinDockWidthId('dictionary'), 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth)
 }
 
 // Store preferred sizes. A narrow workspace may temporarily fit them to the

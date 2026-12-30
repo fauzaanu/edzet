@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "academic-research",
+  "name": "Academic Research",
+  "version": "1.0.0",
+  "description": "Evidence-grounded academic writing, citation management (APA/MLA/Chicago/Harvard/IEEE/Vancouver), Dhivehi academic conventions, and offline integrity checks.",
+  "author": "Edzet",
+  "icon": "BookMarked",
+  "entry": "index.js",
+  "permissions": []
+}

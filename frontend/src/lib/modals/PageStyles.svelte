@@ -17,7 +17,9 @@
   import { canonicalLength, formatTwipsPt, parseBorder, parseColor, parseLengthText, safeFontFamily, validName } from '../docmodel/values'
 
   type Tab = 'page' | 'type' | 'styles' | 'header' | 'numbering'
-  type Preset = 'report' | 'letter' | 'letter-dv' | 'memo' | 'form'
+  type GeneralPreset = 'report' | 'letter' | 'letter-dv' | 'memo' | 'form'
+  type AcademicPreset = 'apa7' | 'mla9' | 'chicago17' | 'ieee' | 'thesis' | 'academic-dv'
+  type Preset = GeneralPreset | AcademicPreset
   type Raw = Record<string, unknown>
   type Unit = 'pt' | 'mm'
   type BandKind = 'headers' | 'footers'
@@ -39,7 +41,54 @@
   } = $props()
 
   const TABS: Array<[Tab, string]> = [['page', 'Page'], ['type', 'Type'], ['styles', 'Styles'], ['header', 'Header'], ['numbering', 'Numbering']]
-  const PRESETS: Array<[Preset, string]> = [['report', 'Report'], ['letter', 'Letter'], ['letter-dv', 'Dhivehi Letter'], ['memo', 'Memo'], ['form', 'Form']]
+  const GENERAL_PRESETS: Array<[GeneralPreset, string]> = [['report', 'Report'], ['letter', 'Letter'], ['letter-dv', 'Dhivehi Letter'], ['memo', 'Memo'], ['form', 'Form']]
+  const ACADEMIC_PRESETS: Array<[AcademicPreset, string]> = [
+    ['apa7', 'APA 7th'],
+    ['mla9', 'MLA 9th'],
+    ['chicago17', 'Chicago 17th'],
+    ['ieee', 'IEEE'],
+    ['thesis', 'Thesis'],
+    ['academic-dv', 'Dhivehi Academic'],
+  ]
+  const ACADEMIC_FALLBACKS: Record<AcademicPreset, Record<string, unknown>> = {
+    apa7: {
+      dialect: 2,
+      page: { size: 'Letter', margins: { top: '25.4mm', bottom: '25.4mm', start: '25.4mm', end: '25.4mm' } },
+      defaults: { size: '12pt', lineHeight: 2.0 },
+      citations: { style: 'apa7', locale: 'en' },
+    },
+    mla9: {
+      dialect: 2,
+      page: { size: 'Letter', margins: { top: '25.4mm', bottom: '25.4mm', start: '25.4mm', end: '25.4mm' } },
+      defaults: { size: '12pt', lineHeight: 2.0 },
+      citations: { style: 'mla9', locale: 'en' },
+    },
+    chicago17: {
+      dialect: 2,
+      page: { size: 'Letter', margins: { top: '25.4mm', bottom: '25.4mm', start: '25.4mm', end: '25.4mm' } },
+      defaults: { size: '12pt', lineHeight: 2.0 },
+      citations: { style: 'chicago17-notes', locale: 'en' },
+    },
+    ieee: {
+      dialect: 2,
+      page: { size: 'Letter', margins: { top: '19mm', bottom: '25.4mm', start: '16mm', end: '16mm' }, columns: { count: 2, gap: '6mm' } },
+      defaults: { size: '10pt', lineHeight: 1.15 },
+      citations: { style: 'ieee', locale: 'en' },
+    },
+    thesis: {
+      dialect: 2,
+      page: { size: 'A4', margins: { top: '25mm', bottom: '25mm', start: '35mm', end: '25mm' } },
+      defaults: { size: '12pt', lineHeight: 1.5 },
+      citations: { style: 'apa7', locale: 'auto' },
+    },
+    'academic-dv': {
+      dialect: 2,
+      profile: 'dhivehi',
+      page: { size: 'A4', margins: { top: '25mm', bottom: '25mm', start: '25mm', end: '25mm' } },
+      defaults: { size: '12pt', dvSize: '13pt', lineHeight: 1.5, dvLineHeight: 1.85 },
+      citations: { style: 'apa7', locale: 'dv' },
+    },
+  }
   const SIZES = ['A3', 'A4', 'A5', 'B5', 'Letter', 'Legal', 'custom']
   const MARGINS = [['top', 'Top'], ['bottom', 'Bottom'], ['start', 'Start'], ['end', 'End'], ['header', 'Header'], ['footer', 'Footer'], ['gutter', 'Gutter']] as const
   const BORDER_STYLES = ['solid', 'dashed', 'dotted', 'double']
@@ -115,9 +164,15 @@
   const patchDefaults = (patch: Raw) => onPatchLayout(buildDefaultsLayoutPatch(defaults, rawStyles, patch))
   const patchNumbering = (patch: Raw) => onPatchLayout({ numbering: patch })
   function applyPreset(name: Preset) {
-    if (onApplyPreset) return onApplyPreset(name)
     const found = preset(name)
-    if (found) onPatchLayout(found.layout)
+    if (found) {
+      if (onApplyPreset) return onApplyPreset(name)
+      onPatchLayout(found.layout)
+      return
+    }
+    if (name in ACADEMIC_FALLBACKS) {
+      onPatchLayout(ACADEMIC_FALLBACKS[name as AcademicPreset])
+    }
   }
   function length(raw: string, unit: Unit): string | null {
     const n = Number(raw)
@@ -380,10 +435,23 @@
         {#if tab === 'page'}
           <section class="block">
             <h3>Start from</h3>
-            <div class="presets">
-              {#each PRESETS as [name, label] (name)}
-                <button type="button" class="sm" title={'Apply the ' + label + ' layout'} onclick={() => applyPreset(name)}>{label}</button>
-              {/each}
+            <div class="preset-groups">
+              <div class="preset-group">
+                <span class="preset-group-label">General</span>
+                <div class="presets">
+                  {#each GENERAL_PRESETS as [name, label] (name)}
+                    <button type="button" class="sm" title={'Apply the ' + label + ' layout'} onclick={() => applyPreset(name)}>{label}</button>
+                  {/each}
+                </div>
+              </div>
+              <div class="preset-group">
+                <span class="preset-group-label">Academic</span>
+                <div class="presets">
+                  {#each ACADEMIC_PRESETS as [name, label] (name)}
+                    <button type="button" class="sm" title={'Apply the ' + label + ' academic layout'} onclick={() => applyPreset(name)}>{label}</button>
+                  {/each}
+                </div>
+              </div>
             </div>
           </section>
 
@@ -747,6 +815,9 @@
   }
 
   .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: var(--h-compact); font-size: var(--fs-control); }
+  .preset-groups { display: flex; flex-direction: column; gap: 10px; }
+  .preset-group { display: flex; flex-direction: column; gap: 5px; }
+  .preset-group-label { color: var(--muted); font-size: var(--fs-11); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
   .presets { display: flex; flex-wrap: wrap; gap: 6px; }
   .field-chip { font-family: var(--mono-font); font-size: var(--fs-12); }
 

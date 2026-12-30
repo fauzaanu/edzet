@@ -2,7 +2,7 @@ import { appearance } from '../appearance/index.svelte'
 import { builtinDockWidthControl, builtinDockWidthId, minPanelWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
 export { minPanelWidth, maxPanelWidth }
 
-export const panelIds = ['files', 'outline', 'dictionary'] as const
+export const panelIds = ['files', 'outline', 'dictionary', 'citations'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
@@ -10,12 +10,13 @@ export type PanelId = BuiltinPanelId | PluginPanelId
 export type DockSide = 'left' | 'right'
 type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
 
-export const panelLabels = { files: 'files', outline: 'outlinePanel', dictionary: 'dhivehiDictionary' } as const
+export const panelLabels = { files: 'files', outline: 'outlinePanel', dictionary: 'dhivehiDictionary', citations: 'citationsPanel' } as const
 
 const defaults: readonly Dock[] = [
   { id: 'files', side: 'left', width: 244, visible: true },
   { id: 'outline', side: 'right', width: 224, visible: false },
   { id: 'dictionary', side: 'right', width: 296, visible: false },
+  { id: 'citations', side: 'right', width: 340, visible: false },
 ]
 const key = 'edzet.workspace-layout'
 const comfortableKey = 'edzet.comfortable-width'
@@ -28,7 +29,7 @@ export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id ===
 
 function widthId(id: PanelId) {
   if (isPluginPanel(id)) return pluginWidthId(id)
-  if (id === 'outline' || id === 'dictionary') return builtinDockWidthId(id)
+  if (id === 'outline' || id === 'dictionary' || id === 'citations') return builtinDockWidthId(id)
   return id + '-width'
 }
 
@@ -44,7 +45,7 @@ function load(): { active: readonly Dock[]; parked: Map<PluginPanelId, Dock> } {
 
     const panels: Dock[] = []
     for (const item of stored.active) {
-      const builtin = item?.id === 'files' || item?.id === 'outline' || item?.id === 'dictionary'
+      const builtin = item?.id === 'files' || item?.id === 'outline' || item?.id === 'dictionary' || item?.id === 'citations'
       if (!builtin && !isPluginPanel(item?.id)) continue
       if ((item.side !== 'left' && item.side !== 'right') || typeof item.visible !== 'boolean' ||
           !Number.isFinite(item.width) || panels.some(panel => panel.id === item.id)) continue
@@ -97,9 +98,17 @@ class WorkspaceLayout {
   /** Full-page views fill the window by default; comfortable centres them in a narrower column. */
   comfortable = $state(savedComfortable())
   private dictionaryRail = $state(false)
+  private citationsRail = $state(false)
 
   enableDictionaryRail() {
     this.dictionaryRail = true
+  }
+
+  setCitationsRail(enabled: boolean) {
+    this.citationsRail = enabled
+    if (!enabled && this.rightActive === 'citations') {
+      this.rightActive = 'chat'
+    }
   }
 
   constructor() {
@@ -107,7 +116,7 @@ class WorkspaceLayout {
     this.parked = stored.parked
     this.panels = stored.active
     for (const panel of stored.active) {
-      if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary')) {
+      if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations')) {
         appearance.register(builtinDockWidthControl(panel.id))
       }
     }
@@ -150,13 +159,14 @@ class WorkspaceLayout {
     return this.panels.some(panel => panel.id === id && panel.side === 'right')
   }
 
-  /** Right-side panels with an icon on the rail: every plugin panel, Outline while open, and Dictionary when enabled. */
+  /** Right-side panels with an icon on the rail: every plugin panel, Outline while open, Dictionary when enabled, and Citations when a document is open. */
   get railPanels() {
     return this.panels.filter(
       panel =>
         panel.side === 'right' &&
         (panel.id !== 'outline' || panel.visible) &&
-        (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible),
+        (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible) &&
+        (panel.id !== 'citations' || this.citationsRail || panel.visible),
     )
   }
 
@@ -171,7 +181,7 @@ class WorkspaceLayout {
   selectRight(view: RightView) {
     if (view !== 'chat' && view !== 'design' && !this.isRight(view)) return
     if (this.rightOpen && this.rightActive === view) { this.rightOpen = false; return }
-    if (view === 'outline' || view === 'dictionary') {
+    if (view === 'outline' || view === 'dictionary' || view === 'citations') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
     }
     this.rightActive = view
@@ -214,8 +224,8 @@ class WorkspaceLayout {
         return
       }
       if (this.rightActive === id) { this.rightActive = 'chat'; this.rightOpen = false }
-      // Closing Outline or Dictionary also updates its visible flag; plugin panels stay on the rail while their plugin runs.
-      if (id === 'outline' || id === 'dictionary') this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
+      // Closing Outline, Dictionary, or Citations also updates its visible flag; plugin panels stay on the rail while their plugin runs.
+      if (id === 'outline' || id === 'dictionary' || id === 'citations') this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
       this.persist()
       return
     }
@@ -259,12 +269,12 @@ class WorkspaceLayout {
     if (this.drag?.id === id) this.drag = undefined
     if (panel.side !== side && side === 'left') {
       if (isPluginPanel(id)) appearance.register(pluginWidthControl(id))
-      else if (id === 'outline' || id === 'dictionary') appearance.register(builtinDockWidthControl(id))
+      else if (id === 'outline' || id === 'dictionary' || id === 'citations') appearance.register(builtinDockWidthControl(id))
     }
     this.panels = next
     if (panel.side !== side && side === 'right') {
       if (isPluginPanel(id)) appearance.unregister(pluginWidthId(id))
-      else if (id === 'outline' || id === 'dictionary') appearance.unregister(widthId(id))
+      else if (id === 'outline' || id === 'dictionary' || id === 'citations') appearance.unregister(widthId(id))
     }
     if (side === 'left' && this.rightActive === id) this.rightActive = 'chat'
     this.persist()

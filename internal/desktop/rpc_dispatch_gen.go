@@ -12,6 +12,7 @@ import (
 	"edzet/internal/browser/annotations"
 	"edzet/internal/canvas"
 	"edzet/internal/chat"
+	"edzet/internal/citations"
 	"edzet/internal/design"
 	"edzet/internal/design/masking"
 	"edzet/internal/desktop/rpc"
@@ -34,6 +35,7 @@ func TypedServiceNames() []string {
 		"BrowserService",
 		"CanvasService",
 		"ChatService",
+		"CitationsService",
 		"DesignService",
 		"DhivehiService",
 		"ExportService",
@@ -67,6 +69,8 @@ func RegisterTypedService(d *rpc.Dispatcher, svc any) (bool, error) {
 		return true, RegisterCanvasServiceTyped(d, s)
 	case *ChatService:
 		return true, RegisterChatServiceTyped(d, s)
+	case *CitationsService:
+		return true, RegisterCitationsServiceTyped(d, s)
 	case *DesignService:
 		return true, RegisterDesignServiceTyped(d, s)
 	case *DhivehiService:
@@ -1273,6 +1277,183 @@ func RegisterChatServiceTyped(d *rpc.Dispatcher, s *ChatService) error {
 				return nil, err
 			}
 			return s.UpdateSettings(ctx, a0, a1)
+		},
+	})
+}
+
+// RegisterCitationsServiceTyped registers all 10 exported RPC methods of *CitationsService without runtime reflection.
+func RegisterCitationsServiceTyped(d *rpc.Dispatcher, s *CitationsService) error {
+	if s == nil {
+		return errors.New("rpc: cannot register typed nil service")
+	}
+	return d.RegisterTypedService("CitationsService", map[string]rpc.TypedHandler{
+		"AddReference": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 3, "CitationsService", "AddReference"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "AddReference")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[int](args, 1, "CitationsService", "AddReference")
+			if err != nil {
+				return nil, err
+			}
+			a2, err := rpc.DecodeArg[citations.Reference](args, 2, "CitationsService", "AddReference")
+			if err != nil {
+				return nil, err
+			}
+			return s.AddReference(ctx, a0, a1, a2)
+		},
+		"AuditDocumentCitations": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "CitationsService", "AuditDocumentCitations"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "AuditDocumentCitations")
+			if err != nil {
+				return nil, err
+			}
+			return s.AuditDocumentCitations(ctx, a0)
+		},
+		"CheckDocumentPhraseOverlap": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "CitationsService", "CheckDocumentPhraseOverlap"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[app.PhraseOverlapRequest](args, 0, "CitationsService", "CheckDocumentPhraseOverlap")
+			if err != nil {
+				return nil, err
+			}
+			return s.CheckDocumentPhraseOverlap(ctx, a0)
+		},
+		"ExportReferences": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 2, "CitationsService", "ExportReferences"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "ExportReferences")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[string](args, 1, "CitationsService", "ExportReferences")
+			if err != nil {
+				return nil, err
+			}
+			return s.ExportReferences(ctx, a0, a1)
+		},
+		"ExtractDocumentExactPhrases": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 2, "CitationsService", "ExtractDocumentExactPhrases"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "ExtractDocumentExactPhrases")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[int](args, 1, "CitationsService", "ExtractDocumentExactPhrases")
+			if err != nil {
+				return nil, err
+			}
+			return s.ExtractDocumentExactPhrases(ctx, a0, a1)
+		},
+		"GetDocumentCitations": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "CitationsService", "GetDocumentCitations"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "GetDocumentCitations")
+			if err != nil {
+				return nil, err
+			}
+			return s.GetDocumentCitations(ctx, a0)
+		},
+		"ImportReferences": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 4, "CitationsService", "ImportReferences"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "ImportReferences")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[int](args, 1, "CitationsService", "ImportReferences")
+			if err != nil {
+				return nil, err
+			}
+			a2, err := rpc.DecodeArg[string](args, 2, "CitationsService", "ImportReferences")
+			if err != nil {
+				return nil, err
+			}
+			a3, err := rpc.DecodeArg[string](args, 3, "CitationsService", "ImportReferences")
+			if err != nil {
+				return nil, err
+			}
+			return s.ImportReferences(ctx, a0, a1, a2, a3)
+		},
+		"RemoveReference": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 4, "CitationsService", "RemoveReference"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "RemoveReference")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[int](args, 1, "CitationsService", "RemoveReference")
+			if err != nil {
+				return nil, err
+			}
+			a2, err := rpc.DecodeArg[string](args, 2, "CitationsService", "RemoveReference")
+			if err != nil {
+				return nil, err
+			}
+			a3, err := rpc.DecodeArg[bool](args, 3, "CitationsService", "RemoveReference")
+			if err != nil {
+				return nil, err
+			}
+			return s.RemoveReference(ctx, a0, a1, a2, a3)
+		},
+		"SetCitationStyle": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 5, "CitationsService", "SetCitationStyle"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "SetCitationStyle")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[int](args, 1, "CitationsService", "SetCitationStyle")
+			if err != nil {
+				return nil, err
+			}
+			a2, err := rpc.DecodeArg[string](args, 2, "CitationsService", "SetCitationStyle")
+			if err != nil {
+				return nil, err
+			}
+			a3, err := rpc.DecodeArg[string](args, 3, "CitationsService", "SetCitationStyle")
+			if err != nil {
+				return nil, err
+			}
+			a4, err := rpc.DecodeArg[bool](args, 4, "CitationsService", "SetCitationStyle")
+			if err != nil {
+				return nil, err
+			}
+			return s.SetCitationStyle(ctx, a0, a1, a2, a3, a4)
+		},
+		"UpdateReference": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 4, "CitationsService", "UpdateReference"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CitationsService", "UpdateReference")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[int](args, 1, "CitationsService", "UpdateReference")
+			if err != nil {
+				return nil, err
+			}
+			a2, err := rpc.DecodeArg[string](args, 2, "CitationsService", "UpdateReference")
+			if err != nil {
+				return nil, err
+			}
+			a3, err := rpc.DecodeArg[citations.Reference](args, 3, "CitationsService", "UpdateReference")
+			if err != nil {
+				return nil, err
+			}
+			return s.UpdateReference(ctx, a0, a1, a2, a3)
 		},
 	})
 }

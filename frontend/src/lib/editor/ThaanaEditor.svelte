@@ -36,6 +36,14 @@
   import { showInTopLayer, type CaretAnchor } from './slash'
   import { alignSourceToText, diffEdit, locateInNodes, remapRanges, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
   import PluginSuggester from './PluginSuggester.svelte'
+  import CitationSuggester, {
+    applyCitationCompletion,
+    detectCitationTrigger,
+    filterCitationReferences,
+    type CitationTrigger,
+  } from './CitationSuggester.svelte'
+  import { getDocumentCitations } from '../api/citations'
+  import type { Reference } from '../citations'
   import PluginHoverCard, { type HoverCardBadge, type HoverCardData, type HoverCardPhraseAlt } from './PluginHoverCard.svelte'
   import { editorBridge, type EditorBlock, type EditorSelection } from '../plugins/editorBridge'
   import { hooks } from '../plugins/core.svelte'
@@ -370,6 +378,7 @@
       if (format) format = null
       closeSuggester()
       closeMergeSuggest()
+      closeCiteSuggest()
       dismissHover()
     })
   })
@@ -407,6 +416,7 @@
     if (slip && !slipBusy) dropSlip()
     closeSuggester()
     closeMergeSuggest()
+    closeCiteSuggest()
     dismissHover()
     await tick()
     if (restore.caretStart != null) {
@@ -548,6 +558,7 @@
     }
     closeSuggester()
     closeMergeSuggest()
+    closeCiteSuggest()
     dismissHover()
     unfoldAround(block.start)
     anchor = null
@@ -934,6 +945,7 @@
     if (selection) lastSelection = { start: selection.start, end: selection.end, body }
     closeSuggester()
     closeMergeSuggest()
+    closeCiteSuggest()
     anchor = null
     selectionTop = null
     editing = null
@@ -1072,6 +1084,7 @@
     else if (inputType?.startsWith('insert')) applyInputRule()
     refreshSuggester()
     refreshMergeSuggest()
+    refreshCiteSuggest()
     queuePosition()
   }
 
@@ -1324,6 +1337,7 @@
     rememberCanvasCaret()
     queuePosition()
     syncMergeSuggestAtCaret()
+    syncCiteSuggestAtCaret()
   }
 
   function pickMergeSuggestion(index: number) {
@@ -1357,6 +1371,178 @@
       closeMergeSuggest()
     } else {
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) closeMergeSuggest()
+      return false
+    }
+    event.preventDefault()
+    return true
+  }
+
+  // Built-in `[@` citation autocomplete: suggests references from the open
+  // document's meta.citations library (fetched lazily with a short TTL cache).
+  type OpenCiteSuggest = {
+    trigger: CitationTrigger
+    items: Reference[]
+    active: number
+    anchor: CaretAnchor
+    session: number
+  }
+  let citeSuggest = $state.raw<OpenCiteSuggest | null>(null)
+  let citeSuggestRequest = 0
+  let citeSuggestDismissed: { from: number; blockStart: number } | null = null
+  let docCitationsCache = $state.raw<Reference[] | null>(null)
+  let docCitationsDocId = ''
+  let docCitationsVersion = -1
+  let docCitationsFetchedAt = 0
+  let docCitationsSeq = 0
+  let docCitationsPendingKey = ''
+  const DOC_CITATIONS_TTL_MS = 5_000
+  const citeSuggestId = 'cite-suggester-' + Math.random().toString(36).slice(2, 8)
+
+  function invalidateDocCitations() {
+    docCitationsSeq++
+    docCitationsCache = null
+    docCitationsVersion = -1
+    docCitationsFetchedAt = 0
+    docCitationsPendingKey = ''
+  }
+
+  $effect(() => {
+    const id = documentId
+    const ver = effectiveDocVersion
+    untrack(() => {
+      if (docCitationsDocId !== id) {
+        invalidateDocCitations()
+        docCitationsDocId = id
+        citeSuggestDismissed = null
+        closeCiteSuggest()
+      } else if (docCitationsVersion !== -1 && docCitationsVersion !== ver) {
+        invalidateDocCitations()
+      }
+    })
+  })
+
+  function closeCiteSuggest() {
+    citeSuggestRequest++
+    if (citeSuggest) citeSuggest = null
+  }
+
+  function ensureDocCitations() {
+    if (!documentId) return
+    const reqDoc = documentId
+    const reqVer = effectiveDocVersion
+    const fresh = docCitationsDocId === reqDoc
+      && docCitationsVersion === reqVer
+      && Date.now() - docCitationsFetchedAt < DOC_CITATIONS_TTL_MS
+    if (fresh) return
+    const key = `${reqDoc}:${reqVer}`
+    if (docCitationsPendingKey === key) return
+    const seq = ++docCitationsSeq
+    docCitationsPendingKey = key
+    void getDocumentCitations(reqDoc)
+      .then(res => {
+        if (seq !== docCitationsSeq || documentId !== reqDoc) return
+        docCitationsDocId = reqDoc
+        docCitationsVersion = reqVer
+        docCitationsFetchedAt = Date.now()
+        docCitationsCache = res?.library?.items ?? []
+        refreshCiteSuggest()
+      })
+      .catch(() => {
+        if (seq !== docCitationsSeq || documentId !== reqDoc) return
+        docCitationsDocId = reqDoc
+        docCitationsVersion = -1
+        docCitationsFetchedAt = Date.now()
+        docCitationsCache = []
+      })
+      .finally(() => {
+        if (seq === docCitationsSeq) docCitationsPendingKey = ''
+      })
+  }
+
+  function refreshCiteSuggest() {
+    if (composing || disabled || slip || !editing || !canvas?.isConnected) {
+      return closeCiteSuggest()
+    }
+    const { start: caret, end } = canvas.selectionSnapshot()
+    if (caret !== end) return closeCiteSuggest()
+    const trigger = detectCitationTrigger(canvas.value, caret)
+    if (!trigger) {
+      citeSuggestDismissed = null
+      return closeCiteSuggest()
+    }
+    if (citeSuggestDismissed && citeSuggestDismissed.blockStart === editing.start && citeSuggestDismissed.from === trigger.from) {
+      return closeCiteSuggest()
+    }
+    citeSuggestDismissed = null
+    ensureDocCitations()
+    const refs = docCitationsCache ?? []
+    const items = filterCitationReferences(refs, trigger.query)
+    if (!items.length) return closeCiteSuggest()
+    const request = ++citeSuggestRequest
+    const session = editSession
+    void tick().then(() => {
+      if (request !== citeSuggestRequest || composing || session !== editSession || !canvas?.isConnected) return
+      const rect = caretRect(canvas.selectionEnd)
+      citeSuggest = rect
+        ? {
+            trigger,
+            items,
+            session,
+            anchor: { x: rect.left, top: rect.top, bottom: rect.bottom },
+            active: Math.min(citeSuggest && citeSuggest.trigger.from === trigger.from ? citeSuggest.active : 0, items.length - 1),
+          }
+        : null
+    })
+  }
+
+  function syncCiteSuggestAtCaret() {
+    if (!editing || !canvas?.isConnected || composing || disabled || slip) {
+      closeCiteSuggest()
+      return
+    }
+    const { start: caret, end } = canvas.selectionSnapshot()
+    if (caret !== end || !detectCitationTrigger(canvas.value, caret)) {
+      closeCiteSuggest()
+      return
+    }
+    if (citeSuggest) refreshCiteSuggest()
+  }
+
+  function pickCiteSuggestion(index: number) {
+    const open = citeSuggest
+    const item = open?.items[index]
+    closeCiteSuggest()
+    if (!open || !item || disabled || composing || open.session !== editSession || !editing || !canvas?.isConnected) {
+      return
+    }
+    const caret = canvas.selectionEnd
+    if (canvas.selectionStart !== caret || open.trigger.from < 0 || open.trigger.from > caret) return
+    const liveTrigger = detectCitationTrigger(canvas.value, caret)
+    if (!liveTrigger || liveTrigger.from !== open.trigger.from) return
+    const applied = applyCitationCompletion(canvas.value, liveTrigger, caret, item.id)
+    replaceText({
+      start: applied.start,
+      end: applied.end,
+      text: applied.insertion,
+      from: applied.insertion.length,
+      to: applied.insertion.length,
+    })
+  }
+
+  function citeSuggestKey(event: KeyboardEvent) {
+    const open = citeSuggest
+    if (!open || event.metaKey || event.ctrlKey || event.altKey) return false
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      citeSuggest = { ...open, active: (open.active + step + open.items.length) % open.items.length }
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
+      if (event.shiftKey) return false
+      pickCiteSuggestion(open.active)
+    } else if (event.key === 'Escape') {
+      citeSuggestDismissed = { from: open.trigger.from, blockStart: editing?.start ?? 0 }
+      closeCiteSuggest()
+    } else {
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) closeCiteSuggest()
       return false
     }
     event.preventDefault()
@@ -1410,6 +1596,7 @@
   function keydown(event: KeyboardEvent) {
     rememberCanvasCaret()
     if (event.isComposing || composing) return
+    if (citeSuggestKey(event)) return
     if (mergeSuggestKey(event)) return
     if (suggesterKey(event)) return
     if (shouldDismissHoverOnKeydown(event)) dismissHover()
@@ -2087,6 +2274,7 @@
       }
       closeSuggester()
       closeMergeSuggest()
+      closeCiteSuggest()
     }
     const stopMergeConfig = onMergeConfigChanged(changedId => {
       if (changedId === documentId) invalidateBoundSheetHeaders()
@@ -2096,6 +2284,15 @@
       stopWorkspaceEvents = onWorkspaceChanged(change => {
         if (change?.operation === 'set_document_meta' || change?.operation === 'update_document') {
           invalidateBoundSheetHeaders()
+          invalidateDocCitations()
+        } else if (
+          change?.operation === 'add_reference' ||
+          change?.operation === 'update_reference' ||
+          change?.operation === 'remove_reference' ||
+          change?.operation === 'import_references' ||
+          change?.operation === 'set_citation_style'
+        ) {
+          invalidateDocCitations()
         }
       })
     } catch {
@@ -2116,6 +2313,7 @@
       cancelHoverAI()
       clearHighlights()
       boundSheetSeq++
+      docCitationsSeq++
       dhivehiCheckSeq++
       dhivehi.clearDocumentIssues()
       lastOutlineEmitted = null
@@ -2124,6 +2322,7 @@
       dropSlip()
       closeSuggester()
       closeMergeSuggest()
+      closeCiteSuggest()
       dismissHover()
     }
   })
@@ -3312,8 +3511,8 @@
       role="textbox" aria-multiline="true" tabindex="0" contenteditable={disabled ? 'false' : 'plaintext-only'}
       aria-label={label ?? t('writingCanvas')}
       aria-describedby={hintId}
-      aria-controls={mergeSuggest ? mergeSuggestId : suggester ? suggesterId : undefined}
-      aria-activedescendant={mergeSuggest ? mergeSuggestId + '-' + mergeSuggest.active : suggester ? suggesterId + '-' + suggester.active : undefined}
+      aria-controls={citeSuggest ? citeSuggestId : mergeSuggest ? mergeSuggestId : suggester ? suggesterId : undefined}
+      aria-activedescendant={citeSuggest ? citeSuggestId + '-' + citeSuggest.active : mergeSuggest ? mergeSuggestId + '-' + mergeSuggest.active : suggester ? suggesterId + '-' + suggester.active : undefined}
       dir={activeBlockDirection}
       lang={activeBlockDirection === 'rtl' ? 'dv' : 'en'}
       spellcheck="false"
@@ -3330,7 +3529,7 @@
       onpointerup={handleCanvasCaretMove}
       onclick={handleCanvasCaretMove}
       oncontextmenu={canvasMenu}
-      oncompositionstart={() => { rememberCanvasCaret(); composing = true; anchor = null; closeSuggester(); closeMergeSuggest() }}
+      oncompositionstart={() => { rememberCanvasCaret(); composing = true; anchor = null; closeSuggester(); closeMergeSuggest(); closeCiteSuggest() }}
       oncompositionend={() => {
         composing = false
         commitCanvasInput()
@@ -3350,7 +3549,16 @@
     ></div>
     {/key}
     {@render mark(selectionTop !== null, selectionTop, !activeText.trim(), () => openFromCanvas())}
-    {#if mergeSuggest}
+    {#if citeSuggest}
+      <CitationSuggester id={citeSuggestId}
+        items={citeSuggest.items}
+        query={citeSuggest.trigger.query}
+        active={citeSuggest.active}
+        anchor={citeSuggest.anchor}
+        rtl={activeBlockDirection === 'rtl'}
+        onpick={pickCiteSuggestion}
+        onactive={index => { if (citeSuggest) citeSuggest = { ...citeSuggest, active: index } }} />
+    {:else if mergeSuggest}
       <PluginSuggester id={mergeSuggestId}
         items={mergeSuggest.items.map(item => ({ label: item.name, detail: item.detail, icon: item.icon }))}
         active={mergeSuggest.active} anchor={mergeSuggest.anchor}

@@ -19,7 +19,7 @@ const (
 )
 
 type searchToolsInput struct {
-	Category string   `json:"category,omitempty" jsonschema:"Filter by one category name (e.g. documents, folders, skills, plugins)"`
+	Category string   `json:"category,omitempty" jsonschema:"Filter by one category name (e.g. documents, academic, folders, skills, plugins)"`
 	Query    string   `json:"query,omitempty" jsonschema:"Keyword search across tool name, description, and category"`
 	Names    []string `json:"names,omitempty" jsonschema:"Exact edzet_* tool names to fetch full JSON schemas for"`
 }

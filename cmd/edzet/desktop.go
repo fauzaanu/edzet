@@ -943,6 +943,7 @@ func runDesktop() error {
 			})
 		}),
 		desktop.NewWritingService(coreGate, domain),
+		desktop.NewCitationsService(coreGate, domain),
 		desktop.NewLibraryService(coreGate, domain),
 		desktop.NewSpreadsheetService(coreGate, domain),
 		desktop.NewCanvasService(coreGate, domain, exports, saveExport, exportService),

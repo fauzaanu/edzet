@@ -30,6 +30,7 @@ func allDesktopServicesForTest(gate *CoreGate) []any {
 		NewBrowserService(gate, nil),
 		NewCanvasService(gate, nil, nil, nil),
 		NewChatService(gate, nil, nil, nil),
+		NewCitationsService(gate, nil),
 		NewDesignService(gate, nil, nil, nil),
 		NewDhivehiService(gate, nil, nil),
 		NewExportService(gate, nil, nil),
@@ -127,8 +128,8 @@ func TestGeneratedTypedDispatcherCoversAllDesktopServices(t *testing.T) {
 		totalMethods += len(reflectedMethods)
 	}
 
-	if totalMethods < 350 {
-		t.Fatalf("expected ~408 generated methods across 19 desktop services, got %d", totalMethods)
+	if totalMethods < 400 {
+		t.Fatalf("expected ~424 generated methods across 20 desktop services, got %d", totalMethods)
 	}
 
 	// 3. Unknown service type returns (false, nil); typed nil returns error.

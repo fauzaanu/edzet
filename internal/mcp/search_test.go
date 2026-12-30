@@ -56,7 +56,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 		t.Fatalf("search mode footprint (%d bytes) did not shrink full catalog (%d bytes)", searchBytes, fullBytes)
 	}
 	// Verify search tool description lists available categories and omits attachments when none exist.
-	for _, catName := range []string{"workspace", "folders", "documents", "templates", "revisions", "media", "exports", "design", "presentations", "settings", "batch", "plugins", "skills", "updates"} {
+	for _, catName := range []string{"workspace", "folders", "documents", "academic", "templates", "revisions", "media", "exports", "design", "presentations", "settings", "batch", "plugins", "skills", "updates"} {
 		if !strings.Contains(searchCat[searchToolName], catName) {
 			t.Errorf("edzet_search_tools description missing category %q", catName)
 		}
@@ -82,7 +82,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{}`), &dirRes); err != nil {
 		t.Fatal(err)
 	}
-	if dirRes.Mode != "directory" || len(dirRes.Categories) != 18 || dirRes.TotalTools != len(fullCat) {
+	if dirRes.Mode != "directory" || len(dirRes.Categories) != 19 || dirRes.TotalTools != len(fullCat) {
 		t.Fatalf("directory result = %+v (full=%d)", dirRes, len(fullCat))
 	}
 
@@ -313,7 +313,7 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 
 	// 4. Skills MCP tools via Search Mode (list, create, read, read_skill_file, update, toggle, delete).
 	var listedSkills page[skills.Skill]
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 10 {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 11 {
 		t.Fatalf("list_skills = %+v, %v", listedSkills, err)
 	}
 	var createdSkill skills.SkillDetail

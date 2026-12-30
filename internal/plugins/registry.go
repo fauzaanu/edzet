@@ -52,7 +52,7 @@ const Recorder = "recorder"
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
-	Browser: true, HTMLDesign: true, SlideDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
+	Browser: true, HTMLDesign: true, SlideDesign: true, "academic-research": true, "dhivehi-thaana": true, "plugin-builder": true,
 	"design-studio": true, "moodboard-designer": true, "workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
 	"openrouter": true, "openrouter-voice": true, "whisper-voice": true,
 }
