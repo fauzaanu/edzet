@@ -2,8 +2,13 @@ package com.edzet.remote
 
 import android.content.Context
 import android.view.View
+import android.graphics.Color
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.view.Gravity
+import androidx.core.widget.doAfterTextChanged
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -72,53 +77,125 @@ internal class ComposerTools(ctx: Context, attach: () -> Unit, options: () -> Un
     }
 }
 
-internal fun StudioUi.optionsPanel(names: List<String>, current: JSONObject?, save: (JSONObject) -> Unit): View {
+internal fun StudioUi.optionsPanel(
+    names: List<String>,
+    current: JSONObject?,
+    close: () -> Unit = {},
+    save: (JSONObject) -> Unit,
+): LinearLayout {
+    val copy = ChatOptionsCopy
+    val gap = EdzetUi.UI_SPACING
     var auto = current?.optString("mode") == "auto"
+    var agents = current?.optBoolean("agents", true) ?: true
     val selected = current?.optJSONArray("names")
     val checked = (0 until (selected?.length() ?: 0)).map { selected!!.getString(it) }.toMutableSet()
-    fun toggle(label: String, on: Boolean) = androidx.appcompat.widget.AppCompatCheckBox(ctx).apply {
-        text = label
-        textSize = 13f
-        setTextColor(p.ink)
-        isChecked = on
-        minHeight = dp(48)
-    }
-    val agents = toggle("Sub-agents", current?.optBoolean("agents", true) ?: true)
-    val list = column().apply {
-        if (names.isEmpty()) label("No enabled skills on desktop.", TypeScale.BodySmall, p.muted)
-        for (name in names) addView(toggle(name, name in checked).apply {
-            setOnCheckedChangeListener { _, enabled -> if (enabled) checked.add(name) else checked.remove(name) }
-        }, FULL, WRAP)
-    }
     val hint = text("", TypeScale.BodySmall, p.muted)
-    val manual = StudioButton(ctx, ButtonKind.Secondary).apply { text = "Manual" }
-    val automatic = StudioButton(ctx, ButtonKind.Secondary).apply { text = "Auto" }
-    fun mode(value: Boolean) {
-        auto = value
-        manual.isSelected = !value
-        automatic.isSelected = value
-        manual.alpha = if (value) .55f else 1f
-        automatic.alpha = if (value) 1f else .55f
-        list.visibility = if (value) View.GONE else View.VISIBLE
-        hint.text = if (value) "Let the AI read enabled skills on demand." else "Send only the checked skills."
+    val search = field(copy.filter).apply {
+        isSingleLine = true
+        compoundDrawablePadding = dp(gap)
+        setCompoundDrawablesRelative(ctx.getDrawable(R.drawable.ic_search)!!.mutate().apply {
+            setTint(p.muted)
+            setBounds(0, 0, dp(15), dp(15))
+        }, null, null, null)
+        visibility = if (names.size > copy.filterThreshold) View.VISIBLE else View.GONE
     }
-    manual.setOnClickListener { mode(false) }
-    automatic.setOnClickListener { mode(true) }
-    mode(auto)
-    return ScrollView(ctx).apply {
-        setBackgroundColor(p.elevated)
-        addView(column().apply {
-            inset(16, 16, 12)
-            label("Chat options", TypeScale.TitleMedium)
-            addView(agents, FULL, WRAP)
-            label("Skills", TypeScale.LabelLarge)
-            addView(row().apply { fill(manual); fill(automatic) }, FULL, WRAP)
-            addView(hint)
-            addView(list, FULL, WRAP)
-            addView(button("Apply", 0) {
-                save(JSONObject().put("agents", agents.isChecked).put("mode", if (auto) "auto" else "manual")
-                    .put("names", if (auto) JSONObject.NULL else JSONArray(names.filter { it in checked })))
+    val list = column()
+    val rows = names.map { name ->
+        androidx.appcompat.widget.AppCompatCheckBox(ctx).apply {
+            text = name
+            textSize = EdzetUi.FS_13
+            setTextColor(p.ink)
+            userText()
+            isChecked = name in checked
+            minHeight = dp(48)
+            buttonDrawable = null
+            background = feedback()
+            setPaddingRelative(dp(gap), 0, dp(gap), 0)
+            compoundDrawablePadding = dp(gap)
+            val mark = ctx.getDrawable(R.drawable.ic_check)!!.mutate().apply { setTint(p.accent) }
+            fun box() = surface(Color.TRANSPARENT, EdzetUi.RADIUS_PAPER, p.fieldLine)
+            val indicator = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_checked), LayerDrawable(arrayOf(box(), mark)))
+                addState(intArrayOf(), box())
+                setBounds(0, 0, dp(16), dp(16))
+            }
+            setCompoundDrawablesRelative(indicator, null, null, null)
+            setOnCheckedChangeListener { _, enabled -> if (enabled) checked.add(name) else checked.remove(name) }
+        }
+    }
+    val quick = row().apply {
+        for ((label, enabled) in listOf(copy.all to true, copy.none to false)) {
+            addView(button(label, 0, ButtonKind.Quiet) {
+                for (row in rows) row.isChecked = enabled
+            }.apply { isEnabled = rows.isNotEmpty() })
+        }
+    }
+    fun refresh() {
+        hint.text = if (auto) copy.autoHint else copy.manualHint
+        quick.visibility = if (auto) View.GONE else View.VISIBLE
+        list.removeAllViews()
+        val query = search.text.toString().trim()
+        for (row in rows) {
+            if (!row.text.contains(query, ignoreCase = true)) continue
+            if (auto) list.label(row.text.toString(), TypeScale.BodySmall, p.muted).apply {
+                setPaddingRelative(dp(gap), dp(gap), dp(gap), dp(gap))
+            } else list.addView(row, FULL, WRAP)
+        }
+        if (list.childCount == 0) {
+            list.label(if (names.isEmpty()) copy.empty else copy.noMatch, TypeScale.BodySmall, p.muted).apply {
+                gravity = Gravity.CENTER
+                setPaddingRelative(0, dp(2 * gap), 0, dp(2 * gap))
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+        }
+    }
+    search.doAfterTextChanged { refresh() }
+    refresh()
+    fun heading(title: String) = text(title, TypeScale.TitleMedium).apply {
+        textSize = EdzetUi.FS_13
+        isAccessibilityHeading = true
+    }
+    return column().apply {
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        accessibilityPaneTitle = copy.title
+        background = surface(p.elevated, EdzetUi.RADIUS_MODAL)
+        addView(row().apply {
+            inset(2 * gap)
+            fill(text(copy.title, TypeScale.TitleMedium).apply { isAccessibilityHeading = true })
+            addView(historyAction(R.drawable.history_close, "Close", close))
+        }, FULL, WRAP)
+        addView(ScrollView(ctx).apply {
+            addView(column().apply {
+                inset(2 * gap, 0, 2 * gap)
+                addView(row().apply {
+                    fill(heading(copy.skills))
+                    addView(segmentedControl(copy.mode, listOf(copy.manual, copy.auto), if (auto) 1 else 0) {
+                        auto = it == 1
+                        refresh()
+                    })
+                }, FULL, WRAP)
+                addView(row().apply { fill(hint); addView(quick) }, FULL, WRAP)
+                addView(search, FULL, WRAP)
+                addView(list, FULL, WRAP)
+                space(gap)
+                addView(divider())
+                addView(row().apply {
+                    fill(heading(copy.agents))
+                    addView(segmentedControl(copy.agents, listOf(copy.on, copy.off), if (agents) 0 else 1) {
+                        agents = it == 0
+                    })
+                }, FULL, WRAP)
+                label(copy.agentsHint, TypeScale.BodySmall, p.muted)
             }, FULL, WRAP)
+        }, LinearLayout.LayoutParams(FULL, WRAP, 1f))
+        addView(divider())
+        addView(row().apply {
+            gravity = Gravity.END
+            inset(2 * gap, gap / 2, gap / 2)
+            addView(button(copy.done, 0) {
+                save(JSONObject().put("agents", agents).put("mode", if (auto) "auto" else "manual")
+                    .put("names", if (auto) JSONObject.NULL else JSONArray(names.filter { it in checked })))
+            })
         }, FULL, WRAP)
     }
 }

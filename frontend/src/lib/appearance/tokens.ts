@@ -21,6 +21,10 @@ function token(
   return { id, group: 'Interface', label, defaultValue, min, max, step, unit }
 }
 
+// These defaults also define the unit multipliers for the desktop and Remote scales.
+const controlFont = 13.5
+const controlRadius = 8
+
 function ratio(value: number, base: number): string {
   return String(Math.round((value / base) * 10000) / 10000)
 }
@@ -32,10 +36,10 @@ function ratio(value: number, base: number): string {
  */
 export const semanticTokens: AppearanceControl[] = [
   token('ui-scale', 'Interface scale', 100, 80, 140, 5, '%'),
-  token('ui-font-size', 'Interface font size', 13.5, 11, 18, 0.5, 'px'),
+  token('ui-font-size', 'Interface font size', controlFont, 11, 18, 0.5, 'px'),
   token('mono-font-size', 'Code font size', 13, 10, 22, 0.5, 'px'),
   token('heading-scale', 'Heading scale', 100, 80, 150, 5, '%'),
-  token('ui-radius', 'Corner radius', 8, 0, 16, 1, 'px'),
+  token('ui-radius', 'Corner radius', controlRadius, 0, 16, 1, 'px'),
   token('ui-density', 'Control density', 100, 80, 130, 5, '%'),
   token('ui-spacing', 'Interface spacing', 8, 4, 16, 1, 'px'),
 ]
@@ -57,7 +61,7 @@ const cssMappings = new Map<string, SemanticCssMapping>([
     properties: ['--font-size-ui', '--ui-font-scale'],
     format: value => ({
       '--font-size-ui': value + 'px',
-      '--ui-font-scale': ratio(value, 13.5),
+      '--ui-font-scale': ratio(value, controlFont),
     }),
   }],
   ['mono-font-size', {
@@ -75,7 +79,7 @@ const cssMappings = new Map<string, SemanticCssMapping>([
     properties: ['--ui-radius', '--ui-radius-scale'],
     format: value => ({
       '--ui-radius': value + 'px',
-      '--ui-radius-scale': ratio(value, 8),
+      '--ui-radius-scale': ratio(value, controlRadius),
     }),
   }],
   ['ui-density', {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Command, ListTree, Plug, Terminal } from '@lucide/svelte'
+  import ListRow from '../ui/ListRow.svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
@@ -23,14 +24,14 @@
   }
 </script>
 
-<button class="ghost popover-row palette" type="button" title="Search commands" onclick={openPalette}>
+<ListRow class="popover-row" title="Search commands" onclick={openPalette}>
   <Command size={15} strokeWidth={1.75} />Command Palette<kbd class="shortcut">{paletteKey}</kbd>
-</button>
+</ListRow>
 <p class="group-title">Workspace</p>
 {#each tools as tool (tool.id)}
-  <button id={tool.id === 'mcp' ? 'mcp-toggle' : undefined} aria-haspopup="dialog" class="ghost popover-row" type="button" onclick={() => onselect(tool.id)}>
+  <ListRow id={tool.id === 'mcp' ? 'mcp-toggle' : undefined} aria-haspopup="dialog" class="popover-row" onclick={() => onselect(tool.id)}>
     <tool.icon size={15} strokeWidth={1.75} />{t(tool.label)}
-  </button>
+  </ListRow>
 {/each}
 {#if pluginItems.length}
   <hr class="popover-divider" />
@@ -38,9 +39,9 @@
     <p class="group-title">Plugin actions</p>
     {#each pluginItems as item (item.key)}
       {@const Icon = resolvePluginIcon(item.icon)}
-      <button class="ghost popover-row" type="button" onclick={() => { onclose?.(); plugins.runContextMenuItem(item) }}>
+      <ListRow class="popover-row" onclick={() => { onclose?.(); plugins.runContextMenuItem(item) }}>
         <Icon size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{item.label}</span>
-      </button>
+      </ListRow>
     {/each}
   </div>
 {/if}
@@ -49,26 +50,24 @@
   <div role="group" aria-labelledby="more-panels-title">
     <p class="group-title" id="more-panels-title">{t('panels')}</p>
     {#if outline}
-      <button id="outline-toggle" class="ghost popover-row" type="button" aria-pressed={layout.visible('outline')}
+      <ListRow id="outline-toggle" class="popover-row" aria-pressed={layout.visible('outline')}
         onclick={() => layout.toggle('outline')}>
         <ListTree size={15} strokeWidth={1.75} />{t('outlinePanel')}
-      </button>
+      </ListRow>
     {/if}
     {#each leftPluginPanels as panel (panel.key)}
       {@const Icon = resolvePluginIcon(panel.icon, 'PanelRight')}
-      <button class="ghost popover-row" type="button" aria-pressed={layout.visible(panel.dockId)}
+      <ListRow class="popover-row" aria-pressed={layout.visible(panel.dockId)}
         onclick={() => layout.toggle(panel.dockId)}>
         <Icon size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{panel.title}</span>
-      </button>
+      </ListRow>
     {/each}
   </div>
 {/if}
 
 <style>
   .shortcut { margin-inline-start: auto; color: var(--quiet); font-family: var(--ui-font); font-size: var(--fs-12); }
-  .popover-row { min-block-size: 33px; gap: 10px; padding-inline: 10px; }
-  .popover-row :global(svg) { flex: none; }
-  button.palette { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+
   .popover-divider { margin: 5px 8px; }
   .group-title { padding: 7px 10px 3px; color: var(--quiet); font-size: var(--fs-11); font-weight: 600; }
   .panel-title { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; }

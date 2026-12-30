@@ -1,0 +1,1691 @@
+{
+  "../android/app/src/main/java/com/edzet/remote/ui/BrowserChromeView.kt": [
+    "color:1896de9e280c6e3d56f6",
+    "type:5e048c4b0e128bf9a58f",
+    "type:5e048c4b0e128bf9a58f",
+    "type:f8217f87e3b2c696a8a9",
+    "type:fa36820f327ed219a202"
+  ],
+  "../android/app/src/main/java/com/edzet/remote/ui/ChatKitViews.kt": [
+    "type:1655cee10cd12b774f41",
+    "type:3b8c5eed84ab7d1938e6",
+    "type:fa36820f327ed219a202"
+  ],
+  "../android/app/src/main/java/com/edzet/remote/ui/ProjectWorkspaceCard.kt": [
+    "type:5e048c4b0e128bf9a58f",
+    "type:5e048c4b0e128bf9a58f",
+    "type:8d813c65a394d681d2aa",
+    "type:8d813c65a394d681d2aa",
+    "type:ea511b74a436e1516655"
+  ],
+  "../android/app/src/main/java/com/edzet/remote/ui/ReaderChromeViews.kt": [
+    "color:8093692cc281b22a6b5d",
+    "type:18e8617c1e04ffb726a4",
+    "type:52cefc4c388791c8d832",
+    "type:5e048c4b0e128bf9a58f",
+    "type:5e048c4b0e128bf9a58f",
+    "type:99f6dd96559de4a8f835",
+    "type:ebbcaf220fc8da31fa86"
+  ],
+  "../android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt": [
+    "color:24ea5103e3fef9ae3e01",
+    "color:2c91becc058106a69db6",
+    "color:57b06e84029fd46b5b90",
+    "color:8a6dce385ed1b51b4144",
+    "color:ab0b9f69b7ca1eca1a86",
+    "type:5e048c4b0e128bf9a58f",
+    "type:8d813c65a394d681d2aa",
+    "type:99f6dd96559de4a8f835",
+    "type:c7175343273a51ad0727"
+  ],
+  "../android/app/src/main/java/com/edzet/remote/ui/SubagentViews.kt": [
+    "type:3b8c5eed84ab7d1938e6",
+    "type:531415bd0906005c4d74",
+    "type:8383d426e1af7f1099d9",
+    "type:84dde11813c2163c644f",
+    "type:8d813c65a394d681d2aa"
+  ],
+  "src/App.svelte": [
+    "layer:69242c18eebbec7fafca",
+    "layer:91c384890933e9b11f91",
+    "layer:96801ecdeb5f368519be",
+    "layer:9dfc795fd4ab52365740",
+    "layer:b275935d5db3d8eb99dd",
+    "layer:bfbcfa11702b20025703",
+    "layer:f2f15d2265be22ef0251",
+    "logical:80e2a615df6575122512",
+    "radius:2e232e9304ad3293cc95",
+    "radius:3d24cfafd6791df6a5cd",
+    "radius:5261f3a6ad76f3c4e6a4",
+    "radius:7092e3f4a59d5c41dc7d",
+    "radius:857c2e77ea8d2f716bc7",
+    "radius:8a01665eb35d0e0a4978",
+    "radius:b16733f90bc82e9b6a65",
+    "shadow:1797a35f14ef3d7a36ad",
+    "shadow:b0e79db67f4ec6244cfa",
+    "shadow:b579038f39e0638f5f68"
+  ],
+  "src/app.css": [
+    "color:0aa5735bd37f728ef963",
+    "color:1c6cda0bcf7a1f45f8f9",
+    "color:330fc2fe286e28155605",
+    "color:566fd994d8e2a811e394",
+    "color:5e905a059864115b1101",
+    "color:6d8cee6e4b8ea499037d",
+    "color:7235fe0d397f97c99e4f",
+    "color:736e847a778a186729e7",
+    "color:815da9a2da5620509b3b",
+    "color:96425e832a65236b0c94",
+    "color:b6fe034535e92897ee2d",
+    "color:cc852d7a2d319f05d7a2",
+    "color:ea82edab777213727a71",
+    "color:ef43ed40104df1b0c667",
+    "layer:1fb1c33926aac6bae95c",
+    "layer:6660b0099b5d9b9bb9b3",
+    "logical:252fd40f1e72824ead30",
+    "radius:0b7892b04908deb9d20e",
+    "radius:115eec9f59d0cb7ff14f",
+    "radius:11e04779eac2aff8dec1",
+    "radius:14457b91ba101ae472b3",
+    "radius:3490f1205d9e09ae9483",
+    "radius:36d7746cffe03a5456dd",
+    "radius:5d847b9c30bbc6d7beb1",
+    "radius:640c9f03caf91ec288e6",
+    "radius:69e8bf309f982d29d529",
+    "radius:7ff7405a8b4240c65925",
+    "radius:86414be3d2c9d1023bd6",
+    "radius:950448053724408a8f13",
+    "radius:bb9a4201fb7a20c338b3",
+    "radius:bc9b348543c58744358c",
+    "radius:d96561ebc0025b2f6c36",
+    "radius:f66536ef3a1eb500841c",
+    "radius:fab408215485356e4420",
+    "radius:fe16ea319086d7515c54",
+    "shadow:330fc2fe286e28155605",
+    "shadow:4b9246ad32273247a62c",
+    "shadow:566fd994d8e2a811e394",
+    "shadow:a4adff425c324227402c",
+    "shadow:aa4a8ff0e90a41058cb9",
+    "shadow:b5b66b51ffd5b6e9b0f5",
+    "shadow:cc852d7a2d319f05d7a2",
+    "type:0c354f237c3fb3a5ee9a",
+    "type:21b8ec1f1788bb8eeacc",
+    "type:2bdad660734a18130bb7",
+    "type:3118600f0db702d483c5",
+    "type:3bfaebcb1999df1f9c17",
+    "type:4803130334435ae5bd36",
+    "type:53d3f65cdaa1da5be5be",
+    "type:63f855ad971e1dec5d93",
+    "type:65b47d32df48ca2317d4",
+    "type:6b44074bcb1cb0ab3a0f",
+    "type:9507e4247a86e4b286b2",
+    "type:990c033f071f59caf834",
+    "type:a1ac1e0015070a8a7fc7",
+    "type:a20792d3573b2b6a1a4c",
+    "type:b5d2690f85268aa5537a",
+    "type:c2ada336bd1af89c9c39",
+    "type:c9af5d8a2ea4cbf7a785",
+    "type:d64d1d35359474ed77d3",
+    "type:ecef856e8a1406986cce",
+    "type:f9814cec86318e93d085"
+  ],
+  "src/lib/ai/AIIndicator.svelte": [
+    "color:380567f5e0079f743e78",
+    "color:738d7bf8d5e3518ebc4e",
+    "color:93099e288a1cdffe65b8",
+    "color:ec47ba41d6dcc8795e90",
+    "color:f2976b2b0af048f12268",
+    "layer:3e75dae6cbeb98a5d580",
+    "layer:8c2401383dabe467cba0",
+    "shadow:234a4c0866268c53949d",
+    "shadow:ec47ba41d6dcc8795e90"
+  ],
+  "src/lib/ai/BottomChat.svelte": [
+    "color:370074af08f1eea3e5c3",
+    "color:7af9464da30fb5c5a026",
+    "color:f8b6fd2ba38ec5f188f9",
+    "layer:23ffe81db5720b3cc3a8",
+    "layer:4c7c79f34429ab9e5f47",
+    "radius:17954ba6d1cf8802f4c6",
+    "radius:30223a19f0da15fd98d7",
+    "radius:3ba17742d3e95d9b9a91",
+    "radius:59eb864fe23353aa031a",
+    "radius:688b6e2828d41f48ba71",
+    "radius:6f533aeb7797a7eca57f",
+    "radius:906b73bdea893d150d55",
+    "radius:9b5d8a91a9da860ede5b",
+    "radius:9b7ce1ed85c8f20556f8",
+    "radius:fd7e6ce7abae22c27106",
+    "radius:fe212919e52f08b2d327",
+    "shadow:331f1287256d56ae0883",
+    "shadow:598d049223290d23761b",
+    "shadow:b4056f008f5ac2cd2582",
+    "shadow:d4d035f2bf3b97414140",
+    "shadow:f8b6fd2ba38ec5f188f9",
+    "type:0a63345742df6d28c027",
+    "type:4f22822082e556537a34",
+    "type:5364327add018b0e3f21",
+    "type:6af3add913c556333eea",
+    "type:aab247fbcbb48ebc4501",
+    "type:aca83392ab4e3bd95f93",
+    "type:bbc4067654870beb11a2",
+    "type:e80e0fa51559391670fe",
+    "type:ecc26934a25c0d5a6c8a"
+  ],
+  "src/lib/ai/ChatHistory.svelte": [
+    "radius:29cc32c21ca895644424",
+    "radius:5d3d89bae2a25114dd73"
+  ],
+  "src/lib/ai/FollowToast.svelte": [
+    "color:ac9f272c6d9bc30a3bfb",
+    "color:f3e6dc282c02851873db",
+    "shadow:ac9f272c6d9bc30a3bfb"
+  ],
+  "src/lib/ai/HistoryEditor.svelte": [
+    "color:30753926f82daab29873",
+    "radius:b019b1426e9aa6a22bdf"
+  ],
+  "src/lib/ai/MCPActivity.svelte": [
+    "type:6c9b012ea8c629a11ba1",
+    "type:83163c8b932e35d60a51",
+    "type:866f56b39ba1a10c353d",
+    "type:f6039bb7575d90c61b09",
+    "type:fff67baae1e682227d77"
+  ],
+  "src/lib/ai/ScheduledFollowup.svelte": [
+    "radius:327fae7222a482ab3e49"
+  ],
+  "src/lib/ai/SubagentCard.svelte": [
+    "logical:51e8d6c6e42f9398f993",
+    "logical:9f6daf1bc48b95913ef2",
+    "logical:bc457381fbae7cc9391a",
+    "radius:bc457381fbae7cc9391a",
+    "type:1c16fee25d4f08ce6e9c",
+    "type:3054bb96551e0f839e78",
+    "type:31a1d20b65c72910379c",
+    "type:39749254031be60250c9",
+    "type:58275b1383e8df171018",
+    "type:60b7b3457a9ea5e96002"
+  ],
+  "src/lib/ai/SubagentInspector.svelte": [
+    "radius:3ba17742d3e95d9b9a91",
+    "radius:e61094a4573b32d19918",
+    "shadow:1827448c57ab9b51f823",
+    "type:1eab478270b22cfbc9c4",
+    "type:3054bb96551e0f839e78",
+    "type:45472f96e9cc75d0b731",
+    "type:6af3add913c556333eea",
+    "type:719c19747ceca9612ed9",
+    "type:720acd43106d6b6efc88",
+    "type:a69375ed6f14af4ac7b7",
+    "type:aca83392ab4e3bd95f93",
+    "type:bd2b278d52d2f17ba292",
+    "type:d574f656326252b4826e",
+    "type:e05238694c65d9df4568",
+    "type:ecc26934a25c0d5a6c8a"
+  ],
+  "src/lib/ai/SubagentTime.svelte": [
+    "type:5fadd8b4c2fedbeebb0b"
+  ],
+  "src/lib/ai/Thinking.svelte": [
+    "radius:ea2a063bce0ed93668cf",
+    "type:6ef04f703280451e7299",
+    "type:bf6f4319479114b51383"
+  ],
+  "src/lib/ai/ToolGroup.svelte": [
+    "radius:54a447fc1f7d0d090391",
+    "type:1165b9aa0f8490b38d79",
+    "type:60b7b3457a9ea5e96002",
+    "type:f03b4bc01c8a315b483a"
+  ],
+  "src/lib/ai/WorkingAgentIndicator.svelte": [
+    "layer:630560bbd12cfb344756",
+    "logical:946a6b59358e042b393a",
+    "radius:5e8790e023149166b5b4",
+    "radius:6019c520e037d183011d",
+    "radius:d85457f10d5800fffb93",
+    "radius:da0e90311267cd2d58d8",
+    "type:45e624267b1cc70df994",
+    "type:5edafe68da188996a56d",
+    "type:a1dee8d4c646c7bf68a0"
+  ],
+  "src/lib/browser/BrowserAnnotationsPopover.svelte": [
+    "radius:0c0c3b01200c3a86883e",
+    "radius:651c9099d227a9bfae10",
+    "radius:c371fc665e1c0a8b6d49"
+  ],
+  "src/lib/browser/BrowserBubbles.svelte": [
+    "color:4bb23cc241fa463a68bd",
+    "color:757e375af261ec2da591",
+    "color:9131b4c5a51ea36c64a9",
+    "color:a870904f09d032a5985b",
+    "color:fd5bb87436a92b6e1a12",
+    "layer:f388fc1e38019fe0b648",
+    "logical:64b169410c640aa3d23a",
+    "logical:de35970c19ac3d44f086",
+    "logical:df0c75cbdad20c8c5b13",
+    "radius:05e86d544bdcef418815",
+    "radius:2911fac235d0bdeb17ea",
+    "radius:3b54921dab0e290098b6",
+    "radius:4dd1f7d76bf25cc33891",
+    "radius:5bbd5757131f77beccc5",
+    "radius:9927eddd51f0a9f373c1",
+    "radius:c6ea594e57f3a8140079",
+    "shadow:4bb23cc241fa463a68bd",
+    "shadow:a870904f09d032a5985b",
+    "shadow:bbe120eced9c5c27a43a",
+    "shadow:fd5bb87436a92b6e1a12"
+  ],
+  "src/lib/browser/BrowserSettings.svelte": [
+    "radius:2ca2b6c85a538ddb17b3",
+    "radius:358da4fb5470420ccaf1",
+    "radius:71d8001205de18e896dc",
+    "select:13b7610c7e0dd51194aa",
+    "select:58a7b177205dbd5f7f00",
+    "select:7616a91af2404b9f80c0",
+    "select:a5b876cbf0ecad5c00e7",
+    "type:02f6dc0e76af5047c7a5",
+    "type:5e0b3013faf99542d210"
+  ],
+  "src/lib/browser/BrowserSidePane.svelte": [
+    "layer:ffc9018ad3e0f2cf6363"
+  ],
+  "src/lib/browser/BrowserSidebar.svelte": [
+    "color:b4af5fd06e024186ca48",
+    "color:c9c4af5ef9bd872bc566",
+    "radius:00d2bc5108767a9abbb0",
+    "radius:2964d153404e42126c54",
+    "radius:39ea8518a7926274d05a",
+    "radius:43e8f737d2e393196d35",
+    "radius:6d22c8ce7a82e0723b42",
+    "radius:7319ddb069334e83cbdd",
+    "radius:d984d2e10cd8113e7f4c",
+    "radius:df0be3404b45d4ee133a",
+    "shadow:14a8238fbeec6d4834bd",
+    "shadow:b4af5fd06e024186ca48",
+    "shadow:c9c4af5ef9bd872bc566"
+  ],
+  "src/lib/browser/BrowserViewBar.svelte": [
+    "radius:06f01eafcb43ec222d1f",
+    "radius:5985d5f8879dc4913419",
+    "radius:926efb013fba3a8717a1"
+  ],
+  "src/lib/browser/BrowserViewport.svelte": [
+    "radius:32ba4d2c7967a2bb862e"
+  ],
+  "src/lib/browser/BrowserWorkspace.svelte": [
+    "layer:e7effec4940a4d42987c"
+  ],
+  "src/lib/canvas/CanvasCardOverlay.svelte": [
+    "color:2535acd7e9a6716b1621",
+    "color:3c4ece4c71025b1a113f",
+    "color:520310d31863d8421ad5",
+    "color:a105edf93217edcea082",
+    "color:ccdc25b87b26bafd114d",
+    "layer:b29642dd145f1927f5e0",
+    "layer:df3d8484c48a2ef17d8f",
+    "layer:e9c4f23b3564fd4faa27",
+    "layer:fd498683324be5d394f9",
+    "radius:06d0c25a9668ba6c4567",
+    "radius:88263105d574742d265d",
+    "radius:a65f7b3bf574f9ae8ab5",
+    "radius:c2ff21328812956d4897",
+    "radius:c8dfac5fca5b11fa9247",
+    "radius:f1bed74f2dc908cbdd18",
+    "shadow:2535acd7e9a6716b1621",
+    "shadow:3c4ece4c71025b1a113f",
+    "shadow:520310d31863d8421ad5",
+    "shadow:a105edf93217edcea082",
+    "shadow:ccdc25b87b26bafd114d",
+    "shadow:f268567ffadc97217c95",
+    "type:05cebec5f8d8729997cb",
+    "type:068cfde2eb849d61a6e9",
+    "type:1f047b5f92fc8c6dcbd6",
+    "type:3e1947433d5379849239",
+    "type:492d3ed67324514c4e90",
+    "type:4d33ae1a70b44222e0e3",
+    "type:5d0190a3a858608163d9",
+    "type:6d835b48b3509a76f460",
+    "type:70d41a86f652ccadb19f",
+    "type:751c21cde2a8365be009",
+    "type:7bb8e92952c6f3363f25",
+    "type:7d40feb149d522364641",
+    "type:9143379742033161c2e4",
+    "type:a1a7ec730df12e77b063",
+    "type:a6478568c86bfcd8b0ab",
+    "type:b71eac96bf879b7e1551",
+    "type:b74b692906fc5e564ac5",
+    "type:e3af571ea41205a4380e",
+    "type:e3f91843c53c06f5f49d",
+    "type:e535bff3401e6edce406",
+    "type:ee1559b94338519e469a",
+    "type:fb594c9ae69a9a9202ef",
+    "type:fe3d4cc9c0bbf2e336f8"
+  ],
+  "src/lib/canvas/CanvasExportModal.svelte": [
+    "color:06ece966740b4d9ac532",
+    "color:163888a6522510172dba",
+    "color:a7ee0693595e24ce7f3d",
+    "radius:691c2350c1b15530ad38",
+    "radius:a07e067ede9b7636ce42",
+    "segments:1b1527325e355d451427",
+    "segments:57b7ade2c81d6b94119d",
+    "segments:6842e1aa4a41a85c2792",
+    "segments:8f7a23a6c132a153c1f2",
+    "segments:d1a5aad8d8ceb1866266",
+    "shadow:163888a6522510172dba",
+    "shadow:a7ee0693595e24ce7f3d"
+  ],
+  "src/lib/canvas/CanvasInsertModal.svelte": [
+    "radius:64425c64fdc4ac2d6b04",
+    "segments:c8ff084de85268a94d36",
+    "select:748be4f39c5ddccb3d7a"
+  ],
+  "src/lib/canvas/CanvasInspector.svelte": [
+    "layer:3e5bb48bc7184e9792ff",
+    "segments:bcb5f72829d163730765",
+    "select:4567d7606deaf2af309c",
+    "select:6479cb003bb7fde4b791",
+    "select:78c840baa3c6076664aa",
+    "select:7c710b133c837332c417",
+    "select:d00b41ae7a0eb7247e34"
+  ],
+  "src/lib/canvas/CanvasMediaViewer.svelte": [
+    "color:327b32761e5c006c99bd"
+  ],
+  "src/lib/canvas/CanvasObjectList.svelte": [
+    "layer:a2313958362cb4472fc0"
+  ],
+  "src/lib/canvas/CanvasRichTextOverlay.svelte": [
+    "color:0511eee97e9fdaac75bf",
+    "color:0cd53c5e75abafde9221",
+    "color:1bf37a37a858dc7e1e11",
+    "color:2e6d00c5d6d500ffd538",
+    "color:53ef1c0114668492215c",
+    "color:657635c8c1157a158ccc",
+    "color:666383037379e5e87c0f",
+    "color:6e6f3ab36be12704507b",
+    "color:81f3f66bd25baa87b341",
+    "color:97af1df885955ef53630",
+    "color:a225cb3cd30644f980ac",
+    "color:af84f89b7ec77085752d",
+    "color:fc1219f184090666c312",
+    "radius:264fa2caffac1a76a9e8",
+    "radius:4eb8dee61cb2bef5a242",
+    "radius:539e9920b72596fff59d",
+    "radius:5b501c3033624d5a316b",
+    "radius:6bae2c0615bd54f2bfae",
+    "radius:6c2b747c95d2e43adc26",
+    "radius:8407cb8f50ddeabedb37",
+    "radius:b7bbbb96f9949a43796a",
+    "radius:f08b81fa3aa2bb2f1f5e",
+    "radius:fddc0df08d2ede054fce",
+    "shadow:2e6d00c5d6d500ffd538",
+    "shadow:53ef1c0114668492215c",
+    "shadow:666383037379e5e87c0f",
+    "shadow:6e6f3ab36be12704507b",
+    "shadow:81f3f66bd25baa87b341",
+    "shadow:97af1df885955ef53630",
+    "shadow:af84f89b7ec77085752d",
+    "shadow:b7d066824d7b0efe9f18",
+    "type:2561c0faff11619927ec",
+    "type:2e0b41863ea46af854e5",
+    "type:3c2a9d779fced2b2b82f",
+    "type:5733e4837fed224b2e9b",
+    "type:604a15311982b4e773f2",
+    "type:67119bcc092b9fa68012",
+    "type:6822ce4dc67cf6d7911a",
+    "type:b24e9b6b17edee4312c0",
+    "type:e13693b7eba0993d0188",
+    "type:f1b4291d6349818caf77"
+  ],
+  "src/lib/canvas/CanvasToolbar.svelte": [
+    "layer:911215bcff4f2c0bcb22",
+    "radius:3a166dd676cc5ae4f0bc",
+    "radius:4ad0cd086ac592991966",
+    "radius:5e1fc1901dac5aa1012d",
+    "radius:ecc6326942ad5098c14a",
+    "select:d51f6f8e931cf89ad08d"
+  ],
+  "src/lib/canvas/CanvasWorkspace.svelte": [
+    "color:469effed4ef0e14266a4",
+    "color:e8e395e144418991765d",
+    "layer:74f7bb802e51d5fae9e6",
+    "layer:7ecccdce5c511fcc6180",
+    "layer:869db84c20c4cfe4c44c",
+    "layer:a8dd5fb1041b36457924",
+    "layer:aea8f1d11087d93c118a",
+    "layer:d0a665dedc21e0884867",
+    "layer:d62be9d4bca72f5d767d",
+    "layer:e7a6889657b2e0933a34",
+    "logical:63e174436673e3bc32fa",
+    "logical:7efdafaf909e057b7551",
+    "logical:8359a68398f7edfdb056",
+    "logical:a5626524edf8104fa98f",
+    "logical:d093a789e34460eddd0d",
+    "radius:04be8287166e8e9deae4",
+    "radius:9e71e545f7aa2d7c6d8a",
+    "shadow:469effed4ef0e14266a4",
+    "shadow:e8e395e144418991765d",
+    "type:0d289174143d0792ddb4",
+    "type:6817eefefc90002a6586"
+  ],
+  "src/lib/canvas/SendToCanvasModal.svelte": [
+    "layer:373674e0bdbae2ff71b0",
+    "segments:55c337f02c2669136cf9"
+  ],
+  "src/lib/components/AccentPicker.svelte": [
+    "radius:1231957f9d90ae737777",
+    "shadow:19432b23185badf9e6c4"
+  ],
+  "src/lib/components/AppearanceBasics.svelte": [
+    "radius:62bf2e88a4725fc6fd43",
+    "segments:64c12346af43136adef6",
+    "segments:6a133a153d32bd23ad4e",
+    "segments:ac164e8f18ee60bc76ef",
+    "shadow:312d588aadf98c90d04a",
+    "shadow:67fb4e453c46586f3ab8"
+  ],
+  "src/lib/components/AppearanceSection.svelte": [
+    "layer:62c5567b88d2c2920f9e",
+    "select:434fa3706757e3daf4f0"
+  ],
+  "src/lib/components/BenchmarkView.svelte": [
+    "radius:d232179523f706cf6572",
+    "radius:dc3906afe46c0cb7368d",
+    "radius:f35dfb5785c86bb3c015",
+    "select:221cf51b6d4e7893fec5"
+  ],
+  "src/lib/components/CitationsPanel.svelte": [
+    "color:03bed7ad460eb4deb4d7",
+    "color:19f352c7e7d43586ee1e",
+    "color:1bb02090f5977e5ebafd",
+    "color:239e22941a828b8e73ef",
+    "color:5376f44d284f65473f51",
+    "color:7dcd111d65b74b73170c",
+    "color:8cc6733135847c5aa196",
+    "color:ca5c78bcf9f414b63798",
+    "color:eb4af7b6792dabd30168",
+    "layer:bea203c0af4f23230eb6",
+    "radius:0cb50726e852f0fd6edd",
+    "radius:0f42ec396d019b29f86f",
+    "radius:1bcaed1c825172c7301d",
+    "radius:54a447fc1f7d0d090391",
+    "radius:82e7b88fd2a4db398fb0",
+    "radius:afef907fcc136bfa4718",
+    "radius:d59f632fe42cd2ddbd0b",
+    "select:f5626beeb447ecfada56"
+  ],
+  "src/lib/components/CommandPalette.svelte": [
+    "radius:029801cf5e2a56f99108",
+    "radius:31008eb10c6ca42354cd",
+    "shadow:14420dd11039ff6232c6"
+  ],
+  "src/lib/components/ContextMenu.svelte": [
+    "logical:0891d6e72e4457e97241",
+    "logical:8566f1d7238cdbaabba5",
+    "radius:36956f8e26a8af34443c",
+    "radius:8f2a566d9e63b86ab53c",
+    "type:589912c1a6897e4d544f",
+    "type:75467c24308e1b8a7db7"
+  ],
+  "src/lib/components/DictionaryPanel.svelte": [
+    "color:112a23536b637488a880",
+    "color:bb3fc707e89edbdfc838",
+    "color:de748a046d4957503d49",
+    "color:e61706f3242c876796e5",
+    "radius:2602434f6bb986139bce",
+    "radius:27ed360aca7b36e4db2e",
+    "radius:4cd3c795362c739b7ec3",
+    "radius:648efc8e21cc115ebfda",
+    "radius:733b4cee8d8c4086eb4d",
+    "radius:9391b5c95337a6a66308",
+    "radius:a9cb9d965cc2292e1ae0",
+    "radius:c251e29b2dc41ef5698d",
+    "radius:f8f26b26eda7ae24ce1a",
+    "shadow:112a23536b637488a880",
+    "type:15f355faf5be0a63e234",
+    "type:1630051d88b5f2163d33",
+    "type:1afe666150e473fef4dc",
+    "type:41f91637d98ac19f0678",
+    "type:49eb67f702758d0fabf7",
+    "type:5f4630a02660b80d5abe",
+    "type:6f4967d0a1d414582ae8",
+    "type:775de2e6690e22a43a15",
+    "type:a909e0e31441a25d484b",
+    "type:aa0531bd39069fecbd99",
+    "type:b835c894fe02d4280686",
+    "type:e8758d2d438c2936f77a",
+    "type:eccc7b61ba56622cde3e",
+    "type:f03b4bc01c8a315b483a"
+  ],
+  "src/lib/components/DockPanel.svelte": [
+    "layer:b66c67954b3db616c051",
+    "layer:eb1b5c6a6a4f3028bf1f",
+    "radius:88bf1a469a4efb2b63a1",
+    "type:277c8884443136770306"
+  ],
+  "src/lib/components/DocumentTree.svelte": [
+    "color:00a7dc0db75bb011ad9d",
+    "color:1314483615bc2cf45171",
+    "color:563b0a95ffb98d74fad4",
+    "color:96741aeaa59c82443da7",
+    "color:967a18be58bcdf1ed795",
+    "color:f754d56be8a852b6f4e0",
+    "logical:0031e1e54b88885469e3",
+    "logical:005d0b89d0c536ae121f",
+    "logical:0da8eefb39e341d1de3b",
+    "logical:3eb79a40bd0c303ede6a",
+    "logical:5b2136a350e5b7c1cb47",
+    "radius:14ce9af574898fc121db",
+    "radius:1a1e8574402b4c06d51b",
+    "radius:20e8bfd44aec459451cf",
+    "radius:21efcc9f49c9308927d8",
+    "radius:41434db99a4bee22b2a1",
+    "radius:42b2ad4e8a1ff5782533",
+    "radius:483434cbff684be02e9c",
+    "radius:68521d0da8c6136795c0",
+    "radius:7debaf7e17165bb0c527",
+    "radius:89b3c4bfd90918312bef",
+    "radius:a4bcb8544ef9f16d5d06",
+    "radius:d4a05359d4f8fe38cd2a",
+    "radius:ef0dd1a380df43fa5a73",
+    "radius:ef6474d13d7c17f70e23",
+    "select:5bb91203c81b28a5b7ed",
+    "select:5bb91203c81b28a5b7ed",
+    "shadow:1314483615bc2cf45171",
+    "shadow:89d16034add1c6cd0645",
+    "type:0ca8fb28c5ea79a22305",
+    "type:12342d6089882a261791",
+    "type:1a37614c7b9e0b870bfe",
+    "type:1afe666150e473fef4dc",
+    "type:1f673e537cdb64974608",
+    "type:1fd80e0736640335af4b",
+    "type:2bbeaf7d743899c95433",
+    "type:4affa1cfbd2c690bffb2",
+    "type:5cd6d9fccb63de620ad9",
+    "type:7024cb446915272e6d0e",
+    "type:8b10d19e232d5b28376b",
+    "type:af50645a8c949a60679b",
+    "type:b357a4b39ca950cdf631",
+    "type:bb59995d515542380b8a",
+    "type:c384a2cdf207782d4937",
+    "type:c5033eea8c03a4c1cd27",
+    "type:d5f94398a187cc2835a0",
+    "type:ee9766eb6b78e147fc4c"
+  ],
+  "src/lib/components/ExportToast.svelte": [
+    "radius:4cb15ded3576ea66ea90"
+  ],
+  "src/lib/components/FileListPane.svelte": [
+    "layer:a93227734912b27318ac",
+    "radius:0d122618fe8a38146679",
+    "radius:7d97601be5f817f4f654"
+  ],
+  "src/lib/components/FolderCardsHeading.svelte": [
+    "color:f754d56be8a852b6f4e0",
+    "type:0e3090e42ffc9d35825f"
+  ],
+  "src/lib/components/FontPicker.svelte": [
+    "radius:798db342014cc6f876de",
+    "radius:df80883e89d74000fce3",
+    "radius:f33f441446eaac31f19d",
+    "type:31512189d659844cb53d"
+  ],
+  "src/lib/components/Masthead.svelte": [
+    "layer:75efebd68a811cd3c515",
+    "type:5ed980d7f23f2985a50c"
+  ],
+  "src/lib/components/MediaSettingsPanel.svelte": [
+    "radius:9c24958ff217a7133fd2",
+    "type:d0d2fe03af6ccaa7fdd1"
+  ],
+  "src/lib/components/Modal.svelte": [
+    "color:0c9d4bce88b80ac9ea20",
+    "layer:6fca4c610cf6d337bead",
+    "shadow:0c9d4bce88b80ac9ea20"
+  ],
+  "src/lib/components/ModelPicker.svelte": [
+    "radius:035ccc12aae5baa57fc8",
+    "radius:47267718d3878faab79d",
+    "radius:5b42d705aa357274755f",
+    "radius:5fbeb2b02fee4251f12c",
+    "radius:901eea09861c11bcecc4",
+    "radius:e40c270908edf1e15dba",
+    "segments:f76e42fb19acb2145d9e",
+    "shadow:312537e44ea4ce851d3d"
+  ],
+  "src/lib/components/OutlinePanel.svelte": [
+    "radius:168ed9024f347317a122"
+  ],
+  "src/lib/components/PaperThumbnail.svelte": [
+    "color:394d6ce720fd35824380",
+    "color:c1a6c2216ad7b740764b",
+    "radius:6913935326b44b8b4bd6",
+    "radius:c61eefaa1c8fd394055d",
+    "type:4b0acd26b92fd47f0a41",
+    "type:827f8116847e8f39f0ff",
+    "type:c38cf08b0c0b72c45d3a"
+  ],
+  "src/lib/components/PluginFileEditorHost.svelte": [
+    "type:bcaa8556156b95019e23"
+  ],
+  "src/lib/components/PluginModalHost.svelte": [
+    "color:7d0d2ffebe7d47174ccc"
+  ],
+  "src/lib/components/PluginSettingsHost.svelte": [
+    "select:59873ff68baba0d8ea86",
+    "select:836bae0c8b4a5588100e",
+    "type:077c34beb7c19f786bc2"
+  ],
+  "src/lib/components/PluginToasts.svelte": [
+    "radius:168ed9024f347317a122",
+    "shadow:64232e435ed7b46d5d1a"
+  ],
+  "src/lib/components/PluginTrustModal.svelte": [
+    "radius:30d516e2e465abf6dc49",
+    "type:09d14a5666abb47c7833",
+    "type:f9446d6b736c63335759"
+  ],
+  "src/lib/components/PluginsView.svelte": [
+    "color:0db54d34da06fc14ec0b",
+    "color:53d5cb7ae2715f445455",
+    "color:9fb11d476e3727138917",
+    "layer:92b89e2f84830c5a8fbc",
+    "radius:33d27301a8088e56076a",
+    "radius:5843e1f35ed7311e9369",
+    "radius:b0de7f25b14b4e4a10fd",
+    "radius:b2aa0cafb811d26bdeba",
+    "segments:3d68a047c1d1026ffa0d",
+    "segments:6391146a9de647b11c68",
+    "select:02b1cc4a6eca3f1ea578",
+    "select:b779cf7462e7e39aba3e",
+    "select:df6f78f7777e73e23b27",
+    "shadow:8890830b9143bb8ee355",
+    "shadow:913301d88aaa9c83a4f3",
+    "type:077c34beb7c19f786bc2",
+    "type:33b0ed48d867305acd67",
+    "type:3953dee96b7d559161a6",
+    "type:49b0738303f1de5eec7e",
+    "type:52b5f27edeee2779ee00",
+    "type:613c1f419a7560aecc9e",
+    "type:61e5f264a41c75bf22bd",
+    "type:706ca4041af3783b9b85",
+    "type:80e39e5a6c19880be037",
+    "type:f8c34f6377abe8061c9a"
+  ],
+  "src/lib/components/Popover.svelte": [
+    "radius:e7ad5ed844cd1f409723"
+  ],
+  "src/lib/components/SchedulesSettingsPanel.svelte": [
+    "select:17955561d5a67ce63664",
+    "select:4d2e28a67ca89e714e4e",
+    "select:57adc4b11e2efd3cce06",
+    "select:a1a596112c53b04f5477",
+    "select:ba7fd3b88fd6c9151f19",
+    "select:dcd8553efbb3d2efdf53",
+    "type:c573252b8b3cde116fa2"
+  ],
+  "src/lib/components/SettingsView.svelte": [
+    "select:6a0170a7e76c812c7173",
+    "select:ed7ca22dd4e65115304a",
+    "type:c573252b8b3cde116fa2"
+  ],
+  "src/lib/components/SidebarUsage.svelte": [
+    "radius:2764ec141b6d63d3575a",
+    "radius:b842888429070cf8f9fe",
+    "type:588a8c17627522adb140"
+  ],
+  "src/lib/components/SkillFiles.svelte": [
+    "type:c573252b8b3cde116fa2"
+  ],
+  "src/lib/components/SkillKinds.svelte": [
+    "radius:a81b65592ea591aa076c"
+  ],
+  "src/lib/components/SkillMarketplace.svelte": [
+    "radius:a6794c4e881c2a40f5b9",
+    "type:45e84bf44e45705ab71a",
+    "type:70531295dcba41dd6b87",
+    "type:c573252b8b3cde116fa2"
+  ],
+  "src/lib/components/SkillPreview.svelte": [
+    "type:a6fc5f74927088ff4250"
+  ],
+  "src/lib/components/SkillWriter.svelte": [
+    "type:747066bce1f4cdd3da2d"
+  ],
+  "src/lib/components/SkillsManager.svelte": [
+    "radius:1ec5b49d4471e945ddc3",
+    "radius:1fa945ef9a64c4c53189",
+    "radius:9007b41e9358126bcb76",
+    "radius:a7d7b7f65f9eaf6582a7",
+    "segments:2aac6bd4adf3a6484ee6",
+    "type:7b3c254cb17ef091aa34"
+  ],
+  "src/lib/components/SkillsSettingsPanel.svelte": [
+    "radius:e8b8698fad58cf0f0c92",
+    "select:860afda6a89cb2508ea5",
+    "type:45e84bf44e45705ab71a",
+    "type:bd2b278d52d2f17ba292"
+  ],
+  "src/lib/components/SnapshotPreview.svelte": [
+    "color:6f4599851e7d69feae39",
+    "color:9d91bb5dd5ef63468f45",
+    "color:9d97d8953d648b4d1441",
+    "layer:6fe3664b66ea8605e71f",
+    "radius:087cbc3f8bd2967c563b",
+    "radius:62bf2e88a4725fc6fd43",
+    "radius:8c65e722753cd5411a1e",
+    "radius:b1937f1cf0e88db3ed49",
+    "radius:c1e4788945ecfb9c159d",
+    "segments:07ddb8d24409ec1695b2",
+    "shadow:24430edfa05e1cbc1cc4",
+    "shadow:3b578454a4b5920d28a8",
+    "shadow:3d8337183413337c3a17",
+    "shadow:69da02930507afc6cab4",
+    "shadow:6c37e534a1eabcd8eff6",
+    "shadow:6dfce1f5a67bf113890f",
+    "shadow:6ebc125555bb9e882810",
+    "shadow:76a2f8eb895a6f608dcc",
+    "shadow:b080a8b15810fef68d47",
+    "shadow:c5630dfc45f598042a5c",
+    "shadow:d0112d8c499051e280fc",
+    "shadow:efcec7e016dd5ec767f9",
+    "type:05632c3bb3a01a920461",
+    "type:34219ff573d71a318bbf",
+    "type:3aae475711314beb2d98",
+    "type:5b78bba59fd18dfb9120",
+    "type:691328b4ab29961a0134",
+    "type:6e607fc560c3370d2554",
+    "type:7abf56826e06f2a1e529",
+    "type:822a27a58f9580615b11",
+    "type:907b5b03d00bd0765c43",
+    "type:94811a63befbe28b5ef4",
+    "type:b903f7f9ec5f3c134e8e",
+    "type:bf1462a3629492d813f6",
+    "type:cdc2415e607059fc3113",
+    "type:da3cd43abd8502404a82",
+    "type:e1df2063d76235177725",
+    "type:ec5d83633c79cd20c06b",
+    "type:f30e1d1f0eb6164257c2",
+    "type:f5e22b8459c9ce2fc76c",
+    "type:f9380e0f88fb4fb49412",
+    "type:faca63f0056a00903558"
+  ],
+  "src/lib/components/StarterDeckPopover.svelte": [
+    "type:79cd8ccab7b9e34955e5",
+    "type:818768329ca52501d78f"
+  ],
+  "src/lib/components/StarterStrip.svelte": [
+    "color:2c776d5600dfb4563009",
+    "color:3ff32a233f85fa8e194b",
+    "color:6d378ec58075de3a937b",
+    "color:72a5d6dadc036e8d0274",
+    "color:84356840456e83a2ab69",
+    "color:e9345e0cd6ba840ba970",
+    "radius:6b172a84a327641d9c46"
+  ],
+  "src/lib/components/Status.svelte": [
+    "select:a435b5650f8aa0e9af50",
+    "shadow:327d4dfd21f46652b348"
+  ],
+  "src/lib/components/ToolbarTabs.svelte": [
+    "color:7823a2dba9dc03f597ce",
+    "color:9b4e5236a522cd058916",
+    "color:9c541a8ff76418c547c5",
+    "radius:4c4a8a5bd8c5d0570b0b",
+    "radius:6fc184deabd35e0a1bf3"
+  ],
+  "src/lib/components/benchmark/Arena.svelte": [
+    "radius:f33673ed0b762bb238b0",
+    "shadow:70f1094d7f6f8a018198"
+  ],
+  "src/lib/components/benchmark/Inspect.svelte": [
+    "color:18917541950c8699210e",
+    "color:edf83e8c0aa185592ac7",
+    "select:7b777ba9cfaf7a22b304"
+  ],
+  "src/lib/components/benchmark/SetupPanel.svelte": [
+    "color:2777a9ad03acdc9a1898",
+    "color:f785a6e0547bb7ef4190",
+    "radius:e6764c5e9cce767b9a05",
+    "segments:2579307b8fdd7c411bf7",
+    "segments:dc15920a0a118d750b1d",
+    "select:47d7134a719944082885"
+  ],
+  "src/lib/design/DesignAIImageEdit.svelte": [
+    "color:12efa7c105d6d1476d75",
+    "radius:dc263fe9c5e61cfe8e6e",
+    "select:08d62daa19206f2ed4fe",
+    "select:217263a9b1fbe42eb55e",
+    "select:5b963a9a669abd02cd78",
+    "select:8f6afa0b31c4099a68f0",
+    "select:cbe099294816eaa08334",
+    "select:db548e9ac306afd59751",
+    "type:443164a730086451024f",
+    "type:60b7b3457a9ea5e96002",
+    "type:8d30c2588b519340ac67",
+    "type:8d9b5c5852342e14a0fd",
+    "type:bdc0b3c8224ed852a7e6"
+  ],
+  "src/lib/design/DesignEffects.svelte": [
+    "radius:778c96a62840ef2f4d0b",
+    "type:030f1b2533e34c53da67",
+    "type:1a65f350e57dcf85b795"
+  ],
+  "src/lib/design/DesignExportModal.svelte": [
+    "select:594c751712b6c87c9653",
+    "select:c1121f56ade3cda9e864",
+    "type:95f355f5d2a80bf59782"
+  ],
+  "src/lib/design/DesignImagePicker.svelte": [
+    "radius:4821935e87ec5999698e",
+    "radius:cf5519845551ebf6ff24",
+    "radius:f96620ea08c05ba21c16",
+    "type:57cf8d8457ac69445770",
+    "type:61024646478cacf06c13",
+    "type:b4c244e9d96450b49024",
+    "type:d149617d5a04f426bf85"
+  ],
+  "src/lib/design/DesignInspector.svelte": [
+    "select:f5ff6230c58b2155476f",
+    "select:fd32d4ec64fb38cba07b",
+    "type:05bb5129e03cdc9403a4",
+    "type:264fe5de0acfb2748a27",
+    "type:60b7b3457a9ea5e96002",
+    "type:6f4af35a63fe83d96bdb",
+    "type:a91021e293c7786b1ad1",
+    "type:f33e9144df6f964248ea"
+  ],
+  "src/lib/design/DesignLayersPanel.svelte": [
+    "color:51b607961d300feb52bd",
+    "layer:46ed98f21aa655a9c440",
+    "layer:980b66ccc52e16bb47b2",
+    "radius:c2e6531972e9d033a215",
+    "shadow:51b607961d300feb52bd",
+    "type:20636957846469d88db9",
+    "type:9e60e994ecdd3631fa00"
+  ],
+  "src/lib/design/DesignMaskBrushModal.svelte": [
+    "radius:a3b0138c354e8827559c",
+    "type:dc04f7ffe9ea7bf57299"
+  ],
+  "src/lib/design/DesignMaskPanel.svelte": [
+    "select:1b102533305070b74fc0",
+    "select:5d6f4b4e85ad3fa26580",
+    "select:ba0ba5dc672f97ebf591",
+    "select:edbb9dc286bf51dace29",
+    "type:60b7b3457a9ea5e96002",
+    "type:d9ffa76f6cb488944e3f",
+    "type:f33e9144df6f964248ea"
+  ],
+  "src/lib/design/DesignPickObjectModal.svelte": [
+    "logical:6e43264b4c86e03fc44a",
+    "radius:5ed61060e929ccd3845f",
+    "radius:8a9de8285e6c30e1cda8",
+    "radius:a3b0138c354e8827559c",
+    "type:2ca5801b0dbb3a1c07bf",
+    "type:dc04f7ffe9ea7bf57299"
+  ],
+  "src/lib/design/DesignStage.svelte": [
+    "color:ad4d67ac4d5e5f02e9d2",
+    "color:bcdd625a3e20058aa1cc",
+    "color:c3fadc0ae18e71bd05f0",
+    "logical:6984f87c80b95e5bdb46",
+    "logical:ac206fbfdbddbc30cc63",
+    "logical:ae55a8910c85ece8407e",
+    "logical:b6cf5a033f10d98eaccf",
+    "logical:bcf08095304a63f9e607",
+    "logical:eb4c39cd58ab94966ec0",
+    "logical:faa502815b31e0bc2eae",
+    "radius:1efd9ee3e53e93394d2a",
+    "radius:63ae6ba49692a86fe43b",
+    "radius:7634b4ad39ed0d5844f1",
+    "shadow:ad4d67ac4d5e5f02e9d2",
+    "shadow:c3fadc0ae18e71bd05f0",
+    "type:1461627d7bbf4340325d",
+    "type:9c5bca7b85bf46beaf46"
+  ],
+  "src/lib/design/DesignToolbar.svelte": [
+    "type:c204215327212dcd3fda"
+  ],
+  "src/lib/design/DesignWorkspace.svelte": [
+    "type:87846cd7637e4a9061eb"
+  ],
+  "src/lib/editor/CitationSuggester.svelte": [
+    "logical:b553042506cb8d5706e5",
+    "logical:da3b32124864397e2031",
+    "radius:0f017c6616f68127f6ae",
+    "radius:82e7b88fd2a4db398fb0",
+    "radius:b14350cbfa52f8969570"
+  ],
+  "src/lib/editor/FormatPopover.svelte": [
+    "color:4ed9016b323c507cb54f",
+    "color:94c2d0e6028a982aa557",
+    "radius:141340e84ab8b1933ca8",
+    "radius:f062208f83e92ca3ffee",
+    "select:088f141f184e0f2aeabd",
+    "select:0f5dbd51652e77babd24",
+    "select:1563191603cef7c4ff7a",
+    "select:4c9a39400d6ac2f6f2a2",
+    "select:85e879fe827432a31fca",
+    "shadow:4ed9016b323c507cb54f",
+    "shadow:6944f540e1ed6529e94a"
+  ],
+  "src/lib/editor/InlineSlip.svelte": [
+    "color:0959e8d39fb21039f2c7",
+    "color:22f722b5c9752bd9b357",
+    "color:91a3fec201d50bc1753b",
+    "color:b434bfb9fabe6d378ded",
+    "radius:0995705428c2822d611c",
+    "radius:0a9a738510350e9bc9cd",
+    "radius:0eb4178cd0d3c7b478de",
+    "radius:2ac638c3fd5caea38b3d",
+    "radius:364db7eb9ca1c9580e79",
+    "radius:889eba011cc7fcfa8342",
+    "radius:a410d144f5f21d1e0a05",
+    "radius:ccdf5853b03c2fa9085e",
+    "radius:e10abaa9ab5b0248a32f",
+    "radius:e7cf281c0ac11a1a4056",
+    "select:3b6338529dfa834bb023",
+    "shadow:0959e8d39fb21039f2c7",
+    "shadow:22b83370c47fe392fc61",
+    "shadow:7f8817b8f137ae3b48c4"
+  ],
+  "src/lib/editor/PageSheet.svelte": [
+    "color:ca794b0d64abf981a765",
+    "color:f5e27554e28a090f1843"
+  ],
+  "src/lib/editor/PluginHoverCard.svelte": [
+    "color:faa4502de4f9263f60d1",
+    "logical:32261c8d92ce72c81cfa",
+    "radius:782e5da56c731dbeaad5",
+    "radius:796fbfeed37d62197f10",
+    "radius:f016ce574c103af411fd",
+    "type:08e2afa27e2400905d0c",
+    "type:c0201c77e3f1f744d816",
+    "type:e3a1df181f8cfcab74fe"
+  ],
+  "src/lib/editor/PluginSuggester.svelte": [
+    "logical:1816697851beddd74215",
+    "radius:0f017c6616f68127f6ae"
+  ],
+  "src/lib/editor/SourceEditor.svelte": [
+    "type:3fbc98940ea0ee430d96"
+  ],
+  "src/lib/editor/TableEditor.svelte": [
+    "shadow:af5e98797fa7d469bb97",
+    "shadow:f5daf7a18fd6ee11d268"
+  ],
+  "src/lib/editor/ThaanaEditor.svelte": [
+    "color:0895433d6677c74e24c6",
+    "color:123f2e4ad5ff26cccb98",
+    "color:4f5a9bdec175bf54557d",
+    "color:586b274d056f814e7503",
+    "color:70fd2dad3892d8c2028b",
+    "layer:9ade723549abbbe7dca8",
+    "logical:07319698ed2ed0239811",
+    "logical:16b190d33f84ff1c54eb",
+    "logical:16f384b300bf110c71fa",
+    "logical:19a340c0224a7ea4f058",
+    "logical:3d13181bc91b933724b2",
+    "logical:4fd86dd96655b7992c47",
+    "logical:50892ba6b2edb7d38453",
+    "logical:59ac28496530eaae4d28",
+    "logical:6334d0e6645fe436e02f",
+    "logical:6b8716312e3432270c94",
+    "logical:6edf4bd74f021d6bcf10",
+    "logical:7be4b01e8aee0418b226",
+    "logical:815640e88864476bfc72",
+    "logical:9ff79565c277abcc0cd4",
+    "logical:bbfe29e9a850781b7b9f",
+    "logical:d5ed76d41ef078274804",
+    "logical:d6b1f8ca81b8244b9de2",
+    "logical:dc0e3c17649b3162b4b9",
+    "logical:e1ab391500766faef15a",
+    "logical:ec9f6a0b20df53814ca2",
+    "radius:061ab3ce95e4f3cdafb9",
+    "radius:183f023e4600105e4d57",
+    "radius:1cbe9a61a14b83c8d8d7",
+    "radius:21c96ea5053f727a61c6",
+    "radius:3b5c65bcfe57d717baa8",
+    "radius:4ac8ea4d027de2ce1f9e",
+    "radius:5bcbcff609c0036b2a30",
+    "radius:b757ee3213c96ff60cb6",
+    "radius:c5dbddbd4ebb42386a93",
+    "radius:ef28c5e098397fa846bc",
+    "radius:f1f99189f5fcd6e01ffa",
+    "shadow:089c691bae762484519f",
+    "shadow:0bfe9dfb808a282457a6",
+    "shadow:5e9936cc60d9cb30de15",
+    "shadow:8c5807b57e738c243a7e",
+    "shadow:bc17a562462941694ec0",
+    "shadow:ea6adab0cb4c75ea437e",
+    "shadow:f96ed9c7c10212dbd31f",
+    "type:30646eaa4f4bc0c20c69",
+    "type:c95b92165912a6f13a56",
+    "type:ceafdf1c1371327dc185"
+  ],
+  "src/lib/htmlDesign/HTMLDesign.svelte": [
+    "color:fdf616e87aae5bff407b",
+    "layer:a4e937e95692743ebf9e",
+    "type:97a239bd4b8108495a82"
+  ],
+  "src/lib/modals/Conflict.svelte": [
+    "type:32daa5c1f0f7ebb9bc8e"
+  ],
+  "src/lib/modals/MCPSetupModal.svelte": [
+    "color:359ecfe3cc621c77b1eb",
+    "logical:d8560ea7093fb59b2cfc",
+    "radius:691c2350c1b15530ad38",
+    "segments:0c57317e4ac2bf5ea3f9",
+    "segments:c2c2259033b39249f8e4",
+    "shadow:1fd36ca83e6ce86c94b8",
+    "shadow:312d588aadf98c90d04a",
+    "shadow:359ecfe3cc621c77b1eb",
+    "shadow:99eeed0a55cc810a8102",
+    "shadow:9c6f0bab1a0f3116a5d6",
+    "shadow:f20f9152bbb1cef452d4",
+    "type:67f54a67146811a3ff12"
+  ],
+  "src/lib/modals/MailMerge.svelte": [
+    "color:fcf518674c3f8687f91b",
+    "radius:2dab0489ed26dc964cc6",
+    "radius:30ba6fc81b1e20a8a0e8",
+    "radius:37add19e148c71f03357",
+    "radius:4bc899561b595a9857b3",
+    "radius:88beffa54336e879e662",
+    "segments:32fc4f562f120eb3bb59",
+    "select:242af501edd214e8dbd3",
+    "select:6ced4149906a436699eb",
+    "select:74ff9e0bbdc2fbfc248c",
+    "select:7e09849f94004cef7d9d",
+    "select:9c075040331c4fe5e129",
+    "select:a8a03c0a659836e81c10",
+    "select:fdf80382c68da20ce5a4",
+    "type:0c73f1b7accb0fee86b4"
+  ],
+  "src/lib/modals/PageStyles.svelte": [
+    "layer:8234136e2ac0f2a1a631",
+    "radius:5ea6141de719c7c49a4b",
+    "select:7333b8b3b7184b327a8b",
+    "select:df956db5dba88d516f78",
+    "shadow:ec54ed78bc9ed47a7fb2"
+  ],
+  "src/lib/modals/PhoneSettings.svelte": [
+    "color:da179a21fa9baf9c3ec2",
+    "radius:a7e179cbcd3047284a07"
+  ],
+  "src/lib/modals/ReferenceModal.svelte": [
+    "color:01634f4608321f22e8a4",
+    "color:91d39325507f184f22d3",
+    "color:c8f8f227a6601b3bd96c",
+    "color:d6483fba7ff9653f1177",
+    "layer:8234136e2ac0f2a1a631",
+    "radius:82e7b88fd2a4db398fb0",
+    "select:419e96caf22d865f65d6",
+    "select:756d0b592e93c9dab96b",
+    "select:9f105762439974b06704",
+    "select:d206010746a2bb7d9021"
+  ],
+  "src/lib/modals/Setup.svelte": [
+    "radius:a64dfbd257cf587b6e3a",
+    "select:66628e7c439339cbc146",
+    "select:b55c6f2c4ae45ef22e89",
+    "shadow:f6b639553fff6a781ffd",
+    "type:02f6dc0e76af5047c7a5",
+    "type:63552a95dd0ebc425d17"
+  ],
+  "src/lib/modals/StyleProfilePicker.svelte": [
+    "select:1f79bb9ec7224ef2c450"
+  ],
+  "src/lib/modals/Templates.svelte": [
+    "shadow:57f44c3cfcf64f628c55"
+  ],
+  "src/lib/popovers/ExportOptions.svelte": [
+    "color:114512dd67168a94ac55",
+    "color:300c2e5695a226e8142e",
+    "color:601596e07e95f3cb0d76",
+    "color:71ea7ac3374265af907b",
+    "color:807b40a6308131c95a5d",
+    "color:8d1843ab549c3fca1515",
+    "color:cdbe45430f79fe6ae372",
+    "radius:042bd3eb2ece85b7e53f",
+    "radius:bafad33221a6de3325e4",
+    "type:04fa6059d0e279e82f06"
+  ],
+  "src/lib/popovers/HistoryOptions.svelte": [
+    "color:226986bf857c0f52cc5c",
+    "color:cc911ba9e8e2ac8b1cbb",
+    "radius:7834a657abf283ca74ff",
+    "shadow:ba8a3e9e07f6124ee789",
+    "type:719ebec34193f41f9487",
+    "type:9c0e6f696000cd5062b1",
+    "type:befb136b15f1e147d128"
+  ],
+  "src/lib/presentations/AudienceView.svelte": [
+    "color:2a3e0857602749f734a3",
+    "color:66998e1e69a7d1240099",
+    "color:c6f4991c6dc0baa14d2c",
+    "color:dcfac3c18953ab0b3844"
+  ],
+  "src/lib/presentations/DesignCheckPopover.svelte": [
+    "type:6e504cc7910ee41e5abc"
+  ],
+  "src/lib/presentations/DesignPanel.svelte": [
+    "color:42f944b7b5125618018b",
+    "color:98b429f31bff1bcbaa0b",
+    "radius:337c0ca7906fe10fec6e",
+    "radius:4bc7721a1a77e92def64",
+    "radius:6858882c7b7747086e46",
+    "radius:7d46b7aca3e136efe486",
+    "radius:7d61f9aba987523b22bc",
+    "radius:a5654ee8b49cf6bd32ea",
+    "radius:bcc5747be8b447eb1821",
+    "radius:f0a6dd0517d824f7faed",
+    "segments:85d23d987c3ab16d66c8",
+    "segments:a3ba4ebbe8c89d6a0ecc",
+    "select:66ff7d7475455f7153c2",
+    "select:82a043212d8176b975a7"
+  ],
+  "src/lib/presentations/PresentMode.svelte": [
+    "color:2a9f7ab926eb88759b05",
+    "color:355947d8721fab72d371",
+    "color:3a026143fb91aeee3600",
+    "color:4c6ea766cb1e0e3a72ba",
+    "color:8bd021a9aedcc09b6233",
+    "color:a4ef1bc27a672b8eb00a",
+    "color:ac56f1977bcddc16576b",
+    "color:bc7e174521e4daa05167",
+    "color:c549f7725b96530c444c",
+    "color:c6f4991c6dc0baa14d2c",
+    "color:cc360251f64bebff3f2a",
+    "color:cfd56d811dfe882b47d1",
+    "color:dcfac3c18953ab0b3844",
+    "color:f4da56454b5d26b8ccec",
+    "layer:68de486abab360a8ea95",
+    "layer:d502f50146957cd869c8",
+    "type:51220271a199095539b6",
+    "type:7d756e6cd11b0e25cf58"
+  ],
+  "src/lib/presentations/PresentationWorkspace.svelte": [
+    "layer:09b2a2ab27ac2e6efe34",
+    "radius:06b95431b903801bd13d",
+    "radius:2cb817a1c46e28788ad7",
+    "radius:40c8ef7e7089cd2a4d85",
+    "radius:567750b458054ef2badc",
+    "radius:6212edac3ee9704f5822",
+    "radius:678b0eeb7c43e0a9c64e",
+    "radius:849513646152c2a06127",
+    "segments:768fab6b2170a9e19ed2",
+    "select:03b2f8c24c1cd1d89cb3",
+    "select:077175d10073958e70a8",
+    "select:21d890bd4b2b920aeb60",
+    "select:249c5153f2457caa7a26",
+    "select:3492276d31a76fe57090",
+    "select:550fbf3efdffa95a186a",
+    "select:befc9cec661363ca299e",
+    "select:c34a6039eb8d7c8c54b0",
+    "select:d268909369fcabb7b3e5",
+    "select:d91b824e6bb3586ae18b",
+    "shadow:f265f343de3af483d296",
+    "type:01add7252e56ad376143",
+    "type:f5ee296d7cb93d0fad07"
+  ],
+  "src/lib/presentations/SlideCanvas.svelte": [
+    "color:094bf22d9d8f1b2b88bd",
+    "color:4d42da6ebe8e4ec16edb",
+    "color:c5422654b91c30cf9f75",
+    "layer:52ada0bb9caa49f596f0",
+    "layer:60b22ec85ccf0e887621",
+    "layer:c4c738fbe1b92edfa51a",
+    "logical:442d352cd074d7ecc19a",
+    "logical:8a7bec278557d4667a8b",
+    "logical:a38d466663216e93aac2",
+    "logical:d48cbc2381677d9f7a31",
+    "radius:29b44ab46cfaa76ae5c6",
+    "shadow:4d42da6ebe8e4ec16edb",
+    "shadow:c5422654b91c30cf9f75",
+    "shadow:ef8bc8611050c9d4852a"
+  ],
+  "src/lib/presentations/SlideView.svelte": [
+    "logical:7a0f7bc5d20a6eb5f0b6"
+  ],
+  "src/lib/recorder/PreviewStage.svelte": [
+    "color:0cbbba1c0f009777ad99",
+    "color:83381bdb3002855723ed",
+    "color:a13ed5092154544e7bab",
+    "logical:8057871393a459eac13b",
+    "radius:54a447fc1f7d0d090391",
+    "radius:afbbd60a0c090d0165b4",
+    "type:17b4d042e2cee83eb201",
+    "type:317a337a1df6587dc74b"
+  ],
+  "src/lib/recorder/RecorderSidebarPanel.svelte": [
+    "color:12dbd4bb419c02cfc40a",
+    "color:c98684146781a084d018",
+    "radius:6b2a43644252a618f48f",
+    "segments:337b0dbcb0d142faaed5",
+    "segments:5642438415b7422ab5ab",
+    "shadow:12dbd4bb419c02cfc40a",
+    "type:1bada082722c33505143"
+  ],
+  "src/lib/recorder/RecorderStudio.svelte": [
+    "color:b06bd8ad38b4ce6ff882",
+    "logical:26217c0aeac1907ed3e9",
+    "radius:55186f523322d55d8a48",
+    "radius:586fdd4e493a9f80721d",
+    "select:9359d58e96010b74a558",
+    "select:9f6aaa5a7e146425502b",
+    "select:ac92108a105c6b674972",
+    "shadow:5583c6d22a7cced280a2",
+    "type:1eef0935312ac645c552",
+    "type:4b5af78f74afc6a54758",
+    "type:65741dab2ae2de36eb65",
+    "type:a658098a767d61af94c9",
+    "type:ad4d40470631b6a1b85d",
+    "type:b4aee61cb7a609afd0c5",
+    "type:d8969c426952338498bf",
+    "type:dee24a7f21418110946f"
+  ],
+  "src/lib/recorder/TimelineTrack.svelte": [
+    "color:6b96210659d3b9dff4a8",
+    "color:6c181daf98561f27ea0f",
+    "color:de455a4b79bf38336c3d",
+    "layer:8915d5bdd6232227601c",
+    "logical:289b3cbb823d4c944f6d",
+    "logical:290cefe07d6345b5e3bf",
+    "logical:2b0fced8ddee29e7a27f",
+    "logical:43834c520994802c6c9f",
+    "logical:9678fe6735480030dda1",
+    "logical:f94185c8725da0b16722",
+    "logical:fda52cd7dccc2c0b1580",
+    "radius:4a6d2594330154f8bc5d",
+    "radius:f4214d4a410a46d865d7",
+    "radius:f9a95c757773894edab0",
+    "radius:faf76dee21b9306ee106",
+    "select:67894c514ed31706b522",
+    "select:91c4b45b98cc9022c5ae",
+    "type:078e4081d82853b706e7",
+    "type:3f36d541fdb6d76bb48c",
+    "type:9e5ff7dbbcb87e9f7c27"
+  ],
+  "src/lib/spreadsheets/AnalysisDialog.svelte": [
+    "select:8bd40b3e77a72cee1053"
+  ],
+  "src/lib/spreadsheets/AnalysisFields.svelte": [
+    "select:0459991fed9eebfd1322",
+    "select:153799acc634597075e1",
+    "select:1576c20e0e8b8dc0c078",
+    "select:1da55b95efc9a6ca38cb",
+    "select:2aeda3687bce7452d3eb",
+    "select:430ca173a55d6e115806",
+    "select:44ffe44986659f3a0469",
+    "select:4ecf217e55497395e214",
+    "select:bd9f1daf3d1837fed97c",
+    "select:bf8491683f1861393eee",
+    "select:cc678f984fe90ff3642d"
+  ],
+  "src/lib/spreadsheets/AnalysisMatrix.svelte": [
+    "color:64e8f82524f24b8c2a94",
+    "color:bea2615d90ede866883d",
+    "layer:bc139abab0287803e7dc",
+    "layer:d9db6beb46247f6cf211",
+    "logical:28af3022f3365ad9272b",
+    "radius:62cfbe5b7af75d3c01ab",
+    "select:25b7df2ba8599a5e9ba1"
+  ],
+  "src/lib/spreadsheets/AnalysisResults.svelte": [
+    "layer:0fee999c003b49bd46f4",
+    "layer:7ca616553f51f6a59745",
+    "select:8dbf61e1b6291dd63c47"
+  ],
+  "src/lib/spreadsheets/ChartDialog.svelte": [
+    "select:34db85b448a3681b6468",
+    "select:41528745d4cfefaeebc6",
+    "select:83ecdb7858853cb2acd2",
+    "select:86eaabea3359c05e4d95",
+    "select:887c31404299acb4c547",
+    "select:b88892d5ca153ba798b7",
+    "select:c2a04f07394d9d0a1d4d",
+    "select:d301f23c6cc85b4a3a1c",
+    "select:eb358bad12ef87fb4ea5"
+  ],
+  "src/lib/spreadsheets/ChartExport.svelte": [
+    "select:1f1c1f3758f75bd14a53"
+  ],
+  "src/lib/spreadsheets/ChartScaleFields.svelte": [
+    "select:3f31b6f54b7871be1d1a",
+    "select:a8870abca921841264a4"
+  ],
+  "src/lib/spreadsheets/ChartStyleFields.svelte": [
+    "radius:b71d34a5b850c51ee701",
+    "select:299d3f71ccd5fe40721c",
+    "select:c976c05aaa78b55474c0"
+  ],
+  "src/lib/spreadsheets/ChartView.svelte": [
+    "color:2da51ce0308edd1351c2",
+    "color:31dd8f3095beeee62a84",
+    "color:d3a044649b6b13ad1ddd",
+    "layer:0fee999c003b49bd46f4",
+    "radius:af932e2c9c8538e647dd",
+    "type:98075cb369e9bfa45548"
+  ],
+  "src/lib/spreadsheets/DashboardDialog.svelte": [
+    "radius:6f0f023ea6c524f5dd29",
+    "select:4b7a829eab689dc033d0",
+    "select:b94c41d681f7cb22719c"
+  ],
+  "src/lib/spreadsheets/DashboardView.svelte": [
+    "radius:160e46f91cca24f0c01a",
+    "radius:cd8997a64931eb1a4435",
+    "type:1488b86b35aaaad2a9ac",
+    "type:d57f04d5b2febf55aff5"
+  ],
+  "src/lib/spreadsheets/DistributionFields.svelte": [
+    "select:4f12c025143541ba5272",
+    "select:9e638563a613f514ccd8"
+  ],
+  "src/lib/spreadsheets/DistributionView.svelte": [
+    "type:5f51fb3eb4214ec1d833",
+    "type:c0cb9bb8c559147f1dfc"
+  ],
+  "src/lib/spreadsheets/FindBar.svelte": [
+    "layer:1b3b234bb27fae1882af",
+    "radius:b8536f08fdeb0b684e46",
+    "radius:e2b1e12900bf7ef5e22a"
+  ],
+  "src/lib/spreadsheets/ForecastFields.svelte": [
+    "select:2b2f5e4d9e21ee4e483f",
+    "select:4b1c1ba60f99200fcd91",
+    "select:75b6ad61087ad26cac7b",
+    "select:8d1d20006362016f13cf",
+    "select:97291823215320e9b156",
+    "select:9a21b6a3e99181e9d3b2",
+    "select:b1c89c91229dda336012",
+    "select:c4b27706735e051fde34",
+    "select:cd0abb2052ea0a34398e"
+  ],
+  "src/lib/spreadsheets/ForecastView.svelte": [
+    "color:11ed3ac936aab7dc4fcc",
+    "color:666feaa819a24cdd7f3a",
+    "color:d5c2780d9c1683d3cebc",
+    "layer:0fee999c003b49bd46f4",
+    "type:0e5fc04b3bcf3f3d98aa",
+    "type:971831f2c1ce941e88f3"
+  ],
+  "src/lib/spreadsheets/FormulaAssist.svelte": [
+    "layer:87fd8c1f326be95f83e0",
+    "radius:85ea1072ada8805a06c8",
+    "radius:e5fe6f4c8e8571790e4a",
+    "type:3a8f4b4cc3f49622e8b6"
+  ],
+  "src/lib/spreadsheets/GraphFields.svelte": [
+    "select:285ec1c322e5dd03a510",
+    "select:500f90373c83a426f5e1",
+    "select:500f90373c83a426f5e1",
+    "select:5b616fb1b65cc298ab51",
+    "select:7cd7cf1be80a46896c23",
+    "select:bf7921dfe9b9797ad3b3",
+    "select:c0b34eded43eaf7e36af",
+    "select:ed34be332daf3fbd5cf1",
+    "select:ffb9fd168c117ed44835"
+  ],
+  "src/lib/spreadsheets/GraphView.svelte": [
+    "color:065f32721ed716bed446",
+    "color:60f5462c247281df9ccb",
+    "color:89bcf0e4f642ed81591e",
+    "color:8c3ebd01e3814bcadd44",
+    "color:c824951b088fa700b0c3",
+    "layer:d9db6beb46247f6cf211",
+    "type:12f9225073504fe87760",
+    "type:4ff6abbe10809e185fff",
+    "type:6e733be5ab07d51c6a18",
+    "type:d3069c72010562299e8b"
+  ],
+  "src/lib/spreadsheets/Grid.svelte": [
+    "layer:6ddea360358b9d416e88",
+    "layer:857606f48e59ce23a7cd",
+    "layer:92524644b8763eb657ed",
+    "layer:b66c67954b3db616c051",
+    "layer:e93e62de732006740929",
+    "logical:50ecb46bcd6e8ac31c8f",
+    "logical:6fb99f3848d5ee18a58b",
+    "logical:8b8c1bb5e58c12357129",
+    "radius:aafd41d3fe8ecb17a068",
+    "select:3549e1ddaba4a167a4c5",
+    "shadow:a8c16b3667d27a877323",
+    "shadow:b99cc405318d1abee8a5"
+  ],
+  "src/lib/spreadsheets/HierarchyFields.svelte": [
+    "select:104f4eb79f9bec91b697",
+    "select:2eaa992153555e8d1bc1",
+    "select:cc0e7501eddd86d61ce8",
+    "select:d20bbc3dd8e9f1844607",
+    "select:daefcdb5beddb7efb594",
+    "select:fd4c40afd259814ef2dc"
+  ],
+  "src/lib/spreadsheets/HierarchyView.svelte": [
+    "color:b6d8d919b3cb79f90433",
+    "color:c0c0041b29fbd4247e72",
+    "color:d747669515cc8ed1c496",
+    "layer:0fee999c003b49bd46f4",
+    "type:3fc57c411b032ddafb07",
+    "type:601997dae6407ede2cca",
+    "type:9c5e02b86022e9a606d1",
+    "type:bfa4d9060c7f7803d4a7",
+    "type:c925b5cf29cc23841f46"
+  ],
+  "src/lib/spreadsheets/InferenceFields.svelte": [
+    "select:0b0e559e714a1062d054",
+    "select:1196bee1313f394a292f",
+    "select:1fac986c3b6038974126",
+    "select:2d1356264b622f56e718",
+    "select:2d9ab162dca321e1a600",
+    "select:4b239cf8d1bc916e7bb4",
+    "select:5b7aed5f97d6e2fedbc9",
+    "select:6cb1062bb91cb86fadbf",
+    "select:6ee9e1117076a3aa3400",
+    "select:6ee9e1117076a3aa3400",
+    "select:7365f4b6eabdd1c16bc4",
+    "select:93dd9b5bf303324bc933",
+    "select:dbe273917480fda85b17"
+  ],
+  "src/lib/spreadsheets/InferenceView.svelte": [
+    "layer:0fee999c003b49bd46f4",
+    "type:529b36c897d775154743",
+    "type:63725b917b646fb87934",
+    "type:eba82f71c35b0b5c91bb",
+    "type:f37680c0f381d2bebb49"
+  ],
+  "src/lib/spreadsheets/MapFields.svelte": [
+    "select:011058922ff66057a17e",
+    "select:2365f2aedc613a33801d",
+    "select:2826fd699f18e261807e",
+    "select:2c03145e4bd377d70dec",
+    "select:301b3571adc31aed2ca1",
+    "select:30b3f05cee6c3348a44c",
+    "select:310aff2eba152207a5d3",
+    "select:5584aef562a5d83f09da",
+    "select:633457e0790ac322a503",
+    "select:63f297190524c39e590a",
+    "select:746e647720f024e048d2",
+    "select:80f3e7a249dad01c959c",
+    "select:bad0592804ff5c9f6d4f",
+    "select:be559d2d9abc62d3452c",
+    "select:c0a7cd84957f43a252cc",
+    "select:cc0e7501eddd86d61ce8",
+    "select:e1d1cd0b4bd69ca6b458",
+    "select:ec40606b416092bfafd7",
+    "select:f72a5d8945420d965f1e",
+    "select:f979b22a11549fee9fc6",
+    "select:fbf72abb97b59cdd3f9d"
+  ],
+  "src/lib/spreadsheets/MapView.svelte": [
+    "color:08c34ba3259aa6979784",
+    "color:1a41fb2a80d1d9809d15",
+    "color:226674f18890611c2a9a",
+    "color:443762ff1eadc9854db5",
+    "color:6cd8fd41ad5c8745ca9a",
+    "color:6cf275ff5f315fcaf316",
+    "color:6ed7f488fad54cfb1ecd",
+    "color:7049f7e5b235bcbd67b6",
+    "color:89105e5eaa531e7cd90f",
+    "color:937dd7cd60a47ecb32c0",
+    "color:aa3a8b15ebdee06585bc",
+    "color:c019ae1dc7d774767835",
+    "color:c0aa6e44a724330ccfc3",
+    "color:d8fbc569cf0d1afbdcaf",
+    "color:e652ea0d720ef66f8702",
+    "color:efa19baebcc08394f6fd",
+    "color:f304a857e627288cd08c",
+    "color:fe973483eba564b7a847",
+    "layer:d9db6beb46247f6cf211",
+    "radius:124bfebb70a482a74fa7",
+    "radius:2cf2124661649752ae28",
+    "radius:3e4a48a8f12e616220c8",
+    "radius:a912f4db7e490d0ac632",
+    "type:1a12181544a888bad6ce",
+    "type:b9e67dcf887c60d69c48"
+  ],
+  "src/lib/spreadsheets/MarketFields.svelte": [
+    "select:eb130b69407f3393bcb3"
+  ],
+  "src/lib/spreadsheets/MarketView.svelte": [
+    "type:4c06422f6967dd170890"
+  ],
+  "src/lib/spreadsheets/ModelFields.svelte": [
+    "select:0737f578a68fe494fa79",
+    "select:0fca0735758fcd1a83e0",
+    "select:304e67e0e85f0613d50b",
+    "select:b544f597e2da708118fd",
+    "select:c42818922d36eab9bab5"
+  ],
+  "src/lib/spreadsheets/RadarView.svelte": [
+    "type:306b418aeeeafb4030e3"
+  ],
+  "src/lib/spreadsheets/Rules.svelte": [
+    "radius:466a57decddf07d4eee1",
+    "radius:6df28d992e212ff1c823",
+    "select:9f0ebd71891d9c2c8976",
+    "select:b5292964306007118abb"
+  ],
+  "src/lib/spreadsheets/SheetTabs.svelte": [
+    "shadow:5fc86b4ed702d44a3952",
+    "shadow:8eeea6c7d36b6d67d6a2"
+  ],
+  "src/lib/spreadsheets/SheetThumbnail.svelte": [
+    "color:774534c6883db41fc33a",
+    "color:866c5ba9f29154cf653b",
+    "radius:72f02401ee2d6366dd87",
+    "type:0f03e968a7a6f1842864",
+    "type:9ee566ea5c174cabcaff"
+  ],
+  "src/lib/spreadsheets/Shortcuts.svelte": [
+    "radius:8f2a566d9e63b86ab53c"
+  ],
+  "src/lib/spreadsheets/Sparkline.svelte": [
+    "color:ef501e0d04cf10fef78f"
+  ],
+  "src/lib/spreadsheets/SpecialistFields.svelte": [
+    "select:01dc4a0dfc7c6a75f1d4",
+    "select:0d3ca10c7f4173140eb4",
+    "select:167eedb85c6072b86842",
+    "select:1d0a3c32815a5d13dae2",
+    "select:2d9cd21a3be53681d006",
+    "select:2e03d8a191776de668f5",
+    "select:4c6f2d23ef010ec122f8",
+    "select:9a9a2b8957af19d1815b",
+    "select:a65f20f1e0066a474b9f",
+    "select:a6835a8300b28e83fc46",
+    "select:bb6eab7ec0fb186572bf",
+    "select:c50114e345de1d627b77",
+    "select:cf400b98db32e126c9e6",
+    "select:e112b57d0f9bc5a57256",
+    "select:e9566cd07dcb11a3adcb",
+    "select:ef43df8dcc4c64b6bfc3",
+    "select:f878610df059b78f89a2"
+  ],
+  "src/lib/spreadsheets/SpecialistView.svelte": [
+    "color:213b15cc27b1c0cc2310",
+    "color:4d8b32d32a0a6237d183",
+    "color:522b1c9a9ac37710a283",
+    "color:55fb2b3fed2d37d67c49",
+    "color:5c848ff6771757178a06",
+    "color:62eac4671b7ebbf8e1d7",
+    "color:672cd6ce731439eaf62e",
+    "color:6a4043ebbf6b67ea7cc7",
+    "color:6c7b2cdad01f3fa123c1",
+    "color:7c104860b2c34e60c496",
+    "color:85e78e753fe6e57512e4",
+    "color:877aa5d0bfcb3d064fdb",
+    "color:8e267282413212153c9d",
+    "color:cb58d99b7b2f719da5af",
+    "color:e195dae16ba73b3362e0",
+    "color:ee8e05e1fdd37a4419a9",
+    "layer:0fee999c003b49bd46f4",
+    "type:529b36c897d775154743",
+    "type:7b81b86cbb93e9a8eae5",
+    "type:a47312d6eab8d21d2d84",
+    "type:eba82f71c35b0b5c91bb",
+    "type:ec333af312bb843b2155",
+    "type:f37680c0f381d2bebb49"
+  ],
+  "src/lib/spreadsheets/SpreadsheetView.svelte": [
+    "color:0b8ef1368c049468ec2c",
+    "color:a7250cf5dd1290840edb",
+    "layer:94327ca2f10aaee9fc35",
+    "layer:ef4fdeefeccfd60da22d",
+    "shadow:27601faab8e00212c8fc",
+    "shadow:471c7ec47246831c4e17",
+    "shadow:73e654f837689497c283",
+    "shadow:b3e97b50eb7bd747f066",
+    "type:4843b17a73deb0f9d476",
+    "type:7a116c7c842dc25769b5"
+  ],
+  "src/lib/spreadsheets/StoryPlayer.svelte": [
+    "cards:85d333cc5b8cee2be80f",
+    "cards:9455b0c13e525c183182",
+    "cards:9455b0c13e525c183182",
+    "cards:9455b0c13e525c183182"
+  ],
+  "src/lib/spreadsheets/Summary.svelte": [
+    "select:eba812f8b63367f46255",
+    "select:ef0eb83d42003e635785"
+  ],
+  "src/lib/spreadsheets/Toolbar.svelte": [
+    "radius:6154f58b50324d062f94",
+    "radius:9e77b6a03303df4fa3ea",
+    "radius:eb93324034ee7a82fd89",
+    "segments:20a3d8d8198678d70829",
+    "select:44049e1327c71804b8a3",
+    "select:e3b840cc340c1301b6d5",
+    "shadow:a98bf30c8c52d8629703"
+  ],
+  "src/lib/spreadsheets/XYFields.svelte": [
+    "select:12508ad91aa74ec44ae1",
+    "select:615574d66386fa8e9308",
+    "select:76ec072ffe7c5776a3dd",
+    "select:c6425dbc24f8f769ebcc"
+  ],
+  "src/lib/spreadsheets/XYPlot.svelte": [
+    "radius:fcf0731b1df3090e5f88",
+    "type:98075cb369e9bfa45548"
+  ],
+  "src/lib/updater/UpdateSettings.svelte": [
+    "type:02f6dc0e76af5047c7a5"
+  ],
+  "src/lib/voice/VoiceBar.svelte": [
+    "radius:1ed6aaa9b8d3c005310e",
+    "radius:675f95f653314fb98d91",
+    "radius:889442a902b046aabc88",
+    "radius:b292aa5437e3916c55aa",
+    "radius:c43f800c49e2d388a8c0"
+  ],
+  "src/lib/voice/VoicePicker.svelte": [
+    "radius:54a447fc1f7d0d090391",
+    "radius:9989bbdd9735ebe7146a",
+    "radius:b3329ecbaf97aee3f499",
+    "select:43b70ba43334f4076c21"
+  ]
+}

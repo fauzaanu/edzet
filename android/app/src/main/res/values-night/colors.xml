@@ -1,3 +1,4 @@
+<!-- Edzet Design System · run npm run sync:ui from frontend to regenerate. -->
 <resources>
     <color name="frame">#141518</color>
     <color name="warning">#fdd663</color>
@@ -5,7 +6,6 @@
     <color name="ai_green">#4dffa6</color>
     <color name="ai_teal">#14dcc8</color>
     <color name="ai_halo">#42ffad</color>
-    <color name="active_project">#233752</color>
     <color name="accent_tint">#1aa3c7f6</color>
     <color name="canvas">#191b1f</color>
     <color name="paper">#1f2227</color>
@@ -15,7 +15,6 @@
     <color name="solid">#a3c7f6</color>
     <color name="on_accent">#141518</color>
     <color name="tint">#21a3c7f6</color>
-    <color name="on_tint">#a3c7f6</color>
     <color name="container">#262930</color>
     <color name="elevated">#2b2e35</color>
     <color name="line">#1ae8eeff</color>
@@ -26,8 +25,16 @@
     <color name="field_line">#33e8eeff</color>
     <color name="hover">#12e8eeff</color>
     <color name="pressed">#1fe8eeff</color>
-    <color name="focus_ring">#cca3c7f6</color>
     <color name="pill">#30343c</color>
+    <color name="danger_solid">#d9473d</color>
+    <color name="success_tint">#245bb974</color>
+    <color name="warning_tint">#1ffdd663</color>
+    <color name="danger_tint">#24f28b82</color>
+    <color name="tree_active">#16ffffff</color>
+    <color name="overlay">#7005070c</color>
+    <color name="ui_choice_bg">@color/container</color>
+    <color name="ui_choice_selected">@color/elevated</color>
+    <color name="on_tint">@color/accent</color>
     <item name="dialog_dim" type="dimen" format="float">0.44</item>
     <bool name="light_chrome">false</bool>
 </resources>

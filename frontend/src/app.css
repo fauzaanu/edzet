@@ -1,3 +1,5 @@
+@import "./lib/ui/controls.css";
+
 /* Document faces loaded as native URL assets with browser caching. */
 @font-face {
   font-family: "Faruma";
@@ -153,6 +155,18 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --h-primary: calc(36px * var(--ui-scale) * var(--ui-density));
   --h-workspace-header: 44px;
   --ease: cubic-bezier(.2, 0, 0, 1);
+  /* Component aliases consume Appearance values on .app, after user overrides. */
+  --space-tight: calc(var(--ui-spacing) * .5);
+  --space-section: calc(var(--ui-spacing) * 2);
+  --ui-heading: calc(var(--fs-15) * var(--font-size-heading));
+  --ui-choice-bg: var(--surface);
+  --ui-choice-selected: var(--elevated);
+  --ui-choice-shadow: var(--raise-1);
+  --ui-choice-height: calc(24px * var(--ui-scale) * var(--ui-density));
+  --ui-row-padding: var(--ui-spacing);
+  --ui-popup-shadow: var(--raise-popover);
+  --ui-popup-radius: calc(var(--r-control) + var(--space-tight) / 2);
+  --ui-popup-layer: 100;
   --page-gutter: clamp(28px, 5vw, 72px);
 
   color-scheme: light;
@@ -836,18 +850,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .two-columns { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 560px) { .two-columns { grid-template-columns: minmax(0, 1fr); } }
 .checkbox { display: flex; align-items: center; }
-.snapshot {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 8px;
-  min-inline-size: 0;
-  max-block-size: 320px;
-  overflow: auto;
-  border-radius: 10px;
-  padding: 12px;
-  background: var(--surface);
-}
 .text-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .separated { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 

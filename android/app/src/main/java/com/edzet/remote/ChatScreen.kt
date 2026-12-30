@@ -305,14 +305,14 @@ internal class ChatScreen(
     }
 
     private fun options() {
-        val panel = optionsPanel(skills, draft.options ?: defaults) {
+        val panel = optionsPanel(skills, draft.options ?: defaults, { dialog?.dismiss() }) {
             draft.options = it
             dialog?.dismiss()
         }
         show(sheets.create(panel))
         dialog?.window?.apply {
-            setBackgroundDrawable(surface(p.elevated, 14))
-            setLayout(minOf(dp(396), composer.rootView.width - dp(32)), WRAP)
+            setBackgroundDrawable(surface(p.elevated, EdzetUi.RADIUS_MODAL))
+            setLayout(minOf(dp(620), composer.rootView.width - dp(32)), WRAP)
             setDimAmount(if (p.dark) .44f else .22f)
         }
     }

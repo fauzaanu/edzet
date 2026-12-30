@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import postcss from 'postcss'
 import { fileURLToPath } from 'node:url'
 import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 
@@ -253,4 +255,27 @@ test('MCP appearance tool handlers inspect, update, validate, navigate and reset
   await handleAppearance({ action: 'reset', all: true })
   assert.equal(appearance.modified('files-width'), false)
   assert.equal(appearance.modified('document-width'), false)
+})
+
+test('Appearance defaults resolve to the same values as the shared desktop and Android tokens', async t => {
+  const server = await createViteServer()
+  t.after(() => server.close())
+  const { semanticTokens, semanticCssValues } = await server.ssrLoadModule('/src/lib/appearance/tokens.ts')
+  const { defaultAccent, accentPalette } = await server.ssrLoadModule('/src/lib/accent.ts')
+  const sheet = postcss.parse(readFileSync(new URL('../src/app.css', import.meta.url), 'utf8'))
+  const values = new Map()
+  sheet.walkDecls(/^--/, decl => {
+    if (['.app', ':root'].includes(decl.parent.selector)) values.set(decl.prop, decl.value)
+  })
+  for (const control of semanticTokens) {
+    for (const [key, value] of Object.entries(semanticCssValues(control.id, control.defaultValue))) {
+      const css = values.get(key).replace(/^var\(--appearance-[\w-]+, (.+)\)$/, '$1')
+      assert.equal(css, value, key)
+    }
+  }
+  const accent = accentPalette(defaultAccent)
+  assert.ok(values.get('--accent').includes(accent.light))
+  assert.ok(values.get('--accent').includes(accent.dark))
+  assert.ok(values.get('--accent-solid').includes(accent.fill))
+  assert.ok(values.get('--fs-control').includes(semanticTokens.find(t => t.id === 'ui-font-size').defaultValue + 'px'))
 })

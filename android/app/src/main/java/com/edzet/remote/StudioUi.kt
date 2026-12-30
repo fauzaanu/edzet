@@ -45,32 +45,32 @@ internal open class StudioButton(context: Context, kind: ButtonKind) : Button(co
             val foregroundColor = if (primary) p.onAccent else p.ink
             setTextColor(enabledColors(foregroundColor, p.quiet, if (primary) foregroundColor else p.accent))
             typeface = Typeface.create(Typeface.DEFAULT, 500, false)
-            textSize = 13.5f
+            textSize = EdzetUi.FS_CONTROL
             isAllCaps = false
             gravity = Gravity.CENTER
             minHeight = dp(48)
             minWidth = dp(48)
             // Leave the entire touch target active outside the visible 36/32dp control.
-            val gap = dp(if (primary) 6 else 8)
+            val gap = dp((48 - if (primary) EdzetUi.H_PRIMARY else EdzetUi.H_CONTROL) / 2)
             fun inset(drawable: Drawable) = InsetDrawable(drawable, 0, gap, 0, gap)
             val solid = p.accentSolid
             background = inset(StateListDrawable().apply {
                 val base = if (kind == ButtonKind.Quiet) Color.TRANSPARENT else p.container
-                addState(intArrayOf(-android.R.attr.state_enabled), surface(base, 8))
-                if (!primary) addState(intArrayOf(android.R.attr.state_selected), surface(p.tint, 8))
+                addState(intArrayOf(-android.R.attr.state_enabled), surface(base, EdzetUi.UI_RADIUS))
+                if (!primary) addState(intArrayOf(android.R.attr.state_selected), surface(p.tint, EdzetUi.UI_RADIUS))
                 fun interactive(pressed: Boolean) = when (kind) {
                     ButtonKind.Primary -> ColorUtils.blendARGB(solid, Color.BLACK, if (pressed) .18f else .10f)
                     ButtonKind.Secondary -> ColorUtils.blendARGB(base, p.ink, if (pressed) .11f else .07f)
                     ButtonKind.Quiet -> if (pressed) p.pressed else p.hover
                 }
-                addState(intArrayOf(android.R.attr.state_pressed), surface(interactive(true), 8))
-                addState(intArrayOf(android.R.attr.state_hovered), surface(interactive(false), 8))
-                addState(intArrayOf(), surface(if (primary) solid else base, 8))
+                addState(intArrayOf(android.R.attr.state_pressed), surface(interactive(true), EdzetUi.UI_RADIUS))
+                addState(intArrayOf(android.R.attr.state_hovered), surface(interactive(false), EdzetUi.UI_RADIUS))
+                addState(intArrayOf(), surface(if (primary) solid else base, EdzetUi.UI_RADIUS))
             })
             setPadding(dp(if (primary) 16 else 12), gap, dp(if (primary) 16 else 12), gap)
             foreground = inset(StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused),
-                    surface(Color.TRANSPARENT, 8, p.focusRing))
+                    surface(p.tint, EdzetUi.UI_RADIUS))
             })
         }
     }
@@ -106,11 +106,11 @@ internal open class StudioUi(val ctx: Context) {
 
     fun feedback(): Drawable {
         val state = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), surface(Color.TRANSPARENT, 8))
-            addState(intArrayOf(android.R.attr.state_focused), surface(Color.TRANSPARENT, 8, p.focusRing))
-            addState(intArrayOf(android.R.attr.state_hovered), surface(p.hover, 8))
+            addState(intArrayOf(-android.R.attr.state_enabled), surface(Color.TRANSPARENT, EdzetUi.UI_RADIUS))
+            addState(intArrayOf(android.R.attr.state_focused), surface(p.tint, EdzetUi.UI_RADIUS))
+            addState(intArrayOf(android.R.attr.state_hovered), surface(p.hover, EdzetUi.UI_RADIUS))
         }
-        return RippleDrawable(ColorStateList.valueOf(p.pressed), state, surface(Color.WHITE, 8))
+        return RippleDrawable(ColorStateList.valueOf(p.pressed), state, surface(Color.WHITE, EdzetUi.UI_RADIUS))
     }
 
     fun tapHaptic(view: View) {
@@ -286,13 +286,13 @@ internal open class StudioUi(val ctx: Context) {
 
     fun field(placeholder: String) = EditText(ctx).apply {
         hint = placeholder
-        textSize = 13.5f
-        val gap = dp(8)
+        textSize = EdzetUi.FS_CONTROL
+        val gap = dp((48 - EdzetUi.H_CONTROL) / 2)
         background = InsetDrawable(StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), surface(p.container, 8))
-            addState(intArrayOf(android.R.attr.state_focused), surface(p.container, 8, p.focusRing))
-            addState(intArrayOf(android.R.attr.state_hovered), surface(p.container, 8, p.fieldLine))
-            addState(intArrayOf(), surface(p.container, 8))
+            addState(intArrayOf(-android.R.attr.state_enabled), surface(p.container, EdzetUi.UI_RADIUS))
+            addState(intArrayOf(android.R.attr.state_focused), surface(p.tint, EdzetUi.UI_RADIUS))
+            addState(intArrayOf(android.R.attr.state_hovered), surface(p.container, EdzetUi.UI_RADIUS, p.fieldLine))
+            addState(intArrayOf(), surface(p.container, EdzetUi.UI_RADIUS))
         }, 0, gap, 0, gap)
         minHeight = dp(48)
         setPadding(dp(10), dp(13), dp(10), dp(13))
@@ -312,7 +312,7 @@ internal open class StudioUi(val ctx: Context) {
     }
 
     fun card(content: View) = FrameLayout(ctx).apply {
-        background = surface(p.elevated, 12, p.line)
+        background = surface(p.elevated, EdzetUi.RADIUS_CARD, p.line)
         addView(content)
     }
 

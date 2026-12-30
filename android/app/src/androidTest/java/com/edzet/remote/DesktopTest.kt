@@ -353,15 +353,15 @@ class DesktopTest {
     private fun verifyComposer() {
         tap("Chat options")
         models("sub-agents") { views ->
-            val toggle = views.filterIsInstance<android.widget.CompoundButton>().firstOrNull { it.text == "Sub-agents" }
+            val off = views.filterIsInstance<android.widget.RadioButton>().firstOrNull { it.text == "Off" }
                 ?: return@models false
-            if (toggle.isChecked) toggle.performClick()
-            !toggle.isChecked
+            if (!off.isChecked) off.performClick()
+            off.isChecked
         }
         models("auto skills") { views -> views.filterIsInstance<TextView>().first { it.text == "Auto" }.performClick() }
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         captureWindow("chat-options")
-        models("apply options") { views -> views.filterIsInstance<TextView>().first { it.text == "Apply" }.performClick() }
+        models("apply options") { views -> views.filterIsInstance<TextView>().first { it.text == "Done" }.performClick() }
         // Intercept only the external DocumentsUI activity. The picker contract,
         // resolver, draft restoration and encrypted transfer are production code.
         val resolver = context.contentResolver

@@ -2,6 +2,8 @@
 
 Rules for Edzet's Svelte 5 desktop UI, layout, typography, editor chrome, sidebars, popovers, modals, and visual verification.
 
+Use the [Edzet Design System](DESIGN_SYSTEM.md) for shared primitives, token definitions, Android parity and the UI lint ratchet.
+
 ## Visual verification (mandatory for every UI change)
 
 - Render every new/modified UI surface, popover, modal, layout, or CSS change **headlessly** (Chromium/Playwright against Vite dev/preview — never visible GUI) and inspect screenshots of all affected states (open popovers/modals, narrow & normal widths, RTL/Dhivehi) before finishing or committing.
