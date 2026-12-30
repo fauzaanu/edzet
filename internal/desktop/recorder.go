@@ -293,9 +293,9 @@ func reconcileElectronPermissions(native recorder.PermissionStatus, shellResp el
 		out.ScreenRecording = "denied"
 		out.NeedsRelaunch = true
 		if out.IsAdHocSigned {
-			out.Hint = "Screen Recording is enabled in System Settings, but Edzet Electron needs a relaunch to activate capture (for local ad-hoc builds, toggle Edzet Electron off and on after rebuilding)."
+			out.Hint = "Screen Recording is enabled in System Settings, but Edzet needs a relaunch to activate capture (for local ad-hoc builds, toggle Edzet off and on after rebuilding)."
 		} else {
-			out.Hint = "Screen Recording is enabled in System Settings. Quit and relaunch Edzet Electron for capture permission to take effect."
+			out.Hint = "Screen Recording is enabled in System Settings. Quit and relaunch Edzet for capture permission to take effect."
 		}
 	case screen != "unknown":
 		out.Granted = false
@@ -303,7 +303,7 @@ func reconcileElectronPermissions(native recorder.PermissionStatus, shellResp el
 		if shellResp.Hint != "" {
 			out.Hint = shellResp.Hint
 		} else if out.Hint == "" {
-			out.Hint = "Click Allow Screen Recording to register Edzet Electron in System Settings, then turn the switch on and relaunch."
+			out.Hint = "Click Allow Screen Recording to register Edzet in System Settings, then turn the switch on and relaunch."
 		}
 	}
 
@@ -440,7 +440,7 @@ func (s *RecorderService) StartRecording(ctx context.Context, opts recorder.Star
 	}
 	// Under Electron, trigger microphone TCC from the signed parent app bundle
 	// before edzet-core starts ScreenCaptureKit so macOS attributes the prompt
-	// cleanly to Edzet Electron.app.
+	// cleanly to Edzet.app.
 	if opts.Microphone {
 		if sh := s.shellBridge(); sh != nil && sh.Connected() {
 			checkCtx, cancelCheck := context.WithTimeout(ctx, 3*time.Second)

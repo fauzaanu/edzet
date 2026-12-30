@@ -416,7 +416,7 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             // Only prompt directly from this process when its main bundle embeds
             // NSMicrophoneUsageDescription. Under Electron, edzet-core is a headless
             // child Mach-O without an embedded Info.plist, and the signed parent
-            // Edzet Electron.app prompts microphone TCC before StartRecording runs;
+            // Edzet.app prompts microphone TCC before StartRecording runs;
             // calling requestAccessForMediaType: without a usage description can
             // trigger a macOS TCC SIGABRT.
             id micUsageDesc = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
@@ -461,7 +461,7 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             if (contentErr && (contentErr.code == -3801 || [[contentErr localizedDescription] localizedCaseInsensitiveContainsString:@"declined"] ||
                                [[contentErr localizedDescription] localizedCaseInsensitiveContainsString:@"permission"])) {
                 *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:2
-                                            userInfo:@{NSLocalizedDescriptionKey: @"Screen Recording permission is required. Enable Edzet Electron in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and relaunch Edzet Electron."}];
+                                            userInfo:@{NSLocalizedDescriptionKey: @"Screen Recording permission is required. Enable Edzet in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and relaunch Edzet."}];
             } else {
                 *errorOut = contentErr ?: [NSError errorWithDomain:@"EdzetRecorder" code:2
                                                           userInfo:@{NSLocalizedDescriptionKey: @"ScreenCaptureKit unavailable"}];

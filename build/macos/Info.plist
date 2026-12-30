@@ -33,15 +33,15 @@
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>com.edzet.electron</string>
+      <string>com.edzet.app</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>CFBundleURLSchemes</key>
-      <array><string>edzet-electron</string></array>
+      <array><string>edzet</string></array>
     </dict>
     <dict>
       <key>CFBundleURLName</key>
-      <string>com.edzet.electron.http</string>
+      <string>com.edzet.app.http</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>CFBundleURLSchemes</key>
@@ -92,17 +92,17 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Edzet Electron</string>
+  <string>Edzet</string>
   <key>CFBundleExecutable</key>
-  <string>Edzet Electron</string>
+  <string>Edzet</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.edzet.electron</string>
+  <string>com.edzet.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Edzet Electron</string>
+  <string>Edzet</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -125,12 +125,12 @@
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Edzet Electron connects to your phone on this network when you choose Connect phone.</string>
+  <string>Edzet connects to your phone on this network when you choose Connect phone.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Edzet Electron plugins use the microphone for voice input and audio recording when you start recording.</string>
+  <string>Edzet plugins use the microphone for voice input and audio recording when you start recording.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Edzet Electron Screen Recorder captures the Edzet window and optional audio when you start a recording.</string>
+  <string>Edzet Screen Recorder captures the Edzet window and optional audio when you start a recording.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Edzet Electron plugins use the camera when you capture photos or video.</string>
+  <string>Edzet plugins use the camera when you capture photos or video.</string>
 </dict>
 </plist>

@@ -111,7 +111,7 @@ export function GetBrowserFile(docID: string): $CancellablePromise<$models.Brows
 }
 
 /**
- * GetDefaultBrowserStatus reports whether Edzet Electron is currently the OS default browser.
+ * GetDefaultBrowserStatus reports whether Edzet is currently the OS default browser.
  */
 export function GetDefaultBrowserStatus(): $CancellablePromise<$models.DefaultBrowserStatus> {
     return $Call.ByName("BrowserService", "GetDefaultBrowserStatus");
@@ -227,7 +227,7 @@ export function SetAppearance(tabID: string, appearance: string): $CancellablePr
 }
 
 /**
- * SetAsDefaultBrowser requests the OS to set Edzet Electron as the default web browser.
+ * SetAsDefaultBrowser requests the OS to set Edzet as the default web browser.
  */
 export function SetAsDefaultBrowser(): $CancellablePromise<$models.SetDefaultBrowserResult> {
     return $Call.ByName("BrowserService", "SetAsDefaultBrowser");

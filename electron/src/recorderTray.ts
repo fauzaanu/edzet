@@ -191,7 +191,7 @@ export class RecorderTrayController {
       this.renderTray(elapsedMs);
     } catch (err) {
       console.error(
-        '[edzet-electron] recorder tray update failed:',
+        '[edzet] recorder tray update failed:',
         err instanceof Error ? err.message : String(err),
       );
       this.stopTimer();

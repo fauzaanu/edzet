@@ -742,7 +742,10 @@
     font-variant-numeric: tabular-nums;
     container-type: inline-size;
   }
-  .citations-panel :global(button) {
+  .citations-panel :global(button.ui-button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: transparent;
     border: none;
     padding: 3px 6px;
@@ -756,14 +759,14 @@
     overflow-wrap: anywhere;
     cursor: pointer;
   }
-  .citations-panel :global(button:is(:hover, :focus-visible):enabled) {
+  .citations-panel :global(button.ui-button:is(:hover, :focus-visible):enabled) {
     outline: none;
     background: var(--hover);
     color: var(--ink);
   }
-  .citations-panel :global(button:disabled) { cursor: default; }
-  .citations-panel :global(button.action) { color: var(--accent); font-weight: 600; }
-  .citations-panel :global(button.danger), .error { color: var(--danger); }
+  .citations-panel :global(button.ui-button:disabled) { cursor: default; }
+  .citations-panel :global(button.ui-button.action) { color: var(--accent); font-weight: 600; }
+  .citations-panel :global(button.ui-button.danger), .error { color: var(--danger); }
   .toolbar, .heading, .actions, nav, .filters, .notice, .confirm, .stale {
     display: flex;
     align-items: center;
@@ -791,8 +794,8 @@
   }
   .toolbar :global(.style-select:focus-visible) { outline: none; border-color: var(--accent); }
   nav { padding: 3px; background: var(--pill); border-radius: var(--r-control); }
-  nav :global(button) { flex: 1; gap: 7px; min-block-size: 27px; }
-  nav :global(button[aria-pressed='true']) {
+  nav :global(button.ui-button) { flex: 1; gap: 7px; min-block-size: 27px; justify-content: center; }
+  nav :global(button.ui-button[aria-pressed='true']) {
     background: var(--elevated);
     color: var(--ink);
     box-shadow: var(--raise-1);

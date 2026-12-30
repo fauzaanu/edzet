@@ -95,11 +95,11 @@
     {#if store.permissions && !store.permissions.granted}
       <div class="permission" role="status">
         {#if store.permissions.needsRelaunch}
-          <strong>Quit and reopen Edzet Electron</strong>
-          <p>{store.permissions.hint || 'Quit and reopen Edzet Electron for macOS Screen Recording permission to take effect.'}</p>
+          <strong>Quit and reopen Edzet</strong>
+          <p>{store.permissions.hint || 'Quit and reopen Edzet for macOS Screen Recording permission to take effect.'}</p>
           <Button size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</Button>
         {:else}
-          <p>{store.permissions.hint || 'Allow Edzet Electron to record your screen in System Settings.'}</p>
+          <p>{store.permissions.hint || 'Allow Edzet to record your screen in System Settings.'}</p>
           <div class="permission-actions">
             <Button size="sm" disabled={store.busy} onclick={() => void store.requestPermissions({ screen: true })}>Allow Screen Recording</Button>
             <Button variant="ghost" size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</Button>
@@ -129,7 +129,7 @@
     </div>
     {#if prefs.microphone && store.permissions?.microphone === 'denied'}
       <div class="permission" role="status">
-        <p>Microphone access is denied. Enable Edzet Electron in System Settings → Privacy &amp; Security → Microphone, or turn Microphone off to record without it.</p>
+        <p>Microphone access is denied. Enable Edzet in System Settings → Privacy &amp; Security → Microphone, or turn Microphone off to record without it.</p>
         <Button size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('microphone')}>Open Microphone Settings</Button>
       </div>
     {/if}

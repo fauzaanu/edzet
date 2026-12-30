@@ -81,7 +81,7 @@ type SaveFileDialogOptions struct {
 	CanCreateDirectories bool         `json:"canCreateDirectories,omitempty"`
 }
 
-// DefaultBrowserStatus reports whether Edzet Electron is currently registered
+// DefaultBrowserStatus reports whether Edzet is currently registered
 // as the operating system's default web browser.
 type DefaultBrowserStatus struct {
 	IsDefault bool   `json:"isDefault"`

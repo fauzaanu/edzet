@@ -272,7 +272,7 @@ test('headless edzet-core exits cleanly with code 0 within 1s on SIGTERM with ac
         EDZET_DATA_DIR: tmpDataDir,
         EDZET_NO_SHELL: '1',
         EDZET_KEYCHAIN_SERVICE: 'com.edzet.test.sigterm',
-        EDZET_OAUTH_SCHEME: 'edzet-electron',
+        EDZET_OAUTH_SCHEME: 'edzet',
       },
     });
 

@@ -2,7 +2,7 @@
 
 **Product name (hard rule):** the name is "Edzet" (domain `edzet.com`) in UI copy, docs, code identifiers, prompts, tests, packaging, and file names. Lowercase identifiers such as `edzet_*` stay lowercase. Earlier names survive only in compatibility fallbacks for existing user data (`internal/legacy`, `frontend/src/lib/legacy.ts`, and their tests).
 
-**Stack:** Wails v3, Go, SQLite (WAL), Svelte 5, and Vite. Offline-first AI document studio powered by Markdown `.edzet` files, focused on Dhivehi (Thaana) with English support. AI runs through local CLI harnesses using existing user logins and AI provider plugins (such as the bundled `openrouter` plugin).
+**Stack:** Electron, Go, SQLite (WAL), Svelte 5, and Vite. Offline-first AI document studio powered by Markdown `.edzet` files, focused on Dhivehi (Thaana) with English support. AI runs through local CLI harnesses using existing user logins and AI provider plugins (such as the bundled `openrouter` plugin).
 
 ## Maintainer vs. contributor mode
 
@@ -16,7 +16,7 @@ Before starting work, check for a local, gitignored `FACTORY.md` in the reposito
 - **Local macOS builds & pre-push verification:** GitHub Actions runs Linux and Windows only (no hosted macOS runners). Run local Go tests (`go test ./cmd/... ./internal/...`) and `make build` from the repository root before pushing or releasing from macOS so `release/Edzet.app` is built, signed, verified, and ready for the next launch before changes ship. Keep local edits in the build unless the user specifies a different revision. Leave running instances alone. Use `make package-macos` for a disk image and `make release-macos` to upload macOS release assets.
 - **Strictly headless verification:** Never launch visible macOS GUI windows, native WebKit smoke-test apps, Finder windows, or `open` commands during automated tests or verification.
 - **Mandatory UI screenshot check:** Any UI, layout, popover, modal, or CSS change MUST be rendered headlessly (e.g., headless Chromium/Playwright) and visually verified by inspecting screenshots of every affected state before reporting done or committing. Save temporary screenshots under `agentdocs/`.
-- **Credential & secret hygiene:** Use only locally installed CLI logins or credentials explicitly designated for Edzet. Never read, borrow, copy, or print secrets/tokens from other projects, logs, URLs, arguments, Wails events, or `localStorage`.
+- **Credential & secret hygiene:** Use only locally installed CLI logins or credentials explicitly designated for Edzet. Never read, borrow, copy, or print secrets/tokens from other projects, logs, URLs, arguments, IPC events, or `localStorage`.
 - **Git hygiene:** Push to a Git remote only when the user explicitly asks, never use `--no-verify`, and never include AI attribution (`Co-Authored-By` or "Generated with") in commits.
 - **Instruction parity:** Keep `AGENTS.md` and `GEMINI.md` byte-identical (`cmp -s AGENTS.md GEMINI.md`).
 

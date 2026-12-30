@@ -131,7 +131,7 @@ function defaultElectronDeps(): RecorderPermissionsDeps {
 /**
  * Handles macOS Screen Recording & Microphone TCC permission checks/prompts and
  * target window lookup from the signed Electron parent app bundle so macOS TCC
- * attributes permissions cleanly to Edzet Electron instead of the child edzet-core binary.
+ * attributes permissions cleanly to Edzet instead of the child edzet-core binary.
  */
 export class RecorderPermissionsController {
   private readonly bridge: ShellBridge;
@@ -220,7 +220,7 @@ export class RecorderPermissionsController {
         try {
           // Calling desktopCapturer.getSources from the signed Electron parent app
           // cleanly triggers macOS's Screen & System Audio Recording TCC prompt
-          // and registers Edzet Electron in System Settings.
+          // and registers Edzet in System Settings.
           await this.deps.probeDesktopCapturer();
         } catch {
           // ScreenCaptureKit / desktopCapturer rejects when TCC is not yet granted.
@@ -242,7 +242,7 @@ export class RecorderPermissionsController {
       ...(needsRelaunch ? { needsRelaunch: true } : {}),
       ...(wantScreen && screen !== 'granted'
         ? {
-            hint: 'Turn on Screen Recording for Edzet Electron in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and relaunch Edzet Electron.',
+            hint: 'Turn on Screen Recording for Edzet in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and relaunch Edzet.',
           }
         : {}),
     };

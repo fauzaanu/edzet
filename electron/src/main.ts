@@ -34,13 +34,13 @@ import {
 import { OriginPolicy, validateExternalUrl } from './urlPolicy';
 import { buildCleanBrowserUserAgent } from './userAgent';
 
-const APP_DISPLAY_NAME = 'Edzet Electron';
+const APP_DISPLAY_NAME = 'Edzet';
 const IS_HEADLESS_TEST = process.env.EDZET_HEADLESS_TEST === '1';
 
 export const CORE_CAPABILITY_HEADER = 'X-Edzet-Core-Cap';
 export const CORE_WINDOW_NAME_HEADER = 'X-Edzet-Window-Name';
-export const DEFAULT_KEYCHAIN_SERVICE = 'com.edzet.electron.plugins';
-export const DEFAULT_OAUTH_SCHEME = 'edzet-electron';
+export const DEFAULT_KEYCHAIN_SERVICE = 'com.edzet.app.plugins';
+export const DEFAULT_OAUTH_SCHEME = 'edzet';
 export const MACOS_DEFAULT_BROWSER_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.Desktop-Settings.extension';
 
@@ -1043,7 +1043,7 @@ function spawnEdzetCore(
       } else if (!isQuitting) {
         // Core exited unexpectedly; log and shut down shell cleanly.
         console.error(
-          `[edzet-electron] edzet-core exited unexpectedly (code=${code}, signal=${signal})`,
+          `[edzet] edzet-core exited unexpectedly (code=${code}, signal=${signal})`,
         );
         finalizeQuit();
       }
@@ -1621,7 +1621,7 @@ async function bootstrap(coreBoot: {
     url: handshake.shellWs,
     token: handshake.shellToken,
     onError: (err) => {
-      console.error('[edzet-electron] shellBridge error:', err.message);
+      console.error('[edzet] shellBridge error:', err.message);
     },
   });
   shellBridge = bridge;
@@ -1669,12 +1669,12 @@ async function bootstrap(coreBoot: {
 
 function startElectronApp(): void {
   // -------------------------------------------------------------------------
-  // 1. Side-by-side coexistence with main Edzet.app (MUST run before app ready)
+  // 1. App identity and userData setup (MUST run before app ready)
   // -------------------------------------------------------------------------
   app.setName(APP_DISPLAY_NAME);
   app.userAgentFallback = buildCleanBrowserUserAgent(process.versions.chrome);
 
-  const userDataDir = (process.env.EDZET_ELECTRON_USER_DATA ?? '').trim()
+  const userDataDir = (process.env.EDZET_USER_DATA ?? process.env.EDZET_ELECTRON_USER_DATA ?? '').trim()
     || path.join(app.getPath('appData'), APP_DISPLAY_NAME);
   fs.mkdirSync(userDataDir, { recursive: true });
   app.setPath('userData', userDataDir);
@@ -1687,9 +1687,9 @@ function startElectronApp(): void {
   // use Electron's in-process webContents.debugger API over ShellBridge instead.
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 
-  // Enforce single-instance lock scoped to Edzet Electron (isolated from Edzet.app).
+  // Enforce single-instance lock scoped to Edzet.
   // Skip in headless test mode so isolated test runs never collide with or focus
-  // a live user instance of Edzet Electron.
+  // a live user instance of Edzet.
   gotSingleInstanceLock = IS_HEADLESS_TEST ? true : app.requestSingleInstanceLock();
   if (!gotSingleInstanceLock) {
     app.exit(0);
@@ -1763,7 +1763,7 @@ function startElectronApp(): void {
   Promise.all([app.whenReady(), coreBootPromise])
     .then(([, coreBoot]) => bootstrap(coreBoot))
     .catch((err) => {
-      console.error('[edzet-electron] Fatal startup error:', err);
+      console.error('[edzet] Fatal startup error:', err);
       teardownRuntime();
       app.exit(1);
     });

@@ -21,9 +21,9 @@ compile() {
     printf 'int main(void) { return %s; }\n' "$1" |
         clang -arch arm64 -x c -o build/bin/edzet-core -
 }
-app="release/Edzet Electron.app"
+app="release/Edzet.app"
 core="$app/Contents/Resources/bin/edzet-core"
-exe="$app/Contents/MacOS/Edzet Electron"
+exe="$app/Contents/MacOS/Edzet"
 
 compile 0
 make -o macos-binary -o electron build
@@ -47,10 +47,10 @@ if cmp -s first "$core"; then
     echo 'Rebuilding left the old edzet-core executable in place' >&2
     exit 1
 fi
-test ! -e release/Edzet-Electron-macos-arm64.dmg
+test ! -e release/Edzet-macos-arm64.dmg
 
 make -o macos-binary -o electron package-macos
-hdiutil verify -quiet release/Edzet-Electron-macos-arm64.dmg
+hdiutil verify -quiet release/Edzet-macos-arm64.dmg
 cp "$core" previous
 compile 2
 printf 'invalid icon' > build/macos/AppIcon.icns

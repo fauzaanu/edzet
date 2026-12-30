@@ -35,7 +35,7 @@ func TestEdzetCoreSIGTERMExitsPromptlyWithActiveWebSockets(t *testing.T) {
 		"EDZET_DATA_DIR="+dataDir,
 		"EDZET_NO_SHELL=1",
 		"EDZET_KEYCHAIN_SERVICE=com.edzet.test.sigterm",
-		"EDZET_OAUTH_SCHEME=edzet-electron",
+		"EDZET_OAUTH_SCHEME=edzet",
 	)
 
 	stdout, err := cmd.StdoutPipe()

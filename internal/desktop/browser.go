@@ -27,7 +27,7 @@ const (
 	BrowserDiagnosticsEvent    = browser.DiagnosticEventName
 )
 
-// DefaultBrowserStatus reports whether Edzet Electron is the OS default web browser.
+// DefaultBrowserStatus reports whether Edzet is the OS default web browser.
 type DefaultBrowserStatus struct {
 	IsDefault bool   `json:"isDefault"`
 	Supported bool   `json:"supported"`
@@ -344,7 +344,7 @@ func (s *BrowserService) GetStatus(ctx context.Context) (BrowserEngineStatus, er
 	return s.buildStatus(mgr), nil
 }
 
-// GetDefaultBrowserStatus reports whether Edzet Electron is currently the OS default browser.
+// GetDefaultBrowserStatus reports whether Edzet is currently the OS default browser.
 func (s *BrowserService) GetDefaultBrowserStatus(ctx context.Context) (DefaultBrowserStatus, error) {
 	if err := s.check(ctx); err != nil {
 		return DefaultBrowserStatus{}, err
@@ -358,7 +358,7 @@ func (s *BrowserService) GetDefaultBrowserStatus(ctx context.Context) (DefaultBr
 	return fn(ctx)
 }
 
-// SetAsDefaultBrowser requests the OS to set Edzet Electron as the default web browser.
+// SetAsDefaultBrowser requests the OS to set Edzet as the default web browser.
 func (s *BrowserService) SetAsDefaultBrowser(ctx context.Context) (SetDefaultBrowserResult, error) {
 	if err := s.check(ctx); err != nil {
 		return SetDefaultBrowserResult{}, err

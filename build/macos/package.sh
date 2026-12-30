@@ -15,9 +15,9 @@ fi
 
 core_bin="build/bin/edzet-core"
 electron_app="electron/node_modules/electron/dist/Electron.app"
-app_name="Edzet Electron"
-bundle_id="com.edzet.electron"
-dmg_name="Edzet-Electron-macos-arm64.dmg"
+app_name="Edzet"
+bundle_id="com.edzet.app"
+dmg_name="Edzet-macos-arm64.dmg"
 
 if ! file "$core_bin" | grep -Eq 'Mach-O.*arm64'; then
     echo "$core_bin must be an Apple Silicon executable." >&2
@@ -47,7 +47,7 @@ if [ -z "$version" ]; then
 fi
 
 mkdir -p release
-stage=$(mktemp -d release/.edzet-electron-package.XXXXXX)
+stage=$(mktemp -d release/.edzet-package.XXXXXX)
 trap 'chmod -R u+w "$stage" 2>/dev/null || true; rm -rf "$stage"' EXIT
 
 app="$stage/$app_name.app"
@@ -72,7 +72,7 @@ for suffix in "" " (GPU)" " (Plugin)" " (Renderer)"; do
     fi
 done
 
-# Replace Electron's default placeholder app and icon with Edzet Electron's assets.
+# Replace Electron's default placeholder app and icon with Edzet's assets.
 rm -f "$app/Contents/Resources/default_app.asar" "$app/Contents/Resources/electron.icns"
 install -m 644 build/macos/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
@@ -129,7 +129,7 @@ NODE
 mkdir -p "$app/Contents/Resources/bin"
 install -m 755 "$core_bin" "$app/Contents/Resources/bin/edzet-core"
 
-# Merge Electron's base Info.plist with Edzet Electron metadata and version.
+# Merge Electron's base Info.plist with Edzet metadata and version.
 python3 - "$app/Contents/Info.plist" "build/macos/Info.plist" "$version" "$app_name" "$bundle_id" <<'PY'
 import plistlib
 import sys
@@ -210,7 +210,7 @@ int main(int argc, char **argv) {
     if (errno == EEXIST && renamex_np(argv[1], argv[2], RENAME_SWAP) == 0) {
         return 0;
     }
-    perror("publish Edzet Electron app");
+    perror("publish Edzet app");
     return 1;
 }
 C

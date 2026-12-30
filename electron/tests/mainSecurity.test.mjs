@@ -206,13 +206,13 @@ test('evaluateWindowOpen allows only sandboxed #edzet-audience without preload a
   assert.deepEqual(evaluateWindowOpen('file:///tmp/x.html', EDZET_ORIGIN), { action: 'deny' });
 });
 
-test('buildCoreSpawnEnv sets Electron-isolated keychain service and OAuth scheme defaults', () => {
-  const envDefault = buildCoreSpawnEnv({ PATH: '/usr/bin' }, '/tmp/edzet-electron-data');
-  assert.equal(envDefault.EDZET_DATA_DIR, '/tmp/edzet-electron-data');
+test('buildCoreSpawnEnv sets Edzet keychain service and OAuth scheme defaults', () => {
+  const envDefault = buildCoreSpawnEnv({ PATH: '/usr/bin' }, '/tmp/edzet-data');
+  assert.equal(envDefault.EDZET_DATA_DIR, '/tmp/edzet-data');
   assert.equal(envDefault.EDZET_KEYCHAIN_SERVICE, DEFAULT_KEYCHAIN_SERVICE);
-  assert.equal(envDefault.EDZET_KEYCHAIN_SERVICE, 'com.edzet.electron.plugins');
+  assert.equal(envDefault.EDZET_KEYCHAIN_SERVICE, 'com.edzet.app.plugins');
   assert.equal(envDefault.EDZET_OAUTH_SCHEME, DEFAULT_OAUTH_SCHEME);
-  assert.equal(envDefault.EDZET_OAUTH_SCHEME, 'edzet-electron');
+  assert.equal(envDefault.EDZET_OAUTH_SCHEME, 'edzet');
 
   const envOverride = buildCoreSpawnEnv(
     {
@@ -324,7 +324,7 @@ test('classifyIncomingUrl and extractIncomingUrlsFromArgv handle edzet://, edzet
   assert.equal(classifyIncomingUrl('http://'), null);
 
   const argv = [
-    '/Applications/Edzet Electron.app/Contents/MacOS/Edzet Electron',
+    '/Applications/Edzet.app/Contents/MacOS/Edzet',
     '--safe-mode',
     '/Users/me/Documents/demo.edzet',
     'edzet-electron://oauth/cb?state=1',

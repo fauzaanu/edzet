@@ -73,7 +73,7 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
     microphone: 'not_determined',
     isAdHocSigned: false,
     needsRelaunch: false,
-    hint: 'Allow Edzet Electron to capture your screen.',
+    hint: 'Allow Edzet to capture your screen.',
   }
 
   const prevWindow = globalThis.window
@@ -97,7 +97,7 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
         permissions = {
           ...permissions,
           needsRelaunch: true,
-          hint: 'Quit and reopen Edzet Electron for macOS Screen Recording permission to take effect.',
+          hint: 'Quit and reopen Edzet for macOS Screen Recording permission to take effect.',
         }
         return permissions
       },
@@ -126,11 +126,11 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
     assert.equal(recorderStore.permissions?.needsRelaunch, true)
 
     const relaunchSidebar = render(RecorderSidebarPanel, { props: { onopenstudio: () => {} } }).body
-    assert.match(relaunchSidebar, /Quit and reopen Edzet Electron/)
+    assert.match(relaunchSidebar, /Quit and reopen Edzet/)
     assert.match(relaunchSidebar, /Open System Settings/)
 
     const relaunchStudio = render(RecorderStudio, { props: { onopensidebar: () => {} } }).body
-    assert.match(relaunchStudio, /Quit and reopen Edzet Electron/)
+    assert.match(relaunchStudio, /Quit and reopen Edzet/)
 
     await recorderStore.openPermissionsSettings('screen')
     assert.deepEqual(

@@ -1177,7 +1177,7 @@ export class BrowserTabManager {
       // pause until Go's browser.beforeDownload confirms the vault destination.
       const stagingDir = this.profilesRoot
         ? path.join(this.profilesRoot, '.downloads-staging')
-        : path.join(os.tmpdir(), 'edzet-electron-downloads');
+        : path.join(os.tmpdir(), 'edzet-downloads');
       try {
         fs.mkdirSync(stagingDir, { recursive: true });
       } catch {

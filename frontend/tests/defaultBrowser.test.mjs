@@ -167,7 +167,7 @@ test('BrowserStore and BrowserSettings handle default browser status and setAsDe
   assert.equal(store.defaultBrowserStatus.isDefault, true)
 
   const afterHtml = render(BrowserSettings, { props: { store } }).body
-  assert.match(afterHtml, /Edzet Electron is your default browser/)
+  assert.match(afterHtml, /Edzet is your default browser/)
   assert.doesNotMatch(afterHtml, /Set as Default Browser/)
 
   store.defaultBrowserStatus = { isDefault: false, supported: false, platform: 'linux' }

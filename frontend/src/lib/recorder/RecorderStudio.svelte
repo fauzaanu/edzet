@@ -298,10 +298,10 @@
       {#if store.capabilities?.supported === false}<p>{store.capabilities.reason}</p>
       {:else if store.permissions && !store.permissions.granted}
         {#if store.permissions.needsRelaunch}
-          <p>{store.permissions.hint || 'Quit and reopen Edzet Electron for macOS Screen Recording permission to take effect.'}</p>
+          <p>{store.permissions.hint || 'Quit and reopen Edzet for macOS Screen Recording permission to take effect.'}</p>
           <Button size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</Button>
         {:else}
-          <p>{store.permissions.hint || 'Allow Edzet Electron to record your screen in System Settings.'}</p>
+          <p>{store.permissions.hint || 'Allow Edzet to record your screen in System Settings.'}</p>
           <div class="empty-actions">
             <Button size="sm" disabled={store.busy} onclick={() => void store.requestPermissions({ screen: true })}>Allow Screen Recording</Button>
             <Button variant="ghost" size="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</Button>

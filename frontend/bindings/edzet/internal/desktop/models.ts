@@ -268,7 +268,7 @@ export interface BrowserViewportRect {
 }
 
 /**
- * DefaultBrowserStatus reports whether Edzet Electron is the OS default web browser.
+ * DefaultBrowserStatus reports whether Edzet is the OS default web browser.
  */
 export interface DefaultBrowserStatus {
     "isDefault": boolean;

@@ -991,7 +991,7 @@ func runDesktop() error {
 		}
 	})
 
-	// http:// and https:// links when Edzet Electron is the OS default browser.
+	// http:// and https:// links when Edzet is the OS default browser.
 	wireOpenHTTPURLHandler(server.Shell(), server.Events(), browserManager)
 
 	server.Shell().HandleRequest("window.closing", func(_ context.Context, _ json.RawMessage) (any, error) {

@@ -45,7 +45,7 @@
     if (result.isDefault) {
       defaultBrowserHint = ''
     } else if (result.openedSettings) {
-      defaultBrowserHint = 'Confirm Edzet Electron in System Settings to finish setting it as your default browser.'
+      defaultBrowserHint = 'Confirm Edzet in System Settings to finish setting it as your default browser.'
     }
   }
 
@@ -88,8 +88,8 @@
             <span class="session-title">System web browser</span>
             <span class="session-detail">
               {defaultBrowser.isDefault
-                ? 'External http:// and https:// links open in Edzet Electron.'
-                : 'Make Edzet Electron your default web browser.'}
+                ? 'External http:// and https:// links open in Edzet.'
+                : 'Make Edzet your default web browser.'}
             </span>
           </div>
         </div>
@@ -97,7 +97,7 @@
         {#if defaultBrowser.isDefault}
           <span class="default-pill" role="status">
             <Check size={13} strokeWidth={2.2} aria-hidden="true" />
-            <span>Edzet Electron is your default browser</span>
+            <span>Edzet is your default browser</span>
           </span>
         {:else}
           <Button
