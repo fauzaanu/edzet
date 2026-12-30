@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton, PanelFrame } from './lib/ui'
+  import { Button, IconButton, PanelFrame, type Choice } from './lib/ui'
   import { chromeShader } from './lib/ui/chromeShader'
   import { Tooltip as BitsTooltip } from 'bits-ui'
   import { t } from './lib/i18n.svelte'
@@ -21,7 +21,7 @@
   import { listenRemoteSidebar } from './lib/remoteSidebar'
   import { listenRemoteNavigation } from './lib/remoteNavigation'
   import { itemKind, type ItemKind } from './lib/ai/presence'
-  import BottomChat from './lib/ai/BottomChat.svelte'
+  import BottomChat, { type RightStackedItem } from './lib/ai/BottomChat.svelte'
   import { appearance } from './lib/appearance/index.svelte'
   import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldCompactChat } from './lib/ai/chatLayout'
   import { focusUnlessInChat, isFocusInChat, preserveChatFocusInContainer } from './lib/ai/chatFocus'
@@ -30,6 +30,7 @@
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
+  import RowSplitter from './lib/components/RowSplitter.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
   import { exportPlatform } from './lib/api/exports'
@@ -67,7 +68,7 @@
   import { markdownOutline, type OutlineHeading } from './lib/markdown'
   import { dhivehi } from './lib/stores/dhivehi.svelte'
   import { editor } from './lib/stores/editor.svelte'
-  import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
+  import { layout, minPanelWidth, type LeftSlotId, type PanelId, type RightView, type StackPosition, type WorkspaceTool } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { phone } from './lib/stores/phone.svelte'
   import { workspace } from './lib/api/workspace'
@@ -111,7 +112,16 @@
     if (id === 'citations') return BookMarked
     return resolvePluginIcon(railPanel(id)?.icon, 'PanelRight')
   }
-  type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
+  type DragSource =
+    | { kind: 'left'; id: LeftSlotId }
+    | { kind: 'right'; id: RightView }
+  type DropRect = { x: number; y: number; w: number; h: number }
+  type Drop2D =
+    | { kind: 'left-col'; target?: PanelId; after?: boolean; rect: DropRect; label: string }
+    | { kind: 'left-unstack-tool'; rect: DropRect; label: string }
+    | { kind: 'left-stack'; target: LeftSlotId; position: StackPosition; rect: DropRect; label: string }
+    | { kind: 'right-stack'; anchor?: RightView; position: StackPosition; rect: DropRect; label: string }
+    | { kind: 'right-dock'; rect: DropRect; label: string }
   let toolsExpanded = $state(false)
   const toolWidth = $derived(toolsExpanded ? 164 : 44)
   const visibleToolWidth = $derived(layout.visible('files') && !layout.isRight('files') ? toolWidth : 0)
@@ -120,8 +130,8 @@
   layout.rightOpen = !shouldCompactChat(window.innerWidth,
     layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline')
       .reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth) + untrack(() => railWidth)))
-  // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
-  const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
+  // Chat and right-side panels share one full-height right sidebar; chat is open while it is part of the visible stack.
+  const chatOpen = $derived(layout.rightOpen && layout.rightStack.includes('chat'))
   // One full-canvas utility view (Plugins, Benchmark, Settings) at a time, shown in the main content area.
   let studioView = $state<StudioViewId | null>(null)
   let userNavSeq = 0
@@ -139,6 +149,7 @@
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
+  let workspaceRegionEl: HTMLDivElement
   let workspaceSurface: HTMLDivElement
   let writingSurface = $state<HTMLElement>()
   let masthead = $state<ReturnType<typeof Masthead>>()
@@ -152,11 +163,11 @@
   const positionKey = 'edzet.reading-positions'
   const positions = new Map<string, number>()
   let visibleDocument: string | undefined
-  let dragging = $state<PanelId | null>(null)
-  let drop = $state<Drop | null>(null)
+  let dragging = $state<DragSource | null>(null)
+  let drop = $state<Drop2D | null>(null)
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
-  // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
+  // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of (or stacked with) Chat.
   const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && ((item.id !== 'outline' && item.id !== 'citations') || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
   const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
@@ -164,18 +175,37 @@
     browserFeature.enabled && browserStore.sidePaneOpen && !pluginTab && !studioView,
   )
 
-  const otherLeftWidth = $derived(layout.toolWidth + leftPanels.reduce((sum, panel) =>
-    sum + (panel.visible && panel.id !== 'files' ? panel.width : 0), 0))
+  const standaloneToolWidth = $derived(layout.tool && !layout.toolStacked ? layout.toolWidth : 0)
+  const otherLeftWidth = $derived(standaloneToolWidth + leftPanels.reduce((sum, panel) => {
+    if (!panel.visible || panel.id === 'files') return sum
+    // A panel stacked vertically with Projects shares its column width instead of adding a second column.
+    const group = layout.leftGroupOf(panel.id)
+    if (group && group.items.includes('files') && leftPanels.some(item => item.id === 'files' && item.visible)) return sum
+    return sum + panel.width
+  }, 0))
   const docks = $derived(leftPanels.filter(item => layout.visible(item.id)).map(item => {
     if (!browserWorkspace || item.id !== 'files') return item
     return { ...item, width: Math.min(item.width, Math.max(minPanelWidth, windowWidth - railWidth - toolWidth - otherLeftWidth - 320)) }
   }))
+  const leftColumns = $derived(layout.leftColumns(docks))
   // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
+  const visibleRightOrder = $derived.by(() => {
+    const allowed = layout.rightStack.filter(view =>
+      view === 'chat' || (view === 'design' ? designActive : railPanels.some(item => item.id === view)),
+    )
+    return allowed.length ? allowed : (['chat'] as readonly RightView[])
+  })
+  const visibleRightRatios = $derived(
+    visibleRightOrder.length === layout.rightStack.length
+      ? layout.rightRatios
+      : visibleRightOrder.map(() => 1 / Math.max(1, visibleRightOrder.length)),
+  )
   const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
   const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
-  const rightToolWidth = $derived(rightPanel?.id === 'files' ? toolWidth : 0)
-  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, visibleToolWidth + layout.toolWidth) + railWidth + rightToolWidth)
+  const rightHasFiles = $derived(layout.rightOpen && visibleRightOrder.includes('files'))
+  const rightToolWidth = $derived(rightHasFiles ? toolWidth : 0)
+  const dockWidth = $derived(leftColumns.reduce((width, col) => width + col.width, visibleToolWidth + standaloneToolWidth) + railWidth + rightToolWidth)
   // Budget from preferred panels, independent of the temporary visibility overrides.
   $effect.pre(() => {
     const filesPanel = leftPanels.find(panel => panel.id === 'files')
@@ -184,10 +214,11 @@
     const preferredLeftWidth = otherLeftWidth + preferredFilesWidth + preferredToolsWidth
     const preserveRight = isFocusInChat() || untrack(() => layout.rightOpen && layout.rightActive !== 'chat')
     if (!browserWorkspace) {
-      const reserve = showBrowserSidePane ? 600 : 300
-      const compactFiles = !!(layout.tool || showBrowserSidePane) && windowWidth - preferredLeftWidth - railWidth < reserve
+      const reserve = layout.centerSplitOrientation === 'vertical' ? 300 : showBrowserSidePane ? 600 : 300
+      const compactFiles = !!(layout.tool && !layout.toolStacked || (showBrowserSidePane && layout.centerSplitOrientation === 'horizontal')) && windowWidth - preferredLeftWidth - railWidth < reserve
       const budget = (compactFiles ? otherLeftWidth : preferredLeftWidth) + railWidth
-      layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budget + (showBrowserSidePane ? 320 : 0)), preserveRight)
+      const browserHorizontalReserve = showBrowserSidePane && layout.centerSplitOrientation === 'horizontal' ? 320 : 0
+      layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budget + browserHorizontalReserve), preserveRight)
       return
     }
     const remaining = windowWidth - railWidth - preferredLeftWidth - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
@@ -195,13 +226,17 @@
     const budgetDocks = otherLeftWidth + (compactFiles ? 0 : preferredFilesWidth + preferredToolsWidth) + railWidth
     layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budgetDocks), preserveRight)
   })
-  // Preserve 280px for the document and 320px for Browser before scrolling the workspace.
-  const canvasMinWidth = $derived(showBrowserSidePane ? 600 : Math.min(320, Math.max(240, windowWidth - dockWidth)))
+  // Preserve 280px for the document and 320px for Browser when split horizontally before scrolling the workspace.
+  const canvasMinWidth = $derived(
+    layout.centerSplitOrientation === 'vertical'
+      ? Math.min(320, Math.max(240, windowWidth - dockWidth))
+      : showBrowserSidePane ? 600 : Math.min(320, Math.max(240, windowWidth - dockWidth)),
+  )
   // The rail sits outside the scrolling workspace.
   const workspaceMinWidth = $derived(dockWidth - railWidth - rightToolWidth + canvasMinWidth)
   const workspaceItems = $derived([
-    ...docks,
-    { id: 'canvas' as const },
+    ...leftColumns.map(column => ({ id: 'col:' + column.key, column })),
+    { id: 'canvas' as const, column: undefined },
   ])
   // AI presence on the open document: the runs holding it read-only and its glow.
   const openDocument = $derived(editor.draft?.document.id)
@@ -481,7 +516,19 @@
     return untrack(() => browserStore.pushOverlay())
   })
   $effect(() => {
-    void [plugins.safeMode.active, plugins.toasts.length, Boolean(plugins.activePublish), Boolean(exported), dockWidth, layout.rightOpen]
+    void [
+      plugins.safeMode.active,
+      plugins.toasts.length,
+      Boolean(plugins.activePublish),
+      Boolean(exported),
+      dockWidth,
+      layout.rightOpen,
+      layout.centerSplitOrientation,
+      layout.centerSplitSwapped,
+      layout.centerSplitRatio,
+      layout.leftGroups,
+      layout.rightStack,
+    ]
     if (!browserFeature.enabled) return
     untrack(() => browserStore.requestBoundsSync())
   })
@@ -874,12 +921,12 @@
   const inspectorView = lazy(() => import('./lib/design/DesignInspector.svelte'))
   let designWorkspace = $state<{controller(): import('./lib/design/design.svelte').DesignEditor; focusLayer(id:string): boolean}>()
   const designActive = $derived(isDesign && !pluginTab && !studioView && !browserWorkspace)
-  const inspectorOpen = $derived(designActive && layout.rightOpen && layout.rightActive === 'design')
+  const inspectorOpen = $derived(designActive && layout.rightOpen && layout.rightStack.includes('design'))
   function inspectDesign() { if (!inspectorOpen) layout.selectRight('design') }
   $effect(() => {
     if (isDesign) void designView.load().catch(loadFailed)
     if (inspectorOpen) void inspectorView.load().catch(loadFailed)
-    if (!designActive && layout.rightActive === 'design') layout.rightActive = 'chat'
+    if (!designActive && layout.rightStack.includes('design')) layout.closeRightView('design')
   })
   let designFocusKey = ''
   $effect(() => {
@@ -1295,12 +1342,12 @@
     }).catch(loadFailed)
   })
   $effect(() => {
-    if (recorderEnabled && (isRecorderPanelKey(rightPanel?.id) || docks.some(dock => isRecorderPanelKey(dock.id)))) {
+    if (recorderEnabled && (visibleRightOrder.some(id => isRecorderPanelKey(id)) || docks.some(dock => isRecorderPanelKey(dock.id)))) {
       void recorderSidebarView.load().catch(loadFailed)
     }
   })
   $effect(() => {
-    if (rightPanel?.id === 'dictionary' || docks.some(dock => dock.id === 'dictionary')) {
+    if (rightPanel?.id === 'dictionary' || docks.some(dock => dock.id === 'dictionary') || visibleRightOrder.includes('dictionary')) {
       void dictionaryPanel.load().catch(loadFailed)
     }
   })
@@ -1308,7 +1355,7 @@
     layout.setCitationsRail(Boolean(editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))
   })
   $effect(() => {
-    if (rightPanel?.id === 'citations' || docks.some(dock => dock.id === 'citations')) {
+    if (visibleRightOrder.includes('citations') || docks.some(dock => dock.id === 'citations')) {
       void citationsPanel.load().catch(loadFailed)
     }
   })
@@ -1516,11 +1563,155 @@
     await livePreview?.focusStart()
   }
 
-  function startDrag(id: PanelId, event: DragEvent) {
+  function toolDisplayLabel(tool: WorkspaceTool) {
+    if (tool === 'appearance') return 'Appearance'
+    if (tool === 'history') return 'History'
+    return 'Export'
+  }
+
+  function rightViewLabel(view: RightView) {
+    if (view === 'chat') return 'Chat'
+    if (view === 'design') return 'Design Inspector'
+    return railLabel(view)
+  }
+
+  function leftLayoutOptions(slotId: LeftSlotId): Choice<string>[] {
+    const options: Choice<string>[] = []
+    const group = layout.leftGroupOf(slotId)
+    const activeGroupItems = group
+      ? group.items.filter(item => item === 'tools' ? layout.tool !== null : layout.visible(item))
+      : []
+    const isStacked = activeGroupItems.length >= 2
+
+    if (isStacked) {
+      const idx = activeGroupItems.indexOf(slotId)
+      if (idx > 0) options.push({ id: 'move-up', label: 'Move up' })
+      if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
+      options.push({ id: 'unstack', label: 'Unstack to column' })
+    } else {
+      for (const other of docks) {
+        if (other.id !== slotId) {
+          options.push({ id: 'stack-below:' + other.id, label: 'Stack below ' + railLabel(other.id) })
+        }
+      }
+      if (slotId !== 'tools' && layout.tool && !layout.toolStacked) {
+        options.push({ id: 'stack-tool-below', label: 'Stack ' + toolDisplayLabel(layout.tool) + ' below' })
+      }
+      if (slotId === 'files' && !layout.tool) {
+        if (textDocumentOpen || isCanvas) options.push({ id: 'open-stack-tool:export', label: 'Stack Export below' })
+        if (editor.draft) options.push({ id: 'open-stack-tool:history', label: 'Stack History below' })
+        options.push({ id: 'open-stack-tool:appearance', label: 'Stack Appearance below' })
+      }
+    }
+    if (slotId !== 'tools' && slotId !== 'files') {
+      options.push({ id: 'stack-right', label: 'Stack in right sidebar' })
+    }
+    return options
+  }
+
+  function runLeftLayoutAction(slotId: LeftSlotId, action: string) {
+    if (action === 'move-up') {
+      layout.moveLeftInStack(slotId, -1)
+    } else if (action === 'move-down') {
+      layout.moveLeftInStack(slotId, 1)
+    } else if (action === 'unstack') {
+      layout.unstackLeft(slotId)
+    } else if (action === 'stack-tool-below') {
+      layout.stackLeft('tools', slotId, 'bottom')
+    } else if (action.startsWith('open-stack-tool:')) {
+      const tool = action.slice('open-stack-tool:'.length) as WorkspaceTool
+      if (layout.tool !== tool) layout.selectTool(tool)
+      layout.stackLeft('tools', slotId, 'bottom')
+    } else if (action.startsWith('stack-below:')) {
+      const target = action.slice('stack-below:'.length) as PanelId
+      layout.stackLeft(slotId, target, 'bottom')
+    } else if (action === 'stack-right' && slotId !== 'tools') {
+      layout.stackRight(slotId, 'top')
+    }
+    if (browserFeature.enabled) browserStore.requestBoundsSync()
+  }
+
+  function rightLayoutOptions(view: RightView): Choice<string>[] {
+    const options: Choice<string>[] = []
+    const order = visibleRightOrder
+    const idx = order.indexOf(view)
+    if (order.length > 1) {
+      if (idx > 0) options.push({ id: 'move-up', label: 'Move up' })
+      if (idx >= 0 && idx < order.length - 1) options.push({ id: 'move-down', label: 'Move down' })
+      options.push({ id: 'solo', label: 'Expand to full height' })
+    }
+    const candidates: RightView[] = []
+    if (!order.includes('chat')) candidates.push('chat')
+    if (designActive && !order.includes('design')) candidates.push('design')
+    for (const item of railPanels) {
+      if (!order.includes(item.id)) candidates.push(item.id)
+    }
+    if (textDocumentOpen && layout.isRight('outline') && !order.includes('outline') && !candidates.includes('outline')) {
+      candidates.push('outline')
+    }
+    for (const candidate of candidates) {
+      options.push({ id: 'stack:' + candidate, label: 'Stack with ' + rightViewLabel(candidate) })
+    }
+    if (view !== 'chat' && view !== 'design') {
+      options.push({ id: 'move-left', label: 'Move to left column' })
+      if (layout.visible('files') && !layout.isRight('files')) {
+        options.push({ id: 'stack-left:files', label: 'Stack below Projects' })
+      }
+    }
+    return options
+  }
+
+  function runRightLayoutAction(view: RightView, action: string) {
+    if (action === 'move-up') {
+      layout.moveRightView(view, -1)
+    } else if (action === 'move-down') {
+      layout.moveRightView(view, 1)
+    } else if (action === 'solo') {
+      layout.soloRightView(view)
+    } else if (action.startsWith('stack:')) {
+      const target = action.slice('stack:'.length) as RightView
+      layout.stackRight(target)
+    } else if (action === 'move-left' && view !== 'chat' && view !== 'design') {
+      layout.dock(view, 'left')
+      layout.open(view)
+    } else if (action === 'stack-left:files' && view !== 'chat' && view !== 'design') {
+      layout.stackLeft(view, 'files', 'bottom')
+    }
+    if (browserFeature.enabled) browserStore.requestBoundsSync()
+  }
+
+  const rightStackedItems = $derived.by<RightStackedItem[]>(() => {
+    if (visibleRightOrder.length <= 1) return []
+    const items: RightStackedItem[] = []
+    visibleRightOrder.forEach((view, index) => {
+      if (view === 'chat') return
+      const ratio = visibleRightRatios[index] ?? 0.5
+      items.push({
+        id: view,
+        index,
+        ratio,
+        title: rightViewLabel(view),
+        icon: view === 'design' ? SlidersHorizontal : railIcon(view),
+        layoutOptions: rightLayoutOptions(view),
+        onlayoutaction: action => runRightLayoutAction(view, action),
+        onclose: () => layout.closeRightView(view),
+      })
+    })
+    return items
+  })
+
+  function startDrag(id: LeftSlotId, event: DragEvent) {
     if (!event.dataTransfer) return
     event.dataTransfer.setData('application/x-edzet-panel', id)
     event.dataTransfer.effectAllowed = 'move'
-    dragging = id
+    dragging = { kind: 'left', id }
+  }
+
+  function startRightDrag(view: RightView, event: DragEvent) {
+    if (!event.dataTransfer) return
+    event.dataTransfer.setData('application/x-edzet-panel', view)
+    event.dataTransfer.effectAllowed = 'move'
+    dragging = { kind: 'right', id: view }
   }
 
   function endDrag() {
@@ -1528,22 +1719,125 @@
     drop = null
   }
 
-  function locateDrop(event: DragEvent): Drop | null {
-    if (!(event.target instanceof Element)) return null
-    const surface = workspaceSurface.getBoundingClientRect()
-    const target = event.target.closest<HTMLElement>('[data-dock]')
-    const x = event.clientX
-    if (target?.dataset.side) {
-      if (target.dataset.dock === dragging) return null
-      const rect = target.getBoundingClientRect()
-      const after = x > (rect.left + rect.right) / 2
-      return { target: target.dataset.dock as PanelId, side: target.dataset.side as DockSide,
-        after, offset: (after ? rect.right : rect.left) - surface.left }
+  function relativeRect(rect: DOMRect, origin: DOMRect): DropRect {
+    return {
+      x: Math.round(rect.left - origin.left),
+      y: Math.round(rect.top - origin.top),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
     }
-    if (!writingSurface) return null
-    const canvas = writingSurface.getBoundingClientRect()
-    const side = x < (canvas.left + canvas.right) / 2 ? 'left' : 'right'
-    return { side, offset: (side === 'left' ? surface.left + 7 : surface.right - 7) - surface.left }
+  }
+
+  function locateDrop(event: DragEvent): Drop2D | null {
+    if (!dragging || !(event.target instanceof Element) || !workspaceRegionEl) return null
+    const origin = workspaceRegionEl.getBoundingClientRect()
+    const x = event.clientX
+    const y = event.clientY
+    const draggedId = dragging.id
+    const isToolDrag = dragging.kind === 'left' && draggedId === 'tools'
+    const isRightOnlyDrag = dragging.kind === 'right' && (draggedId === 'chat' || draggedId === 'design')
+
+    // 1. Hovering a right sidebar pane (top/bottom vertical stacking).
+    const rightPane = event.target.closest<HTMLElement>('[data-right-pane], #bottom-chat')
+    if (rightPane && !isToolDrag) {
+      const rect = rightPane.getBoundingClientRect()
+      const anchor = rightPane.dataset.rightPane as RightView | undefined
+      if (anchor && anchor === draggedId) return null
+      const box = relativeRect(rect, origin)
+      const relY = (y - rect.top) / Math.max(1, rect.height)
+      const position: StackPosition = relY < 0.5 ? 'top' : 'bottom'
+      const half = Math.round(box.h / 2)
+      return {
+        kind: 'right-stack',
+        anchor,
+        position,
+        rect: { x: box.x + 2, y: position === 'top' ? box.y + 2 : box.y + half, w: Math.max(24, box.w - 4), h: Math.max(24, half - 2) },
+        label: position === 'top' ? 'Stack above' : 'Stack below',
+      }
+    }
+
+    // 2. Hovering the right icon rail.
+    const railEl = event.target.closest<HTMLElement>('.right-rail')
+    if (railEl && !isToolDrag) {
+      const box = relativeRect(railEl.getBoundingClientRect(), origin)
+      return {
+        kind: 'right-dock',
+        rect: { x: Math.max(0, box.x - 44), y: box.y + 4, w: 40, h: Math.max(40, box.h - 8) },
+        label: layout.rightOpen ? 'Stack right' : 'Dock right',
+      }
+    }
+
+    // 3. Hovering a left dock panel or workspace tool (top/bottom stack OR left/right column).
+    const leftTarget = event.target.closest<HTMLElement>('[data-left-slot]')
+    if (leftTarget && !isRightOnlyDrag) {
+      const slotId = leftTarget.dataset.leftSlot as LeftSlotId | undefined
+      if (!slotId || slotId === draggedId) return null
+      const rect = leftTarget.getBoundingClientRect()
+      const box = relativeRect(rect, origin)
+      const relY = (y - rect.top) / Math.max(1, rect.height)
+      const relX = (x - rect.left) / Math.max(1, rect.width)
+      if (relY < 0.35 || (isToolDrag && relY < 0.5)) {
+        return {
+          kind: 'left-stack',
+          target: slotId,
+          position: 'top',
+          rect: { x: box.x + 2, y: box.y + 2, w: Math.max(24, box.w - 4), h: Math.max(24, Math.round(box.h / 2) - 2) },
+          label: 'Stack above',
+        }
+      }
+      if (relY > 0.65 || isToolDrag) {
+        const half = Math.round(box.h / 2)
+        return {
+          kind: 'left-stack',
+          target: slotId,
+          position: 'bottom',
+          rect: { x: box.x + 2, y: box.y + half, w: Math.max(24, box.w - 4), h: Math.max(24, box.h - half - 2) },
+          label: 'Stack below',
+        }
+      }
+      if (slotId !== 'tools') {
+        const after = relX >= 0.5
+        return {
+          kind: 'left-col',
+          target: slotId,
+          after,
+          rect: { x: after ? box.x + box.w - 22 : box.x - 10, y: box.y + 4, w: 32, h: Math.max(40, box.h - 8) },
+          label: 'New column',
+        }
+      }
+    }
+
+    // 4. Hovering the center canvas stage (dock as left column or right sidebar).
+    const canvasEl = event.target.closest<HTMLElement>('.canvas-column')
+    if (canvasEl) {
+      const rect = canvasEl.getBoundingClientRect()
+      const box = relativeRect(rect, origin)
+      const relX = (x - rect.left) / Math.max(1, rect.width)
+      if (isToolDrag) {
+        if (!layout.toolStacked) return null
+        return {
+          kind: 'left-unstack-tool',
+          rect: { x: box.x + 4, y: box.y + 4, w: 48, h: Math.max(40, box.h - 8) },
+          label: 'Unstack column',
+        }
+      }
+      if (!isRightOnlyDrag && relX < 0.45) {
+        return {
+          kind: 'left-col',
+          rect: { x: box.x + 4, y: box.y + 4, w: 48, h: Math.max(40, box.h - 8) },
+          label: 'Dock left column',
+        }
+      }
+      if (relX >= 0.55) {
+        return {
+          kind: 'right-dock',
+          rect: { x: box.x + box.w - 52, y: box.y + 4, w: 48, h: Math.max(40, box.h - 8) },
+          label: layout.rightOpen ? 'Stack right' : 'Dock right',
+        }
+      }
+    }
+
+    return null
   }
 
   async function importDocuments(files?: File[], folderId = '') {
@@ -1579,15 +1873,44 @@
     if (!dragging) return
     event.preventDefault()
     const destination = locateDrop(event)
-    if (destination) layout.dock(dragging, destination.side, destination.target, destination.after)
+    const source = dragging
+    if (destination) {
+      if (destination.kind === 'left-unstack-tool') {
+        layout.unstackLeft('tools')
+      } else if (destination.kind === 'left-stack') {
+        if (source.id !== 'chat' && source.id !== 'design') {
+          layout.stackLeft(source.id, destination.target, destination.position)
+        }
+      } else if (destination.kind === 'left-col') {
+        if (source.id !== 'tools' && source.id !== 'chat' && source.id !== 'design') {
+          layout.dock(source.id, 'left', destination.target, destination.after)
+          layout.open(source.id)
+        }
+      } else if (destination.kind === 'right-stack') {
+        if (source.id !== 'tools') {
+          layout.stackRight(source.id, destination.position, destination.anchor)
+        }
+      } else if (destination.kind === 'right-dock') {
+        if (source.id !== 'tools') {
+          if (layout.rightOpen) layout.stackRight(source.id, 'bottom')
+          else {
+            if (source.id !== 'chat' && source.id !== 'design') layout.dock(source.id, 'right')
+            layout.selectRight(source.id)
+          }
+        }
+      }
+      if (browserFeature.enabled) browserStore.requestBoundsSync()
+    }
     endDrag()
   }
 
   function toggleChat() {
-    if (chatOpen) {
+    if (chatOpen && !layout.isRightStacked) {
       layout.rightOpen = false
       const target = chatReturnFocus?.isConnected ? chatReturnFocus : document.getElementById('chat-toggle')
       target?.focus({ preventScroll: true })
+    } else if (chatOpen && layout.isRightStacked) {
+      layout.closeRightView('chat')
     } else {
       chatReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       layout.selectRight('chat')
@@ -1793,7 +2116,16 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <div class="workspace-region">
+  <div
+    class="workspace-region"
+    role="presentation"
+    bind:this={workspaceRegionEl}
+    ondragover={dragOver}
+    ondrop={dropPanel}
+    ondragleave={event => {
+      if (!(event.relatedTarget instanceof Node) || !workspaceRegionEl.contains(event.relatedTarget)) drop = null
+    }}
+  >
     <AppearanceRequests />
     <DesignRenderRequests />
     <Masthead {shell} bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
@@ -1806,19 +2138,32 @@
       oncanvasredo={() => canvasWorkspace?.redo()}
       onreview={() => { panel = 'conflict' }}
       onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas) panel = 'mailmerge' }}
-      onopen={value => { panel = value }} onexported={file => { exported = file }} />
+      onopen={value => { panel = value }} onexported={file => { exported = file }}
+      toolLayoutOptions={leftLayoutOptions('tools')}
+      ontoollayout={action => runLeftLayoutAction('tools', action)}
+      ontooldrag={startDrag}
+      ontooldragend={endDrag} />
+    {#if drop}
+      <div
+        class="drop-preview"
+        aria-hidden="true"
+        style:inset-inline-start={drop.rect.x + 'px'}
+        style:inset-block-start={drop.rect.y + 'px'}
+        style:inline-size={drop.rect.w + 'px'}
+        style:block-size={drop.rect.h + 'px'}
+      >
+        <span class="drop-preview-label">{drop.label}</span>
+      </div>
+    {/if}
     <canvas class="panel-chrome" width="768" height="88" hidden aria-hidden="true" use:chromeShader></canvas>
   </div>
 
-  {#snippet shell(workspaceTools: Snippet, toolDock: Snippet, heading: Snippet)}
+  {#snippet shell(workspaceTools: Snippet, toolDock: Snippet<[boolean?, (PanelId | 'tools')?]>, heading: Snippet)}
     <!-- Docks, the centre column and chat. Studio views show inside the centre column, never over the sidebars. -->
     <div class="workspace-scroll" dir="ltr">
-      <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
-        ondragleave={event => {
-          if (!(event.relatedTarget instanceof Node) || !workspaceSurface.contains(event.relatedTarget)) drop = null
-        }}>
-        {#each workspaceItems as item (item.id)}
-          {#if item.id === 'canvas'}
+      <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface}>
+        {#each workspaceItems as entry (entry.id)}
+          {#if entry.id === 'canvas'}
             {@render toolDock()}
             <div class="canvas-column" data-recorder-zone="workspace">
               <div class="canvas-stage">
@@ -1855,7 +2200,19 @@
                 {/if}
                 {#if studioView || pluginTab}{@render agentActivity()}{/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
-                <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
+                <div
+                  class="canvas-workspace"
+                  class:split-vertical={showBrowserSidePane && layout.centerSplitOrientation === 'vertical'}
+                  class:split-swapped={showBrowserSidePane && layout.centerSplitSwapped}
+                  style:--doc-flex={showBrowserSidePane && layout.centerSplitOrientation === 'vertical'
+                    ? `${layout.centerSplitSwapped ? 1 - layout.centerSplitRatio : layout.centerSplitRatio} 1 0`
+                    : undefined}
+                  style:--browser-flex={showBrowserSidePane && layout.centerSplitOrientation === 'vertical'
+                    ? `${layout.centerSplitSwapped ? layout.centerSplitRatio : 1 - layout.centerSplitRatio} 1 0`
+                    : undefined}
+                  hidden={!!pluginTab || !!studioView}
+                  inert={!!pluginTab || !!studioView}
+                >
                   <div class="canvas-primary">
                     <PanelFrame />
                     {#if !studioView && !pluginTab}
@@ -1983,7 +2340,7 @@
                             <ThaanaEditor bind:this={livePreview} {toolsOpen} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
                               layout={document.layout}
                               direction={normalizeDocumentDirection(document.direction)}
-                              disabled={editor.pagesView || editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
+                              disabled={editor.pagesView || editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || visibleRightOrder.includes('outline') ? updateOutline : undefined}
                               oninput={(body, meta) => editor.editDocument({ body }, meta)} onsetup={openSetup} />
                           {/if}
                         </fieldset>
@@ -2014,8 +2371,36 @@
                     {/if}
                   </div>
                   {#if showBrowserSidePane && browserSidePaneView.component}
-                    <div class="browser-pane-slot" style:--browser-pane-width={`${browserStore.sidePaneWidth}px`}>
+                    {#if layout.centerSplitOrientation === 'vertical'}
+                      <RowSplitter
+                        label="Resize document and browser split"
+                        ratio={layout.centerSplitRatio}
+                        onresize={(nextRatio, persist) => {
+                          layout.setCenterSplitRatio(nextRatio, persist)
+                          browserStore.requestBoundsSync()
+                        }}
+                        onreset={() => {
+                          layout.resetCenterSplitRatio()
+                          browserStore.requestBoundsSync()
+                        }}
+                      />
+                    {/if}
+                    <div
+                      class="browser-pane-slot"
+                      class:vertical={layout.centerSplitOrientation === 'vertical'}
+                      style:--browser-pane-width={`${browserStore.sidePaneWidth}px`}
+                    >
                       <browserSidePaneView.component
+                        orientation={layout.centerSplitOrientation}
+                        swapped={layout.centerSplitSwapped}
+                        ontoggleorientation={() => {
+                          layout.toggleCenterSplitOrientation()
+                          browserStore.requestBoundsSync()
+                        }}
+                        onswap={() => {
+                          layout.swapCenterSplit()
+                          browserStore.requestBoundsSync()
+                        }}
                         onpoptotab={() => browserStore.popToWorkspaceTab()}
                         onclose={() => browserStore.closeSidePane()}
                       />
@@ -2068,61 +2453,100 @@
                 {/if}
               </div>
             </div>
-          {:else}
-            {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
-            <div class="dock-slot" data-recorder-zone="sidebar">
-              <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
-                heading={item.id === 'files' ? vaultHeading : undefined} ondrag={startDrag} ondragend={endDrag}>
-                {#if item.id === 'files'}
-                  {@render projectFiles()}
-                {:else if item.id === 'outline'}
-                  <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
-                {:else if item.id === 'dictionary'}
-                  {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
-                {:else if item.id === 'citations'}
-                  {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
-                {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
-                  {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
-                {:else if pluginPanel}
-                  {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
-                {/if}
-              </DockPanel>
-              {#if item.id === 'files'}{@render workspaceTools()}{/if}
-            </div>
+          {:else if entry.column}
+            {@const column = entry.column}
+            {#if column.slots.length === 1 && column.slots[0].kind === 'panel'}
+              {@const item = column.slots[0].panel}
+              {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
+              <div class="dock-slot" data-recorder-zone="sidebar">
+                <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
+                  heading={item.id === 'files' ? vaultHeading : undefined}
+                  layoutOptions={leftLayoutOptions(item.id)}
+                  onlayoutaction={action => runLeftLayoutAction(item.id, action)}
+                  ondrag={startDrag} ondragend={endDrag}>
+                  {@render leftPanelBody(item, pluginPanel)}
+                </DockPanel>
+                {#if item.id === 'files'}{@render workspaceTools()}{/if}
+              </div>
+            {:else}
+              {@const activeSlotIds = column.slots.map(slot => slot.kind === 'tool' ? 'tools' as const : slot.panel.id)}
+              <div class="dock-slot" data-recorder-zone="sidebar">
+                <div class="dock-column" style:inline-size={column.width + 'px'}>
+                  {#each column.slots as slot, slotIndex (slot.kind === 'tool' ? 'tools' : slot.panel.id)}
+                    {#if slotIndex > 0 && column.groupAnchor}
+                      <RowSplitter
+                        label="Resize stacked left panels"
+                        ratio={column.ratios[slotIndex - 1] ?? 0.5}
+                        pairSum={(column.ratios[slotIndex - 1] ?? 0.5) + (column.ratios[slotIndex] ?? 0.5)}
+                        onresize={(nextFirst, persist) => layout.setLeftSplitRatio(column.groupAnchor!, activeSlotIds, slotIndex - 1, nextFirst, persist)}
+                        onreset={() => layout.resetLeftSplitRatio(column.groupAnchor!)}
+                      />
+                    {/if}
+                    <div class="dock-cell" class:not-first={slotIndex > 0} style:flex={`${column.ratios[slotIndex] ?? 0.5} 1 0`}>
+                      {#if slot.kind === 'tool'}
+                        {@render toolDock(true, column.primaryId)}
+                      {:else}
+                        {@const item = slot.panel}
+                        {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
+                        <DockPanel id={item.id} side={item.side} width={column.width} stacked resizeId={column.primaryId}
+                          label={pluginPanel?.title}
+                          heading={item.id === 'files' ? vaultHeading : undefined}
+                          layoutOptions={leftLayoutOptions(item.id)}
+                          onlayoutaction={action => runLeftLayoutAction(item.id, action)}
+                          ondrag={startDrag} ondragend={endDrag}>
+                          {@render leftPanelBody(item, pluginPanel)}
+                        </DockPanel>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+                {#if column.hasFiles}{@render workspaceTools()}{/if}
+              </div>
+            {/if}
           {/if}
         {/each}
-
-        {#if drop}<div class="dock-indicator" style:inset-inline-start={drop.offset + 'px'} aria-hidden="true"></div>{/if}
       </div>
     </div>
 
-    <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
+    <!-- One full-height right sidebar: Chat, a right-side panel, or 2+ stacked vertically at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
     <div class="chat-sidebar" data-recorder-zone="chat" class:open={layout.rightOpen}>
-      {#if rightPanel?.id === 'files'}{@render workspaceTools()}{/if}
+      {#if rightPanel?.id === 'files'}{@render workspaceTools()}{:else if rightHasFiles}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace || showBrowserSidePane ? BROWSER_COMFORT_MIN : undefined} reservedWidth={dockWidth}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={inspectorOpen || rightPanel ? rightView : undefined} panelTitle={inspectorOpen ? 'Design Inspector' : rightPanel ? railLabel(rightPanel.id) : ''}
-        panelHeading={rightPanel?.id === 'files' ? vaultHeading : undefined}
+        panelHeading={rightPanel?.id === 'files' || rightHasFiles ? vaultHeading : undefined}
         panelIcon={inspectorOpen ? SlidersHorizontal : rightPanel ? railIcon(rightPanel.id) : undefined}
-        onpanelclose={() => { if (inspectorOpen) layout.selectRight('design'); else if (rightPanel) layout.selectRight(rightPanel.id) }} />
+        onpanelclose={() => { if (inspectorOpen) layout.closeRightView('design'); else if (rightPanel) layout.closeRightView(rightPanel.id) }}
+        panelLayoutOptions={inspectorOpen ? rightLayoutOptions('design') : rightPanel ? rightLayoutOptions(rightPanel.id) : undefined}
+        onpanellayoutaction={action => { if (inspectorOpen) runRightLayoutAction('design', action); else if (rightPanel) runRightLayoutAction(rightPanel.id, action) }}
+        chatLayoutOptions={rightLayoutOptions('chat')}
+        onchatlayoutaction={action => runRightLayoutAction('chat', action)}
+        rightOrder={visibleRightOrder}
+        rightRatios={visibleRightRatios}
+        stackedPanels={rightStackedItems}
+        renderPanel={rightViewFor}
+        ondragstart={startRightDrag}
+        ondragend={endDrag}
+        onsplitresize={(dividerIndex, firstRatio, persist) => layout.setRightSplitRatio(dividerIndex, firstRatio, persist)}
+        onsplitreset={() => layout.resetRightSplitRatios()} />
     </div>
     <nav class="right-rail" aria-label="Right sidebar">
-      <Button variant="plain" class="rail-button" id="chat-toggle" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
-        onclick={toggleChat}>
+      <Button variant="plain" class={['rail-button', { active: chatOpen }]} id="chat-toggle" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
+        onclick={event => event.shiftKey ? layout.toggleRightStack('chat') : toggleChat()}>
         <MessageSquare size={17} strokeWidth={1.75} />
       </Button>
       {#if designActive}
-        <Button variant="plain" class="rail-button" title="Design Inspector" aria-label="Design Inspector"
-          aria-pressed={inspectorOpen} onclick={() => layout.selectRight('design')}><SlidersHorizontal size={17} strokeWidth={1.75}/></Button>
+        <Button variant="plain" class={['rail-button', { active: inspectorOpen }]} title="Design Inspector · Shift+Click to stack" aria-label="Design Inspector"
+          aria-pressed={inspectorOpen} onclick={event => event.shiftKey ? layout.toggleRightStack('design') : layout.selectRight('design')}><SlidersHorizontal size={17} strokeWidth={1.75}/></Button>
       {/if}
       {#each railPanels as item (item.id)}
         {@const Icon = railIcon(item.id)}
         {@const pluginPanel = railPanel(item.id)}
-        <Button variant="plain" class={['rail-button', { 'indicator-active': Boolean(pluginPanel?.active) }]}
-          data-tone={pluginPanel?.tone} title={railTooltip(item.id)} aria-label={railAriaLabel(item.id)}
-          aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
+        <Button variant="plain" class={['rail-button', { active: layout.rightOpen && visibleRightOrder.includes(item.id), 'indicator-active': Boolean(pluginPanel?.active) }]}
+          data-tone={pluginPanel?.tone} title={railTooltip(item.id) + ' · Shift+Click to stack'} aria-label={railAriaLabel(item.id)}
+          aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={event => event.shiftKey ? layout.toggleRightStack(item.id) : layout.selectRight(item.id)}>
           <Icon size={17} strokeWidth={1.75} />
         </Button>
       {/each}
@@ -2145,24 +2569,54 @@
       onimport={() => void importDocuments()} onexported={file => { exported = file }} />
   {/snippet}
 
-  {#snippet rightView()}
-    {#if inspectorOpen}
-      {#if inspectorView.component && designWorkspace}<inspectorView.component d={designWorkspace.controller()} />{/if}
-    {:else if rightPanel?.id === 'files'}
+  {#snippet leftPanelBody(item: { id: PanelId }, pluginPanel: ReturnType<typeof railPanel>)}
+    {#if item.id === 'files'}
       {@render projectFiles()}
-    {:else if rightPanel?.id === 'outline'}
+    {:else if item.id === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
-    {:else if rightPanel?.id === 'dictionary'}
+    {:else if item.id === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
-    {:else if rightPanel?.id === 'citations'}
+    {:else if item.id === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
-    {:else if recorderEnabled && isRecorderPanelKey(rightPluginPanel?.key)}
+    {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
-    {:else if rightPluginPanel}
-      {#key rightPluginPanel}<PluginPanel panel={rightPluginPanel} />{/key}
+    {:else if pluginPanel}
+      {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
     {/if}
   {/snippet}
-  {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
+
+  {#snippet rightViewFor(view: RightView)}
+    {@const matchedPlugin = view !== 'chat' && view !== 'design' ? railPanel(view) : undefined}
+    {#if view === 'design'}
+      {#if inspectorView.component && designWorkspace}<inspectorView.component d={designWorkspace.controller()} />{/if}
+    {:else if view === 'files'}
+      {@render projectFiles()}
+    {:else if view === 'outline'}
+      <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
+    {:else if view === 'dictionary'}
+      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
+    {:else if view === 'citations'}
+      {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
+    {:else if recorderEnabled && isRecorderPanelKey(matchedPlugin?.key)}
+      {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
+    {:else if matchedPlugin}
+      {#key matchedPlugin}<PluginPanel panel={matchedPlugin} />{/key}
+    {/if}
+  {/snippet}
+
+  {#snippet rightView()}
+    {#if inspectorOpen}
+      {@render rightViewFor('design')}
+    {:else if rightPanel}
+      {@render rightViewFor(rightPanel.id)}
+    {/if}
+  {/snippet}
+  {#snippet vaultHeading()}
+    <FolderCardsHeading
+      layoutOptions={layout.isRight('files') ? rightLayoutOptions('files') : leftLayoutOptions('files')}
+      onlayoutaction={action => layout.isRight('files') ? runRightLayoutAction('files', action) : runLeftLayoutAction('files', action)}
+    />
+  {/snippet}
   <ContextMenu />
   <SendToCanvasModal onopencanvas={(canvasId, objectId) => void openCanvasFromToast(canvasId, objectId)} />
 
@@ -2305,8 +2759,13 @@
   .tab-slot { display: contents; }
   .tab-slot[hidden] { display: none; }
   .canvas-workspace { position: relative; flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; }
+  .canvas-workspace.split-swapped:not(.split-vertical) { flex-direction: row-reverse; }
+  .canvas-workspace.split-vertical { flex-direction: column; }
+  .canvas-workspace.split-vertical.split-swapped { flex-direction: column-reverse; }
   .canvas-workspace[hidden] { display: none; }
   .canvas-primary { position: relative; flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
+  .canvas-workspace.split-vertical > .canvas-primary { flex: var(--doc-flex, 1 1 0); min-block-size: 140px; }
+  .canvas-workspace.split-vertical.split-swapped > .canvas-primary { margin-block-start: -1px; }
   .browser-pane-slot {
     flex: none;
     display: flex;
@@ -2314,6 +2773,13 @@
     min-inline-size: 320px;
     min-block-size: 0;
   }
+  .browser-pane-slot.vertical {
+    flex: var(--browser-flex, 1 1 0);
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 140px;
+  }
+  .canvas-workspace.split-vertical:not(.split-swapped) > .browser-pane-slot.vertical { margin-block-start: -1px; }
   .writing-pane { flex: 1; min-block-size: 0; overflow-wrap: anywhere; }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
   .writing-pane.grid-pane { overflow: hidden; }
@@ -2428,17 +2894,45 @@
   .publish-state, .publish-url { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
   .dock-slot { display: contents; }
+  .dock-column {
+    position: relative;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+  .dock-cell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 120px;
+  }
+  .dock-cell.not-first { margin-block-start: -1px; }
 
-  .dock-indicator {
+  .drop-preview {
     position: absolute;
-    z-index: var(--z-dock);
-    inset-block: 6px;
-    inline-size: 14px;
-    transform: translateX(-50%);
+    z-index: var(--z-rail);
     pointer-events: none;
-    border: 1px solid var(--accent);
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--chrome-bezel);
     border-radius: var(--r-chip);
     background: var(--selection);
+    box-shadow: var(--ui-chrome-shadow);
+  }
+  .drop-preview-label {
+    padding: 3px 10px;
+    border: 1px solid var(--chrome-bezel);
+    border-radius: var(--r-full);
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    white-space: nowrap;
   }
   .modal-loading { margin: 0; padding: 24px 0; color: var(--muted); font-size: var(--fs-13); text-align: center; }
 </style>

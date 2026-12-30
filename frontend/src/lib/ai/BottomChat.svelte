@@ -1,7 +1,26 @@
+<script module lang="ts">
+  import type { Choice } from '../ui'
+  import type { PluginIconComponent } from '../plugins/icons'
+  import type { RightView } from '../stores/layout.svelte'
+
+  export type RightStackedItem = {
+    id: RightView
+    index: number
+    ratio: number
+    title: string
+    icon?: PluginIconComponent
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
+    onclose: () => void
+  }
+</script>
+
 <script lang="ts">
   import { PanelFrame, Button, IconButton, Textarea } from '../ui'
   import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, Layers, MessageSquarePlus, Mic, Paperclip, PenLine, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
+  import PanelLayoutMenu from '../components/PanelLayoutMenu.svelte'
+  import RowSplitter from '../components/RowSplitter.svelte'
   import { ai, type ChatAttachment, type Scope } from '../api/ai'
   import type { EditableMessage, Thread } from '../api/chat'
   import { onWorkspaceChanged } from '../api/workspace'
@@ -37,7 +56,7 @@
   import RunActivity from './RunActivity.svelte'
   import SubagentInspector from './SubagentInspector.svelte'
   import SubagentToggle from './SubagentToggle.svelte'
-  import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
+  import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
   import VoiceBar from '../voice/VoiceBar.svelte'
   import VoicePicker from '../voice/VoicePicker.svelte'
@@ -61,7 +80,32 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onremote, onclose, onsetup, reservedWidth = 0, canvasWidth, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
+  let {
+    open,
+    onremote,
+    onclose,
+    onsetup,
+    reservedWidth = 0,
+    canvasWidth,
+    sidebarOpen = open,
+    panel,
+    panelTitle = '',
+    panelIcon,
+    panelHeading,
+    onpanelclose,
+    panelLayoutOptions,
+    onpanellayoutaction,
+    chatLayoutOptions,
+    onchatlayoutaction,
+    rightOrder,
+    rightRatios,
+    stackedPanels = [],
+    renderPanel,
+    ondragstart,
+    ondragend,
+    onsplitresize,
+    onsplitreset,
+  }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onremote?: () => void; onclose: () => void; onsetup: () => void
     /** Width of the rail and adjacent docks. */
@@ -71,7 +115,25 @@
     /** A right-side panel shown in place of Chat at the same width; Chat stays mounted underneath. */
     panel?: Snippet; panelHeading?: Snippet; panelTitle?: string; panelIcon?: PluginIconComponent
     onpanelclose?: () => void
+    panelLayoutOptions?: readonly Choice<string>[]
+    onpanellayoutaction?: (action: string) => void
+    chatLayoutOptions?: readonly Choice<string>[]
+    onchatlayoutaction?: (action: string) => void
+    /** Ordered views when 2+ panels are vertically stacked in the right sidebar. */
+    rightOrder?: readonly RightView[]
+    rightRatios?: readonly number[]
+    stackedPanels?: readonly RightStackedItem[]
+    renderPanel?: Snippet<[RightView]>
+    ondragstart?: (view: RightView, event: DragEvent) => void
+    ondragend?: () => void
+    onsplitresize?: (dividerIndex: number, firstRatio: number, persist: boolean) => void
+    onsplitreset?: () => void
   } = $props()
+
+  const isStacked = $derived((rightOrder?.length ?? 1) > 1)
+  const chatIndex = $derived(rightOrder ? rightOrder.indexOf('chat') : (open ? 0 : -1))
+  const chatRatio = $derived(chatIndex >= 0 && rightRatios ? (rightRatios[chatIndex] ?? 1) : 1)
+  const singleRightId = $derived(rightOrder?.[0])
   const fileLimit = 8
   let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
   const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, viewportWidth))
@@ -924,18 +986,76 @@
 
 <svelte:window bind:innerWidth={viewportWidth} onkeydown={windowKeydown} />
 
-<section id="bottom-chat" class="bottom-chat" class:resizing aria-label={open ? 'AI Chat' : panelTitle || 'Sidebar'} hidden={!sidebarOpen}
+<section id="bottom-chat" class="bottom-chat" class:resizing class:stacked={isStacked} aria-label={open && !isStacked ? 'AI Chat' : panelTitle || 'Sidebar'} hidden={!sidebarOpen}
   style:--chat-width={width + 'px'}>
-  <PanelFrame />
+  {#if !isStacked}<PanelFrame />{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
   <div class="resize" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical"
     title="Drag to resize sidebar"
     aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
     onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize}
     onpointerup={endResize} onpointercancel={endResize} onlostpointercapture={endResize}></div>
-  {#if panel && !open}
-    <div class="panel-view" data-right-panel>
-      <header class="chat-header">
+  {#if isStacked}
+    {#each stackedPanels as item (item.id)}
+      <div
+        class="right-stack-pane"
+        class:not-first={item.index > 0}
+        data-right-panel
+        data-right-pane={item.id}
+        style:order={item.index * 2}
+        style:flex={`${item.ratio} 1 0`}
+      >
+        <PanelFrame />
+        <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
+        <header
+          class="chat-header"
+          class:draggable={!!ondragstart}
+          draggable={!!ondragstart}
+          ondragstart={event => ondragstart?.(item.id, event)}
+          {ondragend}
+        >
+          {#if item.id === 'files' && panelHeading}
+            {@render panelHeading()}
+          {:else}
+            <div class="heading">
+              {#if item.icon}{@const Icon = item.icon}<Icon size={14} strokeWidth={1.9} />{/if}
+              <h2 dir="auto">{item.title}</h2>
+            </div>
+            <div class="header-actions">
+              {#if item.layoutOptions?.length && item.onlayoutaction}
+                <PanelLayoutMenu label="Panel layout" options={item.layoutOptions} onselect={item.onlayoutaction} />
+              {/if}
+              <IconButton size="sm" title={'Close ' + item.title} label={'Close ' + item.title} onclick={item.onclose}>
+                <X size={16} strokeWidth={1.9} aria-hidden="true" />
+              </IconButton>
+            </div>
+          {/if}
+        </header>
+        <div class="panel-body" class:projects={item.id === 'files'}>{@render renderPanel?.(item.id)}</div>
+      </div>
+    {/each}
+    {#if rightOrder && rightRatios && onsplitresize && onsplitreset}
+      {#each rightOrder.slice(0, -1) as _, dividerIndex (dividerIndex)}
+        <RowSplitter
+          label="Resize stacked right panels"
+          ratio={rightRatios[dividerIndex] ?? 0.5}
+          pairSum={(rightRatios[dividerIndex] ?? 0.5) + (rightRatios[dividerIndex + 1] ?? 0.5)}
+          order={dividerIndex * 2 + 1}
+          onresize={(nextFirst, persist) => onsplitresize(dividerIndex, nextFirst, persist)}
+          onreset={onsplitreset}
+        />
+      {/each}
+    {/if}
+  {:else if panel && !open}
+    <div class="panel-view" data-right-panel data-right-pane={singleRightId}>
+      <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
+      <header
+        class="chat-header"
+        class:draggable={!!ondragstart && !!singleRightId}
+        draggable={!!ondragstart && !!singleRightId}
+        ondragstart={event => { if (singleRightId) ondragstart?.(singleRightId, event) }}
+        {ondragend}
+      >
         {#if panelHeading}
           {@render panelHeading()}
         {:else}
@@ -944,6 +1064,9 @@
             <h2 dir="auto">{panelTitle}</h2>
           </div>
           <div class="header-actions">
+            {#if panelLayoutOptions?.length && onpanellayoutaction}
+              <PanelLayoutMenu label="Panel layout" options={panelLayoutOptions} onselect={onpanellayoutaction} />
+            {/if}
             <IconButton size="sm" title="Close sidebar" label="Close sidebar" onclick={onpanelclose}>
               <X size={16} strokeWidth={1.9} aria-hidden="true" />
             </IconButton>
@@ -954,6 +1077,16 @@
     </div>
   {/if}
   <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
+  <div
+    class="chat-pane-wrapper"
+    class:stacked-pane={isStacked}
+    class:not-first={isStacked && chatIndex > 0}
+    data-right-pane="chat"
+    style:order={isStacked && chatIndex >= 0 ? chatIndex * 2 : undefined}
+    style:flex={isStacked && chatIndex >= 0 ? `${chatRatio} 1 0` : undefined}
+    hidden={isStacked && chatIndex < 0}
+  >
+  {#if isStacked && chatIndex >= 0}<PanelFrame />{/if}
   <div class="chat-view" data-chat-pane hidden={!open} inert={!open}>
   {#if inspected}
     <SubagentInspector task={inspected} parentTitle={thread?.title?.trim() || 'New chat'} {delegation} onback={closeInspector} />
@@ -971,7 +1104,14 @@
     </div>
   {/if}
   <div class="chat-view" hidden={inspecting} inert={inspecting}>
-  <header class="chat-header">
+  <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
+  <header
+    class="chat-header"
+    class:draggable={!!ondragstart}
+    draggable={!!ondragstart}
+    ondragstart={event => ondragstart?.('chat', event)}
+    {ondragend}
+  >
     <div class="heading">
       <h2>Chat</h2>
       {#if isUnlinked}
@@ -997,6 +1137,9 @@
       {/if}
     </div>
     <div class="header-actions">
+      {#if chatLayoutOptions?.length && onchatlayoutaction}
+        <PanelLayoutMenu label="Chat panel layout" options={chatLayoutOptions} onselect={onchatlayoutaction} />
+      {/if}
       <IconButton size="sm" title={editingHistory ? 'Close history editor' : 'Edit conversation history'}
         label={editingHistory ? 'Close history editor' : 'Edit conversation history'} aria-pressed={editingHistory}
         disabled={!!run || !!chatThreads.starting[threadId] || !!conversation?.pending || loadingChat}
@@ -1232,6 +1375,7 @@
   {/if}
   </div>
   </div>
+  </div>
 </section>
 
 {#if historyOpen && chatHistoryModal.component}
@@ -1345,9 +1489,43 @@
     padding-block-end: 12px;
     background: var(--chrome);
   }
+  .bottom-chat.stacked {
+    display: flex;
+    flex-direction: column;
+    padding-block-end: 0;
+  }
   .bottom-chat[hidden] { display: none; }
   .pending-child { padding: 16px; overflow-wrap: anywhere; }
   .pending-child p { color: var(--muted); }
+  .chat-pane-wrapper { display: contents; }
+  .chat-pane-wrapper[hidden] { display: none; }
+  .chat-pane-wrapper.stacked-pane {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
+    min-block-size: 140px;
+    min-inline-size: 0;
+    padding-block-end: 12px;
+    background: var(--chrome);
+    overflow: hidden;
+  }
+  .chat-pane-wrapper.stacked-pane.not-first,
+  .right-stack-pane.not-first {
+    margin-block-start: -1px;
+  }
+  .right-stack-pane {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--h-workspace-header) minmax(0, 1fr);
+    min-block-size: 120px;
+    min-inline-size: 0;
+    background: var(--chrome);
+    overflow: hidden;
+  }
+  .right-stack-pane .heading :global(svg) { flex: none; color: var(--muted); }
+  .right-stack-pane h2 { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-view { display: contents; }
   .chat-view[hidden] { display: none; }
   /* A right-side panel fills the sidebar under the same 44px header. */
@@ -1355,6 +1533,8 @@
   .panel-view .heading :global(svg) { flex: none; color: var(--muted); }
   .panel-body.projects { display: flex; flex-direction: column; padding: 0; }
   .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }
+  .chat-header.draggable { cursor: grab; user-select: none; }
+  .chat-header.draggable:active { cursor: grabbing; }
 
   /* Resize grip: a quiet 36x3 handle on a 12px hit area. */
   .resize {

@@ -176,7 +176,7 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   await history.press('Enter')
   const dock = page.locator('#workspace-tool')
   await dock.locator('.snapshot-form').waitFor()
-  assert.ok(await dock.locator('header button').evaluate(el => el === document.activeElement))
+  assert.ok(await dock.locator('header button').first().evaluate(el => el === document.activeElement))
   assert.ok(await dock.evaluate(el => !el.closest('dialog, [popover]') && el.closest('.workspace') !== null))
   await page.locator('.masthead .quick-export').press('Enter')
   await dock.locator('.export-row').first().waitFor()

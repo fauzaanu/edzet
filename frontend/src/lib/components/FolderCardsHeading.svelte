@@ -1,11 +1,17 @@
 <script lang="ts">
-  import { Button, IconButton } from '../ui'
+  import { Button, IconButton, type Choice } from '../ui'
   import { Folder as FolderIcon, FolderOpen, FolderPlus, PanelLeftClose, PanelRightClose } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { t } from '../i18n.svelte'
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import PanelLayoutMenu from './PanelLayoutMenu.svelte'
   import Popover from './Popover.svelte'
+
+  let { layoutOptions, onlayoutaction }: {
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
+  } = $props()
 
   /** Recent folders that are not already cards, offered in the Add folder flow. */
   const recent = $derived(studio.recentFolders.filter(path => !studio.cards.some(card => card.path === path)))
@@ -22,6 +28,9 @@
 <!-- The Files dock header: the title, Add folder for the cards below, and the sidebar's own collapse button. -->
 <div class="cards-heading">
   <span class="cards-title">Projects</span>
+  {#if layoutOptions?.length && onlayoutaction}
+    <PanelLayoutMenu label="Projects panel layout" options={layoutOptions} onselect={onlayoutaction} class="projects-layout-trigger" />
+  {/if}
   <Popover label={t('addFolder')} title={t('addFolder')} triggerClass="ghost icon add-folder-trigger" width="16rem" disabled={studio.switching}>
     {#snippet trigger()}<FolderPlus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
     {#snippet children(close)}
@@ -54,6 +63,7 @@
 <style>
   .cards-heading { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: 2px; }
   .cards-title { flex: 1; min-inline-size: 0; padding-inline: 6px; color: var(--ink); font-size: var(--fs-14); font-weight: 600; letter-spacing: -.01em; }
+  .cards-heading :global(.projects-layout-trigger),
   .cards-heading :global(.add-folder-trigger), .cards-heading :global(.collapse-files) {
     inline-size: var(--h-compact);
     min-block-size: var(--h-compact);
@@ -61,6 +71,7 @@
     border-radius: var(--r-chip);
     color: var(--muted);
   }
+  .cards-heading :global(.projects-layout-trigger:hover),
   .cards-heading :global(.add-folder-trigger:is(:hover, [aria-expanded="true"]):enabled),
   .cards-heading :global(.collapse-files:hover) { background: var(--hover); color: var(--ink); }
   .cards-heading :global([popover]) {

@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { IconButton, PanelFrame, PanelHeader } from '../ui'
+  import { IconButton, PanelFrame, PanelHeader, type Choice } from '../ui'
   import { ArrowLeftToLine, ArrowRightToLine, X } from '@lucide/svelte'
   import { onDestroy, tick, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, minToolWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
+  import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, minToolWidth, panelLabels, type DockSide, type LeftSlotId, type PanelId } from '../stores/layout.svelte'
+  import PanelLayoutMenu from './PanelLayoutMenu.svelte'
 
-  let { id, side, width, label, heading, onclose, ondrag, ondragend, children }: {
+  let { id, side, width, label, heading, stacked = false, resizeId, layoutOptions, onlayoutaction, onclose, ondrag, ondragend, children }: {
     id: PanelId | 'tools'
     side: DockSide
     width: number
@@ -13,15 +14,24 @@
     label?: string
     /** Replaces the eyebrow title with a control, such as the Files vault switcher. The aside keeps the title as its name. */
     heading?: Snippet
+    /** When true, fills its vertical cell inside a stacked left column. */
+    stacked?: boolean
+    /** Which dock id receives horizontal column width drags (defaults to id). */
+    resizeId?: PanelId | 'tools'
+    /** Accessible 2D layout menu options for this panel header. */
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
     onclose?: () => void
-    ondrag?: (id: PanelId, event: DragEvent) => void
+    ondrag?: (id: LeftSlotId, event: DragEvent) => void
     ondragend?: () => void
     children: Snippet
   } = $props()
 
   const title = $derived(label ?? (id === 'tools' || isPluginPanel(id) ? '' : t(panelLabels[id])))
-  const minimum = $derived(id === 'tools' ? minToolWidth : minPanelWidth)
+  const activeResizeId = $derived(resizeId ?? id)
+  const minimum = $derived(activeResizeId === 'tools' ? minToolWidth : minPanelWidth)
   const contentId = $props.id()
+  let dockEl = $state<HTMLElement>()
   let resizing: { pointer: number; x: number; width: number } | undefined
   let resizeRaf = 0
   let pendingWidth: number | undefined
@@ -29,12 +39,28 @@
   let rightButton = $state<HTMLButtonElement>()
   const sign = $derived(side === 'left' ? 1 : -1)
 
+  $effect(() => {
+    if (id !== 'tools' || !dockEl || !ondrag) return
+    const header = dockEl.querySelector<HTMLElement>(':scope > .tool-header')
+    if (!header) return
+    header.draggable = true
+    const handleStart = (event: DragEvent) => ondrag('tools', event)
+    const handleEnd = () => ondragend?.()
+    header.addEventListener('dragstart', handleStart)
+    header.addEventListener('dragend', handleEnd)
+    return () => {
+      header.draggable = false
+      header.removeEventListener('dragstart', handleStart)
+      header.removeEventListener('dragend', handleEnd)
+    }
+  })
+
   function flushResize() {
     resizeRaf = 0
     if (pendingWidth === undefined) return
     const next = pendingWidth
     pendingWidth = undefined
-    layout.resize(id, next, false)
+    layout.resize(activeResizeId, next, false)
   }
 
   function startResize(event: PointerEvent) {
@@ -87,22 +113,28 @@
       Home: minimum, End: maxPanelWidth }[event.key]
     if (next === undefined) return
     event.preventDefault()
-    layout.resize(id, next)
+    layout.resize(activeResizeId, next)
   }
 </script>
 
-<aside class="dock-panel" aria-label={title} id={id === 'tools' ? 'workspace-tool' : undefined}
-  data-dock={id === 'tools' ? layout.tool : id} data-side={id === 'tools' ? undefined : side} class:tools={id === 'tools'} style:width={width + 'px'}>
+<aside bind:this={dockEl} class="dock-panel" class:stacked aria-label={title} id={id === 'tools' ? 'workspace-tool' : undefined}
+  data-dock={id === 'tools' ? layout.tool : id} data-left-slot={id} data-side={id === 'tools' ? undefined : side} class:tools={id === 'tools'} style:width={stacked ? undefined : width + 'px'}>
   <PanelFrame />
   {#if id === 'tools'}
     <PanelHeader {title} class="tool-header">
       <IconButton label={'Close ' + title} onclick={onclose}><X size={15} /></IconButton>
+      {#if layoutOptions?.length && onlayoutaction}
+        <PanelLayoutMenu label="Tool panel layout" options={layoutOptions} onselect={onlayoutaction} class="tool-layout-btn" />
+      {/if}
     </PanelHeader>
   {:else}
     <div class="dock-header" class:has-heading={!!heading} role="group" draggable="true" ondragstart={event => ondrag?.(id, event)} {ondragend}>
       {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
       {#if id !== 'files'}
         <div class="dock-controls">
+          {#if layoutOptions?.length && onlayoutaction}
+            <PanelLayoutMenu label="Panel layout" options={layoutOptions} onselect={onlayoutaction} />
+          {/if}
           <IconButton disabled={side === 'left'} label={t('dockLeft')} title={t('dockLeft')}
             bind:ref={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></IconButton>
           <IconButton disabled={side === 'right'} label={t('dockRight')} title={t('dockRight')}
@@ -136,14 +168,33 @@
     border-radius: 0;
     box-shadow: none;
   }
+  .dock-panel.stacked {
+    flex: 1 1 auto;
+    inline-size: 100%;
+    block-size: 100%;
+  }
   .tools :global(.tool-header) {
     flex: none;
     flex-wrap: nowrap;
     block-size: var(--h-workspace-header);
     border-block-end: 1px solid var(--line);
     padding-inline: 14px 8px;
+    gap: 2px;
+    cursor: grab;
+    user-select: none;
   }
-  .tools :global(.tool-header h2) { font-size: var(--fs-14); }
+  .tools :global(.tool-header:active) { cursor: grabbing; }
+  .tools :global(.tool-header h2) { order: 0; font-size: var(--fs-14); }
+  .tools :global(.tool-header .tool-layout-btn) {
+    order: 1;
+    inline-size: var(--h-compact);
+    min-block-size: var(--h-compact);
+    padding: 0;
+    border-radius: var(--r-chip);
+    color: var(--quiet);
+  }
+  .tools :global(.tool-header .tool-layout-btn:hover) { background: var(--hover); color: var(--ink); }
+  .tools :global(.tool-header > button:not(.tool-layout-btn)) { order: 2; }
   .tools .dock-content { padding: 10px 10px 14px; }
   .tools[data-dock="appearance"] .dock-content { container: preferences / inline-size; background: var(--frame); }
   .tools[data-dock="export"] .dock-content > :global(*) { flex: none; }

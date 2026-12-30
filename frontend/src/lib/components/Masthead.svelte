@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton } from '../ui'
+  import { Button, IconButton, type Choice } from '../ui'
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
   import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Palette, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
@@ -10,7 +10,7 @@
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { phone } from '../stores/phone.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { layout, type WorkspaceTool } from '../stores/layout.svelte'
+  import { layout, type LeftSlotId, type PanelId, type WorkspaceTool } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
   import DockPanel from './DockPanel.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
@@ -33,9 +33,9 @@
   import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp' | 'templates'
-  let { shell, toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, canvasExport, oncanvasundo, oncanvasredo }: {
+  let { shell, toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, canvasExport, oncanvasundo, oncanvasredo, toolLayoutOptions, ontoollayout, ontooldrag, ontooldragend }: {
     /** Keep one owner for dialogs and tool state while the shell moves the rail. */
-    shell?: Snippet<[Snippet, Snippet, Snippet]>
+    shell?: Snippet<[Snippet, Snippet<[boolean?, (PanelId | 'tools')?]>, Snippet]>
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
@@ -65,6 +65,10 @@
     canvasExport?: Snippet<[() => void]>
     oncanvasundo?: () => void
     oncanvasredo?: () => void
+    toolLayoutOptions?: readonly Choice<string>[]
+    ontoollayout?: (action: string) => void
+    ontooldrag?: (id: LeftSlotId, event: DragEvent) => void
+    ontooldragend?: () => void
   } = $props()
 
   // Document tools step aside while a studio view fills the canvas.
@@ -394,10 +398,14 @@
   {/if}
 {/snippet}
 
-{#snippet toolDock()}
-  {#if layout.tool}
+{#snippet toolDock(stacked = false, resizeId?: PanelId | 'tools')}
+  {#if layout.tool && layout.toolStacked === stacked}
     {@const tool = layout.tool}
-    <DockPanel id="tools" side="left" width={layout.toolWidth} label={tool === 'appearance' ? 'Appearance' : t(tool)} onclose={closeTool}>
+    <DockPanel id="tools" side="left" width={layout.toolWidth} {stacked} {resizeId}
+      label={tool === 'appearance' ? 'Appearance' : t(tool)}
+      layoutOptions={toolLayoutOptions} onlayoutaction={ontoollayout}
+      ondrag={ontooldrag} ondragend={ontooldragend}
+      onclose={closeTool}>
       {#if tool === 'appearance'}
         {#if preferences.component}
           <preferences.component bind:this={preferencePanel}

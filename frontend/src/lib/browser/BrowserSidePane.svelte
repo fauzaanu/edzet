@@ -1,13 +1,15 @@
 <script lang="ts">
   import { PanelFrame, Button, IconButton } from '../ui'
-  import { Globe, Maximize2, X } from '@lucide/svelte'
-  import { onMount } from 'svelte'
+  import { ArrowLeftRight, ArrowUpDown, Columns2, Globe, Maximize2, Rows2, X } from '@lucide/svelte'
+  import { onMount, untrack } from 'svelte'
   import {
     browserStore,
+    DEFAULT_SIDE_PANE_WIDTH,
     MAX_SIDE_PANE_WIDTH,
     MIN_SIDE_PANE_WIDTH,
     type BrowserStore,
   } from '../stores/browser.svelte'
+  import type { CenterSplitOrientation } from '../stores/layout.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
@@ -15,8 +17,20 @@
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
-  let { store = browserStore, onpoptotab, onclose }: {
+  let {
+    store = browserStore,
+    orientation = 'horizontal',
+    swapped = false,
+    ontoggleorientation,
+    onswap,
+    onpoptotab,
+    onclose,
+  }: {
     store?: BrowserStore
+    orientation?: CenterSplitOrientation
+    swapped?: boolean
+    ontoggleorientation?: () => void
+    onswap?: () => void
     onpoptotab?: () => void
     onclose?: () => void
   } = $props()
@@ -60,8 +74,14 @@
     }
   })
 
+  // Immediately re-measure native WebContentsView bounds whenever split orientation or pane order flips.
+  $effect(() => {
+    void [orientation, swapped]
+    untrack(() => store.requestBoundsSync())
+  })
+
   function startResize(event: PointerEvent) {
-    if (event.button !== 0) return
+    if (event.button !== 0 || orientation === 'vertical') return
     finishResize()
     const handleEl = event.currentTarget as HTMLElement
     const measuredWidth = paneEl ? Math.round(paneEl.getBoundingClientRect().width) : 0
@@ -82,7 +102,9 @@
 
   function moveResize(event: PointerEvent) {
     if (!activeDrag || event.pointerId !== activeDrag.pointerId) return
-    const delta = activeDrag.startX - event.clientX
+    const delta = swapped
+      ? event.clientX - activeDrag.startX
+      : activeDrag.startX - event.clientX
     store.setSidePaneWidth(activeDrag.startWidth + delta)
   }
 
@@ -90,14 +112,20 @@
     finishResize(event.pointerId)
   }
 
+  function resetHorizontalWidth() {
+    store.setSidePaneWidth(DEFAULT_SIDE_PANE_WIDTH)
+    store.requestBoundsSync()
+  }
+
   function resizeByKey(event: KeyboardEvent) {
+    const sign = swapped ? -1 : 1
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
-      store.setSidePaneWidth(store.sidePaneWidth + 24)
+      store.setSidePaneWidth(store.sidePaneWidth + 24 * sign)
       store.requestBoundsSync()
     } else if (event.key === 'ArrowRight') {
       event.preventDefault()
-      store.setSidePaneWidth(store.sidePaneWidth - 24)
+      store.setSidePaneWidth(store.sidePaneWidth - 24 * sign)
       store.requestBoundsSync()
     }
   }
@@ -125,29 +153,36 @@
   bind:this={paneEl}
   class="browser-side-pane"
   class:dragging
+  class:vertical={orientation === 'vertical'}
   style:--browser-pane-width={`${store.sidePaneWidth}px`}
   aria-label="Browser side pane"
   data-browser-surface="side-pane"
+  data-split-orientation={orientation}
   onkeydown={handleKeydown}
 >
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div
-    class="resize-handle"
-    role="separator"
-    aria-orientation="vertical"
-    aria-label="Resize browser side pane"
-    aria-valuemin={MIN_SIDE_PANE_WIDTH}
-    aria-valuemax={MAX_SIDE_PANE_WIDTH}
-    aria-valuenow={store.sidePaneWidth}
-    tabindex="0"
-    onpointerdown={startResize}
-    onpointermove={moveResize}
-    onpointerup={endResize}
-    onpointercancel={endResize}
-    onlostpointercapture={endResize}
-    onkeydown={resizeByKey}
-  ></div>
+  {#if orientation === 'horizontal'}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="resize-handle"
+      class:swapped
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize browser side pane"
+      aria-valuemin={MIN_SIDE_PANE_WIDTH}
+      aria-valuemax={MAX_SIDE_PANE_WIDTH}
+      aria-valuenow={store.sidePaneWidth}
+      title="Drag to resize · Double-click to reset"
+      tabindex="0"
+      onpointerdown={startResize}
+      onpointermove={moveResize}
+      onpointerup={endResize}
+      onpointercancel={endResize}
+      onlostpointercapture={endResize}
+      ondblclick={resetHorizontalWidth}
+      onkeydown={resizeByKey}
+    ></div>
+  {/if}
 
   <PanelFrame />
   <div class="pane-inner">
@@ -157,6 +192,34 @@
         <span>Browser</span>
       </div>
       <div class="pane-actions">
+        {#if ontoggleorientation}
+          <IconButton
+            size="sm"
+            label={orientation === 'vertical' ? 'Split side by side' : 'Stack vertically'}
+            title={orientation === 'vertical' ? 'Split Document and Browser side by side' : 'Stack Document and Browser vertically'}
+            onclick={ontoggleorientation}
+          >
+            {#if orientation === 'vertical'}
+              <Columns2 size={13} strokeWidth={1.75} />
+            {:else}
+              <Rows2 size={13} strokeWidth={1.75} />
+            {/if}
+          </IconButton>
+        {/if}
+        {#if onswap}
+          <IconButton
+            size="sm"
+            label={orientation === 'vertical' ? 'Swap top and bottom' : 'Swap left and right'}
+            title={orientation === 'vertical' ? 'Swap Document and Browser top/bottom' : 'Swap Document and Browser left/right'}
+            onclick={onswap}
+          >
+            {#if orientation === 'vertical'}
+              <ArrowUpDown size={13} strokeWidth={1.75} />
+            {:else}
+              <ArrowLeftRight size={13} strokeWidth={1.75} />
+            {/if}
+          </IconButton>
+        {/if}
         <IconButton
           size="sm"
           label="Open in full tab"
@@ -222,6 +285,9 @@
     padding-block-end: 1px;
     overflow: hidden;
   }
+  .browser-side-pane.vertical {
+    inline-size: 100%;
+  }
   .browser-side-pane.dragging {
     cursor: col-resize;
     user-select: none;
@@ -237,6 +303,10 @@
     background: transparent;
     touch-action: none;
     transition: background-color 120ms var(--ease);
+  }
+  .resize-handle.swapped {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
   }
   .resize-handle:hover,
   .resize-handle:focus-visible,

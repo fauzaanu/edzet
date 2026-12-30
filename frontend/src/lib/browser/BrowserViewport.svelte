@@ -241,7 +241,7 @@
       return true
     }
     const parent = target.parentElement
-    if (parent && parent.matches('.workspace, .workspace-region, .canvas-stage, .dock-slot')) {
+    if (parent && parent.matches('.workspace, .workspace-region, .canvas-stage, .canvas-workspace, .dock-slot, .dock-column')) {
       return true
     }
     return false
@@ -317,13 +317,14 @@
       const workspace = container.closest('.workspace')
       const region = container.closest('.workspace-region')
       const stage = container.closest('.canvas-stage')
-      for (const root of [workspace, region, stage]) {
+      const canvasWorkspace = container.closest('.canvas-workspace')
+      for (const root of [workspace, region, stage, canvasWorkspace]) {
         if (!root) continue
         observeEl(root)
         for (const child of root.children) {
           observeEl(child)
           // `.dock-slot` uses `display: contents`; observe its direct panel child too.
-          if (child.classList.contains('dock-slot')) {
+          if (child.classList.contains('dock-slot') || child.classList.contains('dock-column')) {
             for (const grandChild of child.children) observeEl(grandChild)
           }
         }
@@ -347,7 +348,8 @@
       const region = container.closest('.workspace-region')
       const workspace = container.closest('.workspace')
       const stage = container.closest('.canvas-stage')
-      for (const root of new Set([region, workspace, stage].filter(Boolean) as Element[])) {
+      const canvasWorkspace = container.closest('.canvas-workspace')
+      for (const root of new Set([region, workspace, stage, canvasWorkspace].filter(Boolean) as Element[])) {
         mutationObserver.observe(root, {
           childList: true,
           attributes: true,
