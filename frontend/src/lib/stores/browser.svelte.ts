@@ -148,10 +148,27 @@ function normalizeViewportRect(rect: BrowserViewportRect): BrowserViewportRect {
   }
 }
 
+function sameChromeCutouts(a?: number[][], b?: number[][]): boolean {
+  const aLen = a?.length ?? 0
+  const bLen = b?.length ?? 0
+  if (aLen !== bLen) return false
+  if (aLen === 0) return true
+  for (let i = 0; i < aLen; i++) {
+    const ar = a![i]!
+    const br = b![i]!
+    if (ar.length !== br.length) return false
+    for (let j = 0; j < ar.length; j++) {
+      if (ar[j] !== br[j]) return false
+    }
+  }
+  return true
+}
+
 function sameViewportRect(a: BrowserViewportRect | null, b: BrowserViewportRect | null): boolean {
+  if (a === b) return a !== null
   if (!a || !b) return false
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.dpr === b.dpr &&
-    JSON.stringify(a.chrome) === JSON.stringify(b.chrome)
+    sameChromeCutouts(a.chrome, b.chrome)
 }
 
 function isBlankUrl(url?: string | null): boolean {

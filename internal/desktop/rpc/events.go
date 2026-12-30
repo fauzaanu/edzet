@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,48 @@ const (
 	eventInboundQueueSize  = 256
 	eventShutdownGrace     = 2 * time.Second
 	maxEventMessageBytes   = 16 << 20
+	dropWarnInterval       = 5 * time.Second
 )
+
+// warnRateLimiter bounds high-frequency drop warnings to at most one log per interval.
+type warnRateLimiter struct {
+	lastUnixNano atomic.Int64
+}
+
+func (l *warnRateLimiter) allow(interval time.Duration) bool {
+	now := time.Now().UnixNano()
+	for {
+		prev := l.lastUnixNano.Load()
+		if prev != 0 && now-prev < int64(interval) {
+			return false
+		}
+		if l.lastUnixNano.CompareAndSwap(prev, now) {
+			return true
+		}
+	}
+}
+
+func updateHighWater(target *atomic.Uint64, val uint64) {
+	for {
+		cur := target.Load()
+		if val <= cur {
+			return
+		}
+		if target.CompareAndSwap(cur, val) {
+			return
+		}
+	}
+}
+
+// EventHubStats reports diagnostic drop counters and queue high-water marks for EventHub.
+type EventHubStats struct {
+	DroppedPriority        uint64
+	DroppedStream          uint64
+	DroppedInbound         uint64
+	PriorityQueueHighWater uint64
+	StreamQueueHighWater   uint64
+	InboundQueueHighWater  uint64
+}
 
 // TokenVerifier validates a presented core capability token in constant time.
 // *desktop.CoreGate implements this interface via VerifyToken.
@@ -77,9 +119,9 @@ func newByteRing(maxSize int) byteRing {
 
 func (r *byteRing) len() int { return r.size }
 
-func (r *byteRing) push(item []byte, evictOldest bool) bool {
+func (r *byteRing) push(item []byte, evictOldest bool) (enqueued bool, evicted bool) {
 	if r.max <= 0 {
-		return false
+		return false, false
 	}
 	if r.buf == nil {
 		initial := min(r.max, 32)
@@ -96,16 +138,16 @@ func (r *byteRing) push(item []byte, evictOldest bool) bool {
 	}
 	if r.size == r.max {
 		if !evictOldest {
-			return false
+			return false, false
 		}
 		r.buf[r.head] = item
 		r.head = (r.head + 1) % len(r.buf)
-		return true
+		return true, true
 	}
 	tail := (r.head + r.size) % len(r.buf)
 	r.buf[tail] = item
 	r.size++
-	return true
+	return true, false
 }
 
 func (r *byteRing) pop() ([]byte, bool) {
@@ -123,6 +165,7 @@ type eventClient struct {
 	id         uint64
 	windowName string
 	conn       *websocket.Conn
+	hub        *EventHub
 
 	qMu      sync.Mutex
 	priority byteRing
@@ -135,21 +178,60 @@ type eventClient struct {
 	closeOnce   sync.Once
 }
 
-func (c *eventClient) enqueue(frame []byte, isStream bool) {
+func (c *eventClient) enqueue(name string, frame []byte, isStream bool) {
 	c.qMu.Lock()
 	if c.qClosed {
 		c.qMu.Unlock()
 		return
 	}
+	var (
+		droppedPriority bool
+		evictedStream   bool
+		qLen            int
+	)
 	if isStream {
 		// Under extreme streaming bursts, evict oldest stream frame so the
 		// client catches up on freshest state without ever dropping priority events.
-		c.stream.push(frame, true)
+		_, evictedStream = c.stream.push(frame, true)
+		qLen = c.stream.len()
 	} else {
 		// Drop only if a wedged client completely fills the 2048-slot priority queue.
-		c.priority.push(frame, false)
+		enqueued, _ := c.priority.push(frame, false)
+		droppedPriority = !enqueued
+		qLen = c.priority.len()
 	}
 	c.qMu.Unlock()
+
+	if c.hub != nil {
+		if isStream {
+			updateHighWater(&c.hub.streamQueueHighWater, uint64(qLen))
+			if evictedStream {
+				total := c.hub.droppedStream.Add(1)
+				if c.hub.streamDropWarn.allow(dropWarnInterval) {
+					slog.Warn("rpc event hub evicted oldest outbound stream event: queue full",
+						"event", name,
+						"window", c.windowName,
+						"dropped_total", total,
+						"queue_cap", eventStreamQueueSize,
+					)
+				}
+			}
+		} else {
+			updateHighWater(&c.hub.priorityQueueHighWater, uint64(qLen))
+			if droppedPriority {
+				total := c.hub.droppedPriority.Add(1)
+				if c.hub.priorityDropWarn.allow(dropWarnInterval) {
+					slog.Warn("rpc event hub dropped outbound priority event: queue full",
+						"event", name,
+						"window", c.windowName,
+						"dropped_total", total,
+						"queue_cap", eventPriorityQueueSize,
+					)
+				}
+			}
+		}
+	}
+
 	select {
 	case c.wake <- struct{}{}:
 	default:
@@ -192,11 +274,34 @@ type EventHub struct {
 
 	nextID atomic.Uint64
 
+	droppedPriority        atomic.Uint64
+	droppedStream          atomic.Uint64
+	droppedInbound         atomic.Uint64
+	priorityQueueHighWater atomic.Uint64
+	streamQueueHighWater   atomic.Uint64
+	inboundQueueHighWater  atomic.Uint64
+
+	priorityDropWarn warnRateLimiter
+	streamDropWarn   warnRateLimiter
+	inboundDropWarn  warnRateLimiter
+
 	mu         sync.RWMutex
 	closed     bool
 	clients    map[uint64]*eventClient
 	listeners  map[string][]eventListener
 	classifier EventStreamClassifier
+}
+
+// Stats returns a point-in-time snapshot of EventHub drop counters and queue high-water marks.
+func (h *EventHub) Stats() EventHubStats {
+	return EventHubStats{
+		DroppedPriority:        h.droppedPriority.Load(),
+		DroppedStream:          h.droppedStream.Load(),
+		DroppedInbound:         h.droppedInbound.Load(),
+		PriorityQueueHighWater: h.priorityQueueHighWater.Load(),
+		StreamQueueHighWater:   h.streamQueueHighWater.Load(),
+		InboundQueueHighWater:  h.inboundQueueHighWater.Load(),
+	}
 }
 
 // NewEventHub creates an EventHub authenticated against verifier.
@@ -277,7 +382,7 @@ func (h *EventHub) Emit(name string, data ...any) bool {
 		})
 		if err == nil {
 			isStream := classifier != nil && classifier(name, payload)
-			h.broadcast(frameBytes, isStream)
+			h.broadcast(name, frameBytes, isStream)
 		}
 	}
 	h.dispatchListeners(Event{Name: name, Data: payload})
@@ -386,6 +491,7 @@ func (h *EventHub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		id:          h.nextID.Add(1),
 		windowName:  auth.WindowName,
 		conn:        conn,
+		hub:         h,
 		priority:    newByteRing(eventPriorityQueueSize),
 		stream:      newByteRing(eventStreamQueueSize),
 		wake:        make(chan struct{}, 1),
@@ -467,8 +573,22 @@ func (h *EventHub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			}
 			select {
 			case inboundCh <- ev:
+				qLen := len(inboundCh)
+				if qLen == 0 {
+					qLen = 1
+				}
+				updateHighWater(&h.inboundQueueHighWater, uint64(qLen))
 			default:
-				go h.dispatchListeners(ev)
+				updateHighWater(&h.inboundQueueHighWater, uint64(cap(inboundCh)))
+				total := h.droppedInbound.Add(1)
+				if h.inboundDropWarn.allow(dropWarnInterval) {
+					slog.Warn("rpc event hub dropped inbound event: queue full",
+						"event", ev.Name,
+						"window", client.windowName,
+						"dropped_total", total,
+						"queue_cap", cap(inboundCh),
+					)
+				}
 			}
 		}
 	}
@@ -482,7 +602,7 @@ func (h *EventHub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *EventHub) broadcast(frameBytes []byte, isStream bool) {
+func (h *EventHub) broadcast(name string, frameBytes []byte, isStream bool) {
 	h.mu.RLock()
 	clients := make([]*eventClient, 0, len(h.clients))
 	for _, c := range h.clients {
@@ -491,7 +611,7 @@ func (h *EventHub) broadcast(frameBytes []byte, isStream bool) {
 	h.mu.RUnlock()
 
 	for _, c := range clients {
-		c.enqueue(frameBytes, isStream)
+		c.enqueue(name, frameBytes, isStream)
 	}
 }
 
@@ -511,7 +631,7 @@ func (h *EventHub) dispatchListeners(ev Event) {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					slog.Error("rpc event listener panicked", "event", ev.Name, "panic", r)
+					slog.Error("rpc event listener panicked", "event", ev.Name, "panic", r, "stack", string(debug.Stack()))
 				}
 			}()
 			fn(ev)

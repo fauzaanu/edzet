@@ -378,6 +378,13 @@ func (q *recorderMarkerQueue) EnqueueAIRunEvent(event ai.Event) {
 }
 
 func runDesktop() error {
+	pprofCtx, stopPprof := context.WithCancel(context.Background())
+	waitPprof := startPprofIfEnabled(pprofCtx)
+	defer func() {
+		stopPprof()
+		waitPprof()
+	}()
+
 	dir, err := store.DefaultDirectory()
 	if err != nil {
 		return err

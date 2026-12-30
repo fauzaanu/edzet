@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1224,5 +1227,440 @@ func TestShellBridgeConcurrentInboundRequestAndPerMethodNotificationIsolation(t 
 			t.Fatalf("timed out waiting for browser.tabEvent seq=2, got %v", got)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+type capturedLog struct {
+	level   slog.Level
+	message string
+	attrs   map[string]string
+}
+
+type testLogCapture struct {
+	mu      sync.Mutex
+	entries []capturedLog
+}
+
+func (c *testLogCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *testLogCapture) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]string)
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	c.mu.Lock()
+	c.entries = append(c.entries, capturedLog{
+		level:   r.Level,
+		message: r.Message,
+		attrs:   attrs,
+	})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *testLogCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *testLogCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *testLogCapture) snapshot() []capturedLog {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]capturedLog, len(c.entries))
+	copy(out, c.entries)
+	return out
+}
+
+func installTestLogCapture(t *testing.T) *testLogCapture {
+	t.Helper()
+	capture := &testLogCapture{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return capture
+}
+
+type observabilityService struct{}
+
+func (s *observabilityService) Boom(_ context.Context, secretParam string) (string, error) {
+	_ = secretParam
+	panic("unexpected nil deref")
+}
+
+func (s *observabilityService) Slow(_ context.Context, secretParam string, delayMs int) (string, error) {
+	_ = secretParam
+	time.Sleep(time.Duration(delayMs) * time.Millisecond)
+	return "ok", nil
+}
+
+func (s *observabilityService) Fast(_ context.Context) string {
+	return "ok"
+}
+
+func TestRPCDispatcherPanicLoggingAndNoSecretLeak(t *testing.T) {
+	logs := installTestLogCapture(t)
+	disp := rpc.NewDispatcher(marshalTestWorkspaceError)
+	if err := disp.RegisterService(&observabilityService{}); err != nil {
+		t.Fatal(err)
+	}
+
+	const secret = "super-secret-api-key-999"
+	body, _ := json.Marshal(map[string]any{
+		"service": "observabilityService",
+		"method":  "Boom",
+		"args":    []any{secret},
+	})
+	req := httptest.NewRequest(http.MethodPost, rpc.RPCCallPath, bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	disp.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("RPC response leaked secret arg: %s", rec.Body.String())
+	}
+
+	stats := disp.Stats()
+	if stats.TotalCalls != 1 || stats.Panics != 1 {
+		t.Fatalf("unexpected dispatcher stats: %+v", stats)
+	}
+
+	found := false
+	for _, entry := range logs.snapshot() {
+		for k, v := range entry.attrs {
+			if strings.Contains(v, secret) {
+				t.Fatalf("log attr %q leaked secret arg: %q", k, v)
+			}
+		}
+		if entry.level == slog.LevelError && strings.Contains(entry.message, "panicked") {
+			if entry.attrs["method"] != "Boom" || entry.attrs["service"] != "observabilityService" {
+				t.Fatalf("unexpected panic log attrs: %+v", entry.attrs)
+			}
+			if !strings.Contains(entry.attrs["panic"], "unexpected nil deref") {
+				t.Fatalf("panic log missing panic value: %+v", entry.attrs)
+			}
+			if !strings.Contains(entry.attrs["stack"], "rpc_test.go") {
+				t.Fatalf("panic log missing stack trace: %q", entry.attrs["stack"])
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected slog.Error entry for recovered RPC panic, got %+v", logs.snapshot())
+	}
+}
+
+func TestRPCDispatcherSlowCallWarning(t *testing.T) {
+	logs := installTestLogCapture(t)
+	disp := rpc.NewDispatcher(marshalTestWorkspaceError)
+	if err := disp.RegisterService(&observabilityService{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Fast call must not trigger slow warning.
+	fastBody, _ := json.Marshal(map[string]any{
+		"service": "observabilityService",
+		"method":  "Fast",
+	})
+	recFast := httptest.NewRecorder()
+	disp.ServeHTTP(recFast, httptest.NewRequest(http.MethodPost, rpc.RPCCallPath, bytes.NewReader(fastBody)))
+	if recFast.Code != http.StatusOK {
+		t.Fatalf("Fast status = %d, want 200", recFast.Code)
+	}
+	if st := disp.Stats(); st.SlowCalls != 0 {
+		t.Fatalf("Fast call incremented SlowCalls: %+v", st)
+	}
+
+	// 2. Call exceeding default 100ms threshold emits slog.Warn without logging params.
+	const secret = "sensitive-slow-call-payload"
+	slowBody, _ := json.Marshal(map[string]any{
+		"service": "observabilityService",
+		"method":  "Slow",
+		"args":    []any{secret, 120},
+	})
+	recSlow := httptest.NewRecorder()
+	disp.ServeHTTP(recSlow, httptest.NewRequest(http.MethodPost, rpc.RPCCallPath, bytes.NewReader(slowBody)))
+	if recSlow.Code != http.StatusOK {
+		t.Fatalf("Slow status = %d, want 200", recSlow.Code)
+	}
+
+	stats := disp.Stats()
+	if stats.TotalCalls != 2 || stats.SlowCalls != 1 {
+		t.Fatalf("unexpected dispatcher stats after slow call: %+v", stats)
+	}
+
+	found := false
+	for _, entry := range logs.snapshot() {
+		for k, v := range entry.attrs {
+			if strings.Contains(v, secret) {
+				t.Fatalf("slow RPC log attr %q leaked secret arg: %q", k, v)
+			}
+		}
+		if entry.level == slog.LevelWarn && strings.Contains(entry.message, "slow RPC") {
+			if entry.attrs["service"] != "observabilityService" || entry.attrs["method"] != "Slow" {
+				t.Fatalf("unexpected slow RPC log attrs: %+v", entry.attrs)
+			}
+			if entry.attrs["duration"] == "" {
+				t.Fatalf("slow RPC log missing duration attr: %+v", entry.attrs)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected slog.Warn entry for slow RPC call, got %+v", logs.snapshot())
+	}
+}
+
+func TestEventHubFullQueueDropsAndHighWaterWithoutUnboundedGoroutines(t *testing.T) {
+	logs := installTestLogCapture(t)
+	srv, _, token := startTestServer(t)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + rpc.RPCEventsPath
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial events ws: %v", err)
+	}
+	defer conn.CloseNow()
+
+	authFrame, _ := json.Marshal(map[string]string{"type": "auth", "token": token, "windowName": "flood-win"})
+	if err := conn.Write(ctx, websocket.MessageText, authFrame); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Block the inbound worker on the first event so the 256-slot inbound queue fills.
+	unblock := make(chan struct{})
+	firstEntered := make(chan struct{}, 1)
+	var processed atomic.Int32
+	unsub := srv.Events().On("flood:in", func(rpc.Event) {
+		if processed.Add(1) == 1 {
+			select {
+			case firstEntered <- struct{}{}:
+			default:
+			}
+			<-unblock
+		}
+	})
+	defer unsub()
+
+	const secretPayload = "do-not-log-inbound-secret"
+	frameBytes, _ := json.Marshal(map[string]any{
+		"type": "emit",
+		"name": "flood:in",
+		"data": map[string]string{"secret": secretPayload},
+	})
+	if err := conn.Write(ctx, websocket.MessageText, frameBytes); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		close(unblock)
+		t.Fatal("inbound listener did not start")
+	}
+
+	baseGoroutines := runtime.NumGoroutine()
+	const burst = 400
+	for range burst {
+		if err := conn.Write(ctx, websocket.MessageText, frameBytes); err != nil {
+			close(unblock)
+			t.Fatalf("write burst frame: %v", err)
+		}
+	}
+
+	// Ensure server processed the entire burst: send a Ping while reading so
+	// coder/websocket processes Pong and confirms the WS read loop is NOT blocked.
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	if err := conn.Ping(ctx); err != nil {
+		close(unblock)
+		t.Fatalf("Ping failed while inbound queue was saturated: %v", err)
+	}
+
+	// Goroutine count must remain bounded (no 1-goroutine-per-overflowing-event leak).
+	goroutineDelta := runtime.NumGoroutine() - baseGoroutines
+	if goroutineDelta > 30 {
+		close(unblock)
+		t.Fatalf("unbounded goroutine spawn on full inbound queue: delta=%d (burst=%d)", goroutineDelta, burst)
+	}
+
+	stats := srv.Events().Stats()
+	if stats.DroppedInbound == 0 {
+		close(unblock)
+		t.Fatalf("expected DroppedInbound > 0 after %d burst on 256-slot queue, got %+v", burst, stats)
+	}
+	if stats.InboundQueueHighWater != 256 {
+		close(unblock)
+		t.Fatalf("InboundQueueHighWater = %d, want 256", stats.InboundQueueHighWater)
+	}
+
+	// Also exercise outbound stream overflow metrics.
+	for i := range 2200 {
+		srv.Events().Emit("ai:run", map[string]any{"kind": "response", "seq": i})
+	}
+	outStats := srv.Events().Stats()
+	if outStats.StreamQueueHighWater == 0 {
+		close(unblock)
+		t.Fatalf("expected StreamQueueHighWater > 0, got %+v", outStats)
+	}
+
+	close(unblock)
+
+	// Verify warning log emitted without leaking event payload data.
+	warned := false
+	for _, entry := range logs.snapshot() {
+		for k, v := range entry.attrs {
+			if strings.Contains(v, secretPayload) {
+				t.Fatalf("inbound drop log attr %q leaked secret payload: %q", k, v)
+			}
+		}
+		if entry.level == slog.LevelWarn && strings.Contains(entry.message, "dropped inbound event") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("expected rate-limited slog.Warn for dropped inbound event")
+	}
+	_ = conn.CloseNow()
+	<-readDone
+}
+
+func TestShellBridgeFullQueueDropsAndHighWaterWithoutUnboundedGoroutines(t *testing.T) {
+	logs := installTestLogCapture(t)
+	srv, _, _ := startTestServer(t)
+	hs := srv.Handshake()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	unblock := make(chan struct{})
+	firstEntered := make(chan struct{}, 1)
+	var floodCount atomic.Int32
+	srv.Shell().HandleNotification("flood.notify", func(json.RawMessage) {
+		if floodCount.Add(1) == 1 {
+			select {
+			case firstEntered <- struct{}{}:
+			default:
+			}
+			<-unblock
+		}
+	})
+
+	otherCh := make(chan struct{}, 1)
+	srv.Shell().HandleNotification("other.fast", func(json.RawMessage) {
+		select {
+		case otherCh <- struct{}{}:
+		default:
+		}
+	})
+
+	shellConn, _, err := websocket.Dial(ctx, hs.ShellWS, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.ShellTokenHeader: {hs.ShellToken}},
+	})
+	if err != nil {
+		t.Fatalf("dial shell ws: %v", err)
+	}
+	defer shellConn.CloseNow()
+
+	if err := srv.Shell().WaitConnected(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const secretParam = "shell-secret-param-xyz"
+	floodFrame, _ := json.Marshal(map[string]any{
+		"method": "flood.notify",
+		"params": map[string]string{"token": secretParam},
+	})
+	if err := shellConn.Write(ctx, websocket.MessageText, floodFrame); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		close(unblock)
+		t.Fatal("flood.notify handler did not start")
+	}
+
+	baseGoroutines := runtime.NumGoroutine()
+	const burst = 400
+	for range burst {
+		if err := shellConn.Write(ctx, websocket.MessageText, floodFrame); err != nil {
+			close(unblock)
+			t.Fatalf("write shell flood frame: %v", err)
+		}
+	}
+
+	// Send an unrelated notification to confirm the WS read loop is NOT blocked
+	// and has already processed all 400 preceding flood frames.
+	otherFrame, _ := json.Marshal(map[string]any{
+		"method": "other.fast",
+		"params": map[string]any{},
+	})
+	if err := shellConn.Write(ctx, websocket.MessageText, otherFrame); err != nil {
+		close(unblock)
+		t.Fatal(err)
+	}
+	select {
+	case <-otherCh:
+	case <-time.After(2 * time.Second):
+		close(unblock)
+		t.Fatal("other.fast notification did not run while flood.notify queue was full")
+	}
+
+	goroutineDelta := runtime.NumGoroutine() - baseGoroutines
+	if goroutineDelta > 30 {
+		close(unblock)
+		t.Fatalf("unbounded goroutine spawn on full shell notification queue: delta=%d (burst=%d)", goroutineDelta, burst)
+	}
+
+	stats := srv.Shell().Stats()
+	if stats.DroppedInboundNotifications == 0 {
+		close(unblock)
+		t.Fatalf("expected DroppedInboundNotifications > 0, got %+v", stats)
+	}
+	if stats.InboundNotifyQueueHighWater != 256 {
+		close(unblock)
+		t.Fatalf("InboundNotifyQueueHighWater = %d, want 256", stats.InboundNotifyQueueHighWater)
+	}
+
+	// Also burst outbound notifications without reading from shellConn so notifyCh fills.
+	for i := range 600 {
+		if err := srv.Shell().Notify("tray.tick", map[string]int{"i": i}); err != nil {
+			close(unblock)
+			t.Fatalf("Notify failed: %v", err)
+		}
+	}
+	outStats := srv.Shell().Stats()
+	if outStats.OutboundNotifyQueueHighWater == 0 {
+		close(unblock)
+		t.Fatalf("expected OutboundNotifyQueueHighWater > 0, got %+v", outStats)
+	}
+
+	close(unblock)
+
+	warned := false
+	for _, entry := range logs.snapshot() {
+		for k, v := range entry.attrs {
+			if strings.Contains(v, secretParam) {
+				t.Fatalf("shell drop log attr %q leaked secret param: %q", k, v)
+			}
+		}
+		if entry.level == slog.LevelWarn && strings.Contains(entry.message, "dropped inbound notification") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("expected rate-limited slog.Warn for dropped shell inbound notification")
 	}
 }

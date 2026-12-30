@@ -20,8 +20,9 @@ import (
 
 //go:generate go run remote_slides_gen.go
 
-// Run the desktop's pure slide renderer in a fresh runtime per request. Only
-// trusted code is compiled. Deck data enters through JSON, never as source.
+// Run the desktop's pure slide renderer in pooled runtimes. Only trusted code
+// is compiled and initialized once per pooled VM. Deck data enters through
+// JSON, never as source.
 var slideProgram = sync.OnceValues(func() (*goja.Program, error) {
 	return goja.Compile("slides.js", remoteSlideRenderer+`
 	(function(input, mediaURL, emit) {
@@ -32,6 +33,31 @@ var slideProgram = sync.OnceValues(func() (*goja.Program, error) {
 		}
 	})`, true)
 })
+
+type pooledSlideVM struct {
+	vm     *goja.Runtime
+	render goja.Callable
+}
+
+var slideVMPool sync.Pool
+
+func acquireSlideVM(program *goja.Program) (*pooledSlideVM, error) {
+	if cached := slideVMPool.Get(); cached != nil {
+		pvm := cached.(*pooledSlideVM)
+		pvm.vm.ClearInterrupt()
+		return pvm, nil
+	}
+	vm := goja.New()
+	fn, err := vm.RunProgram(program)
+	if err != nil {
+		return nil, err
+	}
+	render, ok := goja.AssertFunction(fn)
+	if !ok {
+		return nil, errors.New("slide renderer unavailable")
+	}
+	return &pooledSlideVM{vm: vm, render: render}, nil
+}
 
 func RemoteSlides(ctx context.Context, deck presentations.Deck, disk *vault.Disk) ([]byte, error) {
 	markup, err := remoteSlideHTML(ctx, deck, disk)
@@ -82,17 +108,31 @@ func remoteSlideHTML(ctx context.Context, deck presentations.Deck, disk *vault.D
 	if err != nil {
 		return nil, err
 	}
-	vm := goja.New()
-	stop := context.AfterFunc(ctx, func() { vm.Interrupt(ctx.Err()) })
-	defer stop()
-	fn, err := vm.RunProgram(program)
+	pvm, err := acquireSlideVM(program)
 	if err != nil {
 		return nil, err
 	}
-	render, ok := goja.AssertFunction(fn)
-	if !ok {
-		return nil, errors.New("slide renderer unavailable")
-	}
+	vm := pvm.vm
+	reusable := false
+	interruptDone := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(interruptDone)
+		vm.Interrupt(ctx.Err())
+	})
+	defer func() {
+		// Only return the VM to the pool if the call succeeded without error
+		// and context.AfterFunc was unregistered before it could fire. If an
+		// interrupt ran or an error/panic occurred, wait for the interrupt
+		// callback to finish and discard the VM so no state or race leaks.
+		if !stop() {
+			<-interruptDone
+			return
+		}
+		if reusable {
+			vm.ClearInterrupt()
+			slideVMPool.Put(pvm)
+		}
+	}()
 
 	// Chromium prints the fixed-size slides directly. On macOS the injected
 	// paginator reads the same dimensions and captures each slide separately.
@@ -164,9 +204,10 @@ html,body {margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 		}
 		buf.WriteString(html)
 	}
-	if _, err := render(goja.Undefined(), vm.ToValue(string(input)), vm.ToValue(mediaURL), vm.ToValue(emit)); err != nil {
+	if _, err := pvm.render(goja.Undefined(), vm.ToValue(string(input)), vm.ToValue(mediaURL), vm.ToValue(emit)); err != nil {
 		return nil, err
 	}
+	reusable = true
 	buf.WriteString("</main></body></html>")
 	return buf.Bytes(), nil
 }

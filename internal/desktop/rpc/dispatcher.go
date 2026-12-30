@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"edzet/internal/model"
 )
@@ -20,6 +24,8 @@ const (
 	RPCCallPath = "/edzet-rpc/call"
 	// MaxRPCBodyBytes caps RPC request bodies at 64 MiB (large base64 imports/exports).
 	MaxRPCBodyBytes = 64 << 20
+	// DefaultSlowRPCThreshold is the duration above which an RPC call emits a warning log.
+	DefaultSlowRPCThreshold = 100 * time.Millisecond
 )
 
 var (
@@ -52,21 +58,49 @@ type rpcErrorResponse struct {
 	Cause   json.RawMessage `json:"cause,omitempty"`
 }
 
+// DispatcherStats reports diagnostic counters for RPC method invocations.
+type DispatcherStats struct {
+	TotalCalls uint64
+	SlowCalls  uint64
+	Panics     uint64
+}
+
 // Dispatcher exposes registered Go services over HTTP POST JSON-RPC without
 // any Wails dependency.
 type Dispatcher struct {
-	mu           sync.RWMutex
-	services     map[string]*registeredService
-	marshalError func(error) []byte
+	mu              sync.RWMutex
+	services        map[string]*registeredService
+	marshalError    func(error) []byte
+	slowThresholdNs atomic.Int64
+	totalCalls      atomic.Uint64
+	slowCalls       atomic.Uint64
+	panics          atomic.Uint64
 }
 
 // NewDispatcher constructs a service dispatcher. If marshalError is non-nil,
 // it serializes Go errors returned by service methods into the JSON cause field
 // (matching Wails's MarshalError hook).
 func NewDispatcher(marshalError func(error) []byte) *Dispatcher {
-	return &Dispatcher{
+	d := &Dispatcher{
 		services:     make(map[string]*registeredService),
 		marshalError: marshalError,
+	}
+	d.slowThresholdNs.Store(int64(DefaultSlowRPCThreshold))
+	return d
+}
+
+// SetSlowThreshold configures the duration above which an RPC call emits a
+// slog.Warn log entry. A non-positive duration disables slow-call warnings.
+func (d *Dispatcher) SetSlowThreshold(threshold time.Duration) {
+	d.slowThresholdNs.Store(int64(threshold))
+}
+
+// Stats returns a snapshot of dispatcher invocation counters.
+func (d *Dispatcher) Stats() DispatcherStats {
+	return DispatcherStats{
+		TotalCalls: d.totalCalls.Load(),
+		SlowCalls:  d.slowCalls.Load(),
+		Panics:     d.panics.Load(),
 	}
 }
 
@@ -192,7 +226,14 @@ func (d *Dispatcher) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, hasResult, invokeErr := invokeMethod(bm, callArgs)
+	d.totalCalls.Add(1)
+	callStart := time.Now()
+	result, hasResult, invokeErr := d.invokeMethod(req.Service, bm, callArgs)
+	elapsed := time.Since(callStart)
+	if threshold := time.Duration(d.slowThresholdNs.Load()); threshold > 0 && elapsed > threshold {
+		d.slowCalls.Add(1)
+		slog.Warn("slow RPC call", "service", req.Service, "method", req.Method, "duration", elapsed)
+	}
 	if invokeErr != nil {
 		d.writeMethodError(rw, invokeErr)
 		return
@@ -278,9 +319,16 @@ func unmarshalArg(rawArgs []json.RawMessage, index int, targetType reflect.Type,
 	return ptr.Elem(), nil
 }
 
-func invokeMethod(bm *boundMethod, callArgs []reflect.Value) (result any, hasResult bool, err error) {
+func (d *Dispatcher) invokeMethod(serviceName string, bm *boundMethod, callArgs []reflect.Value) (result any, hasResult bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			d.panics.Add(1)
+			slog.Error("rpc method panicked",
+				"service", serviceName,
+				"method", bm.method.Name,
+				"panic", r,
+				"stack", string(debug.Stack()),
+			)
 			result = nil
 			hasResult = false
 			err = &model.Error{

@@ -30,7 +30,7 @@ electron: $(ELECTRON_DEPS)
 
 macos-binary: frontend-assets
 	mkdir -p build/bin
-	CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) GOOS=darwin GOARCH=arm64 go build -tags production -trimpath -ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/edzet-core ./cmd/edzet
+	CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) GOOS=darwin GOARCH=arm64 go build -tags production -trimpath -ldflags "-s -w -extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/edzet-core ./cmd/edzet
 
 # Apple Silicon app bundle and disk image, ad-hoc signed and published to
 # release/Edzet Electron.app and release/Edzet-Electron-macos-arm64.dmg.

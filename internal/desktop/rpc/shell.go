@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,6 +110,7 @@ type shellCallResponse struct {
 }
 
 type shellNotificationItem struct {
+	method string
 	fn     func(json.RawMessage)
 	params json.RawMessage
 }
@@ -116,10 +119,20 @@ type shellNotifyQueue struct {
 	ch chan shellNotificationItem
 }
 
+// ShellBridgeStats reports diagnostic drop counters and queue high-water marks for ShellBridge.
+type ShellBridgeStats struct {
+	DroppedInboundNotifications  uint64
+	DroppedOutboundNotifications uint64
+	InboundNotifyQueueHighWater  uint64
+	OutboundNotifyQueueHighWater uint64
+	OutboundPriorityHighWater    uint64
+}
+
 type activeShellConn struct {
 	conn       *websocket.Conn
 	connCtx    context.Context
 	cancelConn context.CancelFunc
+	bridge     *ShellBridge
 
 	priorityCh chan []byte
 	notifyCh   chan []byte
@@ -128,12 +141,13 @@ type activeShellConn struct {
 	once       sync.Once
 }
 
-func newActiveShellConn(parentCtx context.Context, conn *websocket.Conn) *activeShellConn {
+func newActiveShellConn(parentCtx context.Context, conn *websocket.Conn, bridge *ShellBridge) *activeShellConn {
 	connCtx, cancelConn := context.WithCancel(parentCtx)
 	ac := &activeShellConn{
 		conn:       conn,
 		connCtx:    connCtx,
 		cancelConn: cancelConn,
+		bridge:     bridge,
 		priorityCh: make(chan []byte, shellWriteQueueSize),
 		notifyCh:   make(chan []byte, shellWriteQueueSize),
 		closed:     make(chan struct{}),
@@ -201,6 +215,13 @@ func (c *activeShellConn) writePriority(ctx context.Context, msg shellMessage) e
 	case <-ctx.Done():
 		return ctx.Err()
 	case c.priorityCh <- payload:
+		if c.bridge != nil {
+			qLen := len(c.priorityCh)
+			if qLen == 0 {
+				qLen = 1
+			}
+			updateHighWater(&c.bridge.outboundPrioHighWater, uint64(qLen))
+		}
 		return nil
 	}
 }
@@ -217,10 +238,28 @@ func (c *activeShellConn) writeNotify(msg shellMessage) error {
 	}
 	select {
 	case c.notifyCh <- payload:
+		if c.bridge != nil {
+			qLen := len(c.notifyCh)
+			if qLen == 0 {
+				qLen = 1
+			}
+			updateHighWater(&c.bridge.outboundNotifyHighWater, uint64(qLen))
+		}
 		return nil
 	default:
 		// Non-blocking: evict oldest queued notification so latest state wins
 		// without stalling callers (e.g. SyncRecorderTray inside recorder callbacks).
+		if c.bridge != nil {
+			updateHighWater(&c.bridge.outboundNotifyHighWater, uint64(cap(c.notifyCh)))
+			total := c.bridge.droppedOutboundNotify.Add(1)
+			if c.bridge.outboundDropWarn.allow(dropWarnInterval) {
+				slog.Warn("shell bridge evicted outbound notification: queue full",
+					"method", msg.Method,
+					"dropped_total", total,
+					"queue_cap", cap(c.notifyCh),
+				)
+			}
+		}
 		select {
 		case <-c.notifyCh:
 		default:
@@ -246,6 +285,15 @@ type ShellBridge struct {
 
 	nextID atomic.Uint64
 
+	droppedInboundNotify    atomic.Uint64
+	droppedOutboundNotify   atomic.Uint64
+	inboundNotifyHighWater  atomic.Uint64
+	outboundNotifyHighWater atomic.Uint64
+	outboundPrioHighWater   atomic.Uint64
+
+	inboundDropWarn  warnRateLimiter
+	outboundDropWarn warnRateLimiter
+
 	mu             sync.RWMutex
 	closed         bool
 	active         *activeShellConn
@@ -257,6 +305,17 @@ type ShellBridge struct {
 
 	notifyWG  sync.WaitGroup
 	closeOnce sync.Once
+}
+
+// Stats returns a point-in-time snapshot of ShellBridge drop counters and queue high-water marks.
+func (b *ShellBridge) Stats() ShellBridgeStats {
+	return ShellBridgeStats{
+		DroppedInboundNotifications:  b.droppedInboundNotify.Load(),
+		DroppedOutboundNotifications: b.droppedOutboundNotify.Load(),
+		InboundNotifyQueueHighWater:  b.inboundNotifyHighWater.Load(),
+		OutboundNotifyQueueHighWater: b.outboundNotifyHighWater.Load(),
+		OutboundPriorityHighWater:    b.outboundPrioHighWater.Load(),
+	}
 }
 
 // NewShellBridge mints a fresh 32-byte hex authentication token and constructs a ShellBridge.
@@ -457,7 +516,7 @@ func (b *ShellBridge) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	wsConn.SetReadLimit(maxShellMessageBytes)
 
-	ac := newActiveShellConn(r.Context(), wsConn)
+	ac := newActiveShellConn(r.Context(), wsConn, b)
 
 	b.mu.Lock()
 	if b.closed {
@@ -536,6 +595,11 @@ func (b *ShellBridge) handleIncomingRequest(ctx context.Context, ac *activeShell
 	res, err := func() (result any, callErr error) {
 		defer func() {
 			if r := recover(); r != nil {
+				slog.Error("shell bridge request handler panicked",
+					"method", msg.Method,
+					"panic", r,
+					"stack", string(debug.Stack()),
+				)
 				result = nil
 				callErr = fmt.Errorf("panic handling shell request %s", msg.Method)
 			}
@@ -604,18 +668,32 @@ func (b *ShellBridge) dispatchNotification(method string, params json.RawMessage
 	copied := make(json.RawMessage, len(params))
 	copy(copied, params)
 	queued := false
+	qLen := 0
+	qCap := cap(q.ch)
 	select {
-	case q.ch <- shellNotificationItem{fn: handler, params: copied}:
+	case q.ch <- shellNotificationItem{method: method, fn: handler, params: copied}:
 		queued = true
+		qLen = len(q.ch)
+		if qLen == 0 {
+			qLen = 1
+		}
 	default:
 	}
 	b.mu.Unlock()
-	if !queued {
-		// If this method's ordered queue is full, run asynchronously rather than dropping or deadlocking the read loop.
-		go func() {
-			defer func() { _ = recover() }()
-			handler(copied)
-		}()
+	if queued {
+		updateHighWater(&b.inboundNotifyHighWater, uint64(qLen))
+		return
+	}
+	// Never block the WS read loop or spawn unbounded goroutines when a
+	// method's ordered queue is saturated: drop and record diagnostics.
+	updateHighWater(&b.inboundNotifyHighWater, uint64(qCap))
+	total := b.droppedInboundNotify.Add(1)
+	if b.inboundDropWarn.allow(dropWarnInterval) {
+		slog.Warn("shell bridge dropped inbound notification: queue full",
+			"method", method,
+			"dropped_total", total,
+			"queue_cap", qCap,
+		)
 	}
 }
 
@@ -623,7 +701,15 @@ func (b *ShellBridge) runMethodNotificationWorker(q *shellNotifyQueue) {
 	defer b.notifyWG.Done()
 	for item := range q.ch {
 		func() {
-			defer func() { _ = recover() }()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("shell bridge notification handler panicked",
+						"method", item.method,
+						"panic", r,
+						"stack", string(debug.Stack()),
+					)
+				}
+			}()
 			item.fn(item.params)
 		}()
 	}

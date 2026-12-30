@@ -11,7 +11,7 @@
   import { applyMergeCompletion, detectMergeTrigger, extractDraftMergeFields, onMergeConfigChanged } from './mergeFields'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
-  import { editor as documentEditor, type DocEditMeta, type RestoreCaret } from '../stores/editor.svelte'
+  import { editor as documentEditor, sameLayout, type DocEditMeta, type RestoreCaret } from '../stores/editor.svelte'
   import { readSelection, type TextSelection } from './selection'
   import { detectBlockDirection, countScripts, normalizeDocumentDirection, type DocumentDirection } from './direction'
   import { formatSelection, type Format } from './formatting'
@@ -160,12 +160,23 @@
   const HOLE = '\uE000'
   let mathVersion = $state(mathEngineVersion())
   onMount(() => onMathEngineReady(() => { mathVersion = mathEngineVersion() }))
-  let layoutKey = $derived(JSON.stringify(layout ?? null))
+  let lastLayoutSnap: unknown = undefined
+  let layoutRevision = 0
+  let stableLayout = $derived.by(() => {
+    const current = layout ?? null
+    const snap = current && typeof current === 'object' ? $state.snapshot(current) : current
+    if (layoutRevision > 0 && sameLayout(lastLayoutSnap, snap)) {
+      return lastLayoutSnap
+    }
+    lastLayoutSnap = snap
+    layoutRevision++
+    return snap
+  })
   let baseFonts = $derived({ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily,
     lineHeight: settings.appearance.lineHeight })
   // Detect the script from the real text, never from the placeholder that
   // replaces the active block. Keep classic Markdown on its original parser.
-  const stored = $derived(richContext(JSON.parse(layoutKey), normalizeDocumentDirection(direction), untrack(() => title), baseFonts))
+  const stored = $derived(richContext(stableLayout, normalizeDocumentDirection(direction), untrack(() => title), baseFonts))
   const prefixProfileDir = $derived(detectDirection(prefix))
   const suffixProfileDir = $derived(detectDirection(suffix))
   const automatic = $derived.by<'english' | 'dhivehi'>(() => {
@@ -249,12 +260,17 @@
   // Where each unit of the rich tree sits in `stableBlocks`.
   let unitSlots = $derived.by(() => {
     if (!richPage) return []
+    const prevIndex = new Map<MarkdownBlock, number>()
+    for (let i = 0; i < previousBlocks.length; i++) {
+      const block = previousBlocks[i]!
+      if (!prevIndex.has(block)) prevIndex.set(block, i)
+    }
     let next = previousBlocks.length + 1
     return richPage.units.map(unit => {
-      if (!editing) return previousBlocks.indexOf(unit)
+      if (!editing) return prevIndex.get(unit) ?? -1
       if (unit.raw.includes(HOLE)) return previousBlocks.length
-      const before = previousBlocks.indexOf(unit)
-      return before >= 0 ? before : next++
+      const before = prevIndex.get(unit)
+      return before !== undefined ? before : next++
     })
   })
   let holeBlock = $derived(editing ? richPage?.units.find(unit => unit.raw.includes(HOLE))?.block : undefined)
@@ -1230,12 +1246,14 @@
       const key = name.toLowerCase()
       if (!seen.has(key)) seen.set(key, { name, detail: 'Sheet column', icon: 'Sheet' })
     }
-    const cacheKey = `${documentId}:${editSession}:${triggerFrom ?? -1}:${layoutKey}:${resolvedDocumentDirection}`
+    const currentLayout = stableLayout
+    const cacheKey = `${documentId}:${editSession}:${triggerFrom ?? -1}:${layoutRevision}:${resolvedDocumentDirection}`
     let draftFields: ReturnType<typeof extractDraftMergeFields>
     if (cachedMergeFields && cachedMergeFields.key === cacheKey) {
       draftFields = cachedMergeFields.fields
     } else {
-      draftFields = extractDraftMergeFields(body, layoutKey === 'null' ? null : layoutKey, resolvedDocumentDirection)
+      const layoutJSON = currentLayout ? JSON.stringify(currentLayout) : null
+      draftFields = extractDraftMergeFields(body, layoutJSON, resolvedDocumentDirection)
       cachedMergeFields = { key: cacheKey, fields: draftFields }
     }
     for (const field of draftFields) {

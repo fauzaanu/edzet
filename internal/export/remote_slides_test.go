@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"edzet/internal/presentations"
@@ -93,4 +94,114 @@ func TestRemoteSlidesLimits(t *testing.T) {
 	if _, err := remoteSlideHTML(t.Context(), presentations.Deck{Slides: make([]presentations.Slide, presentations.MaxSlides+1)}, nil); err == nil {
 		t.Fatal("oversize deck accepted")
 	}
+}
+
+func TestRemoteSlidesPooledConcurrentAndIsolation(t *testing.T) {
+	deckA := remoteSlideFixture(t, "deck")
+	deckB := remoteSlideFixture(t, "theme_v2")
+
+	wantA, err := remoteSlideHTML(t.Context(), deckA, nil)
+	if err != nil {
+		t.Fatalf("reference render deckA: %v", err)
+	}
+	wantB, err := remoteSlideHTML(t.Context(), deckB, nil)
+	if err != nil {
+		t.Fatalf("reference render deckB: %v", err)
+	}
+	if bytes.Equal(wantA, wantB) {
+		t.Fatal("expected distinct HTML outputs for deck and theme_v2 fixtures")
+	}
+
+	const workers = 12
+	const iters = 8
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*iters)
+
+	for w := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range iters {
+				if (id+i)%7 == 0 {
+					// Exercise cancelled context path concurrently; must not poison pool.
+					cCtx, cancel := context.WithCancel(context.Background())
+					cancel()
+					if _, err := remoteSlideHTML(cCtx, deckA, nil); !errors.Is(err, context.Canceled) {
+						errCh <- errors.New("expected context.Canceled on cancelled render")
+						return
+					}
+					continue
+				}
+				if (id+i)%2 == 0 {
+					got, err := remoteSlideHTML(context.Background(), deckA, nil)
+					if err != nil {
+						errCh <- err
+						return
+					}
+					if !bytes.Equal(got, wantA) {
+						errCh <- errors.New("pooled render output mismatch for deckA")
+						return
+					}
+				} else {
+					got, err := remoteSlideHTML(context.Background(), deckB, nil)
+					if err != nil {
+						errCh <- err
+						return
+					}
+					if !bytes.Equal(got, wantB) {
+						errCh <- errors.New("pooled render output mismatch for deckB")
+						return
+					}
+				}
+			}
+		}(w)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkRemoteSlideHTML(b *testing.B) {
+	data, err := os.ReadFile(filepath.Join("../presentations/testdata", "theme_v2.md"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	deck, err := presentations.Parse(string(data))
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		out, err := remoteSlideHTML(ctx, deck, nil)
+		if err != nil || len(out) == 0 {
+			b.Fatalf("remoteSlideHTML failed: %v", err)
+		}
+	}
+}
+
+func BenchmarkRemoteSlideHTMLParallel(b *testing.B) {
+	data, err := os.ReadFile(filepath.Join("../presentations/testdata", "theme_v2.md"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	deck, err := presentations.Parse(string(data))
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			out, err := remoteSlideHTML(ctx, deck, nil)
+			if err != nil || len(out) == 0 {
+				b.Fatalf("remoteSlideHTML failed: %v", err)
+			}
+		}
+	})
 }
