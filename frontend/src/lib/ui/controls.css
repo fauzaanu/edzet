@@ -84,7 +84,7 @@ button.ui-button.icon { padding: 0; }
   --chrome-light: 9%;
 }
 .app .workspace-region :is(.dock-header, .document-header, .pane-header, .chat-header,
-    .studio-header, .masthead, .right-rail, .docked .ann-top),
+    .studio-header, .masthead:not(.docked), .rail-header, .docked .ann-top),
 .app .ui-panel-frame ~ .ui-header {
   --muted: var(--chrome-secondary-ink);
   --quiet: var(--muted);
@@ -99,17 +99,12 @@ button.ui-button.icon { padding: 0; }
   background-repeat: no-repeat;
   background-clip: padding-box;
 }
-.app .workspace-region :is(.dock-header, .tool-header, .document-header, .pane-header, .chat-header)
+.app .workspace-region :is(.dock-header, .tool-header, .document-header, .pane-header, .chat-header, .rail-header)
     button.icon:focus-visible {
   color: var(--ink);
   background-color: var(--surface);
 }
-.app .workspace-region :is(.masthead.docked, .right-rail) {
-  background-size: 100% var(--h-workspace-header), 100% var(--h-workspace-header), 100% 100%, 100% 100%;
-  box-shadow: var(--ui-chrome-shadow);
-}
 @media (forced-colors: active) {
-  .app .workspace-region :is(.masthead.docked, .right-rail) { box-shadow: none; }
   .app .workspace-region .chat-header .heading svg { color: CanvasText; }
 }
 

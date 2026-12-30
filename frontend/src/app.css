@@ -979,20 +979,43 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   align-items: stretch;
   block-size: 100%;
   padding: 0;
-  border-block-end: 0;
-  border-inline-end: 1px solid var(--line);
+  border: 0;
   background: var(--chrome);
   backdrop-filter: none;
 }
-.masthead.docked::after, .right-rail::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  inset-block-start: calc(var(--h-workspace-header) - 1px);
+.rail-header {
+  flex: none;
+  inline-size: 100%;
+  block-size: var(--h-workspace-header);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-block-end: 1px solid var(--line);
-  pointer-events: none;
 }
-.masthead.docked.onRight { border-inline-start: 1px solid var(--line); border-inline-end: 0; }
+.masthead.docked.expanded .rail-header {
+  justify-content: flex-end;
+  padding-inline: 8px;
+}
+.masthead.docked.expanded.onRight .rail-header {
+  justify-content: flex-start;
+}
+.rail-header > .rail-toggle {
+  flex: none;
+  inline-size: var(--h-compact);
+  min-block-size: var(--h-compact);
+  padding: 0;
+  border-radius: var(--r-chip);
+  background: transparent;
+  color: var(--muted);
+}
+.rail-header > .rail-toggle:hover:enabled {
+  background: var(--hover);
+  color: var(--ink);
+}
+.rail-header > .rail-toggle:active:enabled {
+  background: var(--pressed);
+  color: var(--ink);
+}
 .masthead-group:not(:has(> button)) { display: none; }
 .docked .masthead-actions {
   flex: 1;
@@ -1000,14 +1023,14 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  padding: 0 5.5px 6px;
+  padding: 6px 5.5px;
   overflow-y: auto;
   scrollbar-width: none;
 }
+.masthead.docked.expanded .masthead-actions { padding: 6px 8px; }
 .docked .masthead-group { flex-direction: column; align-items: stretch; gap: 3px; }
 .docked .workspace-shortcuts { margin-block-start: auto; border-block-start: 1px solid var(--line); padding-block-start: 6px; }
-.masthead.docked .masthead-group > button,
-.masthead.docked .rail-toggle {
+.masthead.docked .masthead-group > button {
   flex: none;
   inline-size: 100%;
   min-inline-size: 0;
@@ -1018,19 +1041,17 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: var(--r-control);
   font-size: var(--fs-12);
 }
-.masthead.docked .rail-toggle { color: var(--muted); margin: 6px 5.5px; inline-size: auto; }
-.masthead.docked .rail-toggle:hover { color: var(--ink); }
 /* One selection treatment for panel toggles and open tool popovers on either rail. */
-.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .masthead > .rail-toggle, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active) {
+.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active) {
   color: var(--rail-active-ink);
   background: var(--rail-active-bg);
   border-radius: var(--r-control);
   box-shadow: var(--raise-1);
 }
-.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .masthead > .rail-toggle, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active):hover {
+.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .right-rail > .rail-button):is([aria-pressed="true"], [aria-expanded="true"], .active):hover {
   background-color: var(--rail-active-hover);
 }
-.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .masthead > .rail-toggle, .right-rail > .rail-button):focus-visible {
+.app :is(.masthead .masthead-group > button, .masthead .masthead-lead > button, .right-rail > .rail-button):focus-visible {
   background-image: linear-gradient(currentColor, currentColor);
   background-position: center bottom 3px;
   background-size: 14px 2px;
@@ -1038,8 +1059,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 }
 .masthead.docked .masthead-group > button > svg { flex: none; }
 .masthead.docked .masthead-group > button > .action-label { display: none; }
-.masthead.docked.expanded .masthead-group > button,
-.masthead.docked.expanded .rail-toggle { justify-content: flex-start; padding-inline: 8px; }
+.masthead.docked.expanded .masthead-group > button { justify-content: flex-start; padding-inline: 8px; }
 .masthead.docked.expanded .masthead-group > button > .action-label {
   display: block;
   min-inline-size: 0;

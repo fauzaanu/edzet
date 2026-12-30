@@ -82,6 +82,7 @@ test('both rails fill the active square with neutral colors and leave no side in
   assert.match(css, /--rail-active-ink: light-dark\(#ffffff, #14171c\)/)
   const rails = css.slice(css.indexOf('.app :is(.masthead .masthead-group > button'), css.indexOf('.masthead.docked .masthead-group > button > svg'))
   assert.match(rails, /\.right-rail > \.rail-button\):is\(\[aria-pressed="true"\], \[aria-expanded="true"\], \.active\)/)
+  assert.doesNotMatch(rails, /\.rail-toggle/)
   assert.match(rails, /color: var\(--rail-active-ink\);\s*background: var\(--rail-active-bg\);\s*border-radius: var\(--r-control\)/)
   assert.match(rails, /:hover \{\s*background-color: var\(--rail-active-hover\)/)
   assert.match(rails, /:focus-visible \{\s*background-image: linear-gradient\(currentColor/)
@@ -291,9 +292,12 @@ test('one shader enhances CSS frames without adding layout or hit targets', () =
   assert.doesNotMatch(shader, /requestAnimationFrame|pointermove/)
   assert.match(frame, /forced-colors: active/)
   assert.doesNotMatch(frame, /<canvas/)
-  for (const path of ['components/DockPanel', 'browser/BrowserSidePane', 'ai/BottomChat']) {
+  for (const path of ['components/DockPanel', 'components/Masthead', 'browser/BrowserSidePane', 'ai/BottomChat']) {
     assert.match(read('../src/lib/' + path + '.svelte'), /<PanelFrame \/>/)
   }
+  assert.match(read('../src/lib/components/Masthead.svelte'), /<div class="rail-header">\s*<IconButton class="rail-toggle"/)
+  assert.doesNotMatch(read('../src/lib/components/Masthead.svelte'), /<span>Collapse<\/span>/)
+  assert.match(app, /<nav class="right-rail" aria-label="Right sidebar">\s*<PanelFrame \/>\s*<div class="rail-header">/)
   for (const [source, selector] of [[app, '.document-header'], [read('../src/lib/browser/BrowserSidePane.svelte'), '.pane-header'],
     [read('../src/lib/ai/BottomChat.svelte'), '.chat-header'], [read('../src/lib/components/DockPanel.svelte'), '.tools :global(.tool-header)']]) {
     const rule = source.split(selector + ' {')[1].split('}')[0]

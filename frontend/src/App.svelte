@@ -6,7 +6,7 @@
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
-  import { ArrowLeft, FolderOpen, BookMarked, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
+  import { ArrowLeft, FolderOpen, BookMarked, BookOpen, ListTree, MessageSquare, PanelRightClose, PanelRightOpen, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -2533,6 +2533,16 @@
         onsplitreset={() => layout.resetRightSplitRatios()} />
     </div>
     <nav class="right-rail" aria-label="Right sidebar">
+      <PanelFrame />
+      <div class="rail-header">
+        <IconButton class="rail-toggle"
+          label={layout.rightOpen ? 'Hide right sidebar' : 'Show right sidebar'}
+          title={layout.rightOpen ? 'Hide right sidebar' : 'Show right sidebar'}
+          aria-expanded={layout.rightOpen}
+          onclick={() => { layout.rightOpen = !layout.rightOpen }}>
+          {#if layout.rightOpen}<PanelRightClose size={15} strokeWidth={1.75} />{:else}<PanelRightOpen size={15} strokeWidth={1.75} />{/if}
+        </IconButton>
+      </div>
       <Button variant="plain" class={['rail-button', { active: chatOpen }]} id="chat-toggle" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
         onclick={event => event.shiftKey ? layout.toggleRightStack('chat') : toggleChat()}>
         <MessageSquare size={17} strokeWidth={1.75} />
@@ -2702,9 +2712,15 @@
     inline-size: var(--appearance-rail-width, 40px);
     block-size: 100%;
     gap: 4px;
-    padding-block: 6px;
+    padding-block: 0 6px;
     background: var(--chrome);
-    border-inline-start: 1px solid var(--line);
+    border: 0;
+  }
+  .right-rail > .rail-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: var(--z-sticky);
+    margin-block-end: 2px;
   }
   .right-rail :global(.rail-button) {
     position: relative;
@@ -2720,7 +2736,6 @@
     background: transparent;
     color: var(--muted);
   }
-  .right-rail :global(.rail-button:first-child) { margin-block-end: 8px; }
   .right-rail :global(.rail-button:hover) { background: var(--hover); color: var(--ink); }
   .right-rail :global(.rail-button:active) { background: var(--pressed); }
   .right-rail :global(.rail-button[data-tone='danger']:where([aria-pressed='false'])) {

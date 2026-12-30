@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton, type Choice } from '../ui'
+  import { Button, IconButton, PanelFrame, type Choice } from '../ui'
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
   import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Palette, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
@@ -487,11 +487,13 @@
     {@render fileHeading()}
   {/if}
   {#if docked}
-    <Button variant="ghost" class="rail-toggle" title={toggleLabel} aria-label={toggleLabel}
-      aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
-      {#if toolsExpanded !== onRight}<ChevronsLeft size={16} />{:else}<ChevronsRight size={16} />{/if}
-      {#if toolsExpanded}<span>Collapse</span>{/if}
-    </Button>
+    <PanelFrame />
+    <div class="rail-header">
+      <IconButton class="rail-toggle" label={toggleLabel} title={toggleLabel}
+        aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
+        {#if toolsExpanded !== onRight}<ChevronsLeft size={16} strokeWidth={1.75} />{:else}<ChevronsRight size={16} strokeWidth={1.75} />{/if}
+      </IconButton>
+    </div>
   {/if}
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
