@@ -31,9 +31,11 @@
     <color name="warning_tint">#1ffdd663</color>
     <color name="danger_tint">#24f28b82</color>
     <color name="tree_active">#16ffffff</color>
+    <color name="active_project">#233752</color>
     <color name="overlay">#7005070c</color>
     <color name="ui_choice_bg">@color/container</color>
     <color name="ui_choice_selected">@color/elevated</color>
+    <color name="focus_ring">@color/accent</color>
     <color name="on_tint">@color/accent</color>
     <item name="dialog_dim" type="dimen" format="float">0.44</item>
     <bool name="light_chrome">false</bool>

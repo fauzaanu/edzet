@@ -30,9 +30,8 @@
   import { deletePosition, repeatsInvocation, type DeleteAnchor } from './deleteAnchor'
   import { t } from '../i18n.svelte'
   import { X } from '@lucide/svelte'
-  import { onMount, untrack } from 'svelte'
-  import { browserFeature } from '../browser/feature.svelte'
-  import { browserStore } from '../stores/browser.svelte'
+  import { onMount } from 'svelte'
+  import { useOverlay } from '../ui/overlay.svelte'
 
   let { title, deleteFrom, onclose, size, flush = false, closable = true, actions, footer, children }: {
     title: string
@@ -61,10 +60,7 @@
   const headerActions = $derived(actions ?? host.actions)
   const footerContent = $derived(footer ?? host.footer)
 
-  $effect(() => {
-    if (!browserFeature.enabled) return
-    return untrack(() => browserStore.pushOverlay())
-  })
+  useOverlay(() => true)
 
   onMount(() => {
     const opener = deleteFrom?.restore ?? document.activeElement
@@ -189,12 +185,12 @@
     max-inline-size: calc(100vw - 32px);
     max-block-size: min(760px, calc(100vh - 48px));
     overflow: hidden;
-    box-shadow: var(--raise-popover), 0 16px 42px -12px light-dark(rgb(16 24 40 / 15%), rgb(0 0 0 / 32%));
+    box-shadow: var(--raise-dialog);
   }
   dialog[open] {
     display: flex;
     flex-direction: column;
-    animation: modal-rise 140ms var(--ease) both;
+    animation: modal-rise 140ms var(--ease);
   }
   dialog[open]::backdrop {
     background: var(--overlay);
@@ -267,7 +263,7 @@
     position: sticky;
     inset-block-end: 0;
     inset-inline-start: -20px;
-    z-index: 1;
+    z-index: var(--z-sticky);
     margin-inline: -20px;
   }
 

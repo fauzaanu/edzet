@@ -9,6 +9,7 @@ import { editor } from '../src/lib/stores/editor.svelte'
 import Chat from '../src/lib/components/SkillsManager.svelte'
 import ChatOptions from '../src/lib/components/ChatOptionsModal.svelte'
 import '../src/app.css'
+import '../src/lib/ui/controls.css'
 
 const body = '# Review a draft\n\nRead the text once before making changes.\n\n- Keep the author’s voice.\n- Explain **important edits**.\n\nދިވެހި ބަހުން ލިޔެފައިވާ ލިޔުން ކިޔާލާށެވެ.'
 const skills = [

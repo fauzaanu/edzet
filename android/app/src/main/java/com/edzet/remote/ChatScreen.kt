@@ -17,7 +17,7 @@ internal class ChatModelButton(context: Context) : StudioButton(context, ButtonK
     private val ui = StudioUi(context)
     private val chevron = context.getDrawable(R.drawable.composer_down)!!.mutate()
     private val small = android.graphics.Paint(paint).apply {
-        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, EdzetUi.FS_11, resources.displayMetrics)
         typeface = Typeface.create(Typeface.DEFAULT, 500, false)
     }
     private var choice: ChatChoice? = null
@@ -31,7 +31,7 @@ internal class ChatModelButton(context: Context) : StudioButton(context, ButtonK
     init {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         typeface = small.typeface
         letterSpacing = .016f
         gravity = android.view.Gravity.LEFT or android.view.Gravity.CENTER_VERTICAL
@@ -117,11 +117,7 @@ internal class ChatModelButton(context: Context) : StudioButton(context, ButtonK
         val baseline = center - (small.ascent() + small.descent()) / 2
         if (showQuota) {
             x -= gap + small.measureText(quota).toInt()
-            small.color = when {
-                (choice?.quotaLeft ?: 100) <= 5 -> ui.p.danger
-                ui.p.dark -> 0xfffdd663.toInt()
-                else -> 0xffb06000.toInt()
-            }
+            small.color = if ((choice?.quotaLeft ?: 100) <= 5) ui.p.danger else ui.p.warning
             canvas.drawText(quota, x.toFloat(), baseline, small)
         }
         if (effort.isNotEmpty()) {
@@ -245,7 +241,7 @@ internal class ChatScreen(
     private val queued = QueuedMessagesView(ctx, ::steerQueued, ::removeQueued)
     private val actions = ActiveRunActionsView(ctx, ::queue) { send(true) }
     private val notice = text("", color = p.danger).apply {
-        textSize = 13f
+        textSize = EdzetUi.FS_13
         setPadding(dp(2), dp(6), dp(2), dp(2))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -313,7 +309,9 @@ internal class ChatScreen(
         dialog?.window?.apply {
             setBackgroundDrawable(surface(p.elevated, EdzetUi.RADIUS_MODAL))
             setLayout(minOf(dp(620), composer.rootView.width - dp(32)), WRAP)
-            setDimAmount(if (p.dark) .44f else .22f)
+            val dim = android.util.TypedValue()
+            ctx.resources.getValue(R.dimen.dialog_dim, dim, true)
+            setDimAmount(dim.float)
         }
     }
 

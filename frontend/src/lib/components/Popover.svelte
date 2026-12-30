@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte'
-  import { browserFeature } from '../browser/feature.svelte'
-  import { browserStore } from '../stores/browser.svelte'
+  import type { Snippet } from 'svelte'
+  import { useOverlay } from '../ui/overlay.svelte'
 
   let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', align = 'start', fitTo, onopen, onclose, trigger, children }: {
     label: string
@@ -56,10 +55,7 @@
     if (restoreFocus) anchor.focus({ preventScroll: true })
   }
 
-  $effect(() => {
-    if (!open || !browserFeature.enabled) return
-    return untrack(() => browserStore.pushOverlay())
-  })
+  useOverlay(() => open)
 
   $effect(() => {
     if (!surface) return
@@ -189,6 +185,8 @@
 
     function escape(event: KeyboardEvent) {
       if (!open || event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      // Bits UI registers its document listener after the enclosing popover.
+      if (panel.querySelector('.ui-menu, .ui-tooltip')) return
       event.preventDefault()
       event.stopPropagation()
       close()
@@ -271,7 +269,7 @@
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--ui-popup-radius);
     box-shadow: var(--raise-popover);
   }
   .popover-content {

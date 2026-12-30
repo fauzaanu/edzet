@@ -12,10 +12,10 @@
 </script>
 
 <RadioGroup.Root class="ui-choices" orientation="horizontal" aria-label={label}
-  {value} {disabled} onValueChange={next => onchange(next as T)}>
+  {disabled} bind:value={() => value, next => onchange(next as T)}>
   {#each options as option (option.id)}
     <RadioGroup.Item type="button" value={option.id} disabled={option.disabled} title={option.title}>
-      {option.label}
+      <bdi>{option.label}</bdi>
     </RadioGroup.Item>
   {/each}
 </RadioGroup.Root>

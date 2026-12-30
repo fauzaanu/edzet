@@ -11,10 +11,12 @@
 <Tabs.Root bind:value loop>
   <Tabs.List class="ui-tabs" aria-label={label}>
     {#each options as option (option.id)}
-      <Tabs.Trigger type="button" value={option.id} disabled={option.disabled}>{option.label}</Tabs.Trigger>
+      <Tabs.Trigger type="button" value={option.id} disabled={option.disabled}><bdi>{option.label}</bdi></Tabs.Trigger>
     {/each}
   </Tabs.List>
   {#each options as option (option.id)}
-    <Tabs.Content class="ui-tab-panel" value={option.id}>{@render children(option.id)}</Tabs.Content>
+    <Tabs.Content class="ui-tab-panel" value={option.id}>
+      {#if option.id === value}{@render children(option.id)}{/if}
+    </Tabs.Content>
   {/each}
 </Tabs.Root>

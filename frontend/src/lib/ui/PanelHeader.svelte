@@ -1,10 +1,12 @@
 <script lang="ts">
+  import type { HTMLAttributes } from 'svelte/elements'
   import type { Snippet } from 'svelte'
 
-  let { title, children }: { title: string; children?: Snippet } = $props()
+  let { title, class: classes, children, ...attrs }:
+    HTMLAttributes<HTMLElement> & { title: string; children?: Snippet } = $props()
 </script>
 
-<header class="ui-header">
+<header {...attrs} class={['ui-header', classes]}>
   <h2 dir="auto">{title}</h2>
   {@render children?.()}
 </header>

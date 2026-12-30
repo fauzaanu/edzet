@@ -5,6 +5,7 @@ import { renderDesignImage } from '../src/lib/design/canvasRenderer'
 import DesignCard from '../src/lib/design/DesignCard.svelte'
 import Inspector from '../src/lib/design/DesignInspector.svelte'
 import '../src/app.css'
+import '../src/lib/ui/controls.css'
 
 function landscape(kind) {
   const canvas = document.createElement('canvas')

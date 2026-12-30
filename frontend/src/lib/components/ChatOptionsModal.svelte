@@ -109,8 +109,8 @@
               {#snippet detail()}
                 <span class="text">
                   <span class="line">
-                    <span class="name" dir="auto">{skill.name}</span>
-                    <Badge>{skillSourceLabel(skill)}</Badge>
+                    <span class="name" class:off={!auto && !on} dir="auto">{skill.name}</span>
+                    <Badge class="wrap">{skillSourceLabel(skill)}</Badge>
                   </span>
                   {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
                   {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
@@ -170,7 +170,7 @@
   }
   .skills-list { margin: 0; padding: 0; list-style: none; }
   .static { padding: var(--ui-row-padding); }
-  :global([aria-checked="false"]) .name { color: var(--muted); }
+  .name.off { color: var(--muted); }
   .check {
     display: inline-flex;
     align-items: center;
@@ -205,7 +205,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .line :global(.pill) { max-inline-size: 55%; block-size: auto; min-block-size: 1.5em; white-space: normal; overflow-wrap: anywhere; }
   .default-for {
     font-size: var(--fs-11);
     color: var(--muted);

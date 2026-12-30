@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import postcss from 'postcss'
 
 const frontend = fileURLToPath(new URL('../', import.meta.url))
@@ -34,19 +35,29 @@ function tokens(css) {
   }
 }
 
+function themeValue(value, dark) {
+  const pair = /^light-dark\((.*)\)$/s.exec(value)
+  if (!pair) return value
+  // PostCSS splits only on top-level commas, preserving nested functions.
+  const sides = postcss.list.comma(pair[1])
+  if (sides.length !== 2) throw Error('Invalid light-dark pair ' + value)
+  return sides[Number(dark)]
+}
+
 function palette(get, dark) {
   const resolveColor = name => {
-    const value = get(name).replace(/var\(--accent-[\w-]+, (#[\da-f]+)\)/g, '$1')
-    const pair = /^light-dark\((.+), (.+)\)$/.exec(value)
-    if (pair) return androidColor(pair[dark ? 2 : 1])
-    const tint = /^color-mix\(in srgb, var\(--accent-solid\) (\d+)%, transparent\)$/.exec(value)
-    if (tint) return '#' + byte(Math.round(Number(tint[1]) * 255 / 100)) + resolveColor('accent-solid').slice(1)
-    throw Error('Unsupported palette expression for --' + name)
+    const value = themeValue(get(name), dark).replace(/var\(--accent-[\w-]+,\s*(#[\da-f]+)\)/gi, '$1')
+    const tint = /^color-mix\(in srgb, var\(--accent-solid\) (\d*\.?\d+)%, transparent\)$/.exec(value)
+    if (!tint) return androidColor(value)
+    if (name === 'accent-solid') throw Error('Recursive --accent-solid')
+    const base = resolveColor('accent-solid')
+    if (!/^#[\da-f]{6}$/i.test(base)) throw Error('Expected opaque --accent-solid')
+    return '#' + byte(Math.round(Number(tint[1]) * 255 / 100)) + base.slice(1)
   }
   const names = ['frame', 'warning', 'ai-lime', 'ai-green', 'ai-teal', 'ai-halo', 'accent-tint',
     'chrome', 'paper', 'ink', 'muted', 'accent', 'accent-solid', 'on-accent', 'selection', 'surface',
     'elevated', 'line', 'danger', 'success', 'quiet', 'bezel', 'field-line', 'hover', 'pressed', 'pill',
-    'danger-solid', 'success-tint', 'warning-tint', 'danger-tint', 'tree-active', 'overlay']
+    'danger-solid', 'success-tint', 'warning-tint', 'danger-tint', 'tree-active', 'active-project', 'overlay']
   const aliases = { chrome: 'canvas', 'accent-solid': 'solid', selection: 'tint', surface: 'container' }
   const colors = names.map(name => {
     const id = aliases[name] ?? name.replaceAll('-', '_')
@@ -58,10 +69,12 @@ function palette(get, dark) {
     const target = aliases[reference] ?? reference.replaceAll('-', '_')
     colors.push(`    <color name="${name.replaceAll('-', '_')}">@color/${target}</color>`)
   }
-  const dim = /\/ ([\d.]+)%\)/.exec(get('overlay').split(', ')[dark ? 1 : 0])
+  const dim = /\/ (\d*\.?\d+)%\)/.exec(themeValue(get('overlay'), dark))
+  if (!dim) throw Error('Expected alpha percentage in --overlay')
   return `<!-- ${notice} -->
 <resources>
 ${colors.join('\n')}
+    <color name="focus_ring">@color/accent</color>
     <color name="on_tint">@color/accent</color>
     <item name="dialog_dim" type="dimen" format="float">${Number(dim[1]) / 100}</item>
     <bool name="light_chrome">${!dark}</bool>
@@ -69,10 +82,13 @@ ${colors.join('\n')}
 `
 }
 
+const hardKeywords = new Set(('as break class continue do else false for fun if in interface is null object ' +
+  'package return super this throw true try typealias typeof val var when while').split(' '))
+
 function kotlin(get, copy) {
   const metrics = ['ui-spacing', 'ui-radius', 'radius-chip', 'radius-card', 'radius-modal', 'radius-paper',
-    'h-compact', 'h-control', 'h-primary', 'ui-choice-height', 'fs-11', 'fs-12', 'fs-13', 'fs-control',
-    'fs-15', 'fs-17', 'fs-22', 'fs-28']
+    'h-compact', 'h-control', 'h-primary', 'ui-choice-height', 'fs-11', 'fs-12', 'fs-13', 'fs-control', 'fs-14',
+    'fs-15', 'fs-17', 'fs-18', 'fs-22', 'fs-28']
   const dimensions = metrics.map(name => {
     const value = get(name)
     const match = /^(?:calc\()?([\d.]+)px(?: \* var\(--[\w-]+\))*\)?$/.exec(value)
@@ -84,8 +100,18 @@ function kotlin(get, copy) {
     }
     return '    const val ' + name.toUpperCase().replaceAll('-', '_') + ' = ' + match[1] + (name.startsWith('fs-') ? 'f' : '')
   })
-  const labels = Object.entries(copy).map(([name, value]) =>
-    '    const val ' + name + ' = ' + JSON.stringify(value).replaceAll('$', '\\$'))
+  if (!copy || typeof copy !== 'object' || Array.isArray(copy)) throw Error('Expected Chat options object')
+  const labels = Object.entries(copy).map(([name, value]) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || /^_+$/.test(name) || hardKeywords.has(name)) {
+      throw Error('Invalid Kotlin identifier ' + name)
+    }
+    if (typeof value !== 'string' && typeof value !== 'boolean' && !Number.isFinite(value)) {
+      throw Error('Invalid Kotlin value for ' + name)
+    }
+    const literal = JSON.stringify(value).replaceAll('$', '\\$').replace(/(\\+)(f)/g,
+      (_, slashes) => slashes + (slashes.length % 2 ? 'u000c' : 'f'))
+    return '    const val ' + name + ' = ' + literal
+  })
   return `// ${notice}
 package com.edzet.remote
 
@@ -118,4 +144,7 @@ export function syncAndroid(write = false) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) syncAndroid(true)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { values } = parseArgs({ options: { check: { type: 'boolean' } } })
+  syncAndroid(!values.check)
+}

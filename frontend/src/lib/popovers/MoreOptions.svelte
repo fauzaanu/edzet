@@ -24,12 +24,12 @@
   }
 </script>
 
-<ListRow class="popover-row" title="Search commands" onclick={openPalette}>
+<ListRow density="compact" title="Search commands" onclick={openPalette}>
   <Command size={15} strokeWidth={1.75} />Command Palette<kbd class="shortcut">{paletteKey}</kbd>
 </ListRow>
 <p class="group-title">Workspace</p>
 {#each tools as tool (tool.id)}
-  <ListRow id={tool.id === 'mcp' ? 'mcp-toggle' : undefined} aria-haspopup="dialog" class="popover-row" onclick={() => onselect(tool.id)}>
+  <ListRow id={tool.id === 'mcp' ? 'mcp-toggle' : undefined} aria-haspopup="dialog" density="compact" onclick={() => onselect(tool.id)}>
     <tool.icon size={15} strokeWidth={1.75} />{t(tool.label)}
   </ListRow>
 {/each}
@@ -39,7 +39,7 @@
     <p class="group-title">Plugin actions</p>
     {#each pluginItems as item (item.key)}
       {@const Icon = resolvePluginIcon(item.icon)}
-      <ListRow class="popover-row" onclick={() => { onclose?.(); plugins.runContextMenuItem(item) }}>
+      <ListRow density="compact" onclick={() => { onclose?.(); plugins.runContextMenuItem(item) }}>
         <Icon size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{item.label}</span>
       </ListRow>
     {/each}
@@ -50,14 +50,14 @@
   <div role="group" aria-labelledby="more-panels-title">
     <p class="group-title" id="more-panels-title">{t('panels')}</p>
     {#if outline}
-      <ListRow id="outline-toggle" class="popover-row" aria-pressed={layout.visible('outline')}
+      <ListRow id="outline-toggle" density="compact" aria-pressed={layout.visible('outline')}
         onclick={() => layout.toggle('outline')}>
         <ListTree size={15} strokeWidth={1.75} />{t('outlinePanel')}
       </ListRow>
     {/if}
     {#each leftPluginPanels as panel (panel.key)}
       {@const Icon = resolvePluginIcon(panel.icon, 'PanelRight')}
-      <ListRow class="popover-row" aria-pressed={layout.visible(panel.dockId)}
+      <ListRow density="compact" aria-pressed={layout.visible(panel.dockId)}
         onclick={() => layout.toggle(panel.dockId)}>
         <Icon size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{panel.title}</span>
       </ListRow>

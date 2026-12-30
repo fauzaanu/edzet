@@ -29,6 +29,16 @@ class PlatformSelection(unittest.TestCase):
             with self.subTest(paths=paths):
                 self.assertEqual({job["name"] for job in matrix(paths)["include"]}, expected)
 
+    def test_android_only_skips_go(self):
+        for event in ["pull_request", "push"]:
+            result = select_matrix(
+                {"GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/heads/main"},
+                lambda: ["android/app/ChatScreen.kt", "android/app/colors.xml"],
+            )
+            self.assertEqual(result, {"include": []})
+        self.assertEqual(matrix(["android/app/colors.xml", "frontend/package.json"]),
+                         matrix(["frontend/package.json"]))
+
     def test_main_push_runs_non_macos_runners(self):
         # Pushes to main run Linux amd64/arm64 + Windows amd64 (macOS tests run locally).
         result = matrix(
@@ -58,12 +68,12 @@ class PlatformSelection(unittest.TestCase):
         win = "Windows amd64"
 
         def fail_if_called():
-            raise AssertionError("changed_paths should not be called on main pushes or schedules")
+            raise AssertionError("changed_paths should not be called on schedules")
 
-        # Main push selects Linux amd64/arm64 + Windows amd64 without needing a git diff.
+        # Main push selects Linux amd64/arm64 + Windows amd64 for a mixed change.
         main_res = select_matrix(
             env={"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"},
-            get_changed_paths=fail_if_called,
+            get_changed_paths=lambda: ["android/app/colors.xml", "frontend/package.json"],
         )
         self.assertEqual({job["name"] for job in main_res["include"]}, set(RUNNERS))
 

@@ -3,6 +3,7 @@ import { mount } from 'svelte'
 import Settings from '../src/lib/components/SettingsView.svelte'
 import ScriptRuntimesModal from '../src/lib/spreadsheets/ScriptRuntimesModal.svelte'
 import '../src/app.css'
+import '../src/lib/ui/controls.css'
 
 function custom(id, packageSpec, source) {
   return { id, name: id, packageSpec, source, custom: true, installed: true, approvedAt: '2026-01-01T00:00:00Z' }

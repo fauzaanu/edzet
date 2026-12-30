@@ -1,8 +1,10 @@
 <script lang="ts">
+  import type { HTMLAttributes } from 'svelte/elements'
   import type { Snippet } from 'svelte'
   import type { Tone } from './types'
 
-  let { tone = 'neutral', children }: { tone?: Tone; children: Snippet } = $props()
+  let { tone = 'neutral', class: classes, children, ...attrs }:
+    HTMLAttributes<HTMLSpanElement> & { tone?: Tone; children: Snippet } = $props()
 </script>
 
-<span class={['pill', tone]}>{@render children()}</span>
+<span {...attrs} class={['pill', tone, classes]}>{@render children()}</span>

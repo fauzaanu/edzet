@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { HTMLButtonAttributes } from 'svelte/elements'
 
-  let { class: classes, children, ...attrs }: HTMLButtonAttributes = $props()
+  let { ref = $bindable(), density = 'default', class: classes, children, ...attrs }:
+    HTMLButtonAttributes & { ref?: HTMLButtonElement; density?: 'default' | 'compact' } = $props()
 </script>
 
-<button {...attrs} class={['ui-row', 'ghost', classes]} type="button">{@render children?.()}</button>
+<button bind:this={ref} {...attrs} class={['ui-row', 'ghost', density === 'compact' && 'popover-row', classes]} type="button">{@render children?.()}</button>

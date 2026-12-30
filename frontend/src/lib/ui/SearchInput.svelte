@@ -3,10 +3,10 @@
   import type { ComponentProps } from 'svelte'
   import Input from './Input.svelte'
 
-  let { label, placeholder = label, value = $bindable(''), ...attrs }: Omit<ComponentProps<typeof Input>, 'type'> = $props()
+  let { ref = $bindable(), class: classes, style, label, placeholder = label, value = $bindable(''), ...attrs }: Omit<ComponentProps<typeof Input>, 'type'> = $props()
 </script>
 
-<span class="ui-search">
+<span class={['ui-search', classes]} {style}>
   <Search size={15} aria-hidden="true" />
-  <Input {...attrs} {label} {placeholder} type="search" bind:value />
+  <Input bind:ref {...attrs} {label} {placeholder} type="search" bind:value />
 </span>

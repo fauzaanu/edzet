@@ -38,7 +38,7 @@ button.ui-button.icon { padding: 0; }
 .ui-header > h2 { font-size: var(--ui-heading); }
 .ui-header > h3 { font-size: var(--fs-13); }
 .ui-section { display: flex; flex-direction: column; gap: var(--ui-spacing); min-inline-size: 0; }
-.ui-section + .ui-section { padding-block-start: var(--space-section); border-block-start: 1px solid var(--line); }
+.ui-section.divided, .ui-section + .ui-section { padding-block-start: var(--space-section); border-block-start: 1px solid var(--line); }
 
 .ui-choices, .ui-tabs {
   display: flex;
@@ -63,7 +63,9 @@ button.ui-button.icon { padding: 0; }
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.ui-choices > button[aria-checked="true"] {
+.ui-choices > button[aria-checked="true"],
+.ui-choices > button[aria-checked="true"]:hover:not(:disabled),
+.ui-choices > button[aria-checked="true"]:active:not(:disabled) {
   color: var(--ink);
   background: var(--ui-choice-selected);
   box-shadow: var(--ui-choice-shadow);
@@ -108,8 +110,10 @@ button.ui-row {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+button.ui-row.popover-row { padding-block: var(--space-tight); }
 button.ui-row:focus-visible { background-color: var(--selection); }
 
+.pill.wrap { max-inline-size: 55%; block-size: auto; min-block-size: 1.5em; white-space: normal; overflow-wrap: anywhere; }
 .ui-banner {
   padding: var(--space-tight) calc(var(--ui-spacing) * 1.5);
   background: var(--surface);

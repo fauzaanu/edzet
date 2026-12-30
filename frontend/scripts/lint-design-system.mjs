@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import colorNames from 'color-name'
 import postcss from 'postcss'
 import { parse } from 'svelte/compiler'
 import { syncAndroid } from './sync-android-ui.mjs'
@@ -28,10 +29,38 @@ const messages = {
   label: 'Give the icon button an aria-label or aria-labelledby',
 }
 const normalize = text => text.trim().replace(/\s+/g, ' ')
-const literalColor = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|\b(?:rgba?|hsla?)\s*\(/i
+
+const literalColor = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|(?<![\w-])(?:rgba?|hsla?|oklch|oklab|hwb|lab|lch|color)\s*\(/i
+const colorProperty = /^(?:color|.*-color|background(?:-image)?|border(?:-.+)?|outline|fill|stroke|(?:box|text)-shadow|text-decoration|column-rule|--.+)$/
+function hasColor(prop, value) {
+  if (/^(?:content|(?:-webkit-)?mask(?:-.+)?)$/.test(prop)) return false
+  const css = value.replace(/url\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gi, '')
+  if (literalColor.test(css)) return true
+  return colorProperty.test(prop) && css.toLowerCase().match(/[\w-]+/g)?.some(word => Object.hasOwn(colorNames, word))
+}
+
 const physical = /^(?:(?:margin-|padding-|scroll-margin-|scroll-padding-)?(?:left|right)|border-(?:left|right)(?:-.+)?|border-(?:top|bottom)-(?:left|right)-radius)$/
-const reset = /^(?:none|inherit|initial|unset|revert|0(?:px)?)$/i
-const token = /^var\(--[\w-]+\)$/
+const reset = /^(?:none|inherit|initial|unset|revert(?:-layer)?|0(?:px)?)$/i
+const roles = {
+  type: /^(?:fs-[\w-]+|font-size-[\w-]+|ui-heading|writing-size)$/,
+  radius: /^(?:r-[\w-]+|radius-[\w-]+|ui-radius|ui-popup-radius)$/,
+  shadow: /^(?:raise-[\w-]+|sheen|ui-[\w-]+-shadow|paper-shadow|glass-shadow|shadow|slip-underline)$/,
+  layer: /^(?:ui-popup-layer|z-[\w-]+)$/,
+}
+
+function usesTokens(rule, value) {
+  const parts = rule === 'shadow' ? postcss.list.comma(value)
+    : rule === 'radius' ? postcss.list.space(value) : [value]
+  return parts.every(part => {
+    if (rule === 'radius' && /^(0(?:px)?|\/)$/.test(part)) return true
+    const tokens = part.replace(/var\(--([\w-]+)\)/g, (match, name) => roles[rule].test(name) ? 'TOKEN' : match)
+    if (tokens === 'TOKEN') return true
+    // Permit arithmetic offsets, but require a role token and validate every var().
+    return (rule === 'type' || rule === 'radius') && tokens.includes('TOKEN')
+      && /^calc\((?:TOKEN|[\d\s()+*/.-]|px|r?em|%)+\)$/.test(tokens)
+  })
+}
+
 const statusDot = /(?:status|online|offline|state|health|presence|success|error|warning|indicator)[-_]?dot\b/i
 const plainDot = /(?:^|[\s>+~,])\.?dot(?=$|[\s.:,])/i
 const dotSelector = selector => statusDot.test(selector) || plainDot.test(selector)
@@ -46,15 +75,51 @@ function attributes(node) {
     .map(a => [a.name, valueOf(a)]))
 }
 
+function concatenate(left, right) {
+  return [...new Set(left.flatMap(a => right.map(b => a + b)))]
+}
+
+// Only inspect values that can contribute to the rendered attribute. In a
+// Svelte class object the keys are the class names and the values are guards.
+function extractStrings(expr, style) {
+  const extract = node => extractStrings(node, style)
+  switch (expr?.type) {
+    case 'Literal': return [String(expr.value ?? '')]
+    case 'TemplateLiteral':
+      return expr.expressions.reduce((values, child, i) => {
+        const suffix = expr.quasis[i + 1].value.cooked
+        return concatenate(values, extract(child)).map(v => v + suffix)
+      }, [expr.quasis[0].value.cooked])
+    case 'ArrayExpression': return expr.elements.flatMap(extract)
+    case 'ObjectExpression': return expr.properties.flatMap(prop => {
+      if (prop.type === 'SpreadElement') return extract(prop.argument)
+      const key = prop.computed ? extract(prop.key) : [prop.key.name ?? prop.key.value]
+      return style ? key.flatMap(k => extract(prop.value).map(v => k + ':' + v)) : key
+    })
+    case 'ConditionalExpression': return [...extract(expr.consequent), ...extract(expr.alternate)]
+    case 'LogicalExpression': return [...(expr.operator === '&&' ? [] : extract(expr.left)), ...extract(expr.right)]
+    case 'BinaryExpression': {
+      const left = extract(expr.left)
+      const right = extract(expr.right)
+      if (expr.operator === '+') return concatenate(left, right)
+      return [...left, ...right]
+    }
+    default: return ['DYNAMIC']
+  }
+}
+
 function valueOf(attr) {
   if (attr.value === true) return 'DYNAMIC'
-  return [attr.value].flat().map(part => {
-    if (part.type === 'Text') return part.data
-    const expr = part.expression
-    if (expr?.type === 'Literal') return String(expr.value ?? '')
-    if (expr?.type === 'TemplateLiteral') return expr.quasis.map(q => q.value.cooked).join('DYNAMIC')
-    return 'DYNAMIC'
-  }).join('')
+  return [attr.value].flat().map(part => part.type === 'Text'
+    ? part.data : extractStrings(part.expression, false).join(' ')).join('')
+}
+
+// Keep alternative declarations separate. Joining interpolated branches as
+// text would turn two valid token values into one invalid CSS declaration.
+function inlineValues(attr) {
+  if (attr.value === true) return ['DYNAMIC']
+  return [attr.value].flat().reduce((values, part) => concatenate(values,
+    part.type === 'Text' ? [part.data] : extractStrings(part.expression, attr.name === 'style')), [''])
 }
 
 // Walk template fragments only. Scripts, event handlers and JS expressions are not markup.
@@ -75,6 +140,42 @@ function hasText(node) {
   return fragments(node).some(fragment => fragment.nodes?.some(hasText))
 }
 
+// Kotlin supports nested comments and triple-quoted strings. Mask comments
+// without consuming strings (Color.parseColor needs its literal argument).
+function stripComments(source) {
+  let depth = 0
+  let quote = ''
+  let result = ''
+  for (let i = 0; i < source.length;) {
+    if (quote) {
+      if (source.startsWith(quote, i)) {
+        result += quote
+        i += quote.length
+        quote = ''
+      } else if (quote.length === 1 && source[i] === '\\') {
+        result += source.slice(i, i + 2)
+        i += 2
+      } else result += source[i++]
+    } else if (source.startsWith('/*', i) || depth && source.startsWith('*/', i)) {
+      depth += source[i] === '/' ? 1 : -1
+      result += '  '
+      i += 2
+    } else if (depth) {
+      result += source[i++] === '\n' ? '\n' : ' '
+    } else if (source.startsWith('//', i)) {
+      const end = source.indexOf('\n', i)
+      const next = end < 0 ? source.length : end
+      result += ' '.repeat(next - i)
+      i = next
+    } else if (source[i] === '"' || source[i] === "'") {
+      quote = source.startsWith('"""', i) ? '"""' : source[i]
+      result += quote
+      i += quote.length
+    } else result += source[i++]
+  }
+  return result
+}
+
 export function lintSource(file, source) {
   const findings = []
   const isTokens = file === 'src/app.css'
@@ -91,12 +192,18 @@ export function lintSource(file, source) {
     const groups = new Map()
     sheet.walkDecls(decl => {
       let context = inline ?? ''
+      let selectors = [context]
       let forced = false
       for (let p = decl.parent; p; p = p.parent) {
-        if (p.type === 'rule') context = p.selector + ' ' + context
+        if (p.type === 'rule') {
+          context = p.selector + ' ' + context
+          selectors = p.selectors.flatMap(selector => selectors.map(child => selector + ' ' + child))
+        }
         if (p.type === 'atrule') {
           context = '@' + p.name + ' ' + p.params + ' ' + context
-          if (p.name === 'media' && /forced-colors:\s*active/.test(p.params)) forced = true
+          selectors = selectors.map(selector => '@' + p.name + ' ' + p.params + ' ' + selector)
+          if (p.name === 'media' && postcss.list.comma(p.params).every(query =>
+            !/\bnot\b/i.test(query) && /\(forced-colors:\s*active\)/i.test(query))) forced = true
         }
       }
       const prop = decl.prop.toLowerCase()
@@ -105,23 +212,28 @@ export function lintSource(file, source) {
       const comment = prev?.type === 'comment' ? prev.text : annotation
       const at = inline ? offset : offset + decl.source.start.offset
       const emit = rule => report(rule, at, context + ' ' + prop + ': ' + value, comment)
-      const declarations = groups.get(context) ?? new Map()
-      declarations.set(prop, { value, emit })
-      groups.set(context, declarations)
+      for (const selector of selectors) {
+        const declarations = groups.get(selector) ?? new Map()
+        declarations.set(prop, { value, emit })
+        groups.set(selector, declarations)
+      }
       if (isTokens && prop.startsWith('--') && ['.app', ':root'].includes(decl.parent.selector)) return
-      if (literalColor.test(value.replace(/url\([^)]*\)/gi, ''))) emit('color')
-      if (physical.test(prop) || /^(?:text-align|float|clear)$/.test(prop) && /^(left|right)$/.test(value)) emit('logical')
-      if (!reset.test(value) && !token.test(value) && value !== 'DYNAMIC') {
-        if (prop === 'font-size' || prop === 'font' && /[\d.](?:px|r?em|pt|%)/.test(value.split('/')[0])) emit('type')
-        if (/^border(?:-[a-z]+-[a-z]+)?-radius$/.test(prop)) emit('radius')
-        if (prop === 'box-shadow' && !/^var\(--[\w-]+\)(?:,\s*var\(--[\w-]+\))*$/.test(value)) emit('shadow')
-        if (prop === 'z-index' && value !== 'auto') emit('layer')
+      if (hasColor(prop, value)) emit('color')
+      const sides = /^(margin|padding)$/.test(prop) ? postcss.list.space(value) : []
+      if (physical.test(prop) || sides.length === 4 && sides[1] !== sides[3]
+        || /^(?:text-align|float|clear)$/.test(prop) && /^(left|right)$/.test(value)) emit('logical')
+      if (!reset.test(value) && value !== 'DYNAMIC') {
+        if (prop === 'font-size' && !usesTokens('type', value)
+          || prop === 'font' && /[\d.](?:px|r?em|pt|%)/.test(value.split('/')[0])) emit('type')
+        if (/^border(?:-[a-z]+-[a-z]+)?-radius$/.test(prop) && !usesTokens('radius', value)) emit('radius')
+        if (prop === 'box-shadow' && !usesTokens('shadow', value)) emit('shadow')
+        if (prop === 'z-index' && value !== 'auto' && !usesTokens('layer', value)) emit('layer')
       }
       // A one-sided inset rule is a permitted underline or writing margin.
       const ring = prop === 'box-shadow' && !/^inset (?:0 -?[1-9]|-?[1-9][\d.]*px 0)/.test(value)
         && !/^var\(--(?:sheen|raise-[\w-]+|slip-underline)\)(?:, var\(--raise-1\))?$/.test(value)
       if (!forced && !reset.test(value) && /:focus\b/.test(context.replace(/:not\([^)]*\)/g, ''))
-        && (/^(?:outline|outline-style)$/.test(prop) || ring)) emit('focus')
+        && (/^(?:outline|outline-style|outline-width)$/.test(prop) || ring)) emit('focus')
       if (dotSelector(context) && /^(?:background(?:-color)?|fill|color)$/.test(prop) && !/^(?:none|transparent|inherit)$/.test(value)) emit('dot')
       if (/\.[\w-]*card\s+(?:>\s*)?\.[\w-]*card(?![\w-])/i.test(context) && /^(?:border|box-shadow)$/.test(prop) && !reset.test(value)) emit('cards')
     })
@@ -131,9 +243,9 @@ export function lintSource(file, source) {
       if (paint && !dotSelector(selector) && /status|presence|online|offline|indicator/i.test(selector)
         && /^(?:50%|999(?:9)?px|var\(--[\w-]*(?:round|full|circle)\))$/.test(get('border-radius'))
         && !/^(?:none|transparent|inherit)$/.test(paint.value)) paint.emit('dot')
-      const overflow = group.get('overflow-y') ?? group.get('overflow')
+      const overflow = group.get('overflow-block') ?? group.get('overflow-y') ?? group.get('overflow')
       if (/^(inline-)?grid$/.test(get('display')) && (get('max-block-size') || get('max-height'))
-        && /(?:^|\s)auto$/i.test(overflow?.value)) overflow.emit('scroll')
+        && /(?:^|\s)(auto|scroll)$/i.test(overflow?.value)) overflow.emit('scroll')
     }
   }
 
@@ -162,15 +274,14 @@ export function lintSource(file, source) {
           || node.fragment?.nodes.some(n => n.type === 'Text' && /[🟢🔴🟡🟠🔵🟣]/u.test(n.data))) emit('dot')
         if ((['button', 'Button', 'IconButton', 'ListRow'].includes(tag) || attrs.role === 'button') && !attrs['aria-label']?.trim()
           && !attrs['aria-labelledby']?.trim() && !(tag === 'IconButton' && attrs.label?.trim())
-          && !node.fragment?.nodes.some(hasText)) emit('label')
+          && !node.attributes.some(attr => attr.type === 'SpreadAttribute') && !node.fragment?.nodes.some(hasText)) emit('label')
         const inline = []
         for (const attr of node.attributes) {
-          if (attr.type === 'StyleDirective') inline.push(attr.name + ':' + valueOf(attr))
+          if (attr.type === 'StyleDirective') inline.push(...inlineValues(attr).map(value => attr.name + ':' + value))
           if (attr.type === 'Attribute' && attr.name === 'style') {
-            const value = valueOf(attr)
-            if (value.includes(':')) inline.push(value)
+            inline.push(...inlineValues(attr).filter(value => value.includes(':')))
           }
-          if (['fill', 'stroke', 'color'].includes(attr.name) && literalColor.test(attrs[attr.name])) emit('color')
+          if (['fill', 'stroke', 'color'].includes(attr.name) && hasColor(attr.name, attrs[attr.name] ?? '')) emit('color')
         }
         if (inline.length) styles(inline.join(';'), node.start, tag + '.' + classes, annotation)
       }
@@ -180,16 +291,15 @@ export function lintSource(file, source) {
   }
 
   if (file.endsWith('.kt')) {
-    // Scan shared native view factories only. Preserve offsets for diagnostics.
+    // Keep diagnostic offsets and single-line suppression comments from the original.
     let offset = 0
     let previous
-    for (const line of source.split('\n')) {
-      const code = line.split('//')[0]
+    for (const code of stripComments(source).split('\n')) {
       const annotation = previous?.trim().replace(/^\/\/\s*/, '')
       if (/\btextSize\s*=\s*\d|\bsetTextSize\(\s*(?:[\w.]+,\s*)?\d/.test(code)) report('type', offset, code, annotation)
-      if (/\b0x[\da-f]{8}\b|Color\.(?:rgb|argb)\(|Color\.parseColor\(\s*"#/i.test(code)) report('color', offset, code, annotation)
-      offset += line.length + 1
-      previous = line
+      if (/\b0x[\da-f_]{8,}u?l?\b|Color\.(?:rgb|argb)\(|Color\.parseColor\(\s*"#/i.test(code)) report('color', offset, code, annotation)
+      previous = source.slice(offset, offset + code.length)
+      offset += code.length + 1
     }
   } else if (file.endsWith('.svelte')) {
     const ast = parse(source, { modern: true, filename: file })
@@ -222,8 +332,8 @@ export function sourceFiles() {
   const under = dir => readdirSync(resolve(root, dir), { recursive: true })
     .map(name => dir + '/' + name.split(sep).join('/'))
   return [...under('src').filter(file => /\.(css|svelte)$/.test(file)),
-    ...under(native + '/ui').filter(file => file.endsWith('.kt')),
-    ...['StudioUi', 'StudioType', 'ComposerTools'].map(name => native + '/' + name + '.kt'),
+    ...under(native).filter(file => file.endsWith('.kt')
+      && file !== native + '/EdzetUi.kt' && file !== native + '/Palette.kt'),
   ].sort()
 }
 

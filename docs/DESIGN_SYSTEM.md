@@ -25,10 +25,10 @@ Import from [the UI module](../frontend/src/lib/ui/index.ts). The [headless cata
 | Need | Use |
 | --- | --- |
 | Commands | `Button` defaults to a non-submitting button. `IconButton` requires a label and supplies a title. |
-| Editing | `Input`, `SearchInput`, `Textarea` and `Select` take a label and support `bind:value`. Use native text and selection behavior. |
+| Editing | `Input`, `SearchInput`, `Textarea` and `Select` accept a label, an associated external label or `aria-labelledby` and support `bind:value`. Use native text and selection behavior. |
 | Choice | `Switch` binds a boolean. `SegmentedControl` takes a value, options and an onchange callback. Use `Tabs` with a panel snippet when switching content. Give each choice a stable string id. |
 | Feedback | `Badge` for short metadata, `Banner` for a callout with optional actions, `EmptyState` for an empty collection. |
-| Overlays | `Modal` and `Popover` reuse Edzet's native dialog and top-layer hosts. Use `DropdownMenu` for commands, `Tooltip` for a described icon action. Pass the surrounding direction to a menu in an RTL region. |
+| Overlays | `Modal` and `Popover` reuse Edzet's native dialog and top-layer hosts. Use `DropdownMenu` for commands, `Tooltip` for a described icon action. Mount one Bits UI tooltip provider around the shell. Pass the surrounding direction to a menu in an RTL region. |
 | Structure | `PanelHeader`, `Section`, `ListRow` and `ScrollArea`. Keep grid tracks in the inner wrapper and the height limit and scroll behavior on the outer region. |
 
 Migrate one complete interaction at a time. Keep the caller's state, callbacks and focus return. Replace local keyboard handlers and duplicate CSS, then remove the obsolete baseline entries. See [Chat options](../frontend/src/lib/components/ChatOptionsModal.svelte), [More tools](../frontend/src/lib/popovers/MoreOptions.svelte) and [import notices](../frontend/src/lib/components/ImportNotice.svelte).
@@ -47,13 +47,14 @@ Run from the repository root.
 
 | Command | Effect |
 | --- | --- |
-| `npm run lint:ui --prefix frontend` | Check generated Android files and reject new findings or stale exceptions in the baseline. The existing frontend CI job runs this through `npm run check`. |
-| `npm run lint:ui --prefix frontend -- --diff` | Check changed files against HEAD, including staged and untracked work. Add `--base origin/electron-experiment` for a branch comparison. |
+| `node frontend/scripts/sync-android-ui.mjs --check` | Verify the generated Android files without writing them. |
+| `npm run lint:ui --prefix frontend` | Check generated Android files and reject new findings or stale exceptions in the baseline. The frontend job runs this through `npm run check` for desktop and Android paths on pull requests and pushes to main. |
+| `npm run lint:ui --prefix frontend -- --diff` | Check changed files against HEAD, including staged and untracked work. Add `--base origin/main` for a branch comparison. |
 | `npm run lint:ui --prefix frontend -- --strict` | Report all findings. Combine with `--diff` to require entire changed files to be clean. |
 | `npm run lint:ui --prefix frontend -- --prune` | Remove resolved entries after a migration. This refuses to add debt. Review and commit the smaller baseline. |
 | `node --test frontend/tests/designSystemLint.test.mjs` | Exercise positive and negative examples and the ratchet. |
 
-The Svelte compiler and PostCSS inspect production templates, scoped and standalone CSS, inline declarations and style directives. Rules cover literal colors, sizes, radii, shadows, stacking, physical direction, raw selects and dialogs, segmented controls, nested cards, status dots, icon labels, focus rings and grid scrolling. The native scan checks literal colors and type sizes in shared Kotlin view factories. The baseline counts fingerprints per path and rule. Changing a selector, value or opening tag or adding another occurrence creates a new finding.
+The Svelte compiler and PostCSS inspect production templates, scoped and standalone CSS, inline declarations and style directives. Rules cover literal colors, sizes, radii, shadows, stacking, physical direction, raw selects and dialogs, segmented controls, nested cards, status dots, icon labels, focus rings and grid scrolling. The native scan checks literal colors and type sizes throughout the Remote production Kotlin tree except `EdzetUi.kt` and `Palette.kt`. CI checks sources and generated resources. Compile and run Android instrumentation separately. The baseline counts fingerprints per path and rule. Changing a selector, value or opening tag or adding another occurrence creates a new finding.
 
 Use a single-rule exception immediately before the affected declaration or element only when the coordinate system or content requires it. For example, `/* ui-ignore logical -- x is a physical pointer coordinate */` or `<!-- ui-ignore select -- native form preview reproduces imported markup -->`. Kotlin uses the same syntax after `//`. A reason is required. Never regenerate the baseline to bypass a finding.
 
@@ -69,7 +70,7 @@ node_modules/.verify/node_modules/.bin/playwright-core install chromium
 NODE_PATH="$PWD/node_modules/.verify/node_modules" node --test tests/designSystem.mjs
 ```
 
-The fixture blocks external requests and uses an in-memory desktop transport. Inspect every PNG in `agentdocs/_verify_design_system/` for both themes, 390 and 1024 px widths, LTR and RTL content, custom appearance, keyboard states, menus and dialogs.
+The fixture blocks external requests and uses an in-memory desktop transport. Inspect every PNG in `agentdocs/_verify_design_system/desktop/` for both themes, 390 and 1024 px widths, LTR and RTL content, custom appearance, keyboard states, menus and dialogs.
 
 For native review use [the isolated Android setup](../android/README.md#headless-developer-checks). With both APKs installed on the dedicated headless emulator and `ANDROID_SERIAL` set, run the following from the root.
 

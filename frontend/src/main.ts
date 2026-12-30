@@ -6,6 +6,7 @@ import './lib/legacyStorage'
 import { mount } from 'svelte'
 import App from './App.svelte'
 import './app.css'
+import './lib/ui/controls.css'
 
 const target = document.getElementById('app')!
 // A presentation's audience window shows slides only.

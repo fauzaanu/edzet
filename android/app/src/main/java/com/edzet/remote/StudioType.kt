@@ -4,8 +4,8 @@ import android.view.View
 import android.widget.TextView
 
 internal enum class TypeScale(val size: Float, val weight: Int = 400) {
-    BodySmall(EdzetUi.FS_12), BodyMedium(14f), BodyLarge(EdzetUi.FS_15), LabelLarge(EdzetUi.FS_12, 500),
-    TitleMedium(EdzetUi.FS_15, 600), TitleLarge(EdzetUi.FS_17, 600), HeadlineSmall(18f, 600),
+    BodySmall(EdzetUi.FS_12), BodyMedium(EdzetUi.FS_14), BodyLarge(EdzetUi.FS_15), LabelLarge(EdzetUi.FS_12, 500),
+    TitleMedium(EdzetUi.FS_15, 600), TitleLarge(EdzetUi.FS_17, 600), HeadlineSmall(EdzetUi.FS_18, 600),
     HeadlineMedium(EdzetUi.FS_22, 600), HeadlineLarge(EdzetUi.FS_28, 600)
 }
 

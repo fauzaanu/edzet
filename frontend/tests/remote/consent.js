@@ -1,5 +1,6 @@
 import { mount } from 'svelte'
 import '../../src/app.css'
+import '../../src/lib/ui/controls.css'
 import PhoneSettings from '../../src/lib/modals/PhoneSettings.svelte'
 import { phone } from '../../src/lib/stores/phone.svelte'
 

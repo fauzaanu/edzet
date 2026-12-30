@@ -7,13 +7,55 @@ import android.widget.RadioButton
 import android.widget.TextView
 import androidx.core.view.descendants
 import androidx.core.view.doOnLayout
+import androidx.test.core.app.ActivityScenario
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 
 class DesignSystemTest {
+    private val names = listOf("island-notes", "ދިވެހި ލިޔުން", "copy-edit", "citations", "layout", "summaries")
+
+    @Test fun actionsAndThreshold() {
+        // Studio buttons deliberately ignore clicks on detached views.
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { ctx ->
+                val ui = StudioUi(ctx)
+                val five = ui.optionsPanel(names.take(5), null) {}
+                check(five.descendants.filterIsInstance<EditText>().single().visibility == View.GONE)
+                var closed = false
+                val results = mutableListOf<JSONObject>()
+                val panel = ui.optionsPanel(names, null, { closed = true }) { results.add(it) }
+                ctx.setContentView(panel)
+                check(panel.descendants.filterIsInstance<EditText>().single().visibility == View.VISIBLE)
+                fun click(label: String) {
+                    panel.descendants.filterIsInstance<TextView>().single { it.text == label }.performClick()
+                }
+                fun done(mode: String, agents: Boolean, expected: List<String>?) {
+                    click(ChatOptionsCopy.done)
+                    val saved = results.single()
+                    results.clear()
+                    check(saved.getString("mode") == mode && saved.getBoolean("agents") == agents)
+                    if (expected == null) check(saved.get("names") == JSONObject.NULL)
+                    else check(saved.getJSONArray("names").toString() == JSONArray(expected).toString())
+                }
+                click(ChatOptionsCopy.all)
+                done("manual", true, names)
+                click(ChatOptionsCopy.none)
+                click(ChatOptionsCopy.off)
+                done("manual", false, emptyList())
+                click(ChatOptionsCopy.auto)
+                done("auto", false, null)
+                check(!closed)
+                panel.descendants.single { it.contentDescription == "Close" }.performClick()
+                check(closed && results.isEmpty())
+                val disabled = ui.segmentedControl("Disabled", listOf("Manual", "Auto"), 0, enabled = false) {}
+                check(disabled.descendants.all { !it.isEnabled })
+                check(disabled.descendants.filterIsInstance<RadioButton>().all { it.currentTextColor == ui.p.quiet })
+            }
+        }
+    }
+
     @Test fun chatOptions() {
-        val names = listOf("island-notes", "ދިވެހި ލިޔުން", "copy-edit", "citations", "layout", "summaries")
         for (width in listOf(320, 620)) for (state in listOf("manual", "auto", "filtered", "empty")) {
             ComponentShotHelper.captureBothThemes("options-$width-$state", width, 672) { ctx, _ ->
                 val ui = StudioUi(ctx)

@@ -7,6 +7,7 @@ import BottomChat from '../src/lib/ai/BottomChat.svelte'
 import { studio } from '../src/lib/stores/workspace.svelte'
 import { chatThreads } from '../src/lib/stores/chatThreads.svelte'
 import '../src/app.css'
+import '../src/lib/ui/controls.css'
 
 const createdAt = new Date(Date.now() - 18000).toISOString()
 const tasks = ['Check sources', 'ދިވެހި ބަސް', 'Check the cover'].map((title, i) => ({

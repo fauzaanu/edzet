@@ -183,6 +183,7 @@ test('headless Chromium renders paginated .ez-page content, citations, and inlin
   const fixtureCode = `
     import { mount } from 'svelte'
     import '/src/app.css'
+    import '/src/lib/ui/controls.css'
     import PagePreview from '/src/lib/editor/PagePreview.svelte'
 
     const docs = ${JSON.stringify({ standard: standardDoc, apa7: apa7Doc })}

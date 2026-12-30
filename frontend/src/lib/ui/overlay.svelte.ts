@@ -8,3 +8,9 @@ export function useOverlay(isOpen: () => boolean) {
     if (isOpen() && browserFeature.enabled) return untrack(() => browserStore.pushOverlay())
   })
 }
+
+// Keep inherited tokens and the nearest native top layer. A trigger can
+// mount before showModal/showPopover, so include the host during setup.
+export function portalTarget(trigger: HTMLElement | null) {
+  return trigger?.closest<HTMLElement>('dialog, [popover], .app') ?? '.app'
+}

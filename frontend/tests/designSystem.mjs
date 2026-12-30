@@ -8,7 +8,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
-const output = resolve('../agentdocs/_verify_design_system')
+const output = resolve('../agentdocs/_verify_design_system/desktop')
 
 test('Edzet UI catalog and desktop surfaces', async t => {
   const server = await createServer({
@@ -62,6 +62,22 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await page.setViewportSize({ width, height })
     await shot('catalog')
     await page.setViewportSize({ width, height: 820 })
+    const style = (el, property) => el.evaluate((node, key) => getComputedStyle(node)[key], property)
+    const radio = name => get('radio', name)
+    const selected = radio('Draft')
+    assert.equal(await page.getByText('No reading history').count(), 0)
+    assert.equal(await page.locator('.ui-search.find input').count(), 1)
+    assert.equal(await get('textbox', 'Notes').getAttribute('aria-label'), null)
+    assert.equal(await get('textbox', 'Document title').inputValue(), dir === 'ltr' ? 'Island field notes' : 'ދިވެހި ލިޔުން')
+    const surface = await style(selected, 'backgroundColor')
+    assert.notEqual(surface, 'rgba(0, 0, 0, 0)')
+    await selected.hover()
+    await shot('hover', page.locator('.ui-choices'))
+    assert.equal(await style(selected, 'backgroundColor'), surface)
+    await page.mouse.down()
+    await shot('pressed', page.locator('.ui-choices'))
+    assert.equal(await style(selected, 'backgroundColor'), surface)
+    await page.mouse.up()
     await button('Pin').focus()
     await page.getByRole('tooltip').waitFor()
     await shot('tip', page.getByRole('tooltip'))
@@ -70,6 +86,8 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await key('ArrowDown')
     const menu = page.getByRole('menu')
     await menu.waitFor()
+    assert.equal(await menu.getByRole('menuitem').first().getAttribute('title'), 'Duplicate file')
+    assert.equal(await style(page.locator('body'), 'pointerEvents'), 'auto')
     await shot('menu', menu)
     await key('End')
     await key('Enter')
@@ -91,18 +109,59 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await get('tab', 'Draft').focus()
     await key(arrow)
     await page.getByText('No reading history').waitFor()
+    assert.equal(await get('region', 'Recent documents').count(), 0)
+    await page.waitForFunction(expected => getComputedStyle(document.querySelector('#pin-switch'), '::after').translate === expected,
+      dir === 'rtl' ? '-14px' : '14px')
     await shot('view', page.locator('.ui-section').nth(2))
     await button('More tools').click()
     const popover = get('dialog', 'More tools')
+    assert.equal(await style(button('Outline'), 'paddingBlockStart'), '4px')
+    assert.equal(await style(button('Outline'), 'minBlockSize'), '28px')
     await shot('tools', popover)
     await button('Outline').click()
     assert.equal(await page.locator('#outline-toggle').getAttribute('aria-pressed'), 'true')
     await shot('outline', popover)
     await key('Escape')
     assert.ok(await button('More tools').evaluate(el => el === document.activeElement))
+    // Exercise both the animated and reduced-motion native hosts.
+    if (dir === 'ltr') await page.emulateMedia({ reducedMotion: 'no-preference' })
+    for (const host of ['Popover', 'Dialog']) {
+      const name = host + ' layers'
+      await button(name).click()
+      const layer = get('dialog', name)
+      await layer.waitFor()
+      if (host === 'Dialog') {
+        assert.equal(await get('region', 'Short list').getAttribute('tabindex'), null)
+        await layer.getByRole('radio', { name: 'Reading' }).click()
+        assert.equal(await layer.getByRole('radio', { name: 'Draft' }).getAttribute('aria-checked'), 'true')
+      }
+      for (const [label, role] of [['Nested menu', 'menu'], ['Nested tip', 'tooltip']]) {
+        const trigger = button(label)
+        if (role === 'menu') await trigger.click()
+        else await trigger.hover()
+        const popup = layer.getByRole(role)
+        await popup.waitFor()
+        await page.waitForFunction(role => {
+          const el = document.querySelector('[role="' + role + '"]')
+          if (!el || el.closest('.clipped')) return false
+          const { x, y, width, height } = el.getBoundingClientRect()
+          return [y + 2, y + height - 2].every(top => el.contains(document.elementFromPoint(x + width / 2, top)))
+        }, role)
+        assert.equal(await style(page.locator('body'), 'pointerEvents'), 'auto')
+        await shot(host + '-' + role)
+        await key('Escape')
+        await popup.waitFor({ state: 'hidden' })
+        assert.ok(await layer.isVisible())
+      }
+      await key('Escape')
+      await layer.waitFor({ state: 'hidden' })
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await button('Chat options').click()
     const dialog = get('dialog', 'Chat options')
     await dialog.getByRole('searchbox').waitFor()
+    assert.equal(await style(radio('Manual'), 'fontSize'), '13px')
+    assert.equal(await style(dialog.getByRole('checkbox').first(), 'fontSize'), '13px')
     await shot('chat', dialog)
     const skill = dialog.getByRole('checkbox').first()
     await skill.focus()

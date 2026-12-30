@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Tooltip as BitsTooltip } from 'bits-ui'
   import { t } from './lib/i18n.svelte'
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
@@ -1771,6 +1772,7 @@
   if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
 }} />
 
+<BitsTooltip.Provider delayDuration={350}>
 <div class="app" lang="en" dir="ltr" data-theme={settings.appearance.theme}
   style:--accent-light={settings.accent.light}
   style:--accent-dark={settings.accent.dark}
@@ -2048,7 +2050,7 @@
           {/if}
         {/each}
 
-        {#if drop}<div class="dock-indicator" style:left={drop.offset + 'px'} aria-hidden="true"></div>{/if}
+        {#if drop}<div class="dock-indicator" style:inset-inline-start={drop.offset + 'px'} aria-hidden="true"></div>{/if}
       </div>
     </div>
 
@@ -2177,6 +2179,7 @@
     </Modal>
   {/if}
 </div>
+</BitsTooltip.Provider>
 
 <style>
   /* Full-height docks, canvas and chat. */
@@ -2185,14 +2188,14 @@
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
   .chat-sidebar:not(.open) { display: none; }
   /* Narrow windows, or docks that leave the canvas too little room: chat overlays the workspace instead of squeezing it. */
-  .chat-sidebar.overlay { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
+  .chat-sidebar.overlay { position: absolute; z-index: var(--z-chat); inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
   @media (max-width: 900px) {
-    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
+    .chat-sidebar { position: absolute; z-index: var(--z-chat); inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
   }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
   .right-rail {
     flex: none;
-    z-index: 5;
+    z-index: var(--z-rail);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2292,7 +2295,7 @@
       position: absolute;
       inset-block: 0;
       inset-inline-end: 0;
-      z-index: 3;
+      z-index: var(--z-workspace);
       inline-size: min(var(--browser-pane-width, 460px), 100%);
       max-inline-size: 100%;
       box-shadow: var(--raise-popover);
@@ -2309,7 +2312,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 6px calc(12px + var(--overlay-chat-inset, 0px)) 0 12px;
+    padding-block: 6px 0; padding-inline: 12px calc(12px + var(--overlay-chat-inset, 0px));
   }
   .canvas-return-pill {
     display: inline-flex;
@@ -2319,7 +2322,7 @@
     min-block-size: 28px;
     padding: 0 10px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--pill);
     color: var(--ink);
     font-size: var(--fs-12);
@@ -2339,7 +2342,7 @@
     inline-size: 24px;
     min-block-size: 24px;
     padding: 0;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--muted);
   }
   .canvas-return-dismiss:hover:enabled { color: var(--ink); }
@@ -2368,7 +2371,7 @@
   .doc-stage.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 900px) { .doc-stage.split { grid-template-columns: minmax(0, 1fr); } }
   .plugin-view { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 240px; margin: 16px;
-    border-radius: 10px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+    border-radius: var(--ui-popup-radius); background: var(--paper); box-shadow: var(--raise-edge); }
   .plugin-view.replace { min-block-size: calc(100% - 32px); }
   .doc-stage.split .plugin-view { position: sticky; top: 16px; max-block-size: calc(100vh - 140px); }
   /* A narrow canvas (docks or chat open) stacks the plugin view under the document. */
@@ -2380,10 +2383,10 @@
     font-size: var(--fs-13); color: var(--muted); }
   .plugin-view-title { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .plugin-view-host { flex: 1; min-block-size: 0; overflow: auto; outline: none; }
-  .plugin-view-error { margin: 10px; padding: 8px 10px; border-radius: 8px; background: var(--danger-tint); color: var(--danger); }
+  .plugin-view-error { margin: 10px; padding: 8px 10px; border-radius: var(--r-control); background: var(--danger-tint); color: var(--danger); }
   @media print { .plugin-view { display: none; } }
 
-  .canvas-notices-anchor { position: relative; flex: none; inline-size: 100%; block-size: 0; z-index: 5; pointer-events: none; }
+  .canvas-notices-anchor { position: relative; flex: none; inline-size: 100%; block-size: 0; z-index: var(--z-rail); pointer-events: none; }
   .canvas-notices {
     position: absolute;
     inset-block-end: 12px;
@@ -2397,12 +2400,12 @@
   .canvas-stage:has(.canvas-workspace:not([hidden]) :global(.studio-status)) .canvas-notices { inset-block-end: 40px; }
   .canvas-stage:has(.canvas-workspace:not([hidden]) :global(#document-tools)) .canvas-notices { inset-block-end: 82px; }
   .publish-strip { position: relative; flex: none; pointer-events: auto;
-    display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, 100%); padding: 6px 6px 6px 12px;
-    border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
+    display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, 100%); padding-block: 6px; padding-inline: 12px 6px;
+    border-radius: var(--ui-popup-radius); background: var(--surface); box-shadow: var(--raise-1); font-size: var(--fs-13); }
   .publish-label { font-weight: 600; }
-  .safe-mode { position: absolute; z-index: 5; inset-block-start: 12px; inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px)); margin-inline: auto; inline-size: fit-content;
-    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px - var(--overlay-chat-inset, 0px))); padding: 5px 6px 5px 10px;
-    border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
+  .safe-mode { position: absolute; z-index: var(--z-rail); inset-block-start: 12px; inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px)); margin-inline: auto; inline-size: fit-content;
+    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px - var(--overlay-chat-inset, 0px))); padding-block: 5px; padding-inline: 10px 6px;
+    border-radius: var(--ui-popup-radius); background: var(--surface); box-shadow: var(--raise-1); font-size: var(--fs-13); }
   .canvas-stage:has(> :global(.agent-space)) .safe-mode { inset-block-start: 62px; }
   .safe-mode :global(svg) { flex: none; }
   .safe-mode-label { flex: none; font-weight: 600; }
@@ -2417,13 +2420,13 @@
 
   .dock-indicator {
     position: absolute;
-    z-index: 2;
+    z-index: var(--z-dock);
     inset-block: 6px;
     inline-size: 14px;
     transform: translateX(-50%);
     pointer-events: none;
     border: 1px solid var(--accent);
-    border-radius: 6px;
+    border-radius: var(--r-chip);
     background: var(--selection);
   }
   .modal-loading { margin: 0; padding: 24px 0; color: var(--muted); font-size: var(--fs-13); text-align: center; }

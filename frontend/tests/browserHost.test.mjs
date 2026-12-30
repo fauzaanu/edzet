@@ -537,8 +537,11 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
   const popover = read('../src/lib/components/Popover.svelte')
   const picker = read('../src/lib/components/ModelPicker.svelte')
   const browserSettingsSrc = read('../src/lib/browser/BrowserSettings.svelte')
-  assert.match(modal, /browserStore\.pushOverlay\(\)/)
-  assert.match(popover, /browserStore\.pushOverlay\(\)/)
+  assert.match(read('../src/lib/ui/overlay.svelte.ts'), /browserStore\.pushOverlay\(\)/)
+  assert.match(modal, /useOverlay\(\(\) => true\)/)
+  assert.match(popover, /useOverlay\(\(\) => open\)/)
+  assert.match(read('../src/lib/ui/DropdownMenu.svelte'), /useOverlay\(\(\) => open\)/)
+  assert.doesNotMatch(read('../src/lib/ui/Tooltip.svelte'), /useOverlay|pushOverlay|captureOverlayPreview/)
   assert.match(picker, /browserStore\.pushOverlay\(\)/)
   assert.doesNotMatch(browserSettingsSrc, /pushOverlay\(/, 'the studio view already hides the native browser')
 

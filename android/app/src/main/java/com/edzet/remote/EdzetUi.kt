@@ -17,8 +17,10 @@ internal object EdzetUi {
     const val FS_12 = 12f
     const val FS_13 = 13f
     const val FS_CONTROL = 13.5f
+    const val FS_14 = 14f
     const val FS_15 = 15f
     const val FS_17 = 17f
+    const val FS_18 = 18f
     const val FS_22 = 22f
     const val FS_28 = 28f
 }

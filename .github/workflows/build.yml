@@ -10,6 +10,7 @@ on:
       - "cmd/**"
       - "internal/**"
       - "frontend/**"
+      - "android/**"
       - "packages/**"
       - "build/**"
       - "go.mod"
@@ -25,6 +26,7 @@ on:
       - "cmd/**"
       - "internal/**"
       - "frontend/**"
+      - "android/**"
       - "packages/**"
       - "build/**"
       - "go.mod"
@@ -51,13 +53,13 @@ jobs:
     name: Lint
     outputs:
       matrix: ${{ steps.tests.outputs.matrix }}
+      run_go: ${{ steps.tests.outputs.run_go }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      # Pushes to main always run all 3 OS runners via GITHUB_EVENT_NAME and
-      # GITHUB_REF; pull requests use BASE_SHA for path-based selection.
+      # Android-only changes need the frontend token checks but no Go matrix.
       - name: Select test platforms
         id: tests
         env:
@@ -71,6 +73,7 @@ jobs:
   test:
     name: Test (${{ matrix.name }})
     needs: lint
+    if: needs.lint.outputs.run_go == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.lint.outputs.matrix) }}

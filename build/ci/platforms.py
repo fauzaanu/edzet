@@ -19,6 +19,8 @@ def matrix(paths=None, *, event_name=None, ref=None):
     # GitHub Actions runs Linux and Windows only (no hosted macOS runners).
     # macOS Go tests, local builds, and release uploads run locally on macOS
     # (see AGENTS.md / docs/DELIVERY.md).
+    if event_name != "schedule" and paths and all(path.startswith("android/") for path in paths):
+        return {"include": []}
     if event_name == "schedule" or is_main_push(event_name, ref):
         paths = None
     selected = {"Linux amd64"} if paths is not None else set(RUNNERS)
@@ -48,7 +50,7 @@ def changed_paths():
                            check=True)
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"])
-        return os.fsdecode(diff).split("\0")
+        return os.fsdecode(diff).rstrip("\0").split("\0")
     except subprocess.CalledProcessError:
         print("::warning::Cannot compare revisions. Running all Go tests.")
         return None
@@ -58,11 +60,13 @@ def select_matrix(env=None, get_changed_paths=changed_paths):
     env = os.environ if env is None else env
     event_name = env.get("GITHUB_EVENT_NAME")
     ref = env.get("GITHUB_REF")
-    if event_name == "schedule" or is_main_push(event_name, ref):
+    if event_name == "schedule":
         return matrix(None, event_name=event_name, ref=ref)
     return matrix(get_changed_paths(), event_name=event_name, ref=ref)
 
 
 if __name__ == "__main__":
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print("matrix=" + json.dumps(select_matrix()), file=output)
+        selected = select_matrix()
+        print("run_go=" + str(bool(selected["include"])).lower(), file=output)
+        print("matrix=" + json.dumps(selected), file=output)
