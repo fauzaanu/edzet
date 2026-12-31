@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { overlayBounds } from '../ui/overlayBounds'
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button, Input } from '../ui'
   import { tick, untrack } from 'svelte'
   import { Check, ChevronsUpDown } from '@lucide/svelte'
@@ -138,7 +140,7 @@
       const rect = btn.getBoundingClientRect()
       const vw = document.documentElement.clientWidth
       const vh = document.documentElement.clientHeight
-      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+      if (rect.bottom <= winTitleBarHeight || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
         close(false)
         return
       }
@@ -147,8 +149,7 @@
       const clampedWidth = Math.min(width, Math.max(0, vw - 2 * EDGE))
       panel.style.inlineSize = clampedWidth + 'px'
 
-      const below = Math.max(0, vh - EDGE - Math.max(EDGE, rect.bottom + GAP))
-      const above = Math.max(0, Math.min(vh - EDGE, rect.top - GAP) - EDGE)
+      const { below, above, aboveBottom, belowTop } = overlayBounds(rect, vh, EDGE, GAP, winTitleBarHeight)
       const listHeight = Math.min(240, list?.scrollHeight ?? 0)
       const searchHeight = search?.offsetHeight ?? 0
       const needed = listHeight + searchHeight + 6 + 14
@@ -161,10 +162,10 @@
       panel.style.left = clampedLeft + 'px'
 
       if (placeAbove) {
-        panel.style.bottom = (vh - Math.min(vh - EDGE, rect.top - GAP)) + 'px'
+        panel.style.bottom = aboveBottom + 'px'
         panel.style.top = 'auto'
       } else {
-        panel.style.top = Math.max(EDGE, rect.bottom + GAP) + 'px'
+        panel.style.top = belowTop + 'px'
         panel.style.bottom = 'auto'
       }
     }

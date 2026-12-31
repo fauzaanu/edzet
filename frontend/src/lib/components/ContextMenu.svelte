@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button } from '../ui'
   import { deleteAnchor } from './deleteAnchor'
   import { ChevronRight } from '@lucide/svelte'
@@ -157,7 +158,7 @@
       let y = menu.y + OFFSET
       if (y + height > viewportHeight - EDGE) y = menu.y - OFFSET - height
       left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
-      top = Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE))
+      top = Math.max(winTitleBarHeight + EDGE, Math.min(y, viewportHeight - height - EDGE))
       panel.style.left = left + 'px'
       panel.style.top = top + 'px'
     }
@@ -165,7 +166,7 @@
       position()
     } catch {
       left = Math.max(EDGE, menu.x)
-      top = Math.max(EDGE, menu.y)
+      top = Math.max(winTitleBarHeight + EDGE, menu.y)
     }
     const observer = new ResizeObserver(() => { try { position() } catch { /* ignore */ } })
     observer.observe(panel)
@@ -220,7 +221,7 @@
       const rawX = flip ? leftX : rightX
       subLeft = Math.max(EDGE, Math.min(rawX, viewportWidth - subRect.width - EDGE))
       const rawY = rowRect.top - menuPadding
-      subTop = Math.max(EDGE, Math.min(rawY, viewportHeight - subRect.height - EDGE))
+      subTop = Math.max(winTitleBarHeight + EDGE, Math.min(rawY, viewportHeight - subRect.height - EDGE))
       sub.style.left = subLeft + 'px'
       sub.style.top = subTop + 'px'
     }
@@ -418,7 +419,7 @@
   .context-menu, .submenu {
     min-inline-size: 13.5rem;
     max-inline-size: min(20rem, calc(100vw - 24px));
-    max-block-size: calc(100vh - 24px);
+    max-block-size: calc(100vh - var(--win-titlebar-h, 0px) - 24px);
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;

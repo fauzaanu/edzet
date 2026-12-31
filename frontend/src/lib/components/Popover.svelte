@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { overlayBounds } from '../ui/overlayBounds'
+  import { winTitleBarHeight } from '../core/winChrome'
   import Button from '../ui/Button.svelte'
   import type { Snippet } from 'svelte'
   import { useOverlay } from '../ui/overlay.svelte'
@@ -111,7 +113,7 @@
       const vw = document.documentElement.clientWidth
       const bottom = vh - edge
       const right = vw - edge
-      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+      if (rect.bottom <= winTitleBarHeight || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
         close(false)
         return
       }
@@ -126,7 +128,7 @@
       if (rail && railBounds) {
         const left = rail.classList.contains('onRight') ? railBounds.left - gap - width : railBounds.right + gap
         if (left >= edge && left + width <= right) {
-          const maxH = Math.max(0, bottom - edge)
+          const maxH = Math.max(0, bottom - winTitleBarHeight - edge)
           setVar('--popover-max-height', maxH + 'px')
           setStyle('maxHeight', maxH + 'px')
           const height = Math.min(panel.getBoundingClientRect().height, maxH)
@@ -138,15 +140,14 @@
             setStyle('top', 'auto')
           } else {
             setVar('--entry-y', '-2px')
-            setStyle('top', Math.max(edge, rect.top) + 'px')
+            setStyle('top', Math.max(winTitleBarHeight + edge, rect.top) + 'px')
             setStyle('bottom', 'auto')
           }
           return
         }
       }
 
-      const below = Math.max(0, bottom - Math.max(edge, rect.bottom + gap))
-      const above = Math.max(0, Math.min(bottom, rect.top - gap) - edge)
+      const { below, above, aboveBottom, belowTop } = overlayBounds(rect, vh, edge, gap, winTitleBarHeight)
       // Measure the inner content wrapper so a previous maxHeight never skews placement.
       const contentHeight = (panel.firstElementChild?.getBoundingClientRect().height ?? 0) + 10
       const needed = Math.max(contentHeight, panel.scrollHeight) + 2
@@ -164,10 +165,10 @@
       setStyle('left', clampedLeft + 'px')
 
       if (placeAbove) {
-        setStyle('bottom', (vh - Math.min(bottom, rect.top - gap)) + 'px')
+        setStyle('bottom', aboveBottom + 'px')
         setStyle('top', 'auto')
       } else {
-        setStyle('top', Math.max(edge, rect.bottom + gap) + 'px')
+        setStyle('top', belowTop + 'px')
         setStyle('bottom', 'auto')
       }
     }

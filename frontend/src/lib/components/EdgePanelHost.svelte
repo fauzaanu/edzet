@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { IconButton, PanelFrame, type Choice } from '../ui'
   import { X } from '@lucide/svelte'
   import { onDestroy, type Snippet } from 'svelte'
@@ -58,7 +59,7 @@
 
   const maxAllowedHeight = $derived(
     typeof window !== 'undefined' && window.innerHeight > 0
-      ? Math.max(MIN_EDGE_HOST_HEIGHT, Math.round(window.innerHeight * MAX_EDGE_HOST_RATIO))
+      ? Math.max(MIN_EDGE_HOST_HEIGHT, Math.round((window.innerHeight - winTitleBarHeight) * MAX_EDGE_HOST_RATIO))
       : 550,
   )
 
@@ -256,7 +257,7 @@
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: 180px;
-    max-block-size: 55vh;
+    max-block-size: calc(55vh - var(--win-titlebar-h, 0px) * .55);
     background: var(--chrome);
     z-index: var(--z-dock);
   }

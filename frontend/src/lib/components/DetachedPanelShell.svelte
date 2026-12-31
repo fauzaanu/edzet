@@ -39,6 +39,8 @@
   import ControlsPanel from './ControlsPanel.svelte'
   import DockedFilePanel from './DockedFilePanel.svelte'
   import DocumentTree from './DocumentTree.svelte'
+  import WinTitleBar from './WinTitleBar.svelte'
+  import { winTitleBarHeight } from '../core/winChrome'
   import Modal from './Modal.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
   import PluginPanel from './PluginPanel.svelte'
@@ -47,7 +49,7 @@
 
   let { panelId }: { panelId: DetachablePanelId } = $props()
 
-  const isMac = isMacPlatform()
+  const isMac = !winTitleBarHeight && isMacPlatform()
   const dictionaryPanel = lazy(() => import('./DictionaryPanel.svelte'))
   const citationsPanel = lazy(() => import('./CitationsPanel.svelte'))
   const browserSidePaneView = lazy(() => import('../browser/BrowserSidePane.svelte'))
@@ -188,6 +190,7 @@
     style:--writing-size={settings.appearance.fontSize + 'px'}
     style:--writing-leading={String(settings.appearance.lineHeight)}
   >
+    {#if winTitleBarHeight}<WinTitleBar title={panelTitle} />{/if}
     <div class="detached-shell">
       <PanelFrame />
       {#if selfHostedHeader}

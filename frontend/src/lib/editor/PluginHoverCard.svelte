@@ -32,6 +32,7 @@
 </script>
 
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button } from '../ui'
   // The card a plugin or Dhivehi hover provider shows beside the pointer.
   // When actions, phrase alternatives, or an active AI lookup are present it
@@ -72,7 +73,7 @@
   )
   const left = $derived(Math.max(8, Math.min(x - width / 2, viewportWidth - width - 8)))
   // Below the pointer, or above it when there is no room below.
-  const top = $derived(y + 12 + height <= viewportHeight - 8 || y - 10 - height < 8
+  const top = $derived(y + 12 + height <= viewportHeight - 8 || y - 10 - height < winTitleBarHeight + 8
     ? Math.min(y + 12, Math.max(8, viewportHeight - height - 8))
     : Math.max(8, y - 10 - height))
 
@@ -99,7 +100,7 @@
   bind:offsetWidth={width}
   bind:offsetHeight={height}
   style:inset-inline-start={left + 'px'}
-  style:top={Math.max(8, top) + 'px'}
+  style:top={Math.max(winTitleBarHeight + 8, top) + 'px'}
   onpointerenter={() => onpointerenter?.()}
   onpointerleave={() => onpointerleave?.()}
   onpointerdown={event => { if (interactive) event.stopPropagation() }}
@@ -206,7 +207,7 @@
     inline-size: max-content;
     min-inline-size: 200px;
     max-inline-size: min(380px, calc(100vw - 16px));
-    max-block-size: min(400px, calc(100vh - 16px));
+    max-block-size: min(400px, calc(100vh - var(--win-titlebar-h, 0px) - 16px));
     padding: 10px 12px;
     overflow: hidden;
     border: 1px solid var(--line);

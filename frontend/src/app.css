@@ -22,6 +22,7 @@
 }
 
 :root {
+  --win-titlebar-h: 0px;
   --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, "MV Faseyha", "Faruma", "Noto Sans Thaana", sans-serif;
   --mono-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
@@ -251,6 +252,15 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
 }
+
+.app:has(> .win-titlebar) {
+  --win-titlebar-h: 32px;
+  block-size: 100dvh;
+  grid-template-rows: var(--win-titlebar-h) minmax(0, 1fr);
+}
+
+.win-titlebar { -webkit-app-region: drag; app-region: drag; }
+.win-titlebar :is(button, input, a) { -webkit-app-region: no-drag; app-region: no-drag; }
 
 /* Selection belongs to content. Controls inside previews and chat remain chrome. */
 .app :is(input, textarea, [contenteditable]:not([contenteditable="false"]), [data-cell],

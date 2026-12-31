@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { overlayBounds } from '../ui/overlayBounds'
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button, ColorInput, Input, Select, Switch } from '../ui'
   import {
     Ban, Bold, IndentDecrease, IndentIncrease, Italic, Plus, RefreshCw, SlidersHorizontal, Strikethrough,
@@ -190,7 +192,7 @@
     const viewportWidth = document.documentElement.clientWidth
     const viewportHeight = document.documentElement.clientHeight
     const rect = anchorRect
-    if (rect && (rect.bottom <= 0 || rect.top >= viewportHeight || rect.right <= 0 || rect.left >= viewportWidth)) {
+    if (rect && (rect.bottom <= winTitleBarHeight || rect.top >= viewportHeight || rect.right <= 0 || rect.left >= viewportWidth)) {
       onClose()
       return
     }
@@ -203,28 +205,27 @@
     const width = surface.getBoundingClientRect().width
 
     if (rect) {
-      const below = Math.max(0, viewportHeight - EDGE - Math.max(EDGE, rect.bottom + GAP))
-      const above = Math.max(0, Math.min(viewportHeight - EDGE, rect.top - GAP) - EDGE)
+      const { below, above, aboveBottom, belowTop } = overlayBounds(rect, viewportHeight, EDGE, GAP, winTitleBarHeight)
       const placeAbove = needed > below && above > below
       const maxH = Math.max(0, placeAbove ? above : below)
       setStyle(surface, 'maxBlockSize', maxH + 'px')
       const x = rect.left + rect.width / 2 - width / 2
       setStyle(surface, 'left', Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE)) + 'px')
       if (placeAbove) {
-        setStyle(surface, 'bottom', (viewportHeight - Math.min(viewportHeight - EDGE, rect.top - GAP)) + 'px')
+        setStyle(surface, 'bottom', aboveBottom + 'px')
         setStyle(surface, 'top', 'auto')
       } else {
-        setStyle(surface, 'top', Math.max(EDGE, rect.bottom + GAP) + 'px')
+        setStyle(surface, 'top', belowTop + 'px')
         setStyle(surface, 'bottom', 'auto')
       }
     } else {
-      const maxH = Math.max(0, viewportHeight - 2 * EDGE)
+      const maxH = Math.max(0, viewportHeight - winTitleBarHeight - 2 * EDGE)
       setStyle(surface, 'maxBlockSize', maxH + 'px')
       const height = Math.min(needed || surface.getBoundingClientRect().height, maxH)
       const x = (viewportWidth - width) / 2
-      const y = (viewportHeight - height) / 2
+      const y = (viewportHeight + winTitleBarHeight - height) / 2
       setStyle(surface, 'left', Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE)) + 'px')
-      setStyle(surface, 'top', Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE)) + 'px')
+      setStyle(surface, 'top', Math.max(winTitleBarHeight + EDGE, Math.min(y, viewportHeight - height - EDGE)) + 'px')
       setStyle(surface, 'bottom', 'auto')
     }
   }

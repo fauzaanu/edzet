@@ -105,6 +105,8 @@ export interface OpenBrowserExtensionOptionsResult {
 
 export interface DetachedElectronBridge {
   platform?: string
+  setWindowTitleBarOverlay?: (options: { color: string; symbolColor: string; height?: number }) => Promise<void>
+  setThemeSource?: (theme: 'system' | 'light' | 'dark') => Promise<void>
   setBrowserViewportPreset?: (preset: 'desktop' | 'tablet' | 'mobile') => void | Promise<unknown>
   setBrowserViewportBounds?: (
     rect: { x: number; y: number; width: number; height: number; deviceScaleFactor?: number },

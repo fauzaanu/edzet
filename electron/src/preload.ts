@@ -14,6 +14,7 @@ import type {
   TriggerBrowserExtensionOptions,
   TriggerBrowserExtensionResult,
   ViewportRect,
+  WindowTitleBarOverlayOptions,
 } from './types';
 
 export interface EdzetElectronBridge {
@@ -21,6 +22,8 @@ export interface EdzetElectronBridge {
   clipboardWriteText: (text: string) => Promise<void>;
   clipboardReadText: () => Promise<string>;
   openExternal: (url: string) => Promise<void>;
+  setWindowTitleBarOverlay: (options: WindowTitleBarOverlayOptions) => Promise<void>;
+  setThemeSource: (theme: 'system' | 'light' | 'dark') => Promise<void>;
   openDetachedPanel: (panelId: string, title?: string) => Promise<OpenDetachedPanelResponse>;
   dockPanelBack: (panelId: string) => Promise<DockPanelBackResponse>;
   listDetachedPanels: () => Promise<string[]>;
@@ -68,6 +71,10 @@ const bridge: EdzetElectronBridge = {
     ipcRenderer.invoke('edzet:clipboard-read'),
   openExternal: (url: string): Promise<void> =>
     ipcRenderer.invoke('edzet:open-external', String(url ?? '')),
+  setWindowTitleBarOverlay: (options: WindowTitleBarOverlayOptions): Promise<void> =>
+    ipcRenderer.invoke('edzet:window-set-titlebar-overlay', options),
+  setThemeSource: (theme: 'system' | 'light' | 'dark'): Promise<void> =>
+    ipcRenderer.invoke('edzet:window-set-theme-source', theme),
   openDetachedPanel: (panelId: string, title?: string): Promise<OpenDetachedPanelResponse> =>
     ipcRenderer.invoke('edzet:open-detached-panel', String(panelId ?? ''), title === undefined ? undefined : String(title)),
   dockPanelBack: (panelId: string): Promise<DockPanelBackResponse> =>

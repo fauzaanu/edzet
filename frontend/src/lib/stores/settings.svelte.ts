@@ -64,6 +64,7 @@ class Settings {
   uiFont = $derived(validFontName(this.appearance.uiFontFamily) ? this.appearance.uiFontFamily : this.cachedUIFont)
   uiFontStack = $derived(uiFontStack(this.uiFont))
   error = $state('')
+  loaded = $state(false)
   saving = $state(false)
   systemFonts = $state.raw<SystemFont[]>([])
   fontsLoading = $state(false)
@@ -130,6 +131,8 @@ class Settings {
       this.merge(await workspace.GetSettings() ?? [])
     } catch (cause) {
       this.error = errorMessage(cause)
+    } finally {
+      this.loaded = true
     }
   }
 

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { overlayBounds } from '../ui/overlayBounds'
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button, Input, SegmentedControl } from '../ui'
   import { BookOpen, Check, Search } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
@@ -110,15 +112,13 @@
       const gap = 6
       const vw = document.documentElement.clientWidth
       const vh = document.documentElement.clientHeight
-      const bottom = vh - edge
       const right = vw - edge
-      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+      if (rect.bottom <= winTitleBarHeight || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
         close(false)
         return
       }
 
-      const below = Math.max(0, bottom - Math.max(edge, rect.bottom + gap))
-      const above = Math.max(0, Math.min(bottom, rect.top - gap) - edge)
+      const { below, above, aboveBottom, belowTop } = overlayBounds(rect, vh, edge, gap, winTitleBarHeight)
       const placeAbove = above >= below
       const maxH = Math.max(0, Math.min(420, placeAbove ? above : below))
       const width = Math.max(0, Math.min(360, vw - 2 * edge))
@@ -128,10 +128,10 @@
       setStyle('maxHeight', maxH + 'px')
       setStyle('left', left + 'px')
       if (placeAbove) {
-        setStyle('bottom', (vh - Math.min(bottom, rect.top - gap)) + 'px')
+        setStyle('bottom', aboveBottom + 'px')
         setStyle('top', 'auto')
       } else {
-        setStyle('top', Math.max(edge, rect.bottom + gap) + 'px')
+        setStyle('top', belowTop + 'px')
         setStyle('bottom', 'auto')
       }
     }

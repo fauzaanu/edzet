@@ -380,6 +380,12 @@ export interface BrowserBubblesOverlayState {
   uiFont: string;
 }
 
+export interface WindowTitleBarOverlayOptions {
+  color: string;
+  symbolColor: string;
+  height?: number;
+}
+
 export interface BrowserBubblesOverlayAction {
   type:
     | 'switch'

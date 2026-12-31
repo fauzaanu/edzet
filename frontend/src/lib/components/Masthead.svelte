@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button, IconButton, ListRow, PanelFrame, type Choice } from '../ui'
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
@@ -212,7 +213,7 @@
     const h = noticeEl.offsetHeight || 0
     const left = onRight ? rect.left - w - 6 : rect.right + 6
     noticeEl.style.left = Math.max(8, Math.min(left, vw - w - 8)) + 'px'
-    noticeEl.style.top = Math.max(8, Math.min(rect.top + 8, vh - h - 8)) + 'px'
+    noticeEl.style.top = Math.max(winTitleBarHeight + 8, Math.min(rect.top + 8, vh - h - 8)) + 'px'
   }
 
   $effect(() => {

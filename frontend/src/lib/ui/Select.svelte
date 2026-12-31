@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Check } from '@lucide/svelte'
   import type { Snippet } from 'svelte'
   import type { HTMLButtonAttributes, HTMLSelectAttributes } from 'svelte/elements'
@@ -157,7 +158,7 @@
       const gap = parseFloat(style.getPropertyValue('--ui-select-gap')) || 6
       const { clientHeight, clientWidth } = document.documentElement
       const below = clientHeight - rect.bottom - gap - edge
-      const above = rect.top - gap - edge
+      const above = rect.top - gap - edge - winTitleBarHeight
       panel.style.setProperty('--trigger-width', rect.width + 'px')
       const up = below < panel.scrollHeight + 2 && above > below
       panel.style.maxHeight = Math.max(0, up ? above : below) + 'px'

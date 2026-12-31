@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   // The list a plugin suggester opens under the caret. Focus stays in the
   // writing canvas, which handles the arrow keys, Enter, Tab and Escape and
   // points at the active option with aria-activedescendant.
@@ -27,8 +28,8 @@
   let viewportWidth = $state(window.innerWidth)
   let viewportHeight = $state(window.innerHeight)
   const left = $derived(Math.max(8, Math.min(rtl ? anchor.x - width : anchor.x, viewportWidth - width - 8)))
-  const top = $derived(anchor.bottom + height + 14 <= viewportHeight || anchor.top < height + 14
-    ? Math.min(anchor.bottom + 6, Math.max(8, viewportHeight - height - 8)) : anchor.top - height - 6)
+  const top = $derived(anchor.bottom + height + 14 <= viewportHeight || anchor.top < winTitleBarHeight + height + 14
+    ? Math.min(anchor.bottom + 6, Math.max(winTitleBarHeight + 8, viewportHeight - height - 8)) : anchor.top - height - 6)
 
   $effect(() => {
     if (!browserFeature.enabled) return
@@ -66,7 +67,7 @@
     inline-size: max-content;
     min-inline-size: 160px;
     max-inline-size: min(320px, calc(100vw - 16px));
-    max-block-size: min(264px, calc(100vh - 16px));
+    max-block-size: min(264px, calc(100vh - var(--win-titlebar-h, 0px) - 16px));
     padding: 4px;
     overflow-y: auto;
     border: 0;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { overlayBounds } from '../ui/overlayBounds'
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button } from '../ui'
   import { t } from '../i18n.svelte'
   import { Bold, ChevronsDownUp, ChevronsUpDown, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, Type, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
@@ -3217,7 +3219,7 @@
     const vw = document.documentElement.clientWidth || window.innerWidth
     const vh = document.documentElement.clientHeight || window.innerHeight
     const rect = noteEl.getBoundingClientRect()
-    if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+    if (rect.bottom <= winTitleBarHeight || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
       diagnostic = null
       return
     }
@@ -3229,17 +3231,16 @@
     const rtl = resolvedDocumentDirection === 'rtl'
     const preferredLeft = rtl ? rect.left : rect.right - width
     const left = Math.max(edge, Math.min(preferredLeft, vw - width - edge))
-    const below = Math.max(0, vh - edge - Math.max(edge, rect.bottom + gap))
-    const above = Math.max(0, Math.min(vh - edge, rect.top - gap) - edge)
+    const { below, above, aboveBottom, belowTop } = overlayBounds(rect, vh, edge, gap, winTitleBarHeight)
     const placeAbove = needed > below && above > below
     const maxH = Math.max(0, placeAbove ? above : below)
     surface.style.left = left + 'px'
     surface.style.maxBlockSize = maxH + 'px'
     if (placeAbove) {
-      surface.style.bottom = (vh - Math.min(vh - edge, rect.top - gap)) + 'px'
+      surface.style.bottom = aboveBottom + 'px'
       surface.style.top = 'auto'
     } else {
-      surface.style.top = Math.max(edge, rect.bottom + gap) + 'px'
+      surface.style.top = belowTop + 'px'
       surface.style.bottom = 'auto'
     }
   }
@@ -3642,8 +3643,8 @@
       <div class="format-bubble" dir="ltr" role="group" aria-label={t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:inset-inline-start={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
-        style:top={Math.max(8, Math.min(
-          anchor.top >= bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
+        style:top={Math.max(winTitleBarHeight + 8, Math.min(
+          anchor.top >= winTitleBarHeight + bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
           viewportHeight - bubbleHeight - 8)) + 'px'}
         onfocusout={checkBlur}>
         {#if !toolsOpen}

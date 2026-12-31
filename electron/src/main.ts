@@ -12,6 +12,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeTheme,
   screen,
   shell,
   systemPreferences,
@@ -40,6 +41,7 @@ import {
   SaveFileDialogParams,
   SetAsDefaultBrowserResponse,
   ViewportRect,
+  WindowTitleBarOverlayOptions,
 } from './types';
 import { OriginPolicy, validateExternalUrl } from './urlPolicy';
 import { buildCleanBrowserUserAgent } from './userAgent';
@@ -51,6 +53,15 @@ export const CORE_CAPABILITY_HEADER = 'X-Edzet-Core-Cap';
 export const CORE_WINDOW_NAME_HEADER = 'X-Edzet-Window-Name';
 export const DEFAULT_KEYCHAIN_SERVICE = 'com.edzet.app.plugins';
 export const DEFAULT_OAUTH_SCHEME = 'edzet';
+export const WINDOWS_APP_USER_MODEL_ID = 'com.edzet.app';
+export const DEFAULT_TITLEBAR_OVERLAY_HEIGHT = 32;
+export const MIN_TITLEBAR_OVERLAY_HEIGHT = 28;
+export const MAX_TITLEBAR_OVERLAY_HEIGHT = 48;
+export const WIN32_DARK_TITLEBAR_BG = '#141716';
+export const WIN32_DARK_TITLEBAR_SYMBOL = '#e6ece9';
+export const WIN32_LIGHT_TITLEBAR_BG = '#f4f6f5';
+export const WIN32_LIGHT_TITLEBAR_SYMBOL = '#1b2420';
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 export const MACOS_DEFAULT_BROWSER_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.Desktop-Settings.extension';
 
@@ -277,6 +288,7 @@ export function evaluateWindowOpen(
   rawUrl: string,
   allowedOrigin: string,
   isHeadlessTest = false,
+  iconPath?: string,
 ): WindowOpenDecision {
   if (isEdzetOrigin(rawUrl, allowedOrigin)) {
     if (isAudienceWindowUrl(rawUrl, allowedOrigin)) {
@@ -285,6 +297,7 @@ export function evaluateWindowOpen(
         overrideBrowserWindowOptions: {
           title: 'Edzet Audience',
           ...(isHeadlessTest ? { show: false } : {}),
+          ...(iconPath ? { icon: iconPath } : {}),
           webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
@@ -303,6 +316,135 @@ export function evaluateWindowOpen(
   } catch {
     return { action: 'deny' };
   }
+}
+
+export interface ResolveWindowIconPathOptions {
+  platform?: NodeJS.Platform | string;
+  execPath?: string;
+  resourcesPath?: string;
+  moduleDir?: string;
+  existsSync?: (filePath: string) => boolean;
+}
+
+export function resolveWindowIconPath(
+  options?: ResolveWindowIconPathOptions,
+): string | undefined {
+  try {
+    const platform = options?.platform ?? process.platform;
+    const execPath = options?.execPath ?? process.execPath;
+    const resourcesPath =
+      options && 'resourcesPath' in options ? options.resourcesPath : process.resourcesPath;
+    const moduleDir = options?.moduleDir ?? __dirname;
+    const exists = options?.existsSync ?? fs.existsSync;
+
+    const candidates: string[] = [];
+    const execDir = execPath ? path.dirname(execPath) : '';
+
+    if (platform === 'linux') {
+      if (execDir) candidates.push(path.join(execDir, 'edzet.png'));
+      if (resourcesPath) {
+        candidates.push(path.join(resourcesPath, 'edzet.png'));
+        candidates.push(path.join(resourcesPath, 'app', 'edzet.png'));
+      }
+      if (moduleDir) {
+        candidates.push(path.resolve(moduleDir, '../../build/linux/edzet.png'));
+        candidates.push(path.resolve(moduleDir, '../../build/icons/edzet-1024.png'));
+      }
+    } else {
+      if (execDir) candidates.push(path.join(execDir, 'Edzet.ico'));
+      if (resourcesPath) {
+        candidates.push(path.join(resourcesPath, 'Edzet.ico'));
+        candidates.push(path.join(resourcesPath, 'app', 'Edzet.ico'));
+      }
+      if (moduleDir) {
+        candidates.push(path.resolve(moduleDir, '../../build/windows/Edzet.ico'));
+        candidates.push(path.resolve(moduleDir, '../../build/icons/edzet-1024.png'));
+      }
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (candidate && exists(candidate)) {
+          return candidate;
+        }
+      } catch {
+        // ignore individual path lookup errors
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function buildWindowChromeOptions(
+  platform: NodeJS.Platform | string,
+  isDark: boolean,
+  iconPath?: string,
+  isDetached = false,
+): Partial<Electron.BrowserWindowConstructorOptions> {
+  if (platform === 'win32') {
+    const color = isDark ? WIN32_DARK_TITLEBAR_BG : WIN32_LIGHT_TITLEBAR_BG;
+    const symbolColor = isDark ? WIN32_DARK_TITLEBAR_SYMBOL : WIN32_LIGHT_TITLEBAR_SYMBOL;
+    return {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: {
+        color,
+        symbolColor,
+        height: DEFAULT_TITLEBAR_OVERLAY_HEIGHT,
+      },
+      backgroundColor: color,
+      autoHideMenuBar: true,
+      ...(iconPath ? { icon: iconPath } : {}),
+    };
+  }
+  if (platform === 'darwin') {
+    return isDetached ? { titleBarStyle: 'hiddenInset' } : {};
+  }
+  return {
+    autoHideMenuBar: true,
+    ...(iconPath ? { icon: iconPath } : {}),
+  };
+}
+
+export interface NormalizedTitleBarOverlayOptions {
+  color: string;
+  symbolColor: string;
+  height: number;
+}
+
+export function normalizeTitleBarOverlayOptions(
+  raw: unknown,
+): NormalizedTitleBarOverlayOptions {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Title bar overlay options must be an object');
+  }
+  const obj = raw as Partial<WindowTitleBarOverlayOptions> & Record<string, unknown>;
+  const color = typeof obj.color === 'string' ? obj.color.trim() : '';
+  const symbolColor = typeof obj.symbolColor === 'string' ? obj.symbolColor.trim() : '';
+  if (!HEX_COLOR_RE.test(color)) {
+    throw new Error(`Invalid title bar overlay color: ${String(obj.color ?? '')}`);
+  }
+  if (!HEX_COLOR_RE.test(symbolColor)) {
+    throw new Error(`Invalid title bar overlay symbolColor: ${String(obj.symbolColor ?? '')}`);
+  }
+  let height = DEFAULT_TITLEBAR_OVERLAY_HEIGHT;
+  if (typeof obj.height === 'number' && Number.isFinite(obj.height)) {
+    height = Math.min(
+      MAX_TITLEBAR_OVERLAY_HEIGHT,
+      Math.max(MIN_TITLEBAR_OVERLAY_HEIGHT, Math.round(obj.height)),
+    );
+  }
+  return { color, symbolColor, height };
+}
+
+export type ThemeSource = 'system' | 'light' | 'dark';
+
+export function normalizeThemeSource(raw: unknown): ThemeSource {
+  if (raw === 'system' || raw === 'light' || raw === 'dark') {
+    return raw;
+  }
+  throw new Error(`Invalid theme source: ${String(raw ?? '')}`);
 }
 
 export function buildCoreSpawnEnv(
@@ -1362,6 +1504,24 @@ function registerPreloadIpc(
     await shell.openExternal(safeUrl);
   });
 
+  ipcMain.handle('edzet:window-set-titlebar-overlay', (event, rawOptions: unknown) => {
+    assertAuthorizedWindowSender(event);
+    const overlay = normalizeTitleBarOverlayOptions(rawOptions);
+    if (process.platform !== 'win32') {
+      return;
+    }
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed() && typeof win.setTitleBarOverlay === 'function') {
+      win.setTitleBarOverlay(overlay);
+    }
+  });
+
+  ipcMain.handle('edzet:window-set-theme-source', (event, rawTheme: unknown) => {
+    assertAuthorizedWindowSender(event);
+    const theme = normalizeThemeSource(rawTheme);
+    nativeTheme.themeSource = theme;
+  });
+
   ipcMain.handle('edzet:open-detached-panel', (event, panelId: unknown, title?: unknown) => {
     assertAuthorizedWindowSender(event);
     if (!detachedPanels) {
@@ -1831,6 +1991,13 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   const allowedOrigin = new URL(handshake.url).origin;
   const windowStatePath = resolveWindowStatePath(app.getPath('userData'));
   const initialState = loadWindowState(windowStatePath, screen, IS_HEADLESS_TEST);
+  const iconPath = resolveWindowIconPath();
+  const chromeOptions = buildWindowChromeOptions(
+    process.platform,
+    nativeTheme.shouldUseDarkColors,
+    iconPath,
+    false,
+  );
 
   const win = new BrowserWindow({
     ...(initialState.x !== undefined && initialState.y !== undefined
@@ -1841,6 +2008,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     title: APP_DISPLAY_NAME,
+    ...chromeOptions,
     show: !IS_HEADLESS_TEST,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1849,6 +2017,10 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       sandbox: true,
     },
   });
+
+  if (process.platform !== 'darwin' && typeof win.setMenuBarVisibility === 'function') {
+    win.setMenuBarVisibility(false);
+  }
 
   if (!IS_HEADLESS_TEST && initialState.maximized) {
     win.maximize();
@@ -1982,7 +2154,12 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   // Allow only the sandboxed #edzet-audience presenter window (no preload).
   // Never forward Edzet-origin URLs to shell.openExternal.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    const decision = evaluateWindowOpen(url, allowedOrigin, IS_HEADLESS_TEST);
+    const decision = evaluateWindowOpen(
+      url,
+      allowedOrigin,
+      IS_HEADLESS_TEST,
+      process.platform === 'darwin' ? undefined : iconPath,
+    );
     if (decision.action === 'allow') {
       return {
         action: 'allow',
@@ -2004,6 +2181,9 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
 
   // Lock down any child audience window so it cannot navigate off-origin or spawn popups.
   win.webContents.on('did-create-window', (childWin) => {
+    if (process.platform !== 'darwin' && typeof childWin.setMenuBarVisibility === 'function') {
+      childWin.setMenuBarVisibility(false);
+    }
     childWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     childWin.webContents.on('will-navigate', (event, targetUrl) => {
       if (!isEdzetOrigin(targetUrl, allowedOrigin)) {
@@ -2099,6 +2279,13 @@ function createDetachedPanelWindow(spec: {
   bounds: { x?: number; y?: number; width: number; height: number };
 }): BrowserWindow {
   const allowedOrigin = mainAllowedOrigin;
+  const iconPath = resolveWindowIconPath();
+  const chromeOptions = buildWindowChromeOptions(
+    process.platform,
+    nativeTheme.shouldUseDarkColors,
+    iconPath,
+    true,
+  );
   const win = new BrowserWindow({
     ...(spec.bounds.x !== undefined && spec.bounds.y !== undefined
       ? { x: spec.bounds.x, y: spec.bounds.y }
@@ -2108,7 +2295,7 @@ function createDetachedPanelWindow(spec: {
     minWidth: MIN_DETACHED_WIDTH,
     minHeight: MIN_DETACHED_HEIGHT,
     title: spec.title,
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}),
+    ...chromeOptions,
     show: !IS_HEADLESS_TEST,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -2117,6 +2304,10 @@ function createDetachedPanelWindow(spec: {
       sandbox: true,
     },
   });
+
+  if (process.platform !== 'darwin' && typeof win.setMenuBarVisibility === 'function') {
+    win.setMenuBarVisibility(false);
+  }
 
   win.webContents.on('will-navigate', (event, targetUrl) => {
     const decision = evaluateMainWindowNavigation(targetUrl, allowedOrigin);
@@ -2144,7 +2335,12 @@ function createDetachedPanelWindow(spec: {
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    const decision = evaluateWindowOpen(url, allowedOrigin, IS_HEADLESS_TEST);
+    const decision = evaluateWindowOpen(
+      url,
+      allowedOrigin,
+      IS_HEADLESS_TEST,
+      process.platform === 'darwin' ? undefined : iconPath,
+    );
     if (decision.action === 'allow') {
       return {
         action: 'allow',
@@ -2348,6 +2544,9 @@ function startElectronApp(): void {
   // 1. App identity and userData setup (MUST run before app ready)
   // -------------------------------------------------------------------------
   app.setName(APP_DISPLAY_NAME);
+  if (process.platform === 'win32') {
+    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+  }
   // Preserve the unmodified native Electron User-Agent BEFORE overwriting
   // app.userAgentFallback so https://accounts.google.com/* can receive the
   // honest Electron UA (serving Google's lite sign-in flow instead of rejecting

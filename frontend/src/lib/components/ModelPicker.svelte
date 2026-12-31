@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { overlayBounds } from '../ui/overlayBounds'
+  import { winTitleBarHeight } from '../core/winChrome'
   import { Button, Input, SegmentedControl } from '../ui'
   import { Check, ChevronDown, Coins, Gauge, Languages, Pin, RefreshCw, Search, SlidersHorizontal, X } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
@@ -316,17 +318,15 @@
       const gap = 6
       const vw = document.documentElement.clientWidth
       const vh = document.documentElement.clientHeight
-      const bottom = vh - edge
       const right = vw - edge
-      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+      if (rect.bottom <= winTitleBarHeight || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
         closePicker(false)
         return
       }
 
       // In chat the sheet takes the sidebar's own width and stays inside it; it never spills over the workspace.
       const host = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat')?.getBoundingClientRect() : undefined
-      const below = Math.max(0, bottom - Math.max(edge, rect.bottom + gap))
-      const above = Math.max(0, Math.min(bottom, rect.top - gap) - edge)
+      const { below, above, aboveBottom, belowTop } = overlayBounds(rect, vh, edge, gap, winTitleBarHeight)
       const placeAbove = above >= 300 || above >= below
       const maxH = Math.max(0, Math.min(480, placeAbove ? above : below))
 
@@ -343,10 +343,10 @@
 
       // Anchor to the trigger-facing edge so dynamic height changes grow away from the composer.
       if (placeAbove) {
-        setStyle('bottom', (vh - Math.min(bottom, rect.top - gap)) + 'px')
+        setStyle('bottom', aboveBottom + 'px')
         setStyle('top', 'auto')
       } else {
-        setStyle('top', Math.max(edge, rect.bottom + gap) + 'px')
+        setStyle('top', belowTop + 'px')
         setStyle('bottom', 'auto')
       }
     }

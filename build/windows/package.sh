@@ -32,6 +32,18 @@ if [ ! -d electron/node_modules ]; then
     echo "electron/node_modules is missing. Run 'npm ci --ignore-scripts --prefix electron' first." >&2
     exit 1
 fi
+if [ ! -d electron/node_modules/resedit ]; then
+    echo "electron/node_modules/resedit is missing. Run 'npm ci --ignore-scripts --prefix electron' first." >&2
+    exit 1
+fi
+if [ ! -f build/windows/patch-pe.mjs ]; then
+    echo "build/windows/patch-pe.mjs is missing." >&2
+    exit 1
+fi
+if [ ! -f build/windows/Edzet.ico ]; then
+    echo "build/windows/Edzet.ico is missing." >&2
+    exit 1
+fi
 if ! command -v node >/dev/null 2>&1; then
     echo "node is required to stage Electron production dependencies." >&2
     exit 1
@@ -212,7 +224,7 @@ const destModules = path.resolve(process.argv[3]);
 const srcModules = path.join(electronRoot, 'node_modules');
 const pkg = JSON.parse(fs.readFileSync(path.join(electronRoot, 'package.json'), 'utf8'));
 
-const forbidden = new Set(['electron', 'typescript']);
+const forbidden = new Set(['electron', 'typescript', 'resedit', 'pe-library']);
 const queue = Object.keys(pkg.dependencies || {}).map((name) => ({ name, optional: false }));
 const visited = new Set();
 
@@ -317,12 +329,26 @@ for arch in $arches; do
     mv "$out/electron.exe" "$out/Edzet.exe"
     rm -f "$out/resources/default_app.asar"
 
+    node build/windows/patch-pe.mjs \
+        --exe "$out/Edzet.exe" \
+        --icon "build/windows/Edzet.ico" \
+        --version "$version" \
+        --version4 "$version4"
+
     shell_desc=$(file -b "$out/Edzet.exe")
     printf '%s: %s\n' "$name/Edzet.exe" "$shell_desc"
     if ! printf '%s\n' "$shell_desc" | grep -Eqi "$expect"; then
         echo "$name/Edzet.exe is not a Windows $arch executable." >&2
         exit 1
     fi
+
+    node build/windows/patch-pe.mjs --verify \
+        --exe "$out/Edzet.exe" \
+        --expect-icon "build/windows/Edzet.ico" \
+        --expect-version "$version" \
+        --expect-version4 "$version4" \
+        --expect-product "Edzet" \
+        --expect-original-filename "Edzet.exe"
 
     stage_electron_app "$out/resources/app"
 

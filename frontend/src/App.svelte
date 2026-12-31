@@ -41,6 +41,8 @@
   import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
+  import WinTitleBar from './lib/components/WinTitleBar.svelte'
+  import { winTitleBarHeight } from './lib/core/winChrome'
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
@@ -3153,6 +3155,9 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
+  {#if winTitleBarHeight}
+    <WinTitleBar title={studio.folder?.name || studio.project?.name} />
+  {/if}
   <div
     class="workspace-region"
     role="presentation"
@@ -3253,7 +3258,7 @@
                   ondragstart={(id, event) => startEdgeDrag('top', id, event)}
                   ondragend={endDrag}
                   onheightresize={(nextHeight, persist) => {
-                    layout.setEdgeHeight('top', nextHeight, windowHeight, persist)
+                    layout.setEdgeHeight('top', nextHeight, windowHeight - winTitleBarHeight, persist)
                     if (browserFeature.enabled) browserStore.requestBoundsSync()
                   }}
                   onheightreset={() => {
@@ -3608,7 +3613,7 @@
                   ondragstart={(id, event) => startEdgeDrag('bottom', id, event)}
                   ondragend={endDrag}
                   onheightresize={(nextHeight, persist) => {
-                    layout.setEdgeHeight('bottom', nextHeight, windowHeight, persist)
+                    layout.setEdgeHeight('bottom', nextHeight, windowHeight - winTitleBarHeight, persist)
                     if (browserFeature.enabled) browserStore.requestBoundsSync()
                   }}
                   onheightreset={() => {
@@ -4334,7 +4339,7 @@
   .plugin-view { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 240px; margin: 16px;
     border-radius: var(--ui-popup-radius); background: var(--paper); box-shadow: var(--raise-edge); }
   .plugin-view.replace { min-block-size: calc(100% - 32px); }
-  .doc-stage.split .plugin-view { position: sticky; top: 16px; max-block-size: calc(100vh - 140px); }
+  .doc-stage.split .plugin-view { position: sticky; top: 16px; max-block-size: calc(100vh - var(--win-titlebar-h, 0px) - 140px); }
   /* A narrow canvas (docks or chat open) stacks the plugin view under the document. */
   @container canvas (max-width: 760px) {
     .doc-stage.split { grid-template-columns: minmax(0, 1fr); }

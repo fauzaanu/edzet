@@ -263,7 +263,7 @@
     color-scheme: dark;
     position: fixed;
     z-index: var(--ui-popup-layer);
-    inset: 0;
+    inset: var(--win-titlebar-h, 0px) 0 0;
     display: flex;
     flex-direction: column;
     background: var(--shade);

@@ -1,3 +1,4 @@
+import { winTitleBarHeight } from '../core/winChrome'
 import { appearance } from '../appearance/index.svelte'
 import { builtinDockWidthControl, builtinDockWidthId, fileWidthControl, fileWidthId, minPanelWidth, minToolWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
 export { minPanelWidth, minToolWidth, maxPanelWidth }
@@ -145,7 +146,7 @@ function isLeftSlotId(id: unknown): id is LeftSlotId {
 
 export function clampEdgeHostHeight(
   height: number,
-  viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 1000,
+  viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight - winTitleBarHeight : 1000,
   fallback = DEFAULT_BOTTOM_HOST_HEIGHT,
 ): number {
   const safeViewport = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 1000

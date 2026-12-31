@@ -27,6 +27,7 @@
 </script>
 
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import IconButton from '../ui/IconButton.svelte'
   import { deletePosition, repeatsInvocation, type DeleteAnchor } from './deleteAnchor'
   import { t } from '../i18n.svelte'
@@ -76,7 +77,7 @@
         document.documentElement.clientWidth, document.documentElement.clientHeight,
         action ? action.left + action.width / 2 - rect.left : rect.width / 2)
       dialog.style.left = left + 'px'
-      dialog.style.top = top + 'px'
+      dialog.style.top = Math.max(winTitleBarHeight, top) + 'px'
     }
     const observer = anchor && new ResizeObserver(position)
     if (anchor) {
@@ -184,16 +185,18 @@
   dialog {
     inline-size: min(620px, calc(100vw - 32px));
     max-inline-size: calc(100vw - 32px);
-    max-block-size: min(760px, calc(100vh - 48px));
+    max-block-size: min(760px, calc(100vh - var(--win-titlebar-h, 0px) - 48px));
     overflow: hidden;
     box-shadow: var(--raise-dialog);
   }
   dialog[open] {
+    inset-block-start: var(--win-titlebar-h, 0px);
     display: flex;
     flex-direction: column;
     animation: modal-rise 140ms var(--ease);
   }
   dialog[open]::backdrop {
+    inset-block-start: var(--win-titlebar-h, 0px);
     background: var(--overlay);
     backdrop-filter: none;
     animation: modal-fade 140ms var(--ease) both;
@@ -211,11 +214,11 @@
   dialog.anchored[open]::backdrop { animation: none; }
   dialog.wide {
     inline-size: min(800px, calc(100vw - 32px));
-    block-size: min(560px, calc(100vh - 48px));
+    block-size: min(560px, calc(100vh - var(--win-titlebar-h, 0px) - 48px));
   }
   dialog.xl {
     inline-size: min(1080px, calc(100vw - 32px));
-    block-size: min(740px, calc(100vh - 48px));
+    block-size: min(740px, calc(100vh - var(--win-titlebar-h, 0px) - 48px));
   }
 
   .dialog-heading {
@@ -296,6 +299,6 @@
     .dialog-heading { transition: none; }
   }
   @media (max-width: 640px) {
-    dialog.wide, dialog.xl { block-size: calc(100vh - 32px); max-block-size: calc(100vh - 32px); }
+    dialog.wide, dialog.xl { block-size: calc(100vh - var(--win-titlebar-h, 0px) - 32px); max-block-size: calc(100vh - var(--win-titlebar-h, 0px) - 32px); }
   }
 </style>

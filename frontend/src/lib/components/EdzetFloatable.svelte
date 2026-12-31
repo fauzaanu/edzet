@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { onMount, type Snippet } from 'svelte'
   import { GripVertical } from '@lucide/svelte'
   import Button from '../ui/Button.svelte'
@@ -14,7 +15,7 @@
   function place(target = pinned, snap = false) {
     const obstacles = views.filter(v => v.checkVisibility({ visibilityProperty:true }))
       .map(v => v.getBoundingClientRect()).filter(r => r.width && r.height)
-    const next = placeDock({ width:innerWidth, height:innerHeight }, dock.getBoundingClientRect(), obstacles, target, snap)
+    const next = placeDock({ width:innerWidth, height:innerHeight, top:winTitleBarHeight }, dock.getBoundingClientRect(), obstacles, target, snap)
     if (position?.x !== next.x || position.y !== next.y) position = next
   }
   function pin(point?: Point) {
@@ -94,7 +95,7 @@
 <style>
   .floatable {
     position:fixed; inline-size:max-content; display:flex; align-items:center; z-index:var(--z-rail); max-inline-size:calc(100vw - 12px);
-    max-block-size:100vh; padding:3px 4px; border:1px solid var(--line); border-radius:var(--r-full);
+    max-block-size:calc(100vh - var(--win-titlebar-h, 0px)); padding:3px 4px; border:1px solid var(--line); border-radius:var(--r-full);
     background:color-mix(in srgb,var(--elevated) 85%,transparent); backdrop-filter:blur(14px);
     box-shadow:var(--raise-popover); -webkit-app-region:no-drag;
   }

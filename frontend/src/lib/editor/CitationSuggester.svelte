@@ -117,6 +117,7 @@
 </script>
 
 <script lang="ts">
+  import { winTitleBarHeight } from '../core/winChrome'
   import { untrack } from 'svelte'
   import { BookMarked } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
@@ -155,8 +156,8 @@
 
   const left = $derived(Math.max(8, Math.min(rtl ? anchor.x - width : anchor.x, viewportWidth - width - 8)))
   const top = $derived(
-    anchor.bottom + height + 14 <= viewportHeight || anchor.top < height + 14
-      ? Math.min(anchor.bottom + 6, Math.max(8, viewportHeight - height - 8))
+    anchor.bottom + height + 14 <= viewportHeight || anchor.top < winTitleBarHeight + height + 14
+      ? Math.min(anchor.bottom + 6, Math.max(winTitleBarHeight + 8, viewportHeight - height - 8))
       : anchor.top - height - 6,
   )
 
@@ -296,7 +297,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--ui-row-gap);
-    max-block-size: min(260px, calc(100vh - 80px));
+    max-block-size: min(260px, calc(100vh - var(--win-titlebar-h, 0px) - 80px));
     padding: 4px;
     overflow-y: auto;
     overscroll-behavior: contain;
