@@ -331,6 +331,44 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     assert.equal(await page.locator('.masthead #controls-toggle, .masthead-lead').count(), 0)
     assert.equal((await el(left).boundingBox()).width, (await el('.right-rail').boundingBox()).width)
     await assertRowSpacing(page.locator('.left-rail > .rail-button'), 'Left rail')
+    await t.test('Panel layout stacks Projects above Usage in ' + theme, async () => {
+      const items = page.getByRole('menuitem')
+      async function stackFrom(panel, label) {
+        await click(`[data-dock="${panel}"] .panel-layout-btn`)
+        assert.equal(await items.first().innerText(), label)
+        await page.getByRole('menuitem', { name: label, exact: true }).click()
+        await el(split).waitFor()
+        const panels = page.locator('.dock-column [data-dock]')
+        assert.deepEqual(await panels.evaluateAll(nodes => nodes.map(node => node.dataset.dock)), ['files', 'usage'])
+        const [top, bottom] = await boxes('.dock-column [data-dock]')
+        assert.equal(top[0], bottom[0])
+        assert.equal(top[2], bottom[2])
+        assert.ok(top[1] + top[3] <= bottom[1] + 1) // Stacked cells share a 1px border.
+      }
+
+      await stackFrom('files', 'Stack Usage below')
+      await click(usageRail)
+      await stackFrom('usage', 'Stack Projects above')
+      await page.evaluate(() => layout.close('usage'))
+      await stackFrom('files', 'Stack Usage below')
+      for (const edge of ['right', 'bottom', 'top']) {
+        await page.evaluate(edge => layout.dockPanel('usage', edge), edge)
+        await stackFrom('files', 'Stack Usage below')
+      }
+      await page.evaluate(() => {
+        layout.dockPanel('usage', 'right')
+        layout.close('usage')
+        layout.selectRight('chat')
+      })
+      await click('[aria-label="Chat panel layout"]')
+      await page.getByRole('menuitem', { name: 'Stack with Usage', exact: true }).click()
+      assert.deepEqual(await page.evaluate(() => [...layout.rightStack]), ['usage', 'chat'])
+      await page.evaluate(() => {
+        layout.dock('usage', 'left', 'controls', true)
+        layout.close('usage')
+        layout.rightOpen = false
+      })
+    })
     await stable(pins, () => el(usageRail).hover())
     await stable(pins, () => click(usageRail))
     await checkHalo(usageRail)

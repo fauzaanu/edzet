@@ -109,7 +109,7 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
 
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({
-      viewport: { width: 1360, height: 860 },
+      viewport: { width: 1640, height: 982 },
       reducedMotion: 'reduce',
       colorScheme: theme,
       deviceScaleFactor: output ? 2 : 1,
@@ -160,16 +160,20 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
       return studio.projectId === 'solar' && !studio.loading && !studio.switching
     }, null, { timeout: 60000 })
 
-    // Verify all rendered UI icons are Solar icons in default bold-duotone with zero external requests.
-    const initialStats = await page.evaluate(() => {
-      const icons = [...document.querySelectorAll('svg[data-solar-icon]')]
-      const variants = [...new Set(icons.map(el => el.getAttribute('data-solar-variant')))]
-      const empty = icons.filter(el => !el.innerHTML.trim()).length
-      return { count: icons.length, variants, empty }
-    })
-    assert.ok(initialStats.count >= 15, `Expected >= 15 Solar icons on workspace, got ${initialStats.count}`)
-    assert.deepEqual(initialStats.variants, ['bold-duotone'])
-    assert.equal(initialStats.empty, 0, 'Every rendered Solar icon must have non-empty SVG markup')
+    const checkVariant = async expected => {
+      const stats = await page.evaluate(() => {
+        const icons = [...document.querySelectorAll('svg[data-solar-icon]')]
+        return {
+          count: icons.length,
+          variants: [...new Set(icons.map(el => el.getAttribute('data-solar-variant')))],
+          empty: icons.filter(el => !el.innerHTML.trim()).length,
+        }
+      })
+      assert.ok(stats.count >= 15, `Expected >= 15 Solar icons on workspace, got ${stats.count}`)
+      assert.deepEqual(stats.variants, [expected], `Every Solar icon should render as ${expected}`)
+      assert.equal(stats.empty, 0, 'Every rendered Solar icon must have non-empty SVG markup')
+    }
+    await checkVariant('linear')
     assert.deepEqual(externalRequests, [], 'Solar icons must make zero network requests')
 
     // Open docked Appearance tool panel and verify Icon style selector works live with 0px layout shift.
@@ -179,13 +183,22 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
     })
     const dockedSelect = page.locator('#workspace-tool').getByRole('combobox', { name: 'Icon style' })
     await dockedSelect.waitFor()
-    await dockedSelect.getByText('Bold Duotone').waitFor()
+    await dockedSelect.getByText('Linear').waitFor()
     await page.evaluate(() => document.fonts.ready)
 
     for (const [name, count] of [['Theme', 3], ['File browser position', 2]]) {
       const group = page.locator('#workspace-tool').getByRole('radiogroup', { name, exact: true })
       assert.equal(await group.locator('svg[data-solar-icon]').count(), count)
     }
+    const dock = page.locator('#workspace-tool')
+    const shot = async name => {
+      if (output) await page.screenshot({ path: resolve(output, `${theme}-${name}.png`), animations: 'disabled' })
+    }
+    await page.locator('.chat-header').waitFor()
+    await checkSizes(page, 16, 13.5)
+    await shot('docked-linear')
+    await page.setViewportSize({ width: 1360, height: 860 })
+    await page.locator('.chat-header').waitFor({ state: 'hidden' })
     const measureChrome = () => page.evaluate(() => {
       const nodes = [...document.querySelectorAll('.masthead button, .left-rail button, .right-rail button, .document-header, #workspace-tool .setting-row, #workspace-tool .ui-choices button')]
       return nodes.map(el => {
@@ -195,10 +208,11 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
     })
     const baseline = await measureChrome()
 
-    const shot = async name => {
-      if (output) await page.screenshot({ path: resolve(output, `${theme}-${name}.png`), animations: 'disabled' })
-    }
-    await shot('docked-bold-duotone')
+    const menu = page.locator('.ui-select-menu:popover-open')
+    await dockedSelect.click()
+    assert.deepEqual(await menu.getByRole('option').allInnerTexts(), ['Linear', 'Line Duotone', 'Bold Duotone', 'Bold'])
+    await shot('style-menu')
+    await page.keyboard.press('Escape')
 
     for (const [id, label] of [
       ['line-duotone', 'Line Duotone'],
@@ -207,22 +221,30 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
       ['bold-duotone', 'Bold Duotone'],
     ]) {
       await dockedSelect.click()
-      await page.locator('.ui-select-menu:popover-open').getByRole('option', { name: label, exact: true }).click()
+      await menu.getByRole('option', { name: label, exact: true }).click()
       await dockedSelect.getByText(label).waitFor()
-      const state = await page.evaluate(() => {
-        const icons = [...document.querySelectorAll('svg[data-solar-icon]')]
-        return {
-          variants: [...new Set(icons.map(el => el.getAttribute('data-solar-variant')))],
-          empty: icons.filter(el => !el.innerHTML.trim()).length,
-        }
-      })
-      assert.deepEqual(state.variants, [id], `Every visible icon should switch immediately to ${id}`)
-      assert.equal(state.empty, 0)
+      await checkVariant(id)
       assert.deepEqual(await measureChrome(), baseline, `Switching to ${id} must cause 0px layout shift`)
-      if (id !== 'bold-duotone') await shot(`docked-${id}`)
+      if (id !== 'linear') await shot(`docked-${id}`)
     }
 
-    const dock = page.locator('#workspace-tool')
+    // A style change alone must enable Reset and appear in Modified.
+    assert.equal(await dock.locator('.reset-all').isEnabled(), true)
+    const category = dock.getByRole('combobox', { name: 'Appearance category' })
+    await category.click()
+    await menu.getByRole('option', { name: 'Modified (1)', exact: true }).click()
+    await dockedSelect.getByText('Bold Duotone').waitFor()
+    await shot('modified')
+    await dock.getByRole('button', { name: 'Reset all', exact: true }).click()
+    await shot('modified-confirm')
+    await dock.getByRole('button', { name: 'Confirm reset' }).click()
+    await category.getByText('Modified (0)').waitFor()
+    await checkVariant('linear')
+    await shot('modified-reset')
+    await category.click()
+    await menu.getByRole('option', { name: 'All', exact: true }).click()
+    await dockedSelect.getByText('Linear').waitFor()
+    assert.equal(await dock.locator('.reset-all').isDisabled(), true)
     await page.setViewportSize({ width: 1640, height: 940 })
     await page.locator('.chat-header').waitFor()
     await checkSizes(page, 16, 13.5)
@@ -265,14 +287,14 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
     await page.locator('#settings-toggle').click()
     const settingsSelect = page.locator('.settings-view').getByRole('combobox', { name: 'Icon style' })
     await settingsSelect.waitFor()
-    await settingsSelect.getByText('Bold Duotone').waitFor()
+    await settingsSelect.getByText('Linear').waitFor()
     const settings = page.locator('.settings-view')
     await changeSizes(settings, 22, 17)
     assert.deepEqual(await dock.locator('.size-control output').allTextContents(), ['22px', '17px'])
-    await shot('settings-bold-duotone')
+    await shot('settings-linear')
 
     await settingsSelect.click()
-    await page.locator('.ui-select-menu:popover-open').getByRole('option', { name: 'Line Duotone', exact: true }).click()
+    await menu.getByRole('option', { name: 'Line Duotone', exact: true }).click()
     await settingsSelect.getByText('Line Duotone').waitFor()
     await shot('settings-line-duotone')
 
@@ -281,19 +303,19 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
       const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
       return studio.projectId === 'solar' && !studio.loading && !studio.switching
     }, null, { timeout: 60000 })
-    const persisted = await page.evaluate(() => {
-      const icons = [...document.querySelectorAll('svg[data-solar-icon]')]
-      return [...new Set(icons.map(el => el.getAttribute('data-solar-variant')))]
-    })
-    assert.deepEqual(persisted, ['line-duotone'], 'Selected iconVariant must persist cleanly across reload')
+    await checkVariant('line-duotone')
     await page.evaluate(async () => {
       const { layout } = await import('/src/lib/stores/layout.svelte.ts')
       layout.selectTool('appearance')
     })
     await dockedSelect.waitFor()
     assert.deepEqual(await dock.locator('.size-control output').allTextContents(), ['22px', '17px'])
+    await dockedSelect.getByText('Line Duotone').waitFor()
     await dock.locator('.reset-all').click()
     await dock.getByRole('button', { name: 'Confirm reset' }).click()
+    await dockedSelect.getByText('Linear').waitFor()
+    await checkVariant('linear')
+    await shot('reset')
     assert.deepEqual(await dock.locator('.size-control output').allTextContents(), ['16px', '13.5px'])
     await page.locator('.chat-header').waitFor()
     await checkSizes(page, 16, 13.5)

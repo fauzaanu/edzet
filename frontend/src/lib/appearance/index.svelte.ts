@@ -3,6 +3,7 @@ import {
   ICON_VARIANTS,
   iconVariantState,
   isIconVariant,
+  resetIconVariant,
   setIconVariant,
   type IconVariant,
 } from './iconVariant.svelte'
@@ -153,7 +154,10 @@ export const appearance = {
     if (saveTimer !== undefined) save()
   },
   reset(id?: string) {
-    if (!id) dormant.clear()
+    if (!id) {
+      dormant.clear()
+      resetIconVariant()
+    }
     for (const key of id ? [id] : Object.keys(overrides)) apply(key)
     save()
   },

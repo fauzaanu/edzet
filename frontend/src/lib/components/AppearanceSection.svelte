@@ -2,7 +2,7 @@
   import { Button, IconButton, Input, Select, Slider } from '../ui'
   import { onDestroy, tick } from 'svelte'
   import { RotateCcw, Search } from '@lucide/svelte'
-  import { appearance, type Control } from '../appearance/index.svelte'
+  import { appearance, DEFAULT_ICON_VARIANT, type Control } from '../appearance/index.svelte'
   import { appearanceSearchText, primaryCssVar } from '../appearance/tokens'
   import { settings } from '../stores/settings.svelte'
   import AppearanceBasics from './AppearanceBasics.svelte'
@@ -24,6 +24,8 @@
 
   const search = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean))
   const modified = $derived(appearance.modifiedControls)
+  const iconModified = $derived(appearance.iconVariant !== DEFAULT_ICON_VARIANT)
+  const modifiedCount = $derived(modified.length + Number(iconModified))
   const matches = $derived(search.length
     ? controls.filter((_, i) => search.every(term => index[i].includes(term)))
     : section === all ? controls
@@ -134,16 +136,16 @@
     <Select class="section-select" aria-label="Appearance category" value={search.length ? '' : section} onchange={event => select(event.currentTarget.value)}>
       {#if search.length}<option disabled value="">Search results</option>{/if}
       {#each categories as name}
-        <option value={name}>{name}{name === changed ? ' (' + modified.length + ')' : ''}</option>
+        <option value={name}>{name}{name === changed ? ' (' + modifiedCount + ')' : ''}</option>
       {/each}
     </Select>
     {#if section !== changed}
-      {#if confirming && modified.length}
+      {#if confirming && modifiedCount}
         <Button variant="ghost" size="sm" onclick={() => { confirming = false }}>Cancel</Button>
         <Button variant="danger" size="sm" onclick={() => { appearance.reset(); confirming = false }}>Confirm reset</Button>
       {:else}
-        <Button size="sm" class="reset-all" disabled={!modified.length} onclick={() => { confirming = true }} title="Reset all modified design tokens and widths">
-          <RotateCcw size={13} />Reset ({modified.length})
+        <Button size="sm" class="reset-all" disabled={!modifiedCount} onclick={() => { confirming = true }} title="Reset icon style, design tokens and widths">
+          <RotateCcw size={13} />Reset ({modifiedCount})
         </Button>
       {/if}
     {/if}
@@ -155,7 +157,7 @@
   {:else if section === changed}
     <div class="summary">
       <h3>Modified controls</h3>
-      {#if modified.length}
+      {#if modifiedCount}
         {#if confirming}
           <Button variant="ghost" size="sm" onclick={() => { confirming = false }}>Cancel</Button>
           <Button variant="danger" size="sm" onclick={() => { appearance.reset(); confirming = false }}>Confirm reset</Button>
@@ -164,7 +166,11 @@
         {/if}
       {/if}
     </div>
-    {#if !modified.length}<p>All design tokens and layout sizes are at their defaults.</p>{/if}
+    {#if iconModified}
+      <AppearanceBasics iconOnly />
+    {:else if !modifiedCount}
+      <p>Icon style, design tokens and layout sizes are at their defaults.</p>
+    {/if}
   {/if}
   {#if basics}
     <h3>Theme &amp; interface</h3>
@@ -220,6 +226,7 @@
   .tools :global(.reset-all:hover:not(:disabled)) { color: var(--ink); }
   h3 { font-size: var(--fs-13); font-weight: 600; color: var(--ink); margin: 22px 0 8px; }
   .tools + h3 { margin-block-start: 4px; }
+  .summary { margin-block-end: var(--ui-row-gap); }
   .summary h3 { margin: 0; margin-inline-end: auto; }
   p { margin: 0 0 10px; color: var(--muted); font-size: var(--fs-13); }
   .summary + p { margin-top: 12px; }

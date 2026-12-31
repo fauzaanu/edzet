@@ -97,6 +97,8 @@ In Parity view, compare the **360 dp native snapshot** (captured at 3×) with th
 
 Edzet uses [Bits UI](https://bits-ui.com/docs/introduction) 2.24.4 (MIT) for Svelte 5 radio groups, switches, tabs, menus and tooltips. Vite bundles the used code locally. No web fonts, CDN, hosted theme, utility compiler or network request is required. The Chat options dialog remains lazy-loaded. Use direct component imports in startup paths.
 
+Desktop uses **Linear** Solar icons by default. In **Appearance → Icon style**, choose Linear, Line Duotone, Bold Duotone or Bold. Edzet remembers the selection across sessions. Resetting Appearance restores Linear.
+
 ## Token layers
 
 | Layer | Source | How to use it |

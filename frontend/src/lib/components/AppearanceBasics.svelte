@@ -10,11 +10,12 @@
   import FontPicker from './FontPicker.svelte'
 
   let {
-    writing = false, target = '',
+    writing = false, iconOnly = false, target = '',
     onSliderInput = (id, value) => appearance.set(id, value, { deferSave: true }),
     onSliderCommit = appearance.set,
   }: {
     writing?: boolean
+    iconOnly?: boolean
     target?: string
     onSliderInput?: (id: string, value: number) => void
     onSliderCommit?: (id: string, value: number) => void
@@ -77,7 +78,17 @@
   </div>
 {/snippet}
 
-{#if writing}
+{#snippet iconStyle()}
+  <div class="setting-row" data-preference="iconVariant" class:focused={target === 'iconVariant'}>
+    <span class="setting-label">Icon style</span>
+    <Select label="Icon style" value={appearance.iconVariant} options={ICON_VARIANTS}
+      onchange={event => appearance.setIconVariant(event.currentTarget.value as IconVariant)} />
+  </div>
+{/snippet}
+
+{#if iconOnly}
+  <div class="rows">{@render iconStyle()}</div>
+{:else if writing}
   <div class="rows">
     <div class="setting-row" data-preference="dhivehiFontFamily" class:focused={target === 'dhivehiFontFamily'}>
       <span class="setting-label">{t('dhivehiFont')}</span>
@@ -103,11 +114,7 @@
         options={themes.map(id => ({ id, label: t(id), icon: themeIcons[id] }))}
         onchange={theme => { if (!busy && settings.appearance.theme !== theme) void settings.save({ theme }) }} />
     </div>
-    <div class="setting-row" data-preference="iconVariant" class:focused={target === 'iconVariant'}>
-      <span class="setting-label">Icon style</span>
-      <Select label="Icon style" value={appearance.iconVariant} options={ICON_VARIANTS}
-        onchange={event => appearance.setIconVariant(event.currentTarget.value as IconVariant)} />
-    </div>
+    {@render iconStyle()}
     {#each sizes as { id, label, min, max, step, defaultValue, unit } (id)}
       {@const value = appearance.value(id)}
       {@const title = id === 'ui-font-size' ? 'Text size' : label}

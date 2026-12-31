@@ -1996,7 +1996,15 @@
       if (idx > 0) options.push({ id: 'move-up', label: 'Move up' })
       if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
       options.push({ id: 'unstack', label: 'Unstack to column' })
-    } else {
+    }
+
+    // Visible left panels already share this stack or have a “Stack below” choice.
+    if (slotId === 'files' && !layout.leftSlotVisible('usage') && !layout.isDetached('usage')) {
+      options.push({ id: 'open-stack-left:usage', label: 'Stack Usage below' })
+    } else if (slotId === 'usage' && !layout.leftSlotVisible('files') && !layout.isDetached('files')) {
+      options.push({ id: 'open-stack-left:files', label: 'Stack Projects above' })
+    }
+    if (!isStacked) {
       options.push(...leftStackOptions(slotId))
       if (slotId !== 'tools' && layout.tool && !layout.toolStacked) {
         options.push({ id: 'stack-tool-below', label: 'Stack ' + toolDisplayLabel(layout.tool) + ' below' })
@@ -2035,6 +2043,10 @@
       layout.moveLeftInStack(slotId, 1)
     } else if (action === 'unstack') {
       layout.unstackLeft(slotId)
+    } else if (action === 'open-stack-left:usage') {
+      layout.stackLeft('usage', slotId, 'bottom')
+    } else if (action === 'open-stack-left:files') {
+      layout.stackLeft('files', slotId, 'top')
     } else if (action === 'stack-tool-below') {
       layout.stackLeft('tools', slotId, 'bottom')
     } else if (action.startsWith('open-stack-tool:')) {
@@ -2071,6 +2083,9 @@
     }
     if (textDocumentOpen && layout.isRight('outline') && !order.includes('outline') && !candidates.includes('outline') && !layout.isDetached('outline')) {
       candidates.push('outline')
+    }
+    if (layout.panelZone('usage') === 'right' && !order.includes('usage') && !candidates.includes('usage')) {
+      candidates.push('usage')
     }
     for (const candidate of candidates) {
       options.push({ id: 'stack:' + candidate, label: 'Stack with ' + rightViewLabel(candidate) })

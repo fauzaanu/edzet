@@ -1,13 +1,12 @@
-export type IconVariant = 'bold-duotone' | 'line-duotone' | 'linear' | 'bold'
-
-export const DEFAULT_ICON_VARIANT: IconVariant = 'bold-duotone'
-
 export const ICON_VARIANTS = [
-  { id: 'bold-duotone', label: 'Bold Duotone' },
-  { id: 'line-duotone', label: 'Line Duotone' },
   { id: 'linear', label: 'Linear' },
+  { id: 'line-duotone', label: 'Line Duotone' },
+  { id: 'bold-duotone', label: 'Bold Duotone' },
   { id: 'bold', label: 'Bold' },
 ] as const
+
+export type IconVariant = (typeof ICON_VARIANTS)[number]['id']
+export const DEFAULT_ICON_VARIANT: IconVariant = 'linear'
 
 const STORAGE_KEY = 'edzet.appearance.icon-variant.v1'
 const validVariants = new Set<string>(ICON_VARIANTS.map(v => v.id))
