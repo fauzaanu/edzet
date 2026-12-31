@@ -19,13 +19,17 @@ const (
 	cameraActionAlpha     float64 = 0.75
 	cameraTargetAR9x16    float64 = 9.0 / 16.0
 
-	defaultDirectorHoldMs   int64   = 1500
-	directorCursorDwellMs   int64   = 500
-	directorSwitchEaseMs    int64   = 280
-	directorPanEaseMs       int64   = 200
-	defaultSplitTopPane             = "workspace"
-	defaultSplitBottomPane          = "chat"
-	defaultSplitRatio       float64 = 0.58
+	defaultDirectorHoldMs      int64   = 1500
+	directorCursorDwellMs      int64   = 500
+	directorSwitchEaseMs       int64   = 280
+	directorPanEaseMs          int64   = 200
+	smartFocusInactivityHoldMs int64   = 2200
+	smartFocusEaseMs           int64   = 320
+	smartFocusPullbackEaseMs   int64   = 360
+	hudExclusionMarginY        float64 = 0.008
+	defaultSplitTopPane                = "workspace"
+	defaultSplitBottomPane             = "chat"
+	defaultSplitRatio          float64 = 0.58
 )
 
 var defaultPaneRects = map[string][4]float64{
@@ -53,17 +57,18 @@ func GenerateCamera(meta TakeMeta, markers []Marker, aspectRatio string, mode st
 }
 
 // GenerateCameraWithCanvas builds smooth eased camera keyframes honoring full
-// CanvasSpec vertical framing parameters (auto-follow, pane-director, split-stack, fit)
-// and per-segment PaneOverride directives.
+// CanvasSpec vertical framing parameters (auto-follow, pane-director, split-stack, fit),
+// boundary-respecting HTML focus framing, recording HUD exclusion, and per-segment
+// PaneOverride / CustomCropRect directives.
 func GenerateCameraWithCanvas(meta TakeMeta, markers []Marker, canvas CanvasSpec, segments []CutSegment) []CameraKeyframe {
 	mode := canvas.VerticalFraming
 	if mode == "" {
 		mode = FramingAutoFollow
 	}
-	if mode == FramingFit || canvas.AspectRatio != Aspect9x16 {
-		return []CameraKeyframe{
-			{SrcTimeMs: 0, Zoom: 1.0, CX: 0.5, CY: 0.5, EaseMs: 450},
-		}
+	srcW := float64(meta.Capture.Width)
+	srcH := float64(meta.Capture.Height)
+	if srcW <= 0 || srcH <= 0 {
+		srcW, srcH = 16.0, 9.0
 	}
 
 	sorted := make([]Marker, len(markers))
@@ -72,10 +77,14 @@ func GenerateCameraWithCanvas(meta TakeMeta, markers []Marker, canvas CanvasSpec
 		return sorted[i].TMs < sorted[j].TMs
 	})
 
-	srcW := float64(meta.Capture.Width)
-	srcH := float64(meta.Capture.Height)
-	if srcW <= 0 || srcH <= 0 {
-		srcW, srcH = 16.0, 9.0
+	if mode == FramingFit || canvas.AspectRatio != Aspect9x16 {
+		base := []CameraKeyframe{
+			{SrcTimeMs: 0, Zoom: 1.0, CX: 0.5, CY: 0.5, EaseMs: 450},
+		}
+		if hasAnyCustomCrop(segments) {
+			return applySegmentPaneOverrides(base, segments, sorted, canvas, srcW, srcH)
+		}
+		return base
 	}
 
 	var keyframes []CameraKeyframe
@@ -88,7 +97,7 @@ func GenerateCameraWithCanvas(meta TakeMeta, markers []Marker, canvas CanvasSpec
 		keyframes = generateAutoFollowCamera(meta, sorted, srcW, srcH)
 	}
 
-	if hasAnyPaneOverride(segments) {
+	if hasAnySegmentCameraOverride(segments) {
 		keyframes = applySegmentPaneOverrides(keyframes, segments, sorted, canvas, srcW, srcH)
 	}
 	return keyframes
@@ -202,6 +211,23 @@ func generateAutoFollowCamera(meta TakeMeta, sorted []Marker, srcW, srcH float64
 	return keyframes
 }
 
+func canvasSmartHtmlFocus(canvas CanvasSpec) bool {
+	return canvas.SmartHtmlFocus == nil || *canvas.SmartHtmlFocus
+}
+
+func canvasExcludeRecordingHud(canvas CanvasSpec) bool {
+	return canvas.ExcludeRecordingHud == nil || *canvas.ExcludeRecordingHud
+}
+
+func isSmartFocusKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "composer", "form", "dialog", "media", "card":
+		return true
+	default:
+		return false
+	}
+}
+
 func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpec, srcW, srcH float64) []CameraKeyframe {
 	hasLayoutRects := false
 	hasSemanticPane := false
@@ -209,7 +235,8 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 		if len(m.LayoutRects) > 0 {
 			hasLayoutRects = true
 		}
-		if m.Pane != "" || m.Zone != "" || isAIMarkerType(m.Type) {
+		if m.Pane != "" || m.Zone != "" || isAIMarkerType(m.Type) ||
+			m.Type == "browser_focus_rect" || m.Type == "browser_focus_blur" {
 			hasSemanticPane = true
 		}
 	}
@@ -222,6 +249,8 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 	if holdMs <= 0 {
 		holdMs = defaultDirectorHoldMs
 	}
+	smartFocusEnabled := canvasSmartHtmlFocus(canvas)
+	excludeHud := canvasExcludeRecordingHud(canvas)
 
 	currentRects := initialLayoutRects(sorted)
 
@@ -244,33 +273,43 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 		}
 	}
 
-	initCrop := computePaneCropRect(activePane, currentRects, focusX, focusY, srcW, srcH)
+	initCrop := computePaneCropRectWithHud(activePane, currentRects, focusX, focusY, srcW, srcH, excludeHud)
 	initKF := keyframeFromCropRect(0, initCrop, activePane, directorPanEaseMs, srcW, srcH)
 	keyframes := []CameraKeyframe{initKF}
 
 	lastEmitMs := int64(0)
 	lastSwitchMs := int64(0)
 	lastCrop := initCrop
+	lastFocusKind := ""
 	pendingCursorPane := ""
 	pendingCursorSinceMs := int64(-1)
 
-	emitKeyframe := func(tMs int64, crop []float64, pane string, easeMs int64) {
+	var activeFocusRect []float64
+	activeFocusKind := ""
+	activeFocusLastActivityMs := int64(-1)
+
+	emitKeyframe := func(tMs int64, crop []float64, pane string, easeMs int64, focusRect []float64, focusKind string) {
 		if tMs <= 0 {
 			kf := keyframeFromCropRect(0, crop, pane, easeMs, srcW, srcH)
+			kf.FocusRect = normalizeCropSlice(focusRect)
+			kf.FocusKind = focusKind
 			keyframes[0] = kf
 			lastCrop = crop
+			lastFocusKind = focusKind
 			return
 		}
 		if len(keyframes) > 0 {
 			prev := &keyframes[len(keyframes)-1]
 			gap := tMs - prev.SrcTimeMs
 			if gap < cameraMinSpacingMs {
-				if pane != prev.Pane {
-					// Explicit switch right after a previous keyframe: replace if same timestamp,
-					// otherwise let it emit at exact switch time with capped ease.
+				if pane != prev.Pane || focusKind != prev.FocusKind {
 					if gap == 0 {
-						*prev = keyframeFromCropRect(tMs, crop, pane, easeMs, srcW, srcH)
+						kf := keyframeFromCropRect(tMs, crop, pane, easeMs, srcW, srcH)
+						kf.FocusRect = normalizeCropSlice(focusRect)
+						kf.FocusKind = focusKind
+						*prev = kf
 						lastCrop = crop
+						lastFocusKind = focusKind
 						return
 					}
 				} else {
@@ -285,9 +324,32 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 			}
 		}
 		kf := keyframeFromCropRect(tMs, crop, pane, easeMs, srcW, srcH)
+		kf.FocusRect = normalizeCropSlice(focusRect)
+		kf.FocusKind = focusKind
 		keyframes = append(keyframes, kf)
 		lastEmitMs = tMs
 		lastCrop = crop
+		lastFocusKind = focusKind
+	}
+
+	maybePullBackOnInactivity := func(currentTMs int64) {
+		if activePane != "workspace" || len(activeFocusRect) != 4 || activeFocusLastActivityMs < 0 {
+			return
+		}
+		pullbackAt := activeFocusLastActivityMs + smartFocusInactivityHoldMs
+		if currentTMs < pullbackAt {
+			return
+		}
+		if meta.DurationMediaMs > 0 && pullbackAt > meta.DurationMediaMs {
+			return
+		}
+		activeFocusRect = nil
+		activeFocusKind = ""
+		activeFocusLastActivityMs = -1
+		wsCrop := computePaneCropRectWithHud("workspace", currentRects, focusX, focusY, srcW, srcH, excludeHud)
+		if rectDelta(wsCrop, lastCrop) >= 0.01 || lastFocusKind != "" {
+			emitKeyframe(pullbackAt, wsCrop, "workspace", smartFocusPullbackEaseMs, nil, "")
+		}
 	}
 
 	// Re-initialize currentRects from initial state before full forward walk.
@@ -302,6 +364,8 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 			tMs = meta.DurationMediaMs
 		}
 
+		maybePullBackOnInactivity(tMs)
+
 		layoutChanged := false
 		if len(m.LayoutRects) > 0 {
 			layoutChanged = mergeLayoutRects(currentRects, m.LayoutRects)
@@ -312,12 +376,53 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 			focusY = clampFloat(fy, 0, 1)
 		}
 
+		// Handle semantic HTML boundary focus & blur markers inside workspace.
+		if m.Type == "browser_focus_blur" || (m.Type == "browser_focus_rect" && strings.EqualFold(strings.TrimSpace(m.FocusKind), "page")) {
+			if activePane == "workspace" && len(activeFocusRect) == 4 {
+				activeFocusRect = nil
+				activeFocusKind = ""
+				activeFocusLastActivityMs = -1
+				wsCrop := computePaneCropRectWithHud("workspace", currentRects, focusX, focusY, srcW, srcH, excludeHud)
+				emitKeyframe(tMs, wsCrop, "workspace", smartFocusPullbackEaseMs, nil, "")
+			}
+			continue
+		}
+
+		if m.Type == "browser_focus_rect" {
+			if smartFocusEnabled && len(m.Rect) == 4 && isSmartFocusKind(m.FocusKind) {
+				wsCrop := computePaneCropRectWithHud("workspace", currentRects, focusX, focusY, srcW, srcH, excludeHud)
+				focusCrop := computeBoundaryRespectingFocusCrop(wsCrop, m.Rect, srcW, srcH)
+				normFocus := normalizeCropSlice(m.Rect)
+				kind := strings.ToLower(strings.TrimSpace(m.FocusKind))
+				switchedPane := activePane != "workspace"
+				activePane = "workspace"
+				if switchedPane {
+					lastSwitchMs = tMs
+				}
+				pendingCursorPane = ""
+				pendingCursorSinceMs = -1
+				activeFocusRect = normFocus
+				activeFocusKind = kind
+				activeFocusLastActivityMs = tMs
+				if switchedPane || rectDelta(focusCrop, lastCrop) >= 0.015 || lastFocusKind != kind {
+					emitKeyframe(tMs, focusCrop, "workspace", smartFocusEaseMs, normFocus, kind)
+				}
+			}
+			continue
+		}
+
 		pane, hasPane := resolveMarkerPane(m, currentRects)
 		if !hasPane {
 			if layoutChanged {
-				newCrop := computePaneCropRect(activePane, currentRects, focusX, focusY, srcW, srcH)
+				var newCrop []float64
+				if activePane == "workspace" && len(activeFocusRect) == 4 && smartFocusEnabled {
+					wsCrop := computePaneCropRectWithHud("workspace", currentRects, focusX, focusY, srcW, srcH, excludeHud)
+					newCrop = computeBoundaryRespectingFocusCrop(wsCrop, activeFocusRect, srcW, srcH)
+				} else {
+					newCrop = computePaneCropRectWithHud(activePane, currentRects, focusX, focusY, srcW, srcH, excludeHud)
+				}
 				if rectDelta(newCrop, lastCrop) >= 0.015 {
-					emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs)
+					emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs, activeFocusRect, activeFocusKind)
 				}
 			}
 			continue
@@ -326,9 +431,23 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 		if pane == activePane {
 			pendingCursorPane = ""
 			pendingCursorSinceMs = -1
-			newCrop := computePaneCropRect(activePane, currentRects, focusX, focusY, srcW, srcH)
+			if activePane == "workspace" && len(activeFocusRect) == 4 {
+				// Keep smart focus alive while user types or clicks inside the focused element.
+				if m.Type == "typing_start" || m.Type == "typing_end" || m.Type == "click" {
+					activeFocusLastActivityMs = tMs
+				}
+				if layoutChanged {
+					wsCrop := computePaneCropRectWithHud("workspace", currentRects, focusX, focusY, srcW, srcH, excludeHud)
+					newCrop := computeBoundaryRespectingFocusCrop(wsCrop, activeFocusRect, srcW, srcH)
+					if rectDelta(newCrop, lastCrop) >= 0.015 {
+						emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs, activeFocusRect, activeFocusKind)
+					}
+				}
+				continue
+			}
+			newCrop := computePaneCropRectWithHud(activePane, currentRects, focusX, focusY, srcW, srcH, excludeHud)
 			if rectDelta(newCrop, lastCrop) >= cameraDeadzone && tMs-lastEmitMs >= cameraMinSpacingMs {
-				emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs)
+				emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs, nil, "")
 			}
 			continue
 		}
@@ -367,14 +486,28 @@ func generatePaneDirectorCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpe
 			lastSwitchMs = tMs
 			pendingCursorPane = ""
 			pendingCursorSinceMs = -1
-			newCrop := computePaneCropRect(activePane, currentRects, focusX, focusY, srcW, srcH)
-			emitKeyframe(tMs, newCrop, activePane, directorSwitchEaseMs)
+			activeFocusRect = nil
+			activeFocusKind = ""
+			activeFocusLastActivityMs = -1
+			newCrop := computePaneCropRectWithHud(activePane, currentRects, focusX, focusY, srcW, srcH, excludeHud)
+			emitKeyframe(tMs, newCrop, activePane, directorSwitchEaseMs, nil, "")
 		} else if layoutChanged {
-			newCrop := computePaneCropRect(activePane, currentRects, focusX, focusY, srcW, srcH)
+			var newCrop []float64
+			if activePane == "workspace" && len(activeFocusRect) == 4 && smartFocusEnabled {
+				wsCrop := computePaneCropRectWithHud("workspace", currentRects, focusX, focusY, srcW, srcH, excludeHud)
+				newCrop = computeBoundaryRespectingFocusCrop(wsCrop, activeFocusRect, srcW, srcH)
+			} else {
+				newCrop = computePaneCropRectWithHud(activePane, currentRects, focusX, focusY, srcW, srcH, excludeHud)
+			}
 			if rectDelta(newCrop, lastCrop) >= 0.015 {
-				emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs)
+				emitKeyframe(tMs, newCrop, activePane, directorPanEaseMs, activeFocusRect, activeFocusKind)
 			}
 		}
+	}
+
+	// Pull back cleanly to Full Browser if focus was still active and sufficient tail time remains.
+	if meta.DurationMediaMs > 0 {
+		maybePullBackOnInactivity(meta.DurationMediaMs)
 	}
 
 	return keyframes
@@ -390,9 +523,10 @@ func generateSplitStackCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpec)
 		bottomPane = defaultSplitBottomPane
 	}
 
+	excludeHud := canvasExcludeRecordingHud(canvas)
 	currentRects := initialLayoutRects(sorted)
-	topRect := rectSliceForPane(topPane, currentRects)
-	botRect := rectSliceForPane(bottomPane, currentRects)
+	topRect := rectSliceForPaneWithHud(topPane, currentRects, excludeHud)
+	botRect := rectSliceForPaneWithHud(bottomPane, currentRects, excludeHud)
 
 	keyframes := []CameraKeyframe{{
 		SrcTimeMs:       0,
@@ -420,8 +554,8 @@ func generateSplitStackCamera(meta TakeMeta, sorted []Marker, canvas CanvasSpec)
 		if meta.DurationMediaMs > 0 && tMs > meta.DurationMediaMs {
 			tMs = meta.DurationMediaMs
 		}
-		nextTop := rectSliceForPane(topPane, currentRects)
-		nextBot := rectSliceForPane(bottomPane, currentRects)
+		nextTop := rectSliceForPaneWithHud(topPane, currentRects, excludeHud)
+		nextBot := rectSliceForPaneWithHud(bottomPane, currentRects, excludeHud)
 		if rectDelta(nextTop, lastTop) < 0.01 && rectDelta(nextBot, lastBot) < 0.01 {
 			continue
 		}
@@ -468,15 +602,30 @@ func hasAnyPaneOverride(segments []CutSegment) bool {
 	return false
 }
 
-// applySegmentPaneOverrides overlays per-segment PaneOverride directives onto
-// a compiled or generated camera keyframe track.
+func hasAnyCustomCrop(segments []CutSegment) bool {
+	for _, seg := range segments {
+		if len(seg.CustomCropRect) == 4 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAnySegmentCameraOverride(segments []CutSegment) bool {
+	return hasAnyPaneOverride(segments) || hasAnyCustomCrop(segments)
+}
+
+// applySegmentPaneOverrides overlays per-segment CustomCropRect and PaneOverride
+// directives onto a compiled or generated camera keyframe track.
+// CustomCropRect takes priority over PaneOverride and auto-framing.
 func applySegmentPaneOverrides(base []CameraKeyframe, segments []CutSegment, sortedMarkers []Marker, canvas CanvasSpec, srcW, srcH float64) []CameraKeyframe {
-	if !hasAnyPaneOverride(segments) {
+	if !hasAnySegmentCameraOverride(segments) {
 		return base
 	}
 	if srcW <= 0 || srcH <= 0 {
 		srcW, srcH = 16.0, 9.0
 	}
+	excludeHud := canvasExcludeRecordingHud(canvas)
 
 	// Build timeline of layout_rects snapshots from markers (or fall back to default rects).
 	type layoutSnap struct {
@@ -507,14 +656,31 @@ func applySegmentPaneOverrides(base []CameraKeyframe, segments []CutSegment, sor
 
 	// Collect override ranges.
 	type overrideSpan struct {
-		start int64
-		end   int64
-		pane  string
+		start      int64
+		end        int64
+		pane       string
+		customCrop []float64
 	}
+	allowPaneOverrides := canvas.AspectRatio == "" || canvas.AspectRatio == Aspect9x16
 	overrides := make([]overrideSpan, 0)
 	for _, seg := range segments {
+		if seg.Action == ActionCut || seg.SrcEndMs <= seg.SrcStartMs {
+			continue
+		}
+		if crop := normalizeCropSlice(seg.CustomCropRect); len(crop) == 4 {
+			overrides = append(overrides, overrideSpan{
+				start:      seg.SrcStartMs,
+				end:        seg.SrcEndMs,
+				pane:       "custom",
+				customCrop: crop,
+			})
+			continue
+		}
+		if !allowPaneOverrides {
+			continue
+		}
 		p := normalizePaneOverride(seg.PaneOverride)
-		if p == "" || seg.Action == ActionCut || seg.SrcEndMs <= seg.SrcStartMs {
+		if p == "" {
 			continue
 		}
 		overrides = append(overrides, overrideSpan{
@@ -558,10 +724,12 @@ func applySegmentPaneOverrides(base []CameraKeyframe, segments []CutSegment, sor
 	for _, ov := range overrides {
 		rects := rectsAt(ov.start)
 		var kf CameraKeyframe
-		switch ov.pane {
-		case "full":
+		switch {
+		case len(ov.customCrop) == 4:
+			kf = keyframeFromCropRect(ov.start, ov.customCrop, "custom", directorSwitchEaseMs, srcW, srcH)
+		case ov.pane == "full":
 			kf = keyframeFromCropRect(ov.start, []float64{0, 0, 1, 1}, "full", directorSwitchEaseMs, srcW, srcH)
-		case FramingSplitStack:
+		case ov.pane == FramingSplitStack:
 			kf = CameraKeyframe{
 				SrcTimeMs:       ov.start,
 				Zoom:            1.0,
@@ -569,14 +737,14 @@ func applySegmentPaneOverrides(base []CameraKeyframe, segments []CutSegment, sor
 				CY:              0.5,
 				EaseMs:          directorSwitchEaseMs,
 				Pane:            FramingSplitStack,
-				SplitTopRect:    rectSliceForPane(topPane, rects),
-				SplitBottomRect: rectSliceForPane(botPane, rects),
+				SplitTopRect:    rectSliceForPaneWithHud(topPane, rects, excludeHud),
+				SplitBottomRect: rectSliceForPaneWithHud(botPane, rects, excludeHud),
 			}
 		default:
-			r := rectSliceForPane(ov.pane, rects)
+			r := rectSliceForPaneWithHud(ov.pane, rects, excludeHud)
 			fx := r[0] + r[2]*0.5
 			fy := r[1] + r[3]*0.5
-			crop := computePaneCropRect(ov.pane, rects, fx, fy, srcW, srcH)
+			crop := computePaneCropRectWithHud(ov.pane, rects, fx, fy, srcW, srcH, excludeHud)
 			kf = keyframeFromCropRect(ov.start, crop, ov.pane, directorSwitchEaseMs, srcW, srcH)
 		}
 		out = append(out, kf)
@@ -634,17 +802,21 @@ func mergeLayoutRects(dst map[string][4]float64, src map[string][4]float64) bool
 	changed := false
 	for rawKey, r := range src {
 		norm := normalizeRect4(r)
-		if norm[2] <= 0.02 || norm[3] <= 0.02 {
-			continue
-		}
 		rawLower := strings.ToLower(strings.TrimSpace(rawKey))
 		if rawLower == "" {
 			continue
 		}
-		// Keep "composer" under its own key so the small composer textarea rect
-		// never overwrites the full "chat" pane bounds.
+		minH := 0.02
+		if rawLower == "hud" {
+			minH = 0.008
+		}
+		if norm[2] <= 0.02 || norm[3] <= minH {
+			continue
+		}
+		// Keep "composer" and "hud" under their own keys so neither overwrites
+		// the full pane bounds.
 		key := rawLower
-		if rawLower != "composer" {
+		if rawLower != "composer" && rawLower != "hud" {
 			if normKey := normalizePaneName(rawLower); normKey != "" {
 				key = normKey
 			}
@@ -753,24 +925,59 @@ func markerFocusPoint(m Marker) (float64, float64, bool) {
 }
 
 func rectSliceForPane(pane string, rects map[string][4]float64) []float64 {
+	return rectSliceForPaneWithHud(pane, rects, false)
+}
+
+func rectSliceForPaneWithHud(pane string, rects map[string][4]float64, excludeHud bool) []float64 {
+	var out []float64
 	if r, ok := rects[pane]; ok && r[2] > 0.02 && r[3] > 0.02 {
-		return []float64{r[0], r[1], r[2], r[3]}
+		out = []float64{r[0], r[1], r[2], r[3]}
+	} else if r, ok := defaultPaneRects[pane]; ok {
+		out = []float64{r[0], r[1], r[2], r[3]}
+	} else {
+		out = []float64{0, 0, 1, 1}
 	}
-	if r, ok := defaultPaneRects[pane]; ok {
-		return []float64{r[0], r[1], r[2], r[3]}
+	if excludeHud && pane == "workspace" {
+		out = applyHudExclusionToWorkspace(out, rects)
 	}
-	return []float64{0, 0, 1, 1}
+	return out
+}
+
+// applyHudExclusionToWorkspace clamps the workspace bottom edge cleanly above
+// Edzet's bottom recording HUD pill when layoutRects["hud"] sits in the bottom
+// 15% of the window and overlaps workspace horizontally.
+func applyHudExclusionToWorkspace(ws []float64, rects map[string][4]float64) []float64 {
+	if len(ws) != 4 {
+		return ws
+	}
+	hud, ok := rects["hud"]
+	if !ok || hud[2] <= 0.01 || hud[3] <= 0.005 {
+		return ws
+	}
+	if hud[1] < 0.85 {
+		return ws
+	}
+	if hud[0] >= ws[0]+ws[2] || hud[0]+hud[2] <= ws[0] {
+		return ws
+	}
+	maxBottom := hud[1] - hudExclusionMarginY
+	if maxBottom <= ws[1]+0.10 {
+		return ws
+	}
+	if ws[1]+ws[3] > maxBottom {
+		return normalizeCropSlice([]float64{ws[0], ws[1], ws[2], maxBottom - ws[1]})
+	}
+	return ws
 }
 
 // computePaneCropRect returns the full normalized [x, y, w, h] bounds of the
 // target pane for 9:16 portrait video without bleeding into neighboring panes.
-// Wide/landscape panes (such as workspace/browser) keep their full width and
-// height so contain-fit rendering shows 100% of the browser UI and text boxes
-// with zero horizontal clipping and no cursor-driven horizontal jitter, while
-// naturally portrait panes (chat, extension, projects) morph tall to fill the
-// 9:16 card uncropped.
-func computePaneCropRect(pane string, rects map[string][4]float64, _, _, srcW, srcH float64) []float64 {
-	r := rectSliceForPane(pane, rects)
+func computePaneCropRect(pane string, rects map[string][4]float64, fx, fy, srcW, srcH float64) []float64 {
+	return computePaneCropRectWithHud(pane, rects, fx, fy, srcW, srcH, true)
+}
+
+func computePaneCropRectWithHud(pane string, rects map[string][4]float64, _, _, srcW, srcH float64, excludeHud bool) []float64 {
+	r := rectSliceForPaneWithHud(pane, rects, excludeHud)
 	rx, ry, rw, rh := r[0], r[1], r[2], r[3]
 	if srcW <= 0 || srcH <= 0 {
 		srcW, srcH = 16.0, 9.0
@@ -783,6 +990,77 @@ func computePaneCropRect(pane string, rects map[string][4]float64, _, _, srcW, s
 	}
 
 	return normalizeCropSlice([]float64{rx, ry, rw, rh})
+}
+
+// computeBoundaryRespectingFocusCrop computes a 9:16-friendly crop inside wsRect
+// that GUARANTEES 100% of containerRect (plus 4% horizontal breathing margin on
+// each side when workspace width permits) stays completely inside the frame,
+// positioning containerRect in the lower-middle third (~60% breathing context
+// above it so previews/results above a prompt composer remain visible).
+func computeBoundaryRespectingFocusCrop(wsRect []float64, containerRect []float64, srcW, srcH float64) []float64 {
+	ws := normalizeCropSlice(wsRect)
+	if len(ws) != 4 || len(containerRect) != 4 {
+		return ws
+	}
+	if srcW <= 0 || srcH <= 0 {
+		srcW, srcH = 16.0, 9.0
+	}
+	wx, wy, ww, wh := ws[0], ws[1], ws[2], ws[3]
+
+	// Clamp containerRect cleanly within workspace bounds.
+	left := clampFloat(containerRect[0], wx, wx+ww)
+	top := clampFloat(containerRect[1], wy, wy+wh)
+	right := clampFloat(containerRect[0]+containerRect[2], left, wx+ww)
+	bottom := clampFloat(containerRect[1]+containerRect[3], top, wy+wh)
+	cw := right - left
+	ch := bottom - top
+	if cw <= 0.01 || ch <= 0.01 {
+		return ws
+	}
+
+	marginX := 0.04 * ww
+	marginY := 0.04 * wh
+	minCropW := math.Min(ww, math.Max(0.28*ww, 0.14))
+	cropW := clampFloat(cw+2.0*marginX, minCropW, ww)
+	if cropW < cw {
+		cropW = math.Min(ww, cw)
+	}
+
+	idealCropH := cropW * srcW / (cameraTargetAR9x16 * srcH)
+	minCropH := math.Min(wh, ch+2.0*marginY)
+	if minCropH < ch {
+		minCropH = math.Min(wh, ch)
+	}
+	cropH := clampFloat(idealCropH, minCropH, wh)
+
+	// Center horizontally on containerRect and enforce 100% horizontal containment.
+	cropX := (left + cw*0.5) - cropW*0.5
+	cropX = clampFloat(cropX, wx, wx+ww-cropW)
+	if cropX > left {
+		cropX = left
+	}
+	if cropX+cropW < right {
+		cropX = right - cropW
+	}
+	cropX = clampFloat(cropX, wx, wx+ww-cropW)
+
+	// Position vertically with ~60% breathing context ABOVE containerRect
+	// (lower-middle third) and enforce 100% vertical containment.
+	extraY := cropH - ch
+	if extraY < 0 {
+		extraY = 0
+	}
+	cropY := top - 0.60*extraY
+	cropY = clampFloat(cropY, wy, wy+wh-cropH)
+	if cropY > top {
+		cropY = top
+	}
+	if cropY+cropH < bottom {
+		cropY = bottom - cropH
+	}
+	cropY = clampFloat(cropY, wy, wy+wh-cropH)
+
+	return normalizeCropSlice([]float64{cropX, cropY, cropW, cropH})
 }
 
 func keyframeFromCropRect(tMs int64, crop []float64, pane string, easeMs int64, srcW, srcH float64) CameraKeyframe {

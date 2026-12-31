@@ -46,6 +46,19 @@ type electronTrayAction struct {
 	Action string `json:"action"`
 }
 
+type electronBrowserFocusRect struct {
+	Type       string    `json:"type"`
+	Pane       string    `json:"pane,omitempty"`
+	Rect       []float64 `json:"rect,omitempty"`
+	TargetRect []float64 `json:"targetRect,omitempty"`
+	FocusKind  string    `json:"focusKind,omitempty"`
+	Label      string    `json:"label,omitempty"`
+}
+
+type electronRecordingTelemetryParams struct {
+	Active bool `json:"active"`
+}
+
 // RecorderService exposes Edzet's screen recorder to the desktop frontend,
 // strictly behind CoreGate.
 type RecorderService struct {
@@ -110,6 +123,78 @@ func AttachRecorderShell(svc *RecorderService, shell RecorderShellBridge) {
 		}
 		svc.handleTrayAction(strings.TrimSpace(payload.Action))
 	})
+
+	shell.HandleNotification("browser.recordingFocusRect", func(raw json.RawMessage) {
+		if mgr == nil || !mgr.IsRecording() {
+			return
+		}
+		var payload electronBrowserFocusRect
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		markerType := strings.TrimSpace(payload.Type)
+		if markerType != "browser_focus_rect" && markerType != "browser_focus_blur" {
+			return
+		}
+		pane := strings.TrimSpace(payload.Pane)
+		if pane == "" {
+			pane = "workspace"
+		}
+		var rect []float64
+		if len(payload.Rect) == 4 {
+			rect = append([]float64(nil), payload.Rect...)
+		}
+		var targetRect []float64
+		if len(payload.TargetRect) == 4 {
+			targetRect = append([]float64(nil), payload.TargetRect...)
+		}
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:        "go",
+			Type:       markerType,
+			Zone:       "workspace",
+			Pane:       pane,
+			Rect:       rect,
+			TargetRect: targetRect,
+			FocusKind:  strings.TrimSpace(payload.FocusKind),
+			Label:      strings.TrimSpace(payload.Label),
+		})
+	})
+}
+
+var (
+	recordingTelemetryMu    sync.Mutex
+	recordingTelemetryState = map[RecorderShellBridge]bool{}
+)
+
+// SyncRecorderBrowserTelemetry toggles Electron's lightweight, debugger-free
+// browser semantic HTML focus telemetry strictly ON while recording is active
+// and strictly OFF on pause/stop/cancel/close.
+func SyncRecorderBrowserTelemetry(shell RecorderShellBridge, active bool) {
+	if shell == nil || !shell.Connected() {
+		return
+	}
+	recordingTelemetryMu.Lock()
+	prev, known := recordingTelemetryState[shell]
+	if active {
+		if known && prev {
+			recordingTelemetryMu.Unlock()
+			return
+		}
+		recordingTelemetryState[shell] = true
+	} else {
+		if !known || !prev {
+			recordingTelemetryMu.Unlock()
+			return
+		}
+		delete(recordingTelemetryState, shell)
+	}
+	recordingTelemetryMu.Unlock()
+
+	go func(bridge RecorderShellBridge, enabled bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = bridge.Call(ctx, "browser.setRecordingTelemetryEnabled", electronRecordingTelemetryParams{Active: enabled}, nil)
+	}(shell, active)
 }
 
 // SyncRecorderTray sends the current recording state to the Electron native
@@ -127,6 +212,7 @@ func SyncRecorderTray(shell RecorderShellBridge, st recorder.RecorderState) {
 		ElapsedMs:   st.ElapsedMs,
 		MarkerCount: st.MarkerCount,
 	})
+	SyncRecorderBrowserTelemetry(shell, st.State == recorder.StateRecording)
 }
 
 // TapRecorderAIRunMarker records Go-side AI run lifecycle markers with zero

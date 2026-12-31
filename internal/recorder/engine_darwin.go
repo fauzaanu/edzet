@@ -4,7 +4,7 @@ package recorder
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=15.0
-#cgo LDFLAGS: -framework Foundation -framework AppKit -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreImage -framework Metal -framework AVFoundation -framework ScreenCaptureKit -framework AudioToolbox -framework Security
+#cgo LDFLAGS: -framework Foundation -framework AppKit -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreText -framework CoreImage -framework Metal -framework AVFoundation -framework ScreenCaptureKit -framework AudioToolbox -framework Security
 
 #include "engine_darwin.h"
 #include <stdlib.h>

@@ -826,3 +826,298 @@ func TestCameraPaneDirectorFullWorkspaceAndPortraitPanes(t *testing.T) {
 	checkRect("chat", EvalCameraState(kfs, 3200).CropRect, layout["chat"])
 	checkRect("extension", EvalCameraState(kfs, 6200).CropRect, layout["extension"])
 }
+
+func TestCameraSmartHtmlFocusBoundaryAndPullback(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_htmlfocus",
+		DurationMediaMs: 12000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	layout := map[string][4]float64{
+		"projects":  {0.00, 0.00, 0.14, 1.00},
+		"workspace": {0.14, 0.00, 0.60, 1.00},
+		"chat":      {0.74, 0.00, 0.26, 1.00},
+	}
+	// Prompt composer card inside workspace: x=[0.26..0.60], y=[0.70..0.84]
+	composerRect := []float64{0.26, 0.70, 0.34, 0.14}
+	// Modal dialog inside workspace: x=[0.30..0.56], y=[0.28..0.62]
+	dialogRect := []float64{0.30, 0.28, 0.26, 0.34}
+
+	markers := []Marker{
+		{Seq: 1, TMs: 0, Type: "layout_rects", LayoutRects: layout},
+		{Seq: 2, TMs: 100, Type: "click", Pane: "workspace", X: ptrFloat(0.40), Y: ptrFloat(0.50)},
+		{Seq: 3, TMs: 1000, Type: "browser_focus_rect", Pane: "workspace", Rect: composerRect, TargetRect: []float64{0.28, 0.72, 0.24, 0.08}, FocusKind: "composer", Label: "form"},
+		// Explicit blur/submit at 2500ms -> smooth pullback to Full Browser!
+		{Seq: 4, TMs: 2500, Type: "browser_focus_blur", Pane: "workspace", FocusKind: "page", Label: "submit"},
+		// Dialog focus at 5000ms with NO explicit blur -> must pull back after ~2.2s inactivity (~7200ms)!
+		{Seq: 5, TMs: 5000, Type: "browser_focus_rect", Pane: "workspace", Rect: dialogRect, TargetRect: dialogRect, FocusKind: "dialog", Label: "dialog"},
+	}
+
+	canvas := CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingPaneDirector,
+		DirectorHoldMs:  1500,
+	}
+	kfs := GenerateCameraWithCanvas(meta, markers, canvas, nil)
+
+	// 1. Composer focus at 1600ms: 100% of composerRect must remain inside CropRect with breathing margin.
+	stComposer := EvalCameraState(kfs, 1600)
+	if stComposer.Pane != "workspace" || stComposer.FocusKind != "composer" || len(stComposer.FocusRect) != 4 {
+		t.Fatalf("expected workspace composer focus state at 1600ms, got %+v", stComposer)
+	}
+	cr := stComposer.CropRect
+	if len(cr) != 4 {
+		t.Fatalf("missing CropRect on composer keyframe: %+v", stComposer)
+	}
+	if cr[0] > composerRect[0]+1e-6 || cr[0]+cr[2] < composerRect[0]+composerRect[2]-1e-6 {
+		t.Fatalf("composer clipped horizontally! crop=%v container=%v", cr, composerRect)
+	}
+	if cr[1] > composerRect[1]+1e-6 || cr[1]+cr[3] < composerRect[1]+composerRect[3]-1e-6 {
+		t.Fatalf("composer clipped vertically! crop=%v container=%v", cr, composerRect)
+	}
+	if cr[2] >= layout["workspace"][2]-0.01 {
+		t.Fatalf("expected focused zoom tighter than full workspace width %.3f, got %.3f", layout["workspace"][2], cr[2])
+	}
+
+	// 2. Pullback on submit/blur at 2500ms -> back to Full Browser by 3100ms!
+	stAfterBlur := EvalCameraState(kfs, 3100)
+	if stAfterBlur.FocusKind != "" || math.Abs(stAfterBlur.CropRect[2]-layout["workspace"][2]) > 1e-4 {
+		t.Fatalf("expected pullback to full workspace after blur at 3100ms, got %+v", stAfterBlur)
+	}
+
+	// 3. Dialog focus at 5600ms -> 100% of dialogRect inside CropRect, strictly tighter than full workspace.
+	stDialog := EvalCameraState(kfs, 5600)
+	if stDialog.FocusKind != "dialog" || len(stDialog.CropRect) != 4 {
+		t.Fatalf("expected dialog focus at 5600ms, got %+v", stDialog)
+	}
+	dc := stDialog.CropRect
+	if dc[0] > dialogRect[0]+1e-6 || dc[0]+dc[2] < dialogRect[0]+dialogRect[2]-1e-6 ||
+		dc[1] > dialogRect[1]+1e-6 || dc[1]+dc[3] < dialogRect[1]+dialogRect[3]-1e-6 {
+		t.Fatalf("dialog clipped! crop=%v container=%v", dc, dialogRect)
+	}
+
+	// 4. Inactivity pullback after 5000 + 2200 = 7200ms -> Full Browser by 8000ms!
+	stAfterIdle := EvalCameraState(kfs, 8000)
+	if stAfterIdle.FocusKind != "" || math.Abs(stAfterIdle.CropRect[2]-layout["workspace"][2]) > 1e-4 {
+		t.Fatalf("expected inactivity pullback to full workspace by 8000ms, got %+v", stAfterIdle)
+	}
+
+	// 5. SmartHtmlFocus=false disables HTML focus zoom and keeps full workspace throughout.
+	canvasOff := canvas
+	canvasOff.SmartHtmlFocus = boolPtr(false)
+	kfsOff := GenerateCameraWithCanvas(meta, markers, canvasOff, nil)
+	stOff := EvalCameraState(kfsOff, 1600)
+	if stOff.FocusKind != "" || math.Abs(stOff.CropRect[2]-layout["workspace"][2]) > 1e-4 {
+		t.Fatalf("expected SmartHtmlFocus=false to keep full workspace, got %+v", stOff)
+	}
+}
+
+func TestCameraRecordingHudExclusion(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_hud",
+		DurationMediaMs: 6000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	// Bottom recording HUD pill sits at y=0.92 (bottom 8% of window) overlapping workspace.
+	layout := map[string][4]float64{
+		"projects":  {0.00, 0.00, 0.14, 1.00},
+		"workspace": {0.14, 0.00, 0.60, 1.00},
+		"chat":      {0.74, 0.00, 0.26, 1.00},
+		"hud":       {0.34, 0.92, 0.22, 0.045},
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 0, Type: "layout_rects", LayoutRects: layout},
+		{Seq: 2, TMs: 200, Type: "click", Pane: "workspace", X: ptrFloat(0.42), Y: ptrFloat(0.50)},
+	}
+
+	// Default (ExcludeRecordingHud == nil => true): workspace bottom clamped strictly above hud.y - 0.008.
+	kfs := GenerateCameraWithCanvas(meta, markers, CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingPaneDirector,
+	}, nil)
+	wsCrop := EvalCameraState(kfs, 500).CropRect
+	if len(wsCrop) != 4 {
+		t.Fatalf("expected workspace CropRect, got %+v", kfs)
+	}
+	maxExpectedBottom := layout["hud"][1] - hudExclusionMarginY
+	if wsCrop[1]+wsCrop[3] > maxExpectedBottom+1e-4 {
+		t.Fatalf("workspace crop bottom %.4f was NOT clamped above HUD %.4f", wsCrop[1]+wsCrop[3], maxExpectedBottom)
+	}
+
+	// Split-Stack top pane (workspace) also excludes HUD.
+	splitKFs := GenerateCameraWithCanvas(meta, markers, CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingSplitStack,
+		SplitTopPane:    "workspace",
+		SplitBottomPane: "chat",
+	}, nil)
+	topRect := splitKFs[0].SplitTopRect
+	if topRect[1]+topRect[3] > maxExpectedBottom+1e-4 {
+		t.Fatalf("split-stack workspace topRect %.4f did not exclude HUD %.4f", topRect[1]+topRect[3], maxExpectedBottom)
+	}
+
+	// Explicit ExcludeRecordingHud = false keeps full workspace height (1.0).
+	kfsNoExcl := GenerateCameraWithCanvas(meta, markers, CanvasSpec{
+		AspectRatio:         Aspect9x16,
+		VerticalFraming:     FramingPaneDirector,
+		ExcludeRecordingHud: boolPtr(false),
+	}, nil)
+	wsFull := EvalCameraState(kfsNoExcl, 500).CropRect
+	if math.Abs((wsFull[1]+wsFull[3])-1.0) > 1e-4 {
+		t.Fatalf("expected ExcludeRecordingHud=false to keep full height 1.0, got %v", wsFull)
+	}
+}
+
+func TestSegmentCustomCropRectOverridesAutoFraming(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_customcrop",
+		DurationMediaMs: 9000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	customBox := []float64{0.25, 0.15, 0.40, 0.50}
+	cuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	cuts.Canvas.AspectRatio = Aspect9x16
+	cuts.Canvas.VerticalFraming = FramingPaneDirector
+	cuts.Segments = []CutSegment{
+		{ID: "s1", SrcStartMs: 0, SrcEndMs: 3000, Action: ActionKeep, Speed: 1.0},
+		{ID: "s2", SrcStartMs: 3000, SrcEndMs: 6000, Action: ActionKeep, Speed: 1.0, PaneOverride: "chat", CustomCropRect: customBox},
+		{ID: "s3", SrcStartMs: 6000, SrcEndMs: 9000, Action: ActionKeep, Speed: 1.0},
+	}
+
+	norm, err := ValidateAndNormalizeCuts(cuts, meta.DurationMediaMs)
+	if err != nil {
+		t.Fatalf("ValidateAndNormalizeCuts: %v", err)
+	}
+	if len(norm.Segments[1].CustomCropRect) != 4 || math.Abs(norm.Segments[1].CustomCropRect[0]-0.25) > 1e-4 {
+		t.Fatalf("CustomCropRect did not survive ValidateAndNormalizeCuts: %+v", norm.Segments[1])
+	}
+
+	plan, err := CompileEDLWithMarkers(cuts, meta, nil, Aspect9x16, 60)
+	if err != nil {
+		t.Fatalf("CompileEDLWithMarkers: %v", err)
+	}
+	stCustom := EvalCameraState(plan.Camera, 4500)
+	if stCustom.Pane != "custom" || len(stCustom.CropRect) != 4 {
+		t.Fatalf("expected custom crop state at 4500ms, got %+v", stCustom)
+	}
+	for i := range 4 {
+		if math.Abs(stCustom.CropRect[i]-customBox[i]) > 1e-4 {
+			t.Fatalf("expected verbatim CustomCropRect %v, got %v", customBox, stCustom.CropRect)
+		}
+	}
+
+	// CustomCropRect also works in 16:9 exports!
+	cuts16x9 := cuts
+	cuts16x9.Canvas.AspectRatio = Aspect16x9
+	plan16x9, err := CompileEDLWithMarkers(cuts16x9, meta, nil, Aspect16x9, 60)
+	if err != nil {
+		t.Fatalf("CompileEDLWithMarkers 16:9: %v", err)
+	}
+	st16x9 := EvalCameraState(plan16x9.Camera, 4500)
+	if st16x9.Pane != "custom" || len(st16x9.CropRect) != 4 || math.Abs(st16x9.CropRect[2]-0.40) > 1e-4 {
+		t.Fatalf("expected CustomCropRect to apply in 16:9 too, got %+v", st16x9)
+	}
+}
+
+func TestOutroSpecValidationEDLAndSizeEstimate(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_outro",
+		DurationMediaMs: 10000,
+		RawBytes:        15 * 1024 * 1024,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60, DesktopAudio: true},
+	}
+	ff := FFmpegInfo{
+		Available: true,
+		Path:      "/usr/bin/ffmpeg",
+		Encoders:  map[string]bool{"libx264": true, "aac": true},
+	}
+
+	baseCuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	baseEst, err := EstimateExportForTakeWithMarkers(meta, baseCuts, nil, ExportRequest{
+		TakeID:  meta.TakeID,
+		Format:  ExportFormatMP4,
+		Codec:   ExportCodecH264,
+		Quality: "balanced",
+	}, ff)
+	if err != nil {
+		t.Fatalf("base EstimateExport: %v", err)
+	}
+
+	variants := []string{
+		OutroVariantEmeraldBloom,
+		OutroVariantMinimalStamp,
+		OutroVariantSplitReveal,
+		OutroVariantSpotlightGlow,
+		OutroVariantGlassPill,
+	}
+	themes := []string{OutroThemeBackdrop, OutroThemeLight, OutroThemeDark}
+
+	for idx, variant := range variants {
+		cuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+		cuts.Canvas.Outro = &OutroSpec{
+			Enabled:    true,
+			Variant:    variant,
+			DurationMs: 2400,
+			Theme:      themes[idx%len(themes)],
+			Title:      "", // defaults to "Made with Edzet"
+			Subtitle:   "edzet.com",
+		}
+		norm, err := ValidateAndNormalizeCuts(cuts, meta.DurationMediaMs)
+		if err != nil {
+			t.Fatalf("variant %s validation failed: %v", variant, err)
+		}
+		if norm.Canvas.Outro.Title != "Made with Edzet" || norm.Canvas.Outro.DurationMs != 2400 {
+			t.Fatalf("unexpected normalized outro for %s: %+v", variant, norm.Canvas.Outro)
+		}
+
+		plan, err := CompileEDLWithMarkers(cuts, meta, nil, Aspect16x9, 60)
+		if err != nil {
+			t.Fatalf("CompileEDLWithMarkers(%s): %v", variant, err)
+		}
+		if plan.Outro == nil || plan.OutroDurationMs != 2400 || plan.TotalOutMs != 12400 {
+			t.Fatalf("expected TotalOutMs=12400 with OutroDurationMs=2400 for %s, got %+v", variant, plan)
+		}
+
+		est, err := EstimateExportForTakeWithMarkers(meta, cuts, nil, ExportRequest{
+			TakeID:  meta.TakeID,
+			Format:  ExportFormatMP4,
+			Codec:   ExportCodecH264,
+			Quality: "balanced",
+		}, ff)
+		if err != nil {
+			t.Fatalf("EstimateExport(%s): %v", variant, err)
+		}
+		if est.DurationMs != 12400 || est.EstimatedBytes <= baseEst.EstimatedBytes {
+			t.Fatalf("expected outro to increase DurationMs (%d) and EstimatedBytes (%d > %d)",
+				est.DurationMs, est.EstimatedBytes, baseEst.EstimatedBytes)
+		}
+	}
+
+	// Duration clamping (500 -> 1500, 9999 -> 4000) and empty subtitle preserved.
+	clampedCuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	clampedCuts.Canvas.Outro = &OutroSpec{Enabled: true, Variant: OutroVariantGlassPill, DurationMs: 500, Subtitle: ""}
+	nLow, err := ValidateAndNormalizeCuts(clampedCuts, meta.DurationMediaMs)
+	if err != nil || nLow.Canvas.Outro.DurationMs != MinOutroDurationMs || nLow.Canvas.Outro.Subtitle != "" {
+		t.Fatalf("expected low clamp to %d with empty subtitle, got (%+v, %v)", MinOutroDurationMs, nLow.Canvas.Outro, err)
+	}
+	clampedCuts.Canvas.Outro.DurationMs = 9999
+	nHigh, err := ValidateAndNormalizeCuts(clampedCuts, meta.DurationMediaMs)
+	if err != nil || nHigh.Canvas.Outro.DurationMs != MaxOutroDurationMs {
+		t.Fatalf("expected high clamp to %d, got (%+v, %v)", MaxOutroDurationMs, nHigh.Canvas.Outro, err)
+	}
+
+	// Invalid variant / theme rejected.
+	bad := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	bad.Canvas.Outro = &OutroSpec{Enabled: true, Variant: "invalid-variant"}
+	if _, err := ValidateAndNormalizeCuts(bad, meta.DurationMediaMs); err == nil {
+		t.Fatal("expected error for unsupported outro variant")
+	}
+	bad.Canvas.Outro = &OutroSpec{Enabled: true, Variant: OutroVariantEmeraldBloom, Theme: "neon"}
+	if _, err := ValidateAndNormalizeCuts(bad, meta.DurationMediaMs); err == nil {
+		t.Fatal("expected error for unsupported outro theme")
+	}
+}

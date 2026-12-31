@@ -358,3 +358,144 @@ func TestDarwinStartCaptureInitializesCoreGraphicsWithoutNSApp(t *testing.T) {
 		t.Fatalf("fresh-process StartCapture with TargetScaleFactor=2.0 failed (possible CGS_REQUIRE_INIT or TCC abort): %v\n%s", err, string(out))
 	}
 }
+
+func TestDarwinMetalOutroEndCardsAndCustomCrop(t *testing.T) {
+	eng := NewPlatformEngine()
+	if eng == nil {
+		t.Fatal("expected non-nil darwin platform engine")
+	}
+	tmpDir := t.TempDir()
+	rawMov := filepath.Join(tmpDir, "raw.mov")
+	// 1.0s @ 30fps (30 frames) 640x360 with 2 audio tracks: TL=Red, TR=Blue, BL=Green, BR=Yellow.
+	if err := testCreateSyntheticMov(rawMov, 640, 360, 30, 30, true); err != nil {
+		t.Fatalf("create synthetic mov: %v", err)
+	}
+
+	meta := TakeMeta{
+		TakeID:          "test_outro",
+		DurationMediaMs: 1000,
+		Capture:         CaptureMeta{Width: 640, Height: 360, FPS: 30, DesktopAudio: true, Microphone: true},
+	}
+
+	// 1. Render 1.0s clip (with CustomCropRect on TL Red quadrant) + 1.5s emerald-bloom outro in 9:16.
+	cuts := DefaultCutsSpec("test_outro", 1000)
+	cuts.Canvas.AspectRatio = Aspect9x16
+	cuts.Canvas.VerticalFraming = FramingPaneDirector
+	cuts.Canvas.PaddingPct = 0.04
+	cuts.Canvas.Outro = &OutroSpec{
+		Enabled:    true,
+		Variant:    OutroVariantEmeraldBloom,
+		DurationMs: 1500,
+		Theme:      OutroThemeBackdrop,
+		Title:      "Made with Edzet",
+		Subtitle:   "edzet.com",
+	}
+	cuts.Segments = []CutSegment{
+		{
+			ID:             "s1",
+			SrcStartMs:     0,
+			SrcEndMs:       1000,
+			Action:         ActionKeep,
+			Speed:          1.0,
+			CustomCropRect: []float64{0.05, 0.05, 0.40, 0.40}, // TL Red quadrant
+		},
+	}
+	plan, err := CompileEDLWithMarkers(cuts, meta, nil, Aspect9x16, 30)
+	if err != nil {
+		t.Fatalf("CompileEDLWithMarkers: %v", err)
+	}
+	plan.OutWidth = 360
+	plan.OutHeight = 640
+	if plan.TotalOutMs != 2500 || plan.OutroDurationMs != 1500 {
+		t.Fatalf("unexpected compiled outro plan: %+v", plan)
+	}
+
+	outPath := filepath.Join(tmpDir, "outro_emerald_9x16.mp4")
+	res, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:    tmpDir,
+		RawMovPath: rawMov,
+		OutputPath: outPath,
+		Meta:       meta,
+		Cuts:       cuts,
+		Plan:       plan,
+		Quality:    "tiny",
+		Codec:      ExportCodecH264,
+	}, nil)
+	if err != nil {
+		t.Fatalf("ExportTake emerald-bloom outro failed: %v", err)
+	}
+	if res.Bytes <= 0 || res.FrameCount < 70 {
+		t.Fatalf("expected >=70 frames (~2.5s @ 30fps) and non-empty MP4, got %+v", res)
+	}
+
+	// Verify content frame at 0.3s shows RED (CustomCropRect on TL quadrant), and outro frame at 1.9s renders non-red outro card!
+	contentInsp, err := testInspectMP4(outPath, 0.30)
+	if err != nil {
+		t.Fatalf("inspect content frame: %v", err)
+	}
+	if !contentInsp.HasAudio {
+		t.Fatalf("expected audio track preserved with silence padding during outro")
+	}
+	if contentInsp.DurationSec < 2.2 || contentInsp.DurationSec > 2.8 {
+		t.Fatalf("expected total duration ~2.5s (1s content + 1.5s outro), got %.3fs", contentInsp.DurationSec)
+	}
+	if int(contentInsp.CenterRGBA[0]) <= int(contentInsp.CenterRGBA[2])+80 {
+		t.Fatalf("expected CustomCropRect content center to be RED, got %v", contentInsp.CenterRGBA)
+	}
+	outroInsp, err := testInspectMP4(outPath, 1.90)
+	if err != nil {
+		t.Fatalf("inspect outro frame: %v", err)
+	}
+	if int(outroInsp.CenterRGBA[0]) > int(outroInsp.CenterRGBA[1])+80 {
+		t.Fatalf("expected outro card at 1.90s instead of lingering red video frame, got %v", outroInsp.CenterRGBA)
+	}
+
+	// 2. Smoke-render the remaining 4 outro variants across 16:9 & 9:16 and light/dark/backdrop themes.
+	variantCases := []struct {
+		variant string
+		theme   string
+		aspect  string
+		w, h    int
+	}{
+		{OutroVariantMinimalStamp, OutroThemeLight, Aspect16x9, 640, 360},
+		{OutroVariantSplitReveal, OutroThemeDark, Aspect16x9, 640, 360},
+		{OutroVariantSpotlightGlow, OutroThemeBackdrop, Aspect9x16, 360, 640},
+		{OutroVariantGlassPill, OutroThemeBackdrop, Aspect1x1, 360, 360},
+	}
+	for _, tc := range variantCases {
+		c := DefaultCutsSpec("test_"+tc.variant, 1000)
+		c.Canvas.AspectRatio = tc.aspect
+		c.Canvas.VerticalFraming = FramingFit
+		c.Canvas.Outro = &OutroSpec{
+			Enabled:    true,
+			Variant:    tc.variant,
+			DurationMs: 1500,
+			Theme:      tc.theme,
+			Title:      "Made with Edzet",
+			Subtitle:   "edzet.com",
+		}
+		p, err := CompileEDLWithMarkers(c, meta, nil, tc.aspect, 15)
+		if err != nil {
+			t.Fatalf("CompileEDL(%s): %v", tc.variant, err)
+		}
+		p.OutWidth = tc.w
+		p.OutHeight = tc.h
+		dst := filepath.Join(tmpDir, "outro_"+tc.variant+".mp4")
+		r, err := eng.ExportTake(context.Background(), EngineExportRequest{
+			TakeDir:    tmpDir,
+			RawMovPath: rawMov,
+			OutputPath: dst,
+			Meta:       meta,
+			Cuts:       c,
+			Plan:       p,
+			Quality:    "tiny",
+			Codec:      ExportCodecH264,
+		}, nil)
+		if err != nil {
+			t.Fatalf("ExportTake(%s): %v", tc.variant, err)
+		}
+		if r.Bytes <= 0 || r.Width != tc.w || r.Height != tc.h || r.FrameCount < 30 {
+			t.Fatalf("unexpected export output for %s: %+v", tc.variant, r)
+		}
+	}
+}

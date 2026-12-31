@@ -7,6 +7,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreText/CoreText.h>
 #import <CoreImage/CoreImage.h>
 #import <Metal/Metal.h>
 #import <AVFoundation/AVFoundation.h>
@@ -1338,9 +1339,22 @@ static void edzet_eval_camera_state(
                 cy = pCY + (cy - pCY) * e;
 
                 double pCrop[4];
-                if (hasCrop && edzet_parse_rect4(prev[@"cropRect"], pCrop)) {
+                if (hasCrop) {
+                    if (edzet_parse_rect4(prev[@"cropRect"], pCrop)) {
+                        for (int k = 0; k < 4; k++) {
+                            crop[k] = pCrop[k] + (crop[k] - pCrop[k]) * e;
+                        }
+                    } else {
+                        double fullRect[4] = {0.0, 0.0, 1.0, 1.0};
+                        for (int k = 0; k < 4; k++) {
+                            crop[k] = fullRect[k] + (crop[k] - fullRect[k]) * e;
+                        }
+                    }
+                } else if (edzet_parse_rect4(prev[@"cropRect"], pCrop)) {
+                    hasCrop = YES;
+                    double fullRect[4] = {0.0, 0.0, 1.0, 1.0};
                     for (int k = 0; k < 4; k++) {
-                        crop[k] = pCrop[k] + (crop[k] - pCrop[k]) * e;
+                        crop[k] = pCrop[k] + (fullRect[k] - pCrop[k]) * e;
                     }
                 }
                 double pTop[4], pBot[4];
@@ -1478,6 +1492,659 @@ static CIImage *edzet_composite_rounded_card(
     return [fg imageByCompositingOverImage:composite];
 }
 
+static double edzet_clamp01(double v) {
+    if (v < 0.0) return 0.0;
+    if (v > 1.0) return 1.0;
+    return v;
+}
+
+static double edzet_ease_out_cubic(double t) {
+    t = edzet_clamp01(t);
+    double inv = 1.0 - t;
+    return 1.0 - inv * inv * inv;
+}
+
+static double edzet_ease_in_out_cubic(double t) {
+    t = edzet_clamp01(t);
+    if (t < 0.5) return 4.0 * t * t * t;
+    double p = -2.0 * t + 2.0;
+    return 1.0 - (p * p * p) * 0.5;
+}
+
+static double edzet_ease_out_back(double t) {
+    t = edzet_clamp01(t);
+    const double c1 = 1.70158;
+    const double c3 = c1 + 1.0;
+    double p = t - 1.0;
+    return 1.0 + c3 * p * p * p + c1 * p * p;
+}
+
+static double edzet_ramp(double t, double start, double end) {
+    if (end <= start) return t >= end ? 1.0 : 0.0;
+    return edzet_clamp01((t - start) / (end - start));
+}
+
+static BOOL edzet_background_is_light(NSDictionary *bgDict) {
+    NSArray *colors = [bgDict[@"colors"] isKindOfClass:[NSArray class]] ? bgDict[@"colors"] : nil;
+    if (!colors || colors.count == 0) return NO;
+    double lumSum = 0.0;
+    NSUInteger count = 0;
+    for (id item in colors) {
+        CGFloat r = 0, g = 0, b = 0, a = 1;
+        if (edzet_parse_hex_color(item, &r, &g, &b, &a)) {
+            lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            count++;
+        }
+    }
+    if (count == 0) return NO;
+    return (lumSum / (double)count) > 0.62;
+}
+
+static void edzet_add_rounded_rect_path(CGContextRef ctx, CGRect rect, CGFloat radius) {
+    CGFloat maxR = MIN(rect.size.width, rect.size.height) * 0.5;
+    if (radius > maxR) radius = maxR;
+    if (radius < 0.0) radius = 0.0;
+    CGPathRef path = CGPathCreateWithRoundedRect(rect, radius, radius, NULL);
+    CGContextAddPath(ctx, path);
+    CGPathRelease(path);
+}
+
+// Draws the official Edzet brand mark from build/icons/edzet.svg in top-down
+// CG coordinates inside badgeRect, with optional animated emerald glow and
+// diagonal chrome sheen progress (-1 disables sheen).
+static void edzet_draw_brand_mark(
+    CGContextRef ctx,
+    CGColorSpaceRef cs,
+    CGRect badgeRect,
+    CGFloat alpha,
+    CGFloat glowStrength,
+    CGFloat sheenProgress
+) {
+    if (alpha <= 0.001 || badgeRect.size.width <= 1.0 || badgeRect.size.height <= 1.0) return;
+
+    CGContextSaveGState(ctx);
+    CGContextSetAlpha(ctx, alpha);
+
+    // Map official SVG [100..924] x [100..924] (824x824) into badgeRect.
+    CGFloat scale = badgeRect.size.width / 824.0;
+    CGContextTranslateCTM(ctx, badgeRect.origin.x - 100.0 * scale, badgeRect.origin.y - 100.0 * scale);
+    CGContextScaleCTM(ctx, scale, scale);
+
+    CGRect sq = CGRectMake(100.0, 100.0, 824.0, 824.0);
+    CGPathRef badgePath = CGPathCreateWithRoundedRect(sq, 186.0, 186.0, NULL);
+
+    // Soft outer badge drop shadow
+    CGContextSaveGState(ctx);
+    CGColorRef dropShadow = CGColorCreateGenericRGB(0.0, 0.0, 0.0, 0.36);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, 26.0 * scale), 56.0 * scale, dropShadow);
+    CGColorRelease(dropShadow);
+    CGContextAddPath(ctx, badgePath);
+    CGContextSetRGBFillColor(ctx, 16.0 / 255.0, 33.0 / 255.0, 33.0 / 255.0, 1.0); // #102121
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+
+    // Clip inner badge artwork cleanly to rounded square
+    CGContextSaveGState(ctx);
+    CGContextAddPath(ctx, badgePath);
+    CGContextClip(ctx);
+
+    // Subtle internal radial depth inside #102121 badge
+    {
+        CGFloat innerCols[8] = {
+            28.0 / 255.0, 60.0 / 255.0, 56.0 / 255.0, 0.55,
+            16.0 / 255.0, 33.0 / 255.0, 33.0 / 255.0, 0.0,
+        };
+        CGFloat innerLocs[2] = {0.0, 1.0};
+        CGGradientRef innerGrad = CGGradientCreateWithColorComponents(cs, innerCols, innerLocs, 2);
+        CGContextDrawRadialGradient(ctx, innerGrad, CGPointMake(680.0, 290.0), 10.0, CGPointMake(512.0, 512.0), 560.0, 0);
+        CGGradientRelease(innerGrad);
+    }
+
+    // Build authentic open rounded-rectangle ring path from build/icons/edzet.svg:
+    // M552 248 H400 a104 104 0 0 0 -104 104 v320 a104 104 0 0 0 104 104 h224 a104 104 0 0 0 104 -104 V424
+    CGMutablePathRef ringPath = CGPathCreateMutable();
+    CGPathMoveToPoint(ringPath, NULL, 552.0, 248.0);
+    CGPathAddArcToPoint(ringPath, NULL, 296.0, 248.0, 296.0, 352.0, 104.0);
+    CGPathAddArcToPoint(ringPath, NULL, 296.0, 776.0, 400.0, 776.0, 104.0);
+    CGPathAddArcToPoint(ringPath, NULL, 728.0, 776.0, 728.0, 672.0, 104.0);
+    CGPathAddLineToPoint(ringPath, NULL, 728.0, 424.0);
+
+    // Concentric local emerald glow matching edzet.svg (#42ffad)
+    if (glowStrength > 0.01) {
+        const CGFloat glowWidths[4] = {192.0, 156.0, 128.0, 108.0};
+        const CGFloat glowAlphas[4] = {0.06, 0.11, 0.16, 0.20};
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        for (int g = 0; g < 4; g++) {
+            CGContextAddPath(ctx, ringPath);
+            CGContextSetLineWidth(ctx, glowWidths[g]);
+            CGContextSetRGBStrokeColor(ctx, 66.0 / 255.0, 255.0 / 255.0, 173.0 / 255.0, glowAlphas[g] * glowStrength);
+            CGContextStrokePath(ctx);
+        }
+    }
+
+    // Main ring stroke filled with official linear gradient (#e6ff7a -> #4dffa6 -> #14dcc8)
+    CGPathRef strokedRing = CGPathCreateCopyByStrokingPath(
+        ringPath, NULL, 94.0, kCGLineCapRound, kCGLineJoinRound, 4.0);
+    if (strokedRing) {
+        CGContextSaveGState(ctx);
+        CGContextAddPath(ctx, strokedRing);
+        CGContextClip(ctx);
+        CGFloat ringCols[12] = {
+            230.0 / 255.0, 255.0 / 255.0, 122.0 / 255.0, 1.0, // #e6ff7a
+             77.0 / 255.0, 255.0 / 255.0, 166.0 / 255.0, 1.0, // #4dffa6
+             20.0 / 255.0, 220.0 / 255.0, 200.0 / 255.0, 1.0, // #14dcc8
+        };
+        CGFloat ringLocs[3] = {0.0, 0.45, 1.0};
+        CGGradientRef ringGrad = CGGradientCreateWithColorComponents(cs, ringCols, ringLocs, 3);
+        CGContextDrawLinearGradient(ctx, ringGrad, CGPointMake(302.0, 242.0), CGPointMake(722.0, 782.0),
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(ringGrad);
+        CGContextRestoreGState(ctx);
+        CGPathRelease(strokedRing);
+    }
+    CGPathRelease(ringPath);
+
+    // Glowing Chemical Light dot at (700, 276), r=52 (#f3ffb0) with #e6ff7a halo
+    {
+        CGPoint dotCenter = CGPointMake(700.0, 276.0);
+        if (glowStrength > 0.01) {
+            CGFloat dotHaloCols[8] = {
+                230.0 / 255.0, 255.0 / 255.0, 122.0 / 255.0, 0.52 * glowStrength,
+                230.0 / 255.0, 255.0 / 255.0, 122.0 / 255.0, 0.0,
+            };
+            CGFloat dotHaloLocs[2] = {0.0, 1.0};
+            CGGradientRef dotHalo = CGGradientCreateWithColorComponents(cs, dotHaloCols, dotHaloLocs, 2);
+            CGContextDrawRadialGradient(ctx, dotHalo, dotCenter, 12.0, dotCenter, 128.0, 0);
+            CGGradientRelease(dotHalo);
+        }
+        CGContextSetRGBFillColor(ctx, 243.0 / 255.0, 255.0 / 255.0, 176.0 / 255.0, 1.0); // #f3ffb0
+        CGContextFillEllipseInRect(ctx, CGRectMake(700.0 - 52.0, 276.0 - 52.0, 104.0, 104.0));
+    }
+
+    // Optional animated diagonal metallic brushed-chrome sheen sweep (spotlight-glow)
+    if (sheenProgress >= 0.0 && sheenProgress <= 1.0) {
+        CGContextSaveGState(ctx);
+        CGFloat sweepX = -220.0 + sheenProgress * 1460.0;
+        CGContextTranslateCTM(ctx, sweepX, 512.0);
+        CGContextRotateCTM(ctx, -0.42);
+        CGFloat sheenCols[12] = {
+            1.0, 1.0, 1.0, 0.0,
+            1.0, 1.0, 1.0, 0.28,
+            1.0, 1.0, 1.0, 0.0,
+        };
+        CGFloat sheenLocs[3] = {0.0, 0.5, 1.0};
+        CGGradientRef sheenGrad = CGGradientCreateWithColorComponents(cs, sheenCols, sheenLocs, 3);
+        CGContextDrawLinearGradient(ctx, sheenGrad, CGPointMake(-140.0, 0.0), CGPointMake(140.0, 0.0), 0);
+        CGGradientRelease(sheenGrad);
+        CGContextRestoreGState(ctx);
+    }
+
+    CGContextRestoreGState(ctx); // end badge clip
+
+    // Subtle crisp emerald rim stroke on the badge
+    CGContextAddPath(ctx, badgePath);
+    CGContextSetLineWidth(ctx, 10.0);
+    CGContextSetRGBStrokeColor(ctx, 77.0 / 255.0, 255.0 / 255.0, 166.0 / 255.0, 0.22);
+    CGContextStrokePath(ctx);
+
+    CGPathRelease(badgePath);
+    CGContextRestoreGState(ctx);
+}
+
+static CTLineRef edzet_create_text_line(
+    NSString *text,
+    CGFloat fontSize,
+    BOOL semibold,
+    CGFloat kern,
+    CGFloat r, CGFloat g, CGFloat b, CGFloat a,
+    CGFloat *outWidth,
+    CGFloat *outAscent,
+    CGFloat *outDescent
+) {
+    if (!text || text.length == 0) return NULL;
+    CTFontRef font = NULL;
+    CTFontUIFontType uiType = semibold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem;
+    font = CTFontCreateUIFontForLanguage(uiType, fontSize, NULL);
+    if (!font) {
+        font = CTFontCreateWithName(semibold ? CFSTR("HelveticaNeue-Medium") : CFSTR("HelveticaNeue"), fontSize, NULL);
+    }
+    CGColorRef color = CGColorCreateGenericRGB(r, g, b, a);
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        (__bridge id)font, (NSString *)kCTFontAttributeName,
+        (__bridge id)color, (NSString *)kCTForegroundColorAttributeName,
+        nil];
+    if (fabs(kern) > 0.001) {
+        attrs[(NSString *)kCTKernAttributeName] = @(kern);
+    }
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(
+        kCFAllocatorDefault, (__bridge CFStringRef)text, (__bridge CFDictionaryRef)attrs);
+    CTLineRef line = CTLineCreateWithAttributedString(attrStr);
+    CFRelease(attrStr);
+    CGColorRelease(color);
+    CFRelease(font);
+
+    if (line) {
+        CGFloat asc = 0, desc = 0, lead = 0;
+        double w = CTLineGetTypographicBounds(line, &asc, &desc, &lead);
+        if (outWidth) *outWidth = (CGFloat)w;
+        if (outAscent) *outAscent = asc;
+        if (outDescent) *outDescent = desc;
+    }
+    return line;
+}
+
+static void edzet_draw_ct_line_topdown(CGContextRef ctx, CTLineRef line, CGFloat x, CGFloat baselineY) {
+    if (!line) return;
+    CGContextSaveGState(ctx);
+    CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0, -1.0));
+    CGContextSetTextPosition(ctx, x, baselineY);
+    CTLineDraw(line, ctx);
+    CGContextRestoreGState(ctx);
+}
+
+// Renders one animated 60fps "Made with Edzet" end card frame at normalized
+// progress t in [0..1] across all 5 variants and 3 theme modes.
+static CIImage *edzet_render_outro_frame(
+    NSDictionary *outroSpec,
+    NSDictionary *bgSpec,
+    CIImage *bgImage,
+    int outW,
+    int outH,
+    double t
+) {
+    NSString *variant = [outroSpec[@"variant"] isKindOfClass:[NSString class]] ? outroSpec[@"variant"] : @"emerald-bloom";
+    NSString *theme = [outroSpec[@"theme"] isKindOfClass:[NSString class]] ? outroSpec[@"theme"] : @"backdrop";
+    NSString *title = [outroSpec[@"title"] isKindOfClass:[NSString class]] && [outroSpec[@"title"] length] > 0
+        ? outroSpec[@"title"] : @"Made with Edzet";
+    NSString *subtitle = [outroSpec[@"subtitle"] isKindOfClass:[NSString class]] ? outroSpec[@"subtitle"] : @"";
+    BOOL hasSubtitle = subtitle.length > 0;
+    BOOL isPortrait = outH > outW;
+    double minDim = (double)MIN(outW, outH);
+
+    // Resolve foreground palette based on theme + backdrop luminance.
+    BOOL isLightTheme = [theme isEqualToString:@"light"] ||
+        ([theme isEqualToString:@"backdrop"] && edzet_background_is_light(bgSpec));
+    if ([variant isEqualToString:@"spotlight-glow"] && ![theme isEqualToString:@"light"]) {
+        isLightTheme = NO;
+    }
+    BOOL opaqueSurface = [theme isEqualToString:@"light"] || [theme isEqualToString:@"dark"] ||
+        [variant isEqualToString:@"spotlight-glow"];
+
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(
+        NULL, (size_t)outW, (size_t)outH, 8, (size_t)outW * 4, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    if (!ctx) {
+        CGColorSpaceRelease(cs);
+        return bgImage;
+    }
+
+    // Flip to intuitive top-down coordinates matching SVG & UI layout.
+    CGContextTranslateCTM(ctx, 0.0, (CGFloat)outH);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGContextSetAllowsAntialiasing(ctx, true);
+    CGContextSetShouldAntialias(ctx, true);
+    CGContextSetShouldSmoothFonts(ctx, true);
+
+    CGFloat cx = (CGFloat)outW * 0.5;
+    CGFloat cy = (CGFloat)outH * 0.5;
+
+    // 1. Optional opaque editorial/obsidian surface for light/dark themes or spotlight-glow.
+    if (opaqueSurface) {
+        if ([variant isEqualToString:@"spotlight-glow"] && ![theme isEqualToString:@"light"]) {
+            CGFloat cols[8] = {
+                12.0 / 255.0, 24.0 / 255.0, 24.0 / 255.0, 1.0,
+                 5.0 / 255.0,  9.0 / 255.0, 10.0 / 255.0, 1.0,
+            };
+            CGFloat locs[2] = {0.0, 1.0};
+            CGGradientRef g = CGGradientCreateWithColorComponents(cs, cols, locs, 2);
+            CGContextDrawRadialGradient(ctx, g, CGPointMake(cx, cy * 0.92), 10.0, CGPointMake(cx, cy), (CGFloat)MAX(outW, outH) * 0.78,
+                                        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+            CGGradientRelease(g);
+        } else if (isLightTheme) {
+            CGFloat cols[8] = {
+                248.0 / 255.0, 250.0 / 255.0, 249.0 / 255.0, 1.0,
+                235.0 / 255.0, 241.0 / 255.0, 238.0 / 255.0, 1.0,
+            };
+            CGFloat locs[2] = {0.0, 1.0};
+            CGGradientRef g = CGGradientCreateWithColorComponents(cs, cols, locs, 2);
+            CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0), CGPointMake(outW, outH), 0);
+            CGGradientRelease(g);
+        } else {
+            CGFloat cols[8] = {
+                14.0 / 255.0, 24.0 / 255.0, 24.0 / 255.0, 1.0,
+                 7.0 / 255.0, 12.0 / 255.0, 13.0 / 255.0, 1.0,
+            };
+            CGFloat locs[2] = {0.0, 1.0};
+            CGGradientRef g = CGGradientCreateWithColorComponents(cs, cols, locs, 2);
+            CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0), CGPointMake(outW, outH), 0);
+            CGGradientRelease(g);
+        }
+    }
+
+    CGFloat inkR = isLightTheme ? (14.0 / 255.0) : (244.0 / 255.0);
+    CGFloat inkG = isLightTheme ? (28.0 / 255.0) : (250.0 / 255.0);
+    CGFloat inkB = isLightTheme ? (27.0 / 255.0) : (248.0 / 255.0);
+    CGFloat mutR = isLightTheme ? (76.0 / 255.0) : (156.0 / 255.0);
+    CGFloat mutG = isLightTheme ? (98.0 / 255.0) : (182.0 / 255.0);
+    CGFloat mutB = isLightTheme ? (95.0 / 255.0) : (176.0 / 255.0);
+
+    // Subtle breathing glow pulse after settle
+    double pulse = 0.88 + 0.12 * sin(t * M_PI * 2.0);
+    CGFloat titleFontSize = (CGFloat)round(minDim * (isPortrait ? 0.056 : 0.052));
+    CGFloat subFontSize = (CGFloat)round(minDim * (isPortrait ? 0.030 : 0.027));
+    if (titleFontSize < 18.0) titleFontSize = 18.0;
+    if (subFontSize < 12.0) subFontSize = 12.0;
+
+    if ([variant isEqualToString:@"minimal-stamp"]) {
+        // Variant 2: Clean editorial stamp — matte card on backdrop, kinetic stamp logo + tracked wordmark.
+        double stampT = edzet_ease_out_cubic(edzet_ramp(t, 0.0, 0.28));
+        double textT = edzet_ease_out_cubic(edzet_ramp(t, 0.18, 0.48));
+        double subT = edzet_ease_out_cubic(edzet_ramp(t, 0.30, 0.58));
+
+        if (!opaqueSurface) {
+            CGFloat cardW = MIN((CGFloat)outW * 0.84, (CGFloat)minDim * (isPortrait ? 0.82 : 0.72));
+            CGFloat cardH = (CGFloat)minDim * (isPortrait ? 0.48 : 0.46);
+            CGRect cardRect = CGRectMake(cx - cardW * 0.5, cy - cardH * 0.5, cardW, cardH);
+            CGContextSaveGState(ctx);
+            CGContextSetAlpha(ctx, edzet_ease_out_cubic(edzet_ramp(t, 0.0, 0.20)));
+            edzet_add_rounded_rect_path(ctx, cardRect, 28.0);
+            if (isLightTheme) {
+                CGContextSetRGBFillColor(ctx, 250.0 / 255.0, 251.0 / 255.0, 250.0 / 255.0, 0.94);
+            } else {
+                CGContextSetRGBFillColor(ctx, 13.0 / 255.0, 22.0 / 255.0, 22.0 / 255.0, 0.90);
+            }
+            CGContextFillPath(ctx);
+            edzet_add_rounded_rect_path(ctx, cardRect, 28.0);
+            CGContextSetLineWidth(ctx, 1.5);
+            CGContextSetRGBStrokeColor(ctx, inkR, inkG, inkB, 0.12);
+            CGContextStrokePath(ctx);
+            CGContextRestoreGState(ctx);
+        }
+
+        CGFloat baseBadge = (CGFloat)round(minDim * 0.155);
+        CGFloat stampScale = 1.24 - 0.24 * stampT;
+        CGFloat bSize = baseBadge * stampScale;
+        CGFloat badgeCY = cy - (hasSubtitle ? minDim * 0.08 : minDim * 0.05);
+        edzet_draw_brand_mark(ctx, cs, CGRectMake(cx - bSize * 0.5, badgeCY - bSize * 0.5, bSize, bSize),
+                              stampT, 0.75 * stampT, -1.0);
+
+        CGFloat tw = 0, ta = 0, td = 0;
+        CTLineRef titleLine = edzet_create_text_line(title, titleFontSize * 0.94, YES, titleFontSize * 0.04,
+                                                     inkR, inkG, inkB, textT, &tw, &ta, &td);
+        if (titleLine) {
+            CGFloat ty = badgeCY + baseBadge * 0.5 + minDim * 0.068 + (1.0 - textT) * 14.0;
+            edzet_draw_ct_line_topdown(ctx, titleLine, cx - tw * 0.5, ty);
+            CFRelease(titleLine);
+            if (hasSubtitle) {
+                CGFloat sw = 0, sa = 0, sd = 0;
+                CTLineRef subLine = edzet_create_text_line(subtitle, subFontSize, NO, subFontSize * 0.08,
+                                                           mutR, mutG, mutB, subT, &sw, &sa, &sd);
+                if (subLine) {
+                    edzet_draw_ct_line_topdown(ctx, subLine, cx - sw * 0.5, ty + subFontSize * 1.55);
+                    CFRelease(subLine);
+                }
+            }
+        }
+
+    } else if ([variant isEqualToString:@"split-reveal"]) {
+        // Variant 3: Center split reveal — horizontal in landscape/square, vertical stacked in 9:16 portrait.
+        double openT = edzet_ease_out_cubic(edzet_ramp(t, 0.04, 0.36));
+        double splitT = edzet_ease_in_out_cubic(edzet_ramp(t, 0.14, 0.52));
+        double textT = edzet_ease_out_cubic(edzet_ramp(t, 0.24, 0.56));
+        double subT = edzet_ease_out_cubic(edzet_ramp(t, 0.34, 0.64));
+
+        // Soft emerald ambient bloom behind center
+        {
+            CGFloat glowR = (CGFloat)minDim * 0.42 * (0.7 + 0.3 * splitT);
+            CGFloat gCols[8] = {
+                77.0 / 255.0, 255.0 / 255.0, 166.0 / 255.0, (isLightTheme ? 0.10 : 0.16) * openT * pulse,
+                20.0 / 255.0, 220.0 / 255.0, 200.0 / 255.0, 0.0,
+            };
+            CGFloat gLocs[2] = {0.0, 1.0};
+            CGGradientRef g = CGGradientCreateWithColorComponents(cs, gCols, gLocs, 2);
+            CGContextDrawRadialGradient(ctx, g, CGPointMake(cx, cy), 4.0, CGPointMake(cx, cy), glowR, 0);
+            CGGradientRelease(g);
+        }
+
+        CGFloat badgeSize = (CGFloat)round(minDim * (isPortrait ? 0.175 : 0.165));
+        CGFloat tw = 0, ta = 0, td = 0;
+        CTLineRef titleLine = edzet_create_text_line(title, titleFontSize, YES, -titleFontSize * 0.015,
+                                                     inkR, inkG, inkB, textT, &tw, &ta, &td);
+        CGFloat sw = 0, sa = 0, sd = 0;
+        CTLineRef subLine = hasSubtitle
+            ? edzet_create_text_line(subtitle, subFontSize, NO, subFontSize * 0.03,
+                                     mutR, mutG, mutB, subT, &sw, &sa, &sd)
+            : NULL;
+
+        if (isPortrait) {
+            // Vertical stacked split for 9:16
+            CGFloat logoOffsetY = -minDim * 0.095 * splitT;
+            CGFloat bScale = 0.84 + 0.16 * openT;
+            CGFloat bs = badgeSize * bScale;
+            edzet_draw_brand_mark(ctx, cs, CGRectMake(cx - bs * 0.5, cy + logoOffsetY - bs * 0.5, bs, bs),
+                                  openT, 0.95 * pulse, -1.0);
+            CGFloat textY = cy + minDim * 0.085 * splitT + (1.0 - textT) * 16.0;
+            if (titleLine) {
+                edzet_draw_ct_line_topdown(ctx, titleLine, cx - tw * 0.5, textY);
+            }
+            if (subLine) {
+                edzet_draw_ct_line_topdown(ctx, subLine, cx - sw * 0.5, textY + subFontSize * 1.5);
+            }
+        } else {
+            // Horizontal split from center
+            CGFloat textBlockW = MAX(tw, sw);
+            CGFloat gap = minDim * 0.048;
+            CGFloat totalW = badgeSize + gap + textBlockW;
+            CGFloat finalBadgeX = cx - totalW * 0.5;
+            CGFloat badgeX = (cx - badgeSize * 0.5) + (finalBadgeX - (cx - badgeSize * 0.5)) * splitT;
+            CGFloat bScale = 0.86 + 0.14 * openT;
+            CGFloat bs = badgeSize * bScale;
+            edzet_draw_brand_mark(ctx, cs,
+                                  CGRectMake(badgeX + (badgeSize - bs) * 0.5, cy - bs * 0.5, bs, bs),
+                                  openT, 0.95 * pulse, -1.0);
+
+            CGFloat textX = finalBadgeX + badgeSize + gap - (1.0 - splitT) * 28.0;
+            CGFloat titleBaselineY = hasSubtitle ? (cy - subFontSize * 0.25) : (cy + ta * 0.35);
+            if (titleLine) {
+                edzet_draw_ct_line_topdown(ctx, titleLine, textX, titleBaselineY);
+            }
+            if (subLine) {
+                edzet_draw_ct_line_topdown(ctx, subLine, textX, titleBaselineY + subFontSize * 1.5);
+            }
+        }
+        if (titleLine) CFRelease(titleLine);
+        if (subLine) CFRelease(subLine);
+
+    } else if ([variant isEqualToString:@"spotlight-glow"]) {
+        // Variant 4: Deep obsidian studio + soft emerald rim halo + sweeping brushed-chrome sheen across mark.
+        double markT = edzet_ease_out_back(edzet_ramp(t, 0.0, 0.34));
+        double markAlpha = edzet_ease_out_cubic(edzet_ramp(t, 0.0, 0.20));
+        double textT = edzet_ease_out_cubic(edzet_ramp(t, 0.20, 0.50));
+        double subT = edzet_ease_out_cubic(edzet_ramp(t, 0.32, 0.62));
+        double sheenT = (t >= 0.20 && t <= 0.82) ? edzet_ease_in_out_cubic((t - 0.20) / 0.62) : -1.0;
+
+        CGFloat badgeCY = cy - (hasSubtitle ? minDim * 0.075 : minDim * 0.045);
+
+        // Soft top studio spotlight cone + emerald rim halo
+        {
+            CGFloat haloR = (CGFloat)minDim * 0.36 * (0.75 + 0.25 * markAlpha);
+            CGFloat hCols[12] = {
+                230.0 / 255.0, 255.0 / 255.0, 122.0 / 255.0, 0.14 * markAlpha * pulse,
+                 77.0 / 255.0, 255.0 / 255.0, 166.0 / 255.0, 0.18 * markAlpha * pulse,
+                 20.0 / 255.0, 220.0 / 255.0, 200.0 / 255.0, 0.0,
+            };
+            CGFloat hLocs[3] = {0.0, 0.45, 1.0};
+            CGGradientRef hg = CGGradientCreateWithColorComponents(cs, hCols, hLocs, 3);
+            CGContextDrawRadialGradient(ctx, hg, CGPointMake(cx, badgeCY), 8.0, CGPointMake(cx, badgeCY), haloR, 0);
+            CGGradientRelease(hg);
+        }
+
+        CGFloat baseBadge = (CGFloat)round(minDim * 0.19);
+        CGFloat bSize = baseBadge * (0.76 + 0.24 * markT);
+        edzet_draw_brand_mark(ctx, cs, CGRectMake(cx - bSize * 0.5, badgeCY - bSize * 0.5, bSize, bSize),
+                              markAlpha, 1.15 * pulse, sheenT);
+
+        CGFloat tw = 0, ta = 0, td = 0;
+        CTLineRef titleLine = edzet_create_text_line(title, titleFontSize, YES, -titleFontSize * 0.015,
+                                                     inkR, inkG, inkB, textT, &tw, &ta, &td);
+        if (titleLine) {
+            CGFloat ty = badgeCY + baseBadge * 0.5 + minDim * 0.072 + (1.0 - textT) * 16.0;
+            edzet_draw_ct_line_topdown(ctx, titleLine, cx - tw * 0.5, ty);
+            CFRelease(titleLine);
+            if (hasSubtitle) {
+                CGFloat sw = 0, sa = 0, sd = 0;
+                CTLineRef subLine = edzet_create_text_line(subtitle, subFontSize, NO, subFontSize * 0.04,
+                                                           124.0 / 255.0, 224.0 / 255.0, 192.0 / 255.0, subT * 0.92, &sw, &sa, &sd);
+                if (subLine) {
+                    edzet_draw_ct_line_topdown(ctx, subLine, cx - sw * 0.5, ty + subFontSize * 1.55);
+                    CFRelease(subLine);
+                }
+            }
+        }
+
+    } else if ([variant isEqualToString:@"glass-pill"]) {
+        // Variant 5: Translucent frosted-glass capsule pill springing up over the video backdrop.
+        double springT = edzet_ease_out_back(edzet_ramp(t, 0.04, 0.42));
+        double fadeT = edzet_ease_out_cubic(edzet_ramp(t, 0.0, 0.24));
+        double textT = edzet_ease_out_cubic(edzet_ramp(t, 0.16, 0.46));
+
+        CGFloat pillTitleSize = titleFontSize * (isPortrait ? 0.80 : 0.86);
+        CGFloat pillSubSize = subFontSize * (isPortrait ? 0.86 : 0.92);
+        CGFloat tw = 0, ta = 0, td = 0;
+        CTLineRef titleLine = edzet_create_text_line(title, pillTitleSize, YES, -pillTitleSize * 0.01,
+                                                     inkR, inkG, inkB, textT, &tw, &ta, &td);
+        CGFloat sw = 0, sa = 0, sd = 0;
+        CTLineRef subLine = hasSubtitle
+            ? edzet_create_text_line(subtitle, pillSubSize, NO, pillSubSize * 0.02,
+                                     mutR, mutG, mutB, textT * 0.92, &sw, &sa, &sd)
+            : NULL;
+
+        CGFloat badgeSize = (CGFloat)round(minDim * (isPortrait ? 0.105 : 0.095));
+        CGFloat padX = (CGFloat)round(minDim * 0.042);
+        CGFloat padY = (CGFloat)round(minDim * 0.028);
+        CGFloat gap = (CGFloat)round(minDim * 0.028);
+        CGFloat textW = MAX(tw, sw);
+        CGFloat pillW = MIN((CGFloat)outW * 0.88, padX * 2.0 + badgeSize + gap + textW + 8.0);
+        CGFloat pillH = MAX(badgeSize + padY * 2.0, (hasSubtitle ? (pillTitleSize + pillSubSize * 1.65) : pillTitleSize) + padY * 2.2);
+
+        CGFloat slideY = (1.0 - springT) * (minDim * 0.075);
+        CGFloat pillScale = 0.90 + 0.10 * springT;
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx, cx, cy + slideY);
+        CGContextScaleCTM(ctx, pillScale, pillScale);
+        CGContextTranslateCTM(ctx, -cx, -cy);
+
+        CGRect pillRect = CGRectMake(cx - pillW * 0.5, cy - pillH * 0.5, pillW, pillH);
+        CGFloat pillRadius = pillH * 0.5;
+
+        // Soft floating elevation shadow
+        CGContextSaveGState(ctx);
+        CGColorRef sh = CGColorCreateGenericRGB(0.0, 0.0, 0.0, isLightTheme ? 0.16 : 0.42);
+        CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, 18.0), 42.0, sh);
+        CGColorRelease(sh);
+        edzet_add_rounded_rect_path(ctx, pillRect, pillRadius);
+        if (isLightTheme) {
+            CGContextSetRGBFillColor(ctx, 255.0 / 255.0, 255.0 / 255.0, 255.0 / 255.0, 0.86 * fadeT);
+        } else {
+            CGContextSetRGBFillColor(ctx, 16.0 / 255.0, 31.0 / 255.0, 32.0 / 255.0, 0.78 * fadeT);
+        }
+        CGContextFillPath(ctx);
+        CGContextRestoreGState(ctx);
+
+        // Subtle glass specular top sheen & border highlight
+        edzet_add_rounded_rect_path(ctx, pillRect, pillRadius);
+        CGContextSetLineWidth(ctx, 1.75);
+        if (isLightTheme) {
+            CGContextSetRGBStrokeColor(ctx, 16.0 / 255.0, 33.0 / 255.0, 33.0 / 255.0, 0.14 * fadeT);
+        } else {
+            CGContextSetRGBStrokeColor(ctx, 145.0 / 255.0, 255.0 / 255.0, 212.0 / 255.0, 0.28 * fadeT);
+        }
+        CGContextStrokePath(ctx);
+
+        CGFloat badgeX = pillRect.origin.x + padX;
+        edzet_draw_brand_mark(ctx, cs, CGRectMake(badgeX, cy - badgeSize * 0.5, badgeSize, badgeSize),
+                              fadeT, 0.85 * pulse, -1.0);
+
+        CGFloat textX = badgeX + badgeSize + gap;
+        CGFloat titleBaseY = hasSubtitle ? (cy - pillSubSize * 0.22) : (cy + ta * 0.34);
+        if (titleLine) {
+            edzet_draw_ct_line_topdown(ctx, titleLine, textX, titleBaseY);
+        }
+        if (subLine) {
+            edzet_draw_ct_line_topdown(ctx, subLine, textX, titleBaseY + pillSubSize * 1.45);
+        }
+
+        CGContextRestoreGState(ctx);
+        if (titleLine) CFRelease(titleLine);
+        if (subLine) CFRelease(subLine);
+
+    } else {
+        // Variant 1 (default): "emerald-bloom" — Chemical Light radial bloom + spring badge + staggered text rise.
+        double bloomT = edzet_ease_out_cubic(edzet_ramp(t, 0.0, 0.52));
+        double markSpring = edzet_ease_out_back(edzet_ramp(t, 0.02, 0.38));
+        double markAlpha = edzet_ease_out_cubic(edzet_ramp(t, 0.0, 0.20));
+        double textT = edzet_ease_out_cubic(edzet_ramp(t, 0.16, 0.46));
+        double subT = edzet_ease_out_cubic(edzet_ramp(t, 0.28, 0.58));
+
+        CGFloat badgeCY = cy - (hasSubtitle ? minDim * 0.08 : minDim * 0.05);
+
+        // Soft Chemical Light emerald radial bloom expanding behind the mark
+        {
+            CGFloat maxR = (CGFloat)minDim * (0.28 + 0.34 * bloomT);
+            CGFloat bloomA = (isLightTheme ? 0.18 : 0.28) * bloomT * pulse;
+            CGFloat bCols[12] = {
+                230.0 / 255.0, 255.0 / 255.0, 122.0 / 255.0, bloomA * 0.65,
+                 77.0 / 255.0, 255.0 / 255.0, 166.0 / 255.0, bloomA,
+                 20.0 / 255.0, 220.0 / 255.0, 200.0 / 255.0, 0.0,
+            };
+            CGFloat bLocs[3] = {0.0, 0.42, 1.0};
+            CGGradientRef bg = CGGradientCreateWithColorComponents(cs, bCols, bLocs, 3);
+            CGContextDrawRadialGradient(ctx, bg, CGPointMake(cx, badgeCY), 6.0, CGPointMake(cx, badgeCY), maxR, 0);
+            CGGradientRelease(bg);
+        }
+
+        CGFloat baseBadge = (CGFloat)round(minDim * 0.185);
+        CGFloat bSize = baseBadge * (0.68 + 0.32 * markSpring);
+        edzet_draw_brand_mark(ctx, cs, CGRectMake(cx - bSize * 0.5, badgeCY - bSize * 0.5, bSize, bSize),
+                              markAlpha, 1.05 * pulse, -1.0);
+
+        CGFloat tw = 0, ta = 0, td = 0;
+        CTLineRef titleLine = edzet_create_text_line(title, titleFontSize, YES, -titleFontSize * 0.015,
+                                                     inkR, inkG, inkB, textT, &tw, &ta, &td);
+        if (titleLine) {
+            CGFloat ty = badgeCY + baseBadge * 0.5 + minDim * 0.074 + (1.0 - textT) * 20.0;
+            edzet_draw_ct_line_topdown(ctx, titleLine, cx - tw * 0.5, ty);
+            CFRelease(titleLine);
+            if (hasSubtitle) {
+                CGFloat sw = 0, sa = 0, sd = 0;
+                CTLineRef subLine = edzet_create_text_line(subtitle, subFontSize, NO, subFontSize * 0.04,
+                                                           mutR, mutG, mutB, subT, &sw, &sa, &sd);
+                if (subLine) {
+                    edzet_draw_ct_line_topdown(ctx, subLine, cx - sw * 0.5, ty + subFontSize * 1.55 + (1.0 - subT) * 12.0);
+                    CFRelease(subLine);
+                }
+            }
+        }
+    }
+
+    CGImageRef cgCard = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+
+    if (!cgCard) {
+        return bgImage;
+    }
+    CIImage *cardCI = [[CIImage imageWithCGImage:cgCard] imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
+    CGImageRelease(cgCard);
+
+    if (opaqueSurface) {
+        return cardCI;
+    }
+    return [cardCI imageByCompositingOverImage:bgImage];
+}
+
 static NSData *edzet_read_audio_track_pcm(AVAsset *asset, AVAssetTrack *track) {
     NSError *err = nil;
     AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:&err];
@@ -1547,8 +2214,24 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         int outH = [plan[@"outHeight"] intValue];
         int fps = [plan[@"fps"] intValue];
         int64_t totalOutMs = [plan[@"totalOutMs"] longLongValue];
-        NSArray<NSDictionary *> *segments = plan[@"segments"];
-        NSArray<NSDictionary *> *camera = plan[@"camera"];
+        NSArray<NSDictionary *> *segments = [plan[@"segments"] isKindOfClass:[NSArray class]] ? plan[@"segments"] : nil;
+        NSArray<NSDictionary *> *camera = [plan[@"camera"] isKindOfClass:[NSArray class]] ? plan[@"camera"] : nil;
+        NSDictionary *outroSpec = [plan[@"outro"] isKindOfClass:[NSDictionary class]] ? plan[@"outro"] : nil;
+        if (!outroSpec && [canvas[@"outro"] isKindOfClass:[NSDictionary class]] && [canvas[@"outro"][@"enabled"] boolValue]) {
+            outroSpec = canvas[@"outro"];
+        }
+        BOOL outroEnabled = outroSpec && [outroSpec[@"enabled"] boolValue];
+        int64_t outroDurationMs = [plan[@"outroDurationMs"] longLongValue];
+        if (outroEnabled) {
+            if (outroDurationMs <= 0) {
+                outroDurationMs = [outroSpec[@"durationMs"] longLongValue];
+            }
+            if (outroDurationMs <= 0) outroDurationMs = 2400;
+            if (outroDurationMs < 1500) outroDurationMs = 1500;
+            if (outroDurationMs > 4000) outroDurationMs = 4000;
+        } else {
+            outroDurationMs = 0;
+        }
 
         if (outW <= 0) outW = 1920;
         if (outH <= 0) outH = 1080;
@@ -1558,6 +2241,14 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         if (!segments || segments.count == 0 || totalOutMs <= 0) {
             edzet_set_err(errOut, @"export plan has no output segments");
             return -1;
+        }
+        int64_t contentOutMs = [segments.lastObject[@"outEndMs"] longLongValue];
+        if (contentOutMs <= 0) {
+            contentOutMs = totalOutMs - outroDurationMs;
+        }
+        if (contentOutMs < 0) contentOutMs = 0;
+        if (totalOutMs < contentOutMs + outroDurationMs) {
+            totalOutMs = contentOutMs + outroDurationMs;
         }
 
         NSURL *rawURL = [NSURL fileURLWithPath:rawMovPath];
@@ -1727,6 +2418,9 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
 
                         double fadeInMs = [seg[@"crossfadeInMs"] doubleValue];
                         double fadeOutMs = [seg[@"crossfadeOutMs"] doubleValue];
+                        if (outroEnabled && seg == segments.lastObject && fadeOutMs < 35.0) {
+                            fadeOutMs = 35.0;
+                        }
                         if (fadeInMs < 0) fadeInMs = 0.0;
                         if (fadeOutMs < 0) fadeOutMs = 0.0;
                         int64_t fadeInSamples = (int64_t)llround((fadeInMs / 1000.0) * audioSampleRate);
@@ -1857,14 +2551,15 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         NSString *aspectRatio = canvas[@"aspectRatio"] ?: @"16:9";
         NSString *verticalFraming = canvas[@"verticalFraming"] ?: @"auto-follow";
         BOOL useAutoFollow = [aspectRatio isEqualToString:@"9:16"] && [verticalFraming isEqualToString:@"auto-follow"];
-        BOOL useVerticalCamera = [aspectRatio isEqualToString:@"9:16"] && ![verticalFraming isEqualToString:@"fit"];
         double splitRatio = [canvas[@"splitRatio"] doubleValue];
         if (splitRatio < 0.30 || splitRatio > 0.75) {
             splitRatio = 0.58;
         }
 
-        int64_t totalFrames = (int64_t)llround(((double)totalOutMs / 1000.0) * (double)fps);
-        if (totalFrames < 1) totalFrames = 1;
+        int64_t contentFrames = (int64_t)llround(((double)contentOutMs / 1000.0) * (double)fps);
+        if (contentFrames < 1) contentFrames = 1;
+        int64_t outroFrames = outroEnabled ? (int64_t)llround(((double)outroDurationMs / 1000.0) * (double)fps) : 0;
+        int64_t totalFrames = contentFrames + outroFrames;
 
         // Maintain current & next decoded source frame from videoReader (rebased to first frame PTS)
         CMSampleBufferRef curSB = [videoOutput copyNextSampleBuffer];
@@ -1876,6 +2571,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         CGColorSpaceRef srgbCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         int64_t writtenFrames = 0;
         BOOL cancelled = NO;
+        CIImage *lastContentComposite = nil;
 
         NSUInteger segIdx = 0;
         for (int64_t frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
@@ -1885,150 +2581,179 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                     break;
                 }
 
-                double outMs = ((double)frameIdx * 1000.0) / (double)fps;
-                while (segIdx + 1 < segments.count && outMs >= [segments[segIdx][@"outEndMs"] doubleValue]) {
-                    segIdx++;
-                }
-                NSDictionary *seg = segments[segIdx];
-                double segOutStart = [seg[@"outStartMs"] doubleValue];
-                double segSrcStart = [seg[@"srcStartMs"] doubleValue];
-                double segSpeed = [seg[@"speed"] doubleValue];
-                if (segSpeed <= 0.0) segSpeed = 1.0;
-                double targetSrcMs = segSrcStart + (outMs - segOutStart) * segSpeed;
-
-                // Advance source reader to closest frame <= targetSrcMs
-                while (nextSB && nextSrcMs <= targetSrcMs) {
-                    if (curSB) CFRelease(curSB);
-                    curSB = nextSB;
-                    curSrcMs = nextSrcMs;
-                    nextSB = [videoOutput copyNextSampleBuffer];
-                    nextSrcMs = nextSB ? (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 - firstVideoSrcMs) : 1e12;
-                }
-
-                CVImageBufferRef srcPB = curSB ? CMSampleBufferGetImageBuffer(curSB) : NULL;
                 CIImage *composite = bgImage;
 
-                if (srcPB) {
-                    CIImage *srcImg = [CIImage imageWithCVPixelBuffer:srcPB];
-                    CGRect srcExt = srcImg.extent;
-                    if (srcExt.size.width > 0 && srcExt.size.height > 0) {
-                        double padX = outW * paddingPct;
-                        double padY = outH * paddingPct;
-                        double availW = MAX(16.0, outW - 2.0 * padX);
-                        double availH = MAX(16.0, outH - 2.0 * padY);
+                if (outroEnabled && frameIdx >= contentFrames) {
+                    int64_t outroIdx = frameIdx - contentFrames;
+                    double outroElapsedMs = ((double)outroIdx * 1000.0) / (double)fps;
+                    double outroT = (outroDurationMs > 0) ? edzet_clamp01(outroElapsedMs / (double)outroDurationMs) : 1.0;
+                    CIImage *outroCard = edzet_render_outro_frame(outroSpec, canvas[@"background"], bgImage, outW, outH, outroT);
+                    if (outroElapsedMs < 280.0 && lastContentComposite) {
+                        double blendAlpha = edzet_ease_out_cubic(outroElapsedMs / 280.0);
+                        CIFilter *dissolve = [CIFilter filterWithName:@"CIDissolveTransition"];
+                        [dissolve setValue:lastContentComposite forKey:kCIInputImageKey];
+                        [dissolve setValue:outroCard forKey:kCIInputTargetImageKey];
+                        [dissolve setValue:@(blendAlpha) forKey:kCIInputTimeKey];
+                        CIImage *blended = dissolve.outputImage;
+                        composite = blended ? [blended imageByCroppingToRect:CGRectMake(0, 0, outW, outH)] : outroCard;
+                    } else {
+                        composite = outroCard;
+                    }
+                } else {
+                    double outMs = ((double)frameIdx * 1000.0) / (double)fps;
+                    while (segIdx + 1 < segments.count && outMs >= [segments[segIdx][@"outEndMs"] doubleValue]) {
+                        segIdx++;
+                    }
+                    NSDictionary *seg = segments[segIdx];
+                    double segOutStart = [seg[@"outStartMs"] doubleValue];
+                    double segSrcStart = [seg[@"srcStartMs"] doubleValue];
+                    double segSpeed = [seg[@"speed"] doubleValue];
+                    if (segSpeed <= 0.0) segSpeed = 1.0;
+                    double targetSrcMs = segSrcStart + (outMs - segOutStart) * segSpeed;
 
-                        double zoom = 1.0, cx = 0.5, cy = 0.5;
-                        BOOL hasCropRect = NO, hasSplit = NO;
-                        double cropRect[4] = {0, 0, 1, 1};
-                        double splitTop[4] = {0, 0, 1, 1};
-                        double splitBot[4] = {0, 0, 1, 1};
-                        if (useVerticalCamera && camera.count > 0) {
-                            edzet_eval_camera_state(camera, targetSrcMs, &zoom, &cx, &cy, &hasCropRect, cropRect, &hasSplit, splitTop, splitBot);
+                    // Advance source reader to closest frame <= targetSrcMs
+                    while (nextSB && nextSrcMs <= targetSrcMs) {
+                        if (curSB) CFRelease(curSB);
+                        curSB = nextSB;
+                        curSrcMs = nextSrcMs;
+                        nextSB = [videoOutput copyNextSampleBuffer];
+                        nextSrcMs = nextSB ? (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 - firstVideoSrcMs) : 1e12;
+                    }
+
+                    CVImageBufferRef srcPB = curSB ? CMSampleBufferGetImageBuffer(curSB) : NULL;
+
+                    if (srcPB) {
+                        CIImage *srcImg = [CIImage imageWithCVPixelBuffer:srcPB];
+                        CGRect srcExt = srcImg.extent;
+                        if (srcExt.size.width > 0 && srcExt.size.height > 0) {
+                            double padX = outW * paddingPct;
+                            double padY = outH * paddingPct;
+                            double availW = MAX(16.0, outW - 2.0 * padX);
+                            double availH = MAX(16.0, outH - 2.0 * padY);
+
+                            double zoom = 1.0, cx = 0.5, cy = 0.5;
+                            BOOL hasCropRect = NO, hasSplit = NO;
+                            double cropRect[4] = {0, 0, 1, 1};
+                            double splitTop[4] = {0, 0, 1, 1};
+                            double splitBot[4] = {0, 0, 1, 1};
+                            if (camera.count > 0) {
+                                edzet_eval_camera_state(camera, targetSrcMs, &zoom, &cx, &cy, &hasCropRect, cropRect, &hasSplit, splitTop, splitBot);
+                            }
+
+                            if (hasSplit) {
+                                // Vertical 2-Pane Split-Stack: composite top & bottom rounded cards over backdrop.
+                                double gap = MAX(12.0, round((double)outH * 0.018));
+                                double topH = round((availH - gap) * splitRatio);
+                                double botH = MAX(16.0, availH - gap - topH);
+                                CGRect botSlot = CGRectMake(padX, padY, availW, botH);
+                                CGRect topSlot = CGRectMake(padX, padY + botH + gap, availW, topH);
+                                composite = edzet_composite_rounded_card(
+                                    srcImg, srcExt, splitTop, topSlot,
+                                    NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                                composite = edzet_composite_rounded_card(
+                                    srcImg, srcExt, splitBot, botSlot,
+                                    YES, YES, cornerRadius, shadowStyle, outW, outH, composite);
+                            } else if (hasCropRect) {
+                                // Smart Pane Director or per-segment CustomCropRect inside padded rounded card.
+                                CGRect slot = CGRectMake(padX, padY, availW, availH);
+                                composite = edzet_composite_rounded_card(
+                                    srcImg, srcExt, cropRect, slot,
+                                    NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                            } else {
+                                // Camera target-aspect crop/zoom when 9:16 auto-follow is active, or full frame.
+                                CIImage *cropped = srcImg;
+                                if (useAutoFollow) {
+                                    double srcW = srcExt.size.width;
+                                    double srcH = srcExt.size.height;
+                                    double targetAR = availW / availH;
+                                    double baseW, baseH;
+                                    if (srcW / srcH > targetAR) {
+                                        baseH = srcH;
+                                        baseW = srcH * targetAR;
+                                    } else {
+                                        baseW = srcW;
+                                        baseH = srcW / targetAR;
+                                    }
+                                    double cropW = MIN(srcW, baseW / zoom);
+                                    double cropH = MIN(srcH, baseH / zoom);
+                                    double ciCY = 1.0 - cy; // UI top-left -> CI bottom-left
+                                    double cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
+                                    double cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
+                                    if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
+                                    if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
+                                    if (cropX + cropW > CGRectGetMaxX(srcExt)) cropX = CGRectGetMaxX(srcExt) - cropW;
+                                    if (cropY + cropH > CGRectGetMaxY(srcExt)) cropY = CGRectGetMaxY(srcExt) - cropH;
+                                    cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
+                                               imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
+                                } else if (srcExt.origin.x != 0 || srcExt.origin.y != 0) {
+                                    cropped = [srcImg imageByApplyingTransform:CGAffineTransformMakeTranslation(-srcExt.origin.x, -srcExt.origin.y)];
+                                }
+
+                                // Scale into padded inner rect
+                                double scale = MIN(availW / cropped.extent.size.width, availH / cropped.extent.size.height);
+                                double drawW = round(cropped.extent.size.width * scale);
+                                double drawH = round(cropped.extent.size.height * scale);
+                                double drawX = round((outW - drawW) * 0.5);
+                                double drawY = round((outH - drawH) * 0.5);
+
+                                double sx = drawW / cropped.extent.size.width;
+                                double sy = drawH / cropped.extent.size.height;
+                                CIImage *scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
+                                scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
+
+                                // Optional drop shadow
+                                if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
+                                    BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
+                                    double blurRadius = elevated ? 28.0 : 12.0;
+                                    double shadowAlpha = elevated ? 0.42 : 0.25;
+                                    double offsetY = elevated ? -14.0 : -6.0;
+                                    CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+                                    [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
+                                    [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
+                                    [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
+                                    CIImage *shadowImg = shadowRect.outputImage;
+                                    if (shadowImg) {
+                                        CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
+                                        [blur setValue:shadowImg forKey:kCIInputImageKey];
+                                        [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
+                                        CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
+                                        if (blurred) {
+                                            composite = [blurred imageByCompositingOverImage:composite];
+                                        }
+                                    }
+                                }
+
+                                // Optional rounded corners mask
+                                CIImage *fg = scaled;
+                                if (cornerRadius > 0.5) {
+                                    CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+                                    [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
+                                    [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
+                                    [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
+                                    CIImage *maskImg = rr.outputImage;
+                                    if (maskImg) {
+                                        CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
+                                        [blend setValue:scaled forKey:kCIInputImageKey];
+                                        [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
+                                        [blend setValue:maskImg forKey:kCIInputMaskImageKey];
+                                        if (blend.outputImage) {
+                                            fg = blend.outputImage;
+                                        }
+                                    }
+                                }
+
+                                composite = [fg imageByCompositingOverImage:composite];
+                            }
                         }
+                    }
 
-                        if (hasSplit) {
-                            // Vertical 2-Pane Split-Stack: composite top & bottom rounded cards over backdrop.
-                            double gap = MAX(12.0, round((double)outH * 0.018));
-                            double topH = round((availH - gap) * splitRatio);
-                            double botH = MAX(16.0, availH - gap - topH);
-                            CGRect botSlot = CGRectMake(padX, padY, availW, botH);
-                            CGRect topSlot = CGRectMake(padX, padY + botH + gap, availW, topH);
-                            composite = edzet_composite_rounded_card(
-                                srcImg, srcExt, splitTop, topSlot,
-                                NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
-                            composite = edzet_composite_rounded_card(
-                                srcImg, srcExt, splitBot, botSlot,
-                                YES, YES, cornerRadius, shadowStyle, outW, outH, composite);
-                        } else if (hasCropRect) {
-                            // Smart Pane Director exact normalized crop rect inside padded rounded card.
-                            CGRect slot = CGRectMake(padX, padY, availW, availH);
-                            composite = edzet_composite_rounded_card(
-                                srcImg, srcExt, cropRect, slot,
-                                NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
-                        } else {
-                            // Camera target-aspect crop/zoom when 9:16 auto-follow is active, or full frame.
-                            CIImage *cropped = srcImg;
-                            if (useAutoFollow) {
-                                double srcW = srcExt.size.width;
-                                double srcH = srcExt.size.height;
-                                double targetAR = availW / availH;
-                                double baseW, baseH;
-                                if (srcW / srcH > targetAR) {
-                                    baseH = srcH;
-                                    baseW = srcH * targetAR;
-                                } else {
-                                    baseW = srcW;
-                                    baseH = srcW / targetAR;
-                                }
-                                double cropW = MIN(srcW, baseW / zoom);
-                                double cropH = MIN(srcH, baseH / zoom);
-                                double ciCY = 1.0 - cy; // UI top-left -> CI bottom-left
-                                double cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
-                                double cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
-                                if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
-                                if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
-                                if (cropX + cropW > CGRectGetMaxX(srcExt)) cropX = CGRectGetMaxX(srcExt) - cropW;
-                                if (cropY + cropH > CGRectGetMaxY(srcExt)) cropY = CGRectGetMaxY(srcExt) - cropH;
-                                cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
-                                           imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
-                            } else if (srcExt.origin.x != 0 || srcExt.origin.y != 0) {
-                                cropped = [srcImg imageByApplyingTransform:CGAffineTransformMakeTranslation(-srcExt.origin.x, -srcExt.origin.y)];
-                            }
-
-                            // Scale into padded inner rect
-                            double scale = MIN(availW / cropped.extent.size.width, availH / cropped.extent.size.height);
-                            double drawW = round(cropped.extent.size.width * scale);
-                            double drawH = round(cropped.extent.size.height * scale);
-                            double drawX = round((outW - drawW) * 0.5);
-                            double drawY = round((outH - drawH) * 0.5);
-
-                            double sx = drawW / cropped.extent.size.width;
-                            double sy = drawH / cropped.extent.size.height;
-                            CIImage *scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
-                            scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
-
-                            // Optional drop shadow
-                            if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
-                                BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
-                                double blurRadius = elevated ? 28.0 : 12.0;
-                                double shadowAlpha = elevated ? 0.42 : 0.25;
-                                double offsetY = elevated ? -14.0 : -6.0;
-                                CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-                                [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
-                                [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
-                                [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
-                                CIImage *shadowImg = shadowRect.outputImage;
-                                if (shadowImg) {
-                                    CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
-                                    [blur setValue:shadowImg forKey:kCIInputImageKey];
-                                    [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
-                                    CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
-                                    if (blurred) {
-                                        composite = [blurred imageByCompositingOverImage:composite];
-                                    }
-                                }
-                            }
-
-                            // Optional rounded corners mask
-                            CIImage *fg = scaled;
-                            if (cornerRadius > 0.5) {
-                                CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-                                [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
-                                [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
-                                [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
-                                CIImage *maskImg = rr.outputImage;
-                                if (maskImg) {
-                                    CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
-                                    [blend setValue:scaled forKey:kCIInputImageKey];
-                                    [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
-                                    [blend setValue:maskImg forKey:kCIInputMaskImageKey];
-                                    if (blend.outputImage) {
-                                        fg = blend.outputImage;
-                                    }
-                                }
-                            }
-
-                            composite = [fg imageByCompositingOverImage:composite];
+                    // Snapshot final content frame into an independent CGImage for clean cross-dissolve into outro
+                    // (since curSB's CVPixelBuffer is released/recycled after the content loop).
+                    if (outroEnabled && frameIdx == contentFrames - 1) {
+                        CGImageRef snapCG = [ciContext createCGImage:composite fromRect:CGRectMake(0, 0, outW, outH)];
+                        if (snapCG) {
+                            lastContentComposite = [CIImage imageWithCGImage:snapCG];
+                            CGImageRelease(snapCG);
                         }
                     }
                 }

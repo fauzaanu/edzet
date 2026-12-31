@@ -68,6 +68,23 @@ const (
 	ShadowSubtle   = "subtle"
 	ShadowElevated = "elevated"
 
+	// Outro end card variants.
+	OutroVariantEmeraldBloom  = "emerald-bloom"
+	OutroVariantMinimalStamp  = "minimal-stamp"
+	OutroVariantSplitReveal   = "split-reveal"
+	OutroVariantSpotlightGlow = "spotlight-glow"
+	OutroVariantGlassPill     = "glass-pill"
+
+	// Outro themes.
+	OutroThemeBackdrop = "backdrop"
+	OutroThemeLight    = "light"
+	OutroThemeDark     = "dark"
+
+	// Outro duration limits.
+	DefaultOutroDurationMs int64 = 2400
+	MinOutroDurationMs     int64 = 1500
+	MaxOutroDurationMs     int64 = 4000
+
 	// Export status values.
 	ExportStatusRunning   = "running"
 	ExportStatusDone      = "done"
@@ -238,6 +255,8 @@ type Marker struct {
 	Zone        string                `json:"zone,omitempty"` // "workspace" | "chat" | "sidebar"
 	Pane        string                `json:"pane,omitempty"` // "projects" | "workspace" | "extension" | "chat" | "composer" | "usage"
 	Rect        []float64             `json:"rect,omitempty"` // normalized [x, y, w, h] in 0..1
+	TargetRect  []float64             `json:"targetRect,omitempty"`
+	FocusKind   string                `json:"focusKind,omitempty"` // "composer" | "form" | "dialog" | "media" | "card" | "page"
 	LayoutRects map[string][4]float64 `json:"layoutRects,omitempty"`
 	X           *float64              `json:"x,omitempty"` // normalized click x in 0..1
 	Y           *float64              `json:"y,omitempty"` // normalized click y in 0..1
@@ -255,6 +274,8 @@ type MarkerInput struct {
 	Zone        string                `json:"zone,omitempty"`
 	Pane        string                `json:"pane,omitempty"`
 	Rect        []float64             `json:"rect,omitempty"`
+	TargetRect  []float64             `json:"targetRect,omitempty"`
+	FocusKind   string                `json:"focusKind,omitempty"`
 	LayoutRects map[string][4]float64 `json:"layoutRects,omitempty"`
 	X           *float64              `json:"x,omitempty"`
 	Y           *float64              `json:"y,omitempty"`
@@ -301,18 +322,43 @@ func BackgroundPresets() []BackgroundPreset {
 	}
 }
 
+// OutroSpec configures the optional animated "Made with Edzet" end card.
+type OutroSpec struct {
+	Enabled    bool   `json:"enabled"`
+	Variant    string `json:"variant,omitempty"`    // "emerald-bloom" | "minimal-stamp" | "split-reveal" | "spotlight-glow" | "glass-pill"
+	DurationMs int64  `json:"durationMs,omitempty"` // 1500..4000, default 2400
+	Theme      string `json:"theme,omitempty"`      // "backdrop" | "light" | "dark" (default "backdrop")
+	Title      string `json:"title,omitempty"`      // default "Made with Edzet"
+	Subtitle   string `json:"subtitle,omitempty"`   // default "edzet.com" (empty string hides subtitle)
+}
+
+// DefaultOutroSpec returns a ready-to-enable default OutroSpec.
+func DefaultOutroSpec() OutroSpec {
+	return OutroSpec{
+		Enabled:    false,
+		Variant:    OutroVariantEmeraldBloom,
+		DurationMs: DefaultOutroDurationMs,
+		Theme:      OutroThemeBackdrop,
+		Title:      "Made with Edzet",
+		Subtitle:   "edzet.com",
+	}
+}
+
 // CanvasSpec configures output framing, background, padding, rounded corners, and shadow.
 type CanvasSpec struct {
-	AspectRatio     string         `json:"aspectRatio"`               // "16:9" | "9:16" | "1:1" | "4:3"
-	VerticalFraming string         `json:"verticalFraming,omitempty"` // "auto-follow" | "fit" | "pane-director" | "split-stack"
-	Background      BackgroundSpec `json:"background"`
-	PaddingPct      float64        `json:"paddingPct"`
-	CornerRadiusPx  float64        `json:"cornerRadiusPx"`
-	Shadow          string         `json:"shadow"` // "none" | "subtle" | "elevated"
-	SplitTopPane    string         `json:"splitTopPane,omitempty"`
-	SplitBottomPane string         `json:"splitBottomPane,omitempty"`
-	SplitRatio      float64        `json:"splitRatio,omitempty"`     // 0.30..0.75, default 0.58
-	DirectorHoldMs  int64          `json:"directorHoldMs,omitempty"` // default 1500
+	AspectRatio         string         `json:"aspectRatio"`               // "16:9" | "9:16" | "1:1" | "4:3"
+	VerticalFraming     string         `json:"verticalFraming,omitempty"` // "auto-follow" | "fit" | "pane-director" | "split-stack"
+	Background          BackgroundSpec `json:"background"`
+	PaddingPct          float64        `json:"paddingPct"`
+	CornerRadiusPx      float64        `json:"cornerRadiusPx"`
+	Shadow              string         `json:"shadow"` // "none" | "subtle" | "elevated"
+	SplitTopPane        string         `json:"splitTopPane,omitempty"`
+	SplitBottomPane     string         `json:"splitBottomPane,omitempty"`
+	SplitRatio          float64        `json:"splitRatio,omitempty"`     // 0.30..0.75, default 0.58
+	DirectorHoldMs      int64          `json:"directorHoldMs,omitempty"` // default 1500
+	SmartHtmlFocus      *bool          `json:"smartHtmlFocus,omitempty"`
+	ExcludeRecordingHud *bool          `json:"excludeRecordingHud,omitempty"`
+	Outro               *OutroSpec     `json:"outro,omitempty"`
 }
 
 // AudioMixSpec configures export audio balance and speedup muting.
@@ -324,13 +370,14 @@ type AudioMixSpec struct {
 
 // CutSegment describes one contiguous source time span in cuts.json.
 type CutSegment struct {
-	ID           string  `json:"id"`
-	SrcStartMs   int64   `json:"srcStartMs"`
-	SrcEndMs     int64   `json:"srcEndMs"`
-	Action       string  `json:"action"` // "keep" | "cut" | "speed"
-	Speed        float64 `json:"speed"`  // 1.0..10.0
-	Reason       string  `json:"reason,omitempty"`
-	PaneOverride string  `json:"paneOverride,omitempty"` // "" | "chat" | "workspace" | "extension" | "projects" | "full" | "split-stack"
+	ID             string    `json:"id"`
+	SrcStartMs     int64     `json:"srcStartMs"`
+	SrcEndMs       int64     `json:"srcEndMs"`
+	Action         string    `json:"action"` // "keep" | "cut" | "speed"
+	Speed          float64   `json:"speed"`  // 1.0..10.0
+	Reason         string    `json:"reason,omitempty"`
+	PaneOverride   string    `json:"paneOverride,omitempty"`   // "" | "chat" | "workspace" | "extension" | "projects" | "full" | "split-stack"
+	CustomCropRect []float64 `json:"customCropRect,omitempty"` // optional normalized [x, y, w, h] manual crop box overriding auto-framing
 }
 
 // CameraKeyframe describes an eased zoom/pan target or exact pane crop in normalized source space.
@@ -344,6 +391,8 @@ type CameraKeyframe struct {
 	Pane            string    `json:"pane,omitempty"`
 	SplitTopRect    []float64 `json:"splitTopRect,omitempty"`
 	SplitBottomRect []float64 `json:"splitBottomRect,omitempty"`
+	FocusRect       []float64 `json:"focusRect,omitempty"`
+	FocusKind       string    `json:"focusKind,omitempty"`
 }
 
 // CutsSpec is persisted as cuts.json and shared verbatim by Studio Preview and Metal Export.
@@ -503,12 +552,14 @@ type CompiledSegment struct {
 
 // CompiledEDL is the deterministic timeline compiled from CutsSpec for export.
 type CompiledEDL struct {
-	OutWidth   int               `json:"outWidth"`
-	OutHeight  int               `json:"outHeight"`
-	FPS        int               `json:"fps"`
-	TotalOutMs int64             `json:"totalOutMs"`
-	Segments   []CompiledSegment `json:"segments"`
-	Camera     []CameraKeyframe  `json:"camera"`
+	OutWidth        int               `json:"outWidth"`
+	OutHeight       int               `json:"outHeight"`
+	FPS             int               `json:"fps"`
+	TotalOutMs      int64             `json:"totalOutMs"`
+	Outro           *OutroSpec        `json:"outro,omitempty"`
+	OutroDurationMs int64             `json:"outroDurationMs,omitempty"`
+	Segments        []CompiledSegment `json:"segments"`
+	Camera          []CameraKeyframe  `json:"camera"`
 }
 
 // CaptureConfig specifies native capture parameters passed to Engine.StartCapture.

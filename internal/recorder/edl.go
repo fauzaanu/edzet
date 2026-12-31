@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 const defaultCrossfadeMs int64 = 25
@@ -113,6 +114,13 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 		out.Canvas.Background.Colors = []string{"#0f172a", "#1e3a5f", "#0d9488"}
 		out.Canvas.Background.AngleDeg = 135
 	}
+	if out.Canvas.Outro != nil {
+		normOutro, err := NormalizeOutroSpec(out.Canvas.Outro)
+		if err != nil {
+			return CutsSpec{}, err
+		}
+		out.Canvas.Outro = normOutro
+	}
 
 	// Audio normalization.
 	out.Audio.DesktopVolume = clampFloat(out.Audio.DesktopVolume, 0, 2.0)
@@ -166,14 +174,16 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 				speed = 1.0
 			}
 			paneOverride := normalizePaneOverride(seg.PaneOverride)
+			customCrop := normalizeCropSlice(seg.CustomCropRect)
 			normalizedSegs = append(normalizedSegs, CutSegment{
-				ID:           seg.ID,
-				SrcStartMs:   start,
-				SrcEndMs:     end,
-				Action:       action,
-				Speed:        speed,
-				Reason:       seg.Reason,
-				PaneOverride: paneOverride,
+				ID:             seg.ID,
+				SrcStartMs:     start,
+				SrcEndMs:       end,
+				Action:         action,
+				Speed:          speed,
+				Reason:         seg.Reason,
+				PaneOverride:   paneOverride,
+				CustomCropRect: customCrop,
 			})
 			cursor = end
 		}
@@ -213,11 +223,49 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 			cams[i].CropRect = normalizeCropSlice(cams[i].CropRect)
 			cams[i].SplitTopRect = normalizeCropSlice(cams[i].SplitTopRect)
 			cams[i].SplitBottomRect = normalizeCropSlice(cams[i].SplitBottomRect)
+			cams[i].FocusRect = normalizeCropSlice(cams[i].FocusRect)
 		}
 		out.Camera = cams
 	}
 
 	return out, nil
+}
+
+// NormalizeOutroSpec validates and normalizes an optional OutroSpec.
+func NormalizeOutroSpec(in *OutroSpec) (*OutroSpec, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := *in
+	out.Variant = strings.ToLower(strings.TrimSpace(out.Variant))
+	if out.Variant == "" {
+		out.Variant = OutroVariantEmeraldBloom
+	}
+	switch out.Variant {
+	case OutroVariantEmeraldBloom, OutroVariantMinimalStamp, OutroVariantSplitReveal, OutroVariantSpotlightGlow, OutroVariantGlassPill:
+	default:
+		return nil, fmt.Errorf("unsupported outro variant %q", out.Variant)
+	}
+	if out.DurationMs <= 0 {
+		out.DurationMs = DefaultOutroDurationMs
+	}
+	out.DurationMs = clampInt64(out.DurationMs, MinOutroDurationMs, MaxOutroDurationMs)
+
+	out.Theme = strings.ToLower(strings.TrimSpace(out.Theme))
+	if out.Theme == "" {
+		out.Theme = OutroThemeBackdrop
+	}
+	switch out.Theme {
+	case OutroThemeBackdrop, OutroThemeLight, OutroThemeDark:
+	default:
+		return nil, fmt.Errorf("unsupported outro theme %q", out.Theme)
+	}
+	out.Title = strings.TrimSpace(out.Title)
+	if out.Title == "" {
+		out.Title = "Made with Edzet"
+	}
+	out.Subtitle = strings.TrimSpace(out.Subtitle)
+	return &out, nil
 }
 
 // CompileEDL compiles normalized cuts into a deterministic export timeline.
@@ -295,7 +343,7 @@ func CompileEDLWithMarkers(cuts CutsSpec, meta TakeMeta, markers []Marker, overr
 	}
 
 	camera := norm.Camera
-	if aspect == Aspect9x16 && hasAnyPaneOverride(norm.Segments) {
+	if (aspect == Aspect9x16 && hasAnyPaneOverride(norm.Segments)) || hasAnyCustomCrop(norm.Segments) {
 		srcW := float64(meta.Capture.Width)
 		srcH := float64(meta.Capture.Height)
 		var sortedMarkers []Marker
@@ -306,16 +354,28 @@ func CompileEDLWithMarkers(cuts CutsSpec, meta TakeMeta, markers []Marker, overr
 				return sortedMarkers[i].TMs < sortedMarkers[j].TMs
 			})
 		}
-		camera = applySegmentPaneOverrides(camera, norm.Segments, sortedMarkers, norm.Canvas, srcW, srcH)
+		canvasForOverride := norm.Canvas
+		canvasForOverride.AspectRatio = aspect
+		camera = applySegmentPaneOverrides(camera, norm.Segments, sortedMarkers, canvasForOverride, srcW, srcH)
+	}
+
+	var outroSpec *OutroSpec
+	var outroDurMs int64
+	if norm.Canvas.Outro != nil && norm.Canvas.Outro.Enabled {
+		c := *norm.Canvas.Outro
+		outroSpec = &c
+		outroDurMs = c.DurationMs
 	}
 
 	return CompiledEDL{
-		OutWidth:   outW,
-		OutHeight:  outH,
-		FPS:        fps,
-		TotalOutMs: outCursor,
-		Segments:   compiled,
-		Camera:     camera,
+		OutWidth:        outW,
+		OutHeight:       outH,
+		FPS:             fps,
+		TotalOutMs:      outCursor + outroDurMs,
+		Outro:           outroSpec,
+		OutroDurationMs: outroDurMs,
+		Segments:        compiled,
+		Camera:          camera,
 	}, nil
 }
 
@@ -342,6 +402,8 @@ func EvalCameraState(keyframes []CameraKeyframe, srcTimeMs int64) CameraKeyframe
 			Pane:            keyframes[0].Pane,
 			SplitTopRect:    normalizeCropSlice(keyframes[0].SplitTopRect),
 			SplitBottomRect: normalizeCropSlice(keyframes[0].SplitBottomRect),
+			FocusRect:       normalizeCropSlice(keyframes[0].FocusRect),
+			FocusKind:       keyframes[0].FocusKind,
 		}
 	}
 
@@ -365,6 +427,8 @@ func EvalCameraState(keyframes []CameraKeyframe, srcTimeMs int64) CameraKeyframe
 			Pane:            keyframes[0].Pane,
 			SplitTopRect:    normalizeCropSlice(keyframes[0].SplitTopRect),
 			SplitBottomRect: normalizeCropSlice(keyframes[0].SplitBottomRect),
+			FocusRect:       normalizeCropSlice(keyframes[0].FocusRect),
+			FocusKind:       keyframes[0].FocusKind,
 		}
 	}
 
@@ -383,6 +447,8 @@ func EvalCameraState(keyframes []CameraKeyframe, srcTimeMs int64) CameraKeyframe
 			Pane:            cur.Pane,
 			SplitTopRect:    normalizeCropSlice(cur.SplitTopRect),
 			SplitBottomRect: normalizeCropSlice(cur.SplitBottomRect),
+			FocusRect:       normalizeCropSlice(cur.FocusRect),
+			FocusKind:       cur.FocusKind,
 		}
 	}
 
@@ -398,12 +464,22 @@ func EvalCameraState(keyframes []CameraKeyframe, srcTimeMs int64) CameraKeyframe
 		CX:        x,
 		CY:        y,
 		Pane:      cur.Pane,
+		FocusKind: cur.FocusKind,
 	}
 	if len(cur.CropRect) == 4 {
 		if len(prev.CropRect) == 4 {
 			out.CropRect = lerpRect4(prev.CropRect, cur.CropRect, e)
 		} else {
-			out.CropRect = normalizeCropSlice(cur.CropRect)
+			out.CropRect = lerpRect4([]float64{0, 0, 1, 1}, cur.CropRect, e)
+		}
+	} else if len(prev.CropRect) == 4 {
+		out.CropRect = lerpRect4(prev.CropRect, []float64{0, 0, 1, 1}, e)
+	}
+	if len(cur.FocusRect) == 4 {
+		if len(prev.FocusRect) == 4 {
+			out.FocusRect = lerpRect4(prev.FocusRect, cur.FocusRect, e)
+		} else {
+			out.FocusRect = normalizeCropSlice(cur.FocusRect)
 		}
 	}
 	if len(cur.SplitTopRect) == 4 && len(cur.SplitBottomRect) == 4 {

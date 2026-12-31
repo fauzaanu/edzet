@@ -126,6 +126,8 @@ interface ManagedTab {
     timer: NodeJS.Timeout;
   };
   cwsChannelPrefix: string;
+  recordingTelemetryChannelPrefix: string;
+  recordingTelemetryInjected: boolean;
   closed: boolean;
 }
 
@@ -230,6 +232,242 @@ export function isCdpSyntheticInputMethod(method: string): boolean {
   return method.startsWith('Input.');
 }
 
+const VALID_RECORDING_FOCUS_KINDS = new Set(['composer', 'form', 'dialog', 'media', 'card', 'page']);
+
+/**
+ * Builds the tiny, idempotent, read-only script injected strictly while
+ * recording is active on non-auth http(s) webpage tabs (ZERO wc.debugger).
+ * Reads ONLY bounding rectangles, tag/role names, and visual box styles —
+ * never input values, text content, or credentials.
+ */
+export function buildRecordingFocusTelemetryScript(channelPrefix: string): string {
+  const prefixJson = JSON.stringify(channelPrefix);
+  return `(function(){
+  var PREFIX = ${prefixJson};
+  if (window.__edzetRecFocusPrefix === PREFIX && typeof window.__edzetRecFocusCleanup === 'function') {
+    return;
+  }
+  if (typeof window.__edzetRecFocusCleanup === 'function') {
+    try { window.__edzetRecFocusCleanup(); } catch (_) {}
+  }
+  var lastInputAt = 0;
+  var inputTimer = null;
+  var pendingInputTarget = null;
+  var lastEmitKey = '';
+  var lastEmitAt = 0;
+
+  function emit(payload) {
+    try {
+      var now = Date.now();
+      var key = payload.kind + '|' + payload.focusKind + '|' + (payload.containerRect ? payload.containerRect.map(function(n){return Math.round(n/6);}).join(',') : '');
+      if (key === lastEmitKey && (now - lastEmitAt) < 250) return;
+      lastEmitKey = key;
+      lastEmitAt = now;
+      console.debug(PREFIX + JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function isVisibleRect(r, vw, vh) {
+    if (!r || r.width <= 0 || r.height <= 0) return false;
+    if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return false;
+    return true;
+  }
+
+  function isContainerSized(r, vw, vh) {
+    if (!isVisibleRect(r, vw, vh)) return false;
+    var minW = Math.min(260, vw * 0.55);
+    return r.width >= minW && r.width <= vw * 0.94 && r.height >= 44 && r.height <= vh * 0.85;
+  }
+
+  function isEditableEl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = (el.tagName || '').toLowerCase();
+    if (tag === 'textarea') return true;
+    if (tag === 'input') {
+      var t = String(el.getAttribute('type') || 'text').toLowerCase();
+      return t !== 'hidden' && t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'reset' && t !== 'file';
+    }
+    var ce = el.getAttribute('contenteditable');
+    return ce === '' || ce === 'true' || ce === 'plaintext-only' || el.isContentEditable === true;
+  }
+
+  function hasVisualCardChrome(el) {
+    try {
+      var cs = window.getComputedStyle(el);
+      if (!cs) return false;
+      if (cs.boxShadow && cs.boxShadow !== 'none') return true;
+      var bw = parseFloat(cs.borderTopWidth || '0') + parseFloat(cs.borderBottomWidth || '0') + parseFloat(cs.borderLeftWidth || '0') + parseFloat(cs.borderRightWidth || '0');
+      var bc = cs.borderTopColor || cs.borderColor || '';
+      if (bw >= 1 && bc && bc !== 'transparent' && bc !== 'rgba(0, 0, 0, 0)') return true;
+      var bg = cs.backgroundColor || '';
+      var br = parseFloat(cs.borderRadius || '0');
+      if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+        var parentBg = el.parentElement ? (window.getComputedStyle(el.parentElement).backgroundColor || '') : '';
+        if (bg !== parentBg || br >= 6) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function classifyNode(node, targetEl, r) {
+    var tag = (node.tagName || '').toLowerCase();
+    var role = String(node.getAttribute('role') || '').toLowerCase();
+    if (tag === 'dialog' || role === 'dialog' || role === 'alertdialog' || node.getAttribute('aria-modal') === 'true') {
+      return { focusKind: 'dialog', label: role || tag };
+    }
+    if (tag === 'video' || tag === 'audio' || tag === 'canvas' || tag === 'figure') {
+      return { focusKind: 'media', label: tag };
+    }
+    try {
+      var mediaEl = node.querySelector && node.querySelector('video, canvas');
+      if (mediaEl) {
+        var mr = mediaEl.getBoundingClientRect();
+        if (mr.width * mr.height >= r.width * r.height * 0.40) {
+          return { focusKind: 'media', label: (mediaEl.tagName || 'media').toLowerCase() };
+        }
+      }
+    } catch (_) {}
+    var editable = isEditableEl(targetEl);
+    var hasActionBtn = false;
+    try {
+      hasActionBtn = !!(node.querySelector && node.querySelector('button, [role="button"], input[type="submit"]'));
+    } catch (_) {}
+    if (editable && hasActionBtn && r.height <= 420) {
+      return { focusKind: 'composer', label: role || tag };
+    }
+    if (tag === 'form' || role === 'search' || editable) {
+      return { focusKind: 'form', label: role || tag };
+    }
+    return { focusKind: 'card', label: role || tag };
+  }
+
+  function findSemanticContainer(targetEl) {
+    if (!targetEl || targetEl.nodeType !== 1) return null;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (vw <= 0 || vh <= 0) return null;
+
+    var cur = targetEl;
+    var bestSemantic = null;
+    var bestVisual = null;
+    var editable = isEditableEl(targetEl);
+
+    for (var depth = 0; depth < 12 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+      var r = cur.getBoundingClientRect();
+      if (isContainerSized(r, vw, vh)) {
+        var tag = (cur.tagName || '').toLowerCase();
+        var role = String(cur.getAttribute('role') || '').toLowerCase();
+        var isDialog = tag === 'dialog' || role === 'dialog' || role === 'alertdialog' || cur.getAttribute('aria-modal') === 'true';
+        var isSemantic = isDialog || tag === 'form' || tag === 'article' || tag === 'section' || tag === 'aside' || tag === 'figure' || tag === 'video' || role === 'region' || role === 'search' || role === 'complementary';
+
+        if (isDialog) {
+          bestSemantic = cur;
+          break;
+        }
+        if (editable) {
+          var hasBtn = false;
+          try { hasBtn = !!(cur.querySelector && cur.querySelector('button, [role="button"], input[type="submit"]')); } catch (_) {}
+          if (hasBtn && (isSemantic || hasVisualCardChrome(cur))) {
+            bestSemantic = cur;
+            break;
+          }
+        }
+        if (isSemantic && !bestSemantic) {
+          bestSemantic = cur;
+        } else if (!bestVisual && hasVisualCardChrome(cur)) {
+          bestVisual = cur;
+        }
+      }
+      cur = cur.parentElement;
+    }
+
+    var chosen = bestSemantic || bestVisual;
+    if (!chosen && editable) {
+      var trOnly = targetEl.getBoundingClientRect();
+      if (isContainerSized(trOnly, vw, vh)) {
+        chosen = targetEl;
+      }
+    }
+    if (!chosen) return null;
+
+    var cr = chosen.getBoundingClientRect();
+    var tr = targetEl.getBoundingClientRect();
+    var info = classifyNode(chosen, targetEl, cr);
+    return {
+      kind: 'focus',
+      focusKind: info.focusKind,
+      label: info.label,
+      vw: vw,
+      vh: vh,
+      containerRect: [cr.left, cr.top, cr.width, cr.height],
+      targetRect: isVisibleRect(tr, vw, vh) ? [tr.left, tr.top, tr.width, tr.height] : [cr.left, cr.top, cr.width, cr.height]
+    };
+  }
+
+  function handleFocusOrClick(ev, isClick) {
+    var target = ev && ev.target && ev.target.nodeType === 1 ? ev.target : null;
+    if (!target) return;
+    var res = findSemanticContainer(target);
+    if (res) {
+      emit(res);
+    } else if (isClick) {
+      emit({ kind: 'blur', focusKind: 'page', label: 'page' });
+    }
+  }
+
+  function onFocusIn(ev) { handleFocusOrClick(ev, false); }
+  function onClick(ev) { handleFocusOrClick(ev, true); }
+  function onSubmit() {
+    emit({ kind: 'blur', focusKind: 'page', label: 'submit' });
+  }
+  function onInput(ev) {
+    var target = ev && ev.target && ev.target.nodeType === 1 ? ev.target : null;
+    if (!target) return;
+    var now = Date.now();
+    if (now - lastInputAt >= 400) {
+      lastInputAt = now;
+      var res = findSemanticContainer(target);
+      if (res) emit(res);
+      return;
+    }
+    pendingInputTarget = target;
+    if (!inputTimer) {
+      inputTimer = setTimeout(function() {
+        inputTimer = null;
+        lastInputAt = Date.now();
+        var t = pendingInputTarget;
+        pendingInputTarget = null;
+        if (t && t.isConnected) {
+          var res = findSemanticContainer(t);
+          if (res) emit(res);
+        }
+      }, 400);
+    }
+  }
+
+  document.addEventListener('focusin', onFocusIn, { capture: true, passive: true });
+  document.addEventListener('click', onClick, { capture: true, passive: true });
+  document.addEventListener('input', onInput, { capture: true, passive: true });
+  document.addEventListener('submit', onSubmit, { capture: true, passive: true });
+
+  window.__edzetRecFocusPrefix = PREFIX;
+  window.__edzetRecFocusCleanup = function() {
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('input', onInput, true);
+    document.removeEventListener('submit', onSubmit, true);
+    if (inputTimer) { clearTimeout(inputTimer); inputTimer = null; }
+    pendingInputTarget = null;
+    delete window.__edzetRecFocusPrefix;
+    delete window.__edzetRecFocusCleanup;
+  };
+})();`;
+}
+
+export function buildRecordingFocusTelemetryTeardownScript(): string {
+  return `(function(){ if (typeof window.__edzetRecFocusCleanup === 'function') { try { window.__edzetRecFocusCleanup(); } catch (_) {} } })();`;
+}
+
 export function isCdpFocusRequiredCommand(method: string, cmdParams: unknown): boolean {
   if (method === 'Page.bringToFront') {
     return true;
@@ -288,6 +526,7 @@ export class BrowserTabManager {
   private authorizingTabFocus = false;
   private viewportPreset: BrowserViewportPreset = 'desktop';
   private lastBoundsHeight = 0;
+  private recordingTelemetryEnabled = false;
 
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
@@ -396,6 +635,9 @@ export class BrowserTabManager {
     this.bridge.handle('browser.listExtensions', () => this.handleListExtensions());
     this.bridge.handle('browser.triggerExtension', (params) => this.handleTriggerExtension(params));
     this.bridge.handle('browser.getAiExtensionPopup', () => this.handleGetAiExtensionPopup());
+    this.bridge.handle('browser.setRecordingTelemetryEnabled', (params) =>
+      this.handleSetRecordingTelemetryEnabled(params),
+    );
   }
 
   /**
@@ -2176,8 +2418,33 @@ export class BrowserTabManager {
   }
 
   private handleShutdown(): { ok: boolean } {
+    this.recordingTelemetryEnabled = false;
     this.shutdownAll();
     return { ok: true };
+  }
+
+  private handleSetRecordingTelemetryEnabled(rawParams: unknown): { ok: boolean; active: boolean } {
+    const params = asRecord(rawParams);
+    const active = Boolean(params.active);
+    this.recordingTelemetryEnabled = active;
+    if (active) {
+      for (const tab of this.tabs.values()) {
+        if (tab.visible && !tab.closed) {
+          this.maybeInjectRecordingFocusTelemetry(tab);
+        } else if (tab.recordingTelemetryInjected) {
+          this.teardownRecordingFocusTelemetry(tab);
+        }
+      }
+    } else {
+      for (const tab of this.tabs.values()) {
+        this.teardownRecordingFocusTelemetry(tab);
+      }
+    }
+    return { ok: true, active };
+  }
+
+  isRecordingTelemetryEnabled(): boolean {
+    return this.recordingTelemetryEnabled;
   }
 
   private async handleOpenTab(rawParams: unknown): Promise<TabStateResponse> {
@@ -2260,6 +2527,8 @@ export class BrowserTabManager {
       cdpBindingNames: new Set<string>(),
       lastFindQuery: '',
       cwsChannelPrefix: `__EDZET_CWS_ACTION__:${crypto.randomBytes(12).toString('hex')}:`,
+      recordingTelemetryChannelPrefix: `__EDZET_REC_FOCUS__:${crypto.randomBytes(12).toString('hex')}:`,
+      recordingTelemetryInjected: false,
       closed: false,
     };
 
@@ -2536,6 +2805,7 @@ export class BrowserTabManager {
       if (other.tabId === exceptTabId || other.closed) continue;
       this.revokeTabFocusAuthorization(other);
       this.clearPendingFocusVerify(other);
+      this.teardownRecordingFocusTelemetry(other);
       if (other.visible) {
         other.visible = false;
       }
@@ -2716,6 +2986,9 @@ export class BrowserTabManager {
       tab.viewVisible = true;
       this.topVisibleTabId = tab.tabId;
       this.emitChromeTabActivated(tab);
+      if (this.recordingTelemetryEnabled) {
+        this.maybeInjectRecordingFocusTelemetry(tab);
+      }
     }
     this.restoreHostFocusIfStolen(tab, hostWindow, hostWasFocused);
   }
@@ -2725,6 +2998,7 @@ export class BrowserTabManager {
     if (!tab.visible) {
       this.revokeTabFocusAuthorization(tab);
       this.clearPendingFocusVerify(tab);
+      this.teardownRecordingFocusTelemetry(tab);
       const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
       tab.view.setVisible(false);
       tab.viewVisible = false;
@@ -3508,6 +3782,7 @@ export class BrowserTabManager {
       if (tab.closed || !isMainFrame || isInPlace) return;
       if (isSensitiveAuthUrl(url)) {
         this.detachTabDebugger(tab, true, 'auth_navigation');
+        this.teardownRecordingFocusTelemetry(tab);
       }
       this.extensionApiBridge.broadcastEvent('webNavigation.onBeforeNavigate', [
         {
@@ -3528,6 +3803,14 @@ export class BrowserTabManager {
         kind: 'navigated',
         url,
       });
+      if (this.recordingTelemetryEnabled && tab.visible) {
+        this.bridge.notify('browser.recordingFocusRect', {
+          type: 'browser_focus_blur',
+          pane: 'workspace',
+          focusKind: 'page',
+          label: 'navigate',
+        });
+      }
       this.emitChromeTabUpdated(tab, { url });
       this.extensionApiBridge.broadcastEvent('webNavigation.onCommitted', [
         {
@@ -3551,6 +3834,7 @@ export class BrowserTabManager {
       });
       this.emitChromeTabUpdated(tab, { url });
       this.maybeInjectChromeWebStoreBridge(tab, url);
+      this.maybeInjectRecordingFocusTelemetry(tab, url);
       this.extensionApiBridge.broadcastEvent('webNavigation.onHistoryStateUpdated', [
         {
           tabId: wc.id,
@@ -3645,6 +3929,7 @@ export class BrowserTabManager {
       }
       if (isSensitiveAuthUrl(url)) {
         this.detachTabDebugger(tab, true, 'auth_navigation');
+        this.teardownRecordingFocusTelemetry(tab);
       }
     });
 
@@ -3655,6 +3940,7 @@ export class BrowserTabManager {
       }
       if (isMainFrame && isSensitiveAuthUrl(url)) {
         this.detachTabDebugger(tab, true, 'auth_navigation');
+        this.teardownRecordingFocusTelemetry(tab);
       }
     });
 
@@ -3849,6 +4135,7 @@ export class BrowserTabManager {
     wc.on('did-finish-load', () => {
       guardSilentLoadFocus();
       this.maybeInjectChromeWebStoreBridge(tab);
+      this.maybeInjectRecordingFocusTelemetry(tab);
       if (!tab.closed) {
         this.extensionApiBridge.broadcastEvent('webNavigation.onCompleted', [
           {
@@ -3863,13 +4150,21 @@ export class BrowserTabManager {
     });
 
     wc.on('console-message', (detailsOrEvent: unknown, _level?: unknown, legacyMessage?: unknown) => {
-      if (tab.closed || !this.extensionManager) return;
+      if (tab.closed) return;
       const msg =
         typeof (detailsOrEvent as { message?: unknown })?.message === 'string'
           ? (detailsOrEvent as { message: string }).message
           : typeof legacyMessage === 'string'
             ? legacyMessage
             : '';
+      if (msg.startsWith(tab.recordingTelemetryChannelPrefix)) {
+        this.handleRecordingFocusTelemetryMessage(
+          tab,
+          msg.slice(tab.recordingTelemetryChannelPrefix.length),
+        );
+        return;
+      }
+      if (!this.extensionManager) return;
       if (!msg.startsWith(tab.cwsChannelPrefix)) {
         return;
       }
@@ -3928,6 +4223,161 @@ export class BrowserTabManager {
         this.extensionApiBridge.handleTabRemoved(wc.id);
         this.emitTabEvent(tab, { kind: 'closed' });
       }
+    });
+  }
+
+  /**
+   * Injects the lightweight, debugger-free semantic HTML focus telemetry script
+   * ONLY while screen recording is active, ONLY on visible http(s) tabs, and
+   * NEVER on sensitive auth origins.
+   */
+  private maybeInjectRecordingFocusTelemetry(tab: ManagedTab, urlOverride?: string): void {
+    if (!this.recordingTelemetryEnabled || tab.closed || !tab.visible || tab.webContents.isDestroyed()) {
+      return;
+    }
+    const currentUrl = urlOverride || tab.webContents.getURL() || tab.url;
+    if (!currentUrl || isSensitiveAuthUrl(currentUrl)) {
+      this.teardownRecordingFocusTelemetry(tab);
+      return;
+    }
+    try {
+      const protocol = new URL(currentUrl).protocol.toLowerCase();
+      if (protocol !== 'http:' && protocol !== 'https:') {
+        this.teardownRecordingFocusTelemetry(tab);
+        return;
+      }
+    } catch {
+      return;
+    }
+    if (typeof tab.webContents.executeJavaScript !== 'function') return;
+
+    tab.recordingTelemetryInjected = true;
+    const script = buildRecordingFocusTelemetryScript(tab.recordingTelemetryChannelPrefix);
+    void tab.webContents.executeJavaScript(script, true).catch(() => {
+      // ignore races during rapid navigation or teardown
+    });
+  }
+
+  private teardownRecordingFocusTelemetry(tab: ManagedTab): void {
+    if (!tab.recordingTelemetryInjected) return;
+    tab.recordingTelemetryInjected = false;
+    if (tab.closed || tab.webContents.isDestroyed()) return;
+    if (typeof tab.webContents.executeJavaScript !== 'function') return;
+    void tab.webContents
+      .executeJavaScript(buildRecordingFocusTelemetryTeardownScript(), true)
+      .catch(() => {
+        // ignore races during teardown
+      });
+  }
+
+  private mapWebpageRectToWindowNorm(
+    tab: ManagedTab,
+    rawRect: unknown,
+    vw: number,
+    vh: number,
+  ): [number, number, number, number] | null {
+    if (!Array.isArray(rawRect) || rawRect.length !== 4) return null;
+    const rx = Number(rawRect[0]);
+    const ry = Number(rawRect[1]);
+    const rw = Number(rawRect[2]);
+    const rh = Number(rawRect[3]);
+    if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rw) || !Number.isFinite(rh)) {
+      return null;
+    }
+    if (rw <= 0 || rh <= 0) return null;
+
+    const hostWindow = this.getHostWindow();
+    if (!hostWindow || hostWindow.isDestroyed()) return null;
+    let winW = 0;
+    let winH = 0;
+    if (typeof hostWindow.getContentBounds === 'function') {
+      const cb = hostWindow.getContentBounds();
+      winW = cb?.width ?? 0;
+      winH = cb?.height ?? 0;
+    }
+    if ((winW <= 0 || winH <= 0) && typeof hostWindow.getContentSize === 'function') {
+      const [cw, ch] = hostWindow.getContentSize();
+      winW = cw ?? 0;
+      winH = ch ?? 0;
+    }
+    if (winW <= 0 || winH <= 0) return null;
+
+    const tb = tab.bounds ?? { x: 0, y: 0, width: winW, height: winH };
+    if (tb.width <= 0 || tb.height <= 0) return null;
+
+    const scaleX = vw > 0 ? tb.width / vw : 1;
+    const scaleY = vh > 0 ? tb.height / vh : 1;
+
+    const nx = Math.max(0, Math.min(1, (tb.x + rx * scaleX) / winW));
+    const ny = Math.max(0, Math.min(1, (tb.y + ry * scaleY) / winH));
+    const nw = Math.max(0, Math.min(1 - nx, (rw * scaleX) / winW));
+    const nh = Math.max(0, Math.min(1 - ny, (rh * scaleY) / winH));
+    if (nw <= 0.01 || nh <= 0.01) return null;
+    return [nx, ny, nw, nh];
+  }
+
+  private handleRecordingFocusTelemetryMessage(tab: ManagedTab, rawPayload: string): void {
+    if (!this.recordingTelemetryEnabled || tab.closed || !tab.visible || tab.webContents.isDestroyed()) {
+      return;
+    }
+    const currentUrl = tab.webContents.getURL() || tab.url;
+    if (!currentUrl || isSensitiveAuthUrl(currentUrl)) {
+      return;
+    }
+    let parsed: {
+      kind?: unknown;
+      focusKind?: unknown;
+      label?: unknown;
+      vw?: unknown;
+      vh?: unknown;
+      containerRect?: unknown;
+      targetRect?: unknown;
+    };
+    try {
+      parsed = JSON.parse(rawPayload) as typeof parsed;
+    } catch {
+      return;
+    }
+    const kind = parsed?.kind;
+    const rawFocusKind = typeof parsed?.focusKind === 'string' ? parsed.focusKind.trim().toLowerCase() : '';
+    const focusKind = VALID_RECORDING_FOCUS_KINDS.has(rawFocusKind) ? rawFocusKind : 'card';
+    const label = typeof parsed?.label === 'string' ? parsed.label.trim().slice(0, 48) : '';
+
+    if (kind === 'blur') {
+      this.bridge.notify('browser.recordingFocusRect', {
+        type: 'browser_focus_blur',
+        pane: 'workspace',
+        focusKind: 'page',
+        label: label || 'page',
+      });
+      return;
+    }
+
+    if (kind !== 'focus') return;
+    const vw = Number(parsed?.vw);
+    const vh = Number(parsed?.vh);
+    const rect = this.mapWebpageRectToWindowNorm(
+      tab,
+      parsed.containerRect,
+      Number.isFinite(vw) && vw > 0 ? vw : (tab.bounds?.width ?? 0),
+      Number.isFinite(vh) && vh > 0 ? vh : (tab.bounds?.height ?? 0),
+    );
+    if (!rect) return;
+    const targetRect =
+      this.mapWebpageRectToWindowNorm(
+        tab,
+        parsed.targetRect,
+        Number.isFinite(vw) && vw > 0 ? vw : (tab.bounds?.width ?? 0),
+        Number.isFinite(vh) && vh > 0 ? vh : (tab.bounds?.height ?? 0),
+      ) ?? rect;
+
+    this.bridge.notify('browser.recordingFocusRect', {
+      type: 'browser_focus_rect',
+      pane: 'workspace',
+      rect,
+      targetRect,
+      focusKind,
+      label,
     });
   }
 

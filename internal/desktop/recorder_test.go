@@ -672,3 +672,95 @@ func TestRecorderServiceTrayStopDuringConcurrentAgentActivity(t *testing.T) {
 		t.Fatal("expected tray stop to invoke window.show")
 	}
 }
+
+func TestAttachRecorderShellBrowserFocusTelemetry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+	mgr := recorder.NewManager(dir, &stubRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	shell := newMockRecorderShell()
+	telemetryCh := make(chan bool, 4)
+	shell.callHandler = func(method string, params any) (any, error) {
+		if method == "browser.setRecordingTelemetryEnabled" {
+			raw, _ := json.Marshal(params)
+			var payload struct {
+				Active bool `json:"active"`
+			}
+			_ = json.Unmarshal(raw, &payload)
+			telemetryCh <- payload.Active
+			return map[string]any{"ok": true, "active": payload.Active}, nil
+		}
+		return nil, nil
+	}
+
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+	AttachRecorderShell(svc, shell)
+
+	summary, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "HTML Focus Test"})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	select {
+	case active := <-telemetryCh:
+		if !active {
+			t.Fatal("expected browser.setRecordingTelemetryEnabled active=true on StartRecording")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for browser.setRecordingTelemetryEnabled active=true")
+	}
+
+	// Emit browser.recordingFocusRect notification from Electron while recording.
+	shell.emitFromElectron("browser.recordingFocusRect", map[string]any{
+		"type":       "browser_focus_rect",
+		"pane":       "workspace",
+		"rect":       []float64{0.25, 0.65, 0.38, 0.16},
+		"targetRect": []float64{0.27, 0.68, 0.30, 0.08},
+		"focusKind":  "composer",
+		"label":      "form",
+	})
+	shell.emitFromElectron("browser.recordingFocusRect", map[string]any{
+		"type":      "browser_focus_blur",
+		"pane":      "workspace",
+		"focusKind": "page",
+		"label":     "submit",
+	})
+
+	detail, err := svc.StopRecording(ctx)
+	if err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+	if detail.Meta.TakeID != summary.TakeID {
+		t.Fatalf("take ID mismatch: %s vs %s", detail.Meta.TakeID, summary.TakeID)
+	}
+
+	select {
+	case active := <-telemetryCh:
+		if active {
+			t.Fatal("expected browser.setRecordingTelemetryEnabled active=false on StopRecording")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for browser.setRecordingTelemetryEnabled active=false")
+	}
+
+	var foundFocus, foundBlur bool
+	for _, m := range detail.Markers {
+		if m.Type == "browser_focus_rect" && m.FocusKind == "composer" && len(m.Rect) == 4 && len(m.TargetRect) == 4 {
+			foundFocus = true
+		}
+		if m.Type == "browser_focus_blur" && m.FocusKind == "page" {
+			foundBlur = true
+		}
+	}
+	if !foundFocus || !foundBlur {
+		t.Fatalf("expected browser_focus_rect + browser_focus_blur markers, got %+v", detail.Markers)
+	}
+}
