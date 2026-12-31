@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -258,9 +259,14 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 	addNoteCh := make(chan [2]int, 4)
 	diagCh := make(chan browser.DiagnosticEvent, 4)
 
+	tempRoot := t.TempDir()
+	profilesRoot := filepath.Join(tempRoot, "edzet-profiles")
+	assetsDir := filepath.Join(tempRoot, "vault", "assets")
+	wantDownloadPath := filepath.Join(assetsDir, "report.pdf")
+
 	err := be.Init(ctx, browser.BackendConfig{
 		EngineID:     browser.EngineChromium,
-		ProfilesRoot: "/tmp/edzet-profiles",
+		ProfilesRoot: profilesRoot,
 		URLPolicy:    policy,
 		OnTabEvent: func(ev browser.TabEvent) {
 			tabEventCh <- ev
@@ -269,7 +275,7 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 			popupCh <- req
 		},
 		OnBeforeDownload: func(tabID, downloadURL, suggestedName string) (string, bool) {
-			return "/tmp/vault/assets/" + suggestedName, true
+			return filepath.Join(assetsDir, suggestedName), true
 		},
 		OnDownloadUpdated: func(tabID, fullPath, state string, receivedBytes int64) {
 			downloadUpdCh <- state + ":" + fullPath
@@ -403,19 +409,19 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 		Allow    bool   `json:"allow"`
 		DestPath string `json:"destPath"`
 	}
-	if err := json.Unmarshal(rawDl, &dlRes); err != nil || !dlRes.Allow || dlRes.DestPath != "/tmp/vault/assets/report.pdf" {
+	if err := json.Unmarshal(rawDl, &dlRes); err != nil || !dlRes.Allow || dlRes.DestPath != wantDownloadPath {
 		t.Fatalf("unexpected beforeDownload response: %s", rawDl)
 	}
 
 	shell.sendNotification(t, "browser.downloadUpdated", map[string]any{
 		"tabId":         "tab-1",
-		"fullPath":      "/tmp/vault/assets/report.pdf",
+		"fullPath":      wantDownloadPath,
 		"state":         "completed",
 		"receivedBytes": 4096,
 	})
 	select {
 	case got := <-downloadUpdCh:
-		if got != "completed:/tmp/vault/assets/report.pdf" {
+		if got != "completed:"+wantDownloadPath {
 			t.Fatalf("downloadUpdated = %q", got)
 		}
 	case <-time.After(2 * time.Second):

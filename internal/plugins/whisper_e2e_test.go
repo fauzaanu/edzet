@@ -256,14 +256,20 @@ func TestWhisperVoiceInputPluginEndToEnd(t *testing.T) {
 
 	// 7. Teardown: disabling the plugin ends its session and a download in flight.
 	now = now.Add(time.Minute)
+	started := make(chan struct{})
 	answer := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		answer <- f.post(t, "download", session.Token, download("/stall.bin", "models/partial.bin", ""))
+		answer <- f.post(t, "download", session.Token, download("/stall.bin", "models/partial.bin", ""), started)
 	}()
 	select {
 	case <-stalled:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the download never started")
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download stream never began")
 	}
 	if _, err := manager.SetEnabled(whisper, false); err != nil {
 		t.Fatal(err)

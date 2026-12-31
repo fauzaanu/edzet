@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -337,7 +338,13 @@ func TestCustomWordsReloadOnExternalDiskChange(t *testing.T) {
 
 func TestNewManagerSpecialPathCharactersAndMaxOpenConns(t *testing.T) {
 	ctx := context.Background()
-	specialDir := filepath.Join(t.TempDir(), "my app #1?q=100% space")
+	dirName := "my app #1?q=100% space"
+	if runtime.GOOS == "windows" {
+		// '?' is invalid in Windows filenames; keep '#', '&', '%', and spaces
+		// to exercise SQLite file: URI escaping cross-platform.
+		dirName = "my app #1&q=100% space"
+	}
+	specialDir := filepath.Join(t.TempDir(), dirName)
 	mgr, err := NewManager(specialDir, nil)
 	if err != nil {
 		t.Fatalf("NewManager with special path chars: %v", err)
