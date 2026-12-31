@@ -191,7 +191,7 @@ func TestExportsRenderedHTMLAndSaveCustomBytes(t *testing.T) {
 	res, err := exports.ExportRenderedWithDialog(ctx, model.ExportRequest{
 		DocumentID: doc.ID,
 		Format:     model.ExportHTML,
-	}, func(_ string, _ export.FormatInfo) (string, error) {
+	}, func(_ context.Context, _ string, _ export.FormatInfo) (string, error) {
 		return outFile, nil
 	}, nil, `<div class="custom-block">Rendered by plugin</div><script>alert(1)</script>`)
 	if err != nil {
@@ -211,7 +211,7 @@ func TestExportsRenderedHTMLAndSaveCustomBytes(t *testing.T) {
 
 	binOut := filepath.Join(outDir, "deck.pptx")
 	payload := base64.StdEncoding.EncodeToString([]byte("PK\x03\x04binary"))
-	binRes, err := exports.SaveCustomBytes("Quarterly Deck", "pptx", payload, func(_ string, _ export.FormatInfo) (string, error) {
+	binRes, err := exports.SaveCustomBytes(ctx, "Quarterly Deck", "pptx", payload, func(_ context.Context, _ string, _ export.FormatInfo) (string, error) {
 		return binOut, nil
 	})
 	if err != nil {

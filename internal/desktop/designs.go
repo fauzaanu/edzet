@@ -101,7 +101,7 @@ func (s *DesignService) ExportDesignFile(ctx context.Context, id, format, data s
 	} else if (format != "png" && format != "jpeg" && format != "webp") || http.DetectContentType(raw) != "image/"+format {
 		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "invalid design snapshot"}
 	}
-	result, err := s.exports.SaveCustomMax(canvas.SanitizeExportFilename(d.Title, "."+format), raw, canvas.MaxExportImageBytes+65536, s.choose)
+	result, err := s.exports.SaveCustomMax(ctx, canvas.SanitizeExportFilename(d.Title, "."+format), raw, canvas.MaxExportImageBytes+65536, s.choose)
 	if s.saved != nil {
 		return s.saved.remember(result, err)
 	}

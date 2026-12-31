@@ -386,7 +386,7 @@ func TestExportMailMergeHeadlessAndDesktopDialogs(t *testing.T) {
 		Source:          extSource,
 		FilenamePattern: "{{no}}-{{name}}",
 		OnMissing:       mailmerge.MissingSkipRow,
-	}, nil, func(title string) (string, error) {
+	}, nil, func(_ context.Context, title string) (string, error) {
 		return outDir, nil
 	}, func(done, total int, label string) {
 		progressCount++
@@ -413,7 +413,7 @@ func TestExportMailMergeHeadlessAndDesktopDialogs(t *testing.T) {
 		Format:     model.ExportHTML,
 		OutputMode: mailmerge.OutputCombined,
 		Source:     extSource,
-	}, func(string, export.FormatInfo) (string, error) {
+	}, func(context.Context, string, export.FormatInfo) (string, error) {
 		return "", nil
 	}, nil, nil)
 	if err != nil || !cancelRes.Cancelled {
@@ -642,7 +642,7 @@ func TestOutputFolderNoClobberSymlinkRejectionAndMidBatchCleanup(t *testing.T) {
 		OutputMode:      mailmerge.OutputFolder,
 		Source:          src,
 		FilenamePattern: "{{name}}",
-	}, nil, func(string) (string, error) {
+	}, nil, func(context.Context, string) (string, error) {
 		return outDir, nil
 	}, nil)
 	if err != nil {
@@ -671,7 +671,7 @@ func TestOutputFolderNoClobberSymlinkRejectionAndMidBatchCleanup(t *testing.T) {
 		Format:     model.ExportHTML,
 		OutputMode: mailmerge.OutputFolder,
 		Source:     src,
-	}, nil, func(string) (string, error) {
+	}, nil, func(context.Context, string) (string, error) {
 		return linkPath, nil
 	}, nil); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("expected validation error for symlink folder, got %v", err)
@@ -693,7 +693,7 @@ func TestOutputFolderNoClobberSymlinkRejectionAndMidBatchCleanup(t *testing.T) {
 		OutputMode:      mailmerge.OutputFolder,
 		Source:          src,
 		FilenamePattern: "{{name}}",
-	}, nil, func(string) (string, error) {
+	}, nil, func(context.Context, string) (string, error) {
 		return cancelDir, nil
 	}, func(done, total int, label string) {
 		if done == 1 {

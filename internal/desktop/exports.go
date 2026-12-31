@@ -115,7 +115,7 @@ func (s *ExportService) exportPPTXWithWarnings(ctx context.Context, documentID s
 	if title == "" {
 		title = "Presentation"
 	}
-	result, err := s.exports.SaveCustom(title+".pptx", data, s.choose)
+	result, err := s.exports.SaveCustom(ctx, title+".pptx", data, s.choose)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
@@ -174,7 +174,7 @@ func (s *ExportService) SaveCustomExport(ctx context.Context, filename, dataBase
 	if err != nil {
 		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "export content must be base64"}
 	}
-	return s.remember(s.exports.SaveCustom(filename, data, s.choose))
+	return s.remember(s.exports.SaveCustom(ctx, filename, data, s.choose))
 }
 
 // SaveCustomExportBytes saves base64 binary content (up to 16 MiB) using the
@@ -184,7 +184,7 @@ func (s *ExportService) SaveCustomExportBytes(ctx context.Context, defaultName, 
 	if err := s.check(ctx); err != nil {
 		return "", err
 	}
-	result, err := s.remember(s.exports.SaveCustomBytes(defaultName, ext, base64Data, s.choose))
+	result, err := s.remember(s.exports.SaveCustomBytes(ctx, defaultName, ext, base64Data, s.choose))
 	if err != nil {
 		return "", err
 	}
@@ -325,7 +325,7 @@ func (s *ExportService) PickMailMergeSource(ctx context.Context) (PickedMailMerg
 	if s.openFile == nil {
 		return PickedMailMergeFile{}, &model.Error{Code: model.ErrUnavailable, Message: "file picker is unavailable"}
 	}
-	path, err := s.openFile("Select mail merge data file", []string{".xlsx", ".csv", ".tsv"})
+	path, err := s.openFile(ctx, "Select mail merge data file", []string{".xlsx", ".csv", ".tsv"})
 	if err != nil {
 		return PickedMailMergeFile{}, err
 	}

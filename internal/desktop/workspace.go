@@ -18,13 +18,13 @@ type WorkspaceService struct {
 	fileClose  pluginFileClose
 	workspace  *app.Workspace
 	appearance *mcp.AppearanceBridge
-	pickFolder func() (string, error)
-	pickFile   func(kind, pattern string) (string, error)
+	pickFolder func(context.Context) (string, error)
+	pickFile   func(ctx context.Context, kind, pattern string) (string, error)
 	revealPath func(string) error
 	openPath   func(string) error
 }
 
-func NewWorkspaceService(gate *CoreGate, workspace *app.Workspace, appearance *mcp.AppearanceBridge, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
+func NewWorkspaceService(gate *CoreGate, workspace *app.Workspace, appearance *mcp.AppearanceBridge, pickFolder func(context.Context) (string, error), pickFile func(ctx context.Context, kind, pattern string) (string, error)) *WorkspaceService {
 	return &WorkspaceService{core: core{gate}, workspace: workspace, appearance: appearance, pickFolder: pickFolder, pickFile: pickFile}
 }
 
@@ -72,7 +72,7 @@ func (s *WorkspaceService) OpenFolder(ctx context.Context, path string) (*model.
 			return nil, &model.Error{Code: model.ErrUnavailable, Message: "folder picker is unavailable"}
 		}
 		var err error
-		path, err = s.pickFolder()
+		path, err = s.pickFolder(ctx)
 		if err != nil || path == "" {
 			return nil, err
 		}
@@ -100,7 +100,7 @@ func (s *WorkspaceService) PickMedia(ctx context.Context, kind string) (string, 
 		}
 		vaultPath = folder.Path
 	}
-	filename, err := s.pickFile(kind, pattern)
+	filename, err := s.pickFile(ctx, kind, pattern)
 	if err != nil || filename == "" {
 		return "", err
 	}
@@ -126,7 +126,7 @@ func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourceP
 		}
 		expectedVault = vaultPath
 		var err error
-		sourcePath, err = s.pickFile("Documents", app.ImportFilter())
+		sourcePath, err = s.pickFile(ctx, "Documents", app.ImportFilter())
 		if err != nil || sourcePath == "" {
 			return nil, err
 		}

@@ -14,7 +14,7 @@ type PluginService struct {
 	core
 	plugins    *plugins.Manager
 	guard      *plugins.CrashGuard
-	pickFolder func() (string, error)
+	pickFolder func(context.Context) (string, error)
 
 	safeMu     sync.Mutex
 	safeReason string
@@ -22,7 +22,7 @@ type PluginService struct {
 
 // NewPluginService takes the crash guard of this boot, which may be nil, and
 // why the boot started in Safe Mode, if it did.
-func NewPluginService(gate *CoreGate, manager *plugins.Manager, guard *plugins.CrashGuard, safeModeReason string, pickFolder func() (string, error)) *PluginService {
+func NewPluginService(gate *CoreGate, manager *plugins.Manager, guard *plugins.CrashGuard, safeModeReason string, pickFolder func(context.Context) (string, error)) *PluginService {
 	return &PluginService{core: core{gate}, plugins: manager, guard: guard, safeReason: safeModeReason, pickFolder: pickFolder}
 }
 
@@ -136,7 +136,7 @@ func (s *PluginService) AddLocalPlugin(ctx context.Context, path string) (*plugi
 			return nil, &model.Error{Code: model.ErrUnavailable, Message: "folder picker is unavailable"}
 		}
 		var err error
-		path, err = s.pickFolder()
+		path, err = s.pickFolder(ctx)
 		if err != nil || path == "" {
 			return nil, err
 		}

@@ -89,7 +89,7 @@ func (s *PresentationService) SaveSlidesPDF(ctx context.Context, title, markup s
 	if err != nil {
 		return model.ExportResult{}, err
 	}
-	result, err := s.exports.SaveCustom(title+".pdf", data, s.choose)
+	result, err := s.exports.SaveCustom(ctx, title+".pdf", data, s.choose)
 	if err == nil && s.saved != nil {
 		return s.saved.remember(result, nil)
 	}

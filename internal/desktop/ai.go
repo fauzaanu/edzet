@@ -12,10 +12,10 @@ import (
 type AIService struct {
 	core
 	service         *app.AI
-	pickAttachments func() ([]string, error)
+	pickAttachments func(context.Context) ([]string, error)
 }
 
-func NewAIService(gate *CoreGate, service *app.AI, pickAttachments func() ([]string, error)) *AIService {
+func NewAIService(gate *CoreGate, service *app.AI, pickAttachments func(context.Context) ([]string, error)) *AIService {
 	return &AIService{core: core{gate}, service: service, pickAttachments: pickAttachments}
 }
 
@@ -23,7 +23,10 @@ func (s *AIService) PickChatAttachments(ctx context.Context) ([]ai.ChatAttachmen
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
-	paths, err := s.pickAttachments()
+	if s.pickAttachments == nil {
+		return nil, &model.Error{Code: model.ErrUnavailable, Message: "attachment picker is unavailable"}
+	}
+	paths, err := s.pickAttachments(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -17,10 +17,10 @@ import (
 type DhivehiService struct {
 	core
 	manager  *dhivehi.Manager
-	pickPack func() (string, error)
+	pickPack func(context.Context) (string, error)
 }
 
-func NewDhivehiService(gate *CoreGate, manager *dhivehi.Manager, pickPack func() (string, error)) *DhivehiService {
+func NewDhivehiService(gate *CoreGate, manager *dhivehi.Manager, pickPack func(context.Context) (string, error)) *DhivehiService {
 	return &DhivehiService{core: core{gate}, manager: manager, pickPack: pickPack}
 }
 
@@ -59,7 +59,7 @@ func (s *DhivehiService) PickAndImportPack(ctx context.Context) (dhivehi.Status,
 	if s.pickPack == nil {
 		return dhivehi.Status{}, errors.New("The file picker is unavailable")
 	}
-	name, err := s.pickPack()
+	name, err := s.pickPack(ctx)
 	if err != nil {
 		return dhivehi.Status{}, err
 	}

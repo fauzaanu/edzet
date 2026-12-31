@@ -794,7 +794,13 @@ func (b *ShellBridge) Close() error {
 
 // OpenFileDialog asks Electron to show a native open file/folder dialog.
 // Returns an empty slice without error when the user cancels the dialog.
+// Unlike short control RPCs, interactive file pickers must not inherit
+// defaultShellCallTimeout; pass a caller context so cancellation/disconnect
+// aborts promptly while leaving active user browsing unbounded.
 func (b *ShellBridge) OpenFileDialog(ctx context.Context, opts OpenFileDialogOptions) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var resp struct {
 		Paths    []string `json:"paths"`
 		Path     string   `json:"path"`
@@ -817,7 +823,12 @@ func (b *ShellBridge) OpenFileDialog(ctx context.Context, opts OpenFileDialogOpt
 
 // SaveFileDialog asks Electron to show a native save file dialog.
 // Returns "" without error when the user cancels the dialog.
+// Interactive save dialogs do not inherit defaultShellCallTimeout when ctx is
+// nil; caller cancellation or shell disconnect aborts immediately.
 func (b *ShellBridge) SaveFileDialog(ctx context.Context, opts SaveFileDialogOptions) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var resp struct {
 		Path     string `json:"path"`
 		Canceled bool   `json:"canceled"`

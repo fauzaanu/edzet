@@ -822,29 +822,29 @@ func runDesktop() error {
 	defer closeWorkspace()
 	defer shutdownServer()
 
-	openSingle := func(opts rpc.OpenFileDialogOptions) (string, error) {
-		paths, err := server.Shell().OpenFileDialog(context.Background(), opts)
+	openSingle := func(ctx context.Context, opts rpc.OpenFileDialogOptions) (string, error) {
+		paths, err := server.Shell().OpenFileDialog(ctx, opts)
 		if err != nil || len(paths) == 0 {
 			return "", err
 		}
 		return paths[0], nil
 	}
-	saveExport := func(filename string, format export.FormatInfo) (string, error) {
-		return server.Shell().SaveFileDialog(context.Background(), rpc.SaveFileDialogOptions{
+	saveExport := func(ctx context.Context, filename string, format export.FormatInfo) (string, error) {
+		return server.Shell().SaveFileDialog(ctx, rpc.SaveFileDialogOptions{
 			Filename:             filename,
 			Filters:              makeFileFilters(format.Extension, "*"+format.Extension),
 			CanCreateDirectories: true,
 		})
 	}
-	chooseDir := func(title string) (string, error) {
-		return openSingle(rpc.OpenFileDialogOptions{
+	chooseDir := func(ctx context.Context, title string) (string, error) {
+		return openSingle(ctx, rpc.OpenFileDialogOptions{
 			Title:                title,
 			CanChooseFiles:       false,
 			CanChooseDirectories: true,
 			CanCreateDirectories: true,
 		})
 	}
-	openDataFile := func(title string, exts []string) (string, error) {
+	openDataFile := func(ctx context.Context, title string, exts []string) (string, error) {
 		var filters []rpc.FileFilter
 		cleaned := make([]string, 0, len(exts))
 		for _, ext := range exts {
@@ -856,7 +856,7 @@ func runDesktop() error {
 		if len(cleaned) > 0 {
 			filters = []rpc.FileFilter{{Name: "Data files", Extensions: cleaned}}
 		}
-		return openSingle(rpc.OpenFileDialogOptions{
+		return openSingle(ctx, rpc.OpenFileDialogOptions{
 			Title:          title,
 			Filters:        filters,
 			CanChooseFiles: true,
@@ -874,14 +874,14 @@ func runDesktop() error {
 	desktop.AttachPresentationPrinter(presentationService, server.Shell().PrintHTML)
 	recorderService := desktop.NewRecorderService(coreGate, recorderManager, pluginManager, saveExport, nil)
 	desktop.AttachRecorderShell(recorderService, server.Shell())
-	workspaceService := desktop.NewWorkspaceService(coreGate, domain, appearance, func() (string, error) {
-		return openSingle(rpc.OpenFileDialogOptions{
+	workspaceService := desktop.NewWorkspaceService(coreGate, domain, appearance, func(ctx context.Context) (string, error) {
+		return openSingle(ctx, rpc.OpenFileDialogOptions{
 			CanChooseFiles:       false,
 			CanChooseDirectories: true,
 			CanCreateDirectories: true,
 		})
-	}, func(kind, pattern string) (string, error) {
-		return openSingle(rpc.OpenFileDialogOptions{
+	}, func(ctx context.Context, kind, pattern string) (string, error) {
+		return openSingle(ctx, rpc.OpenFileDialogOptions{
 			CanChooseFiles: true,
 			Filters:        makeFileFilters(kind, pattern),
 		})
@@ -920,16 +920,16 @@ func runDesktop() error {
 	services := []any{
 		desktop.NewRemoteService(coreGate, phone),
 		workspaceService,
-		desktop.NewAIService(coreGate, assistant, func() ([]string, error) {
-			return server.Shell().OpenFileDialog(context.Background(), rpc.OpenFileDialogOptions{
+		desktop.NewAIService(coreGate, assistant, func(ctx context.Context) ([]string, error) {
+			return server.Shell().OpenFileDialog(ctx, rpc.OpenFileDialogOptions{
 				CanChooseFiles: true,
 				AllowMultiple:  true,
 				Filters:        makeFileFilters("Chat attachments", ai.ChatAttachmentFilter()),
 			})
 		}),
 		desktop.NewChatService(coreGate, chats, subagents, sync.OnceFunc(func() { close(schedulesReady) })),
-		desktop.NewDhivehiService(coreGate, dhivehiMgr, func() (string, error) {
-			return openSingle(rpc.OpenFileDialogOptions{
+		desktop.NewDhivehiService(coreGate, dhivehiMgr, func(ctx context.Context) (string, error) {
+			return openSingle(ctx, rpc.OpenFileDialogOptions{
 				CanChooseFiles: true,
 				Filters:        makeFileFilters("Dictionary packs", "*.json;*.csv;*.xml"),
 			})
@@ -940,8 +940,8 @@ func runDesktop() error {
 		desktop.NewSpreadsheetService(coreGate, domain),
 		desktop.NewCanvasService(coreGate, domain, exports, saveExport, exportService),
 		desktop.NewDesignService(coreGate, domain, exports, saveExport, exportService),
-		desktop.NewPluginService(coreGate, pluginManager, crashGuard, safeModeReason, func() (string, error) {
-			return openSingle(rpc.OpenFileDialogOptions{
+		desktop.NewPluginService(coreGate, pluginManager, crashGuard, safeModeReason, func(ctx context.Context) (string, error) {
+			return openSingle(ctx, rpc.OpenFileDialogOptions{
 				CanChooseFiles:       false,
 				CanChooseDirectories: true,
 			})

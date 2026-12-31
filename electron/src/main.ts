@@ -24,6 +24,7 @@ import {
   MIN_DETACHED_WIDTH,
 } from './detachedPanels';
 import { installApplicationMenu } from './menu';
+import { createNativeDialogController } from './nativeDialogs';
 import { RecorderPermissionsController } from './recorderPermissions';
 import { RecorderTrayController } from './recorderTray';
 import { ShellBridge } from './shellBridge';
@@ -875,6 +876,29 @@ let beforeQuitInFlight = false;
 let allowWindowClose = false;
 const pendingIncomingUrls: IncomingUrlRoute[] = [];
 
+const nativeDialogs = createNativeDialogController({
+  platform: process.platform,
+  isHeadlessTest: IS_HEADLESS_TEST,
+  dialog,
+  focusApp: (options) => app.focus(options),
+  getFocusedWindow: () => BrowserWindow.getFocusedWindow(),
+  getMainWindow: () => mainWindow,
+});
+
+function showNativeOpenDialog(
+  opts: OpenDialogOptions,
+  senderWindow?: BrowserWindow | null,
+) {
+  return nativeDialogs.showNativeOpenDialog(opts, senderWindow);
+}
+
+function showNativeSaveDialog(
+  opts: SaveDialogOptions,
+  senderWindow?: BrowserWindow | null,
+) {
+  return nativeDialogs.showNativeSaveDialog(opts, senderWindow);
+}
+
 const quitFinalizer = createQuitFinalizer({
   onBeginQuit: () => {
     isQuitting = true;
@@ -1173,10 +1197,8 @@ function registerPreloadIpc(
       buttonLabel: 'Load Extension',
       properties: ['openDirectory'],
     };
-    const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showOpenDialog(mainWindow, opts)
-        : await dialog.showOpenDialog(opts);
+    const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    const result = await showNativeOpenDialog(opts, senderWindow);
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
@@ -1194,10 +1216,8 @@ function registerPreloadIpc(
       filters: [{ name: 'Chrome Extension (.crx)', extensions: ['crx'] }],
       properties: ['openFile'],
     };
-    const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showOpenDialog(mainWindow, opts)
-        : await dialog.showOpenDialog(opts);
+    const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    const result = await showNativeOpenDialog(opts, senderWindow);
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
@@ -1458,10 +1478,7 @@ function registerShellHandlers(bridge: ShellBridge): void {
       properties,
     };
 
-    const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showOpenDialog(mainWindow, opts)
-        : await dialog.showOpenDialog(opts);
+    const result = await showNativeOpenDialog(opts);
 
     return {
       paths: result.canceled ? [] : result.filePaths,
@@ -1491,10 +1508,7 @@ function registerShellHandlers(bridge: ShellBridge): void {
       ...(params.canCreateDirectories ? { properties: ['createDirectory'] } : {}),
     };
 
-    const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showSaveDialog(mainWindow, opts)
-        : await dialog.showSaveDialog(opts);
+    const result = await showNativeSaveDialog(opts);
 
     return {
       path: result.canceled ? '' : (result.filePath ?? ''),

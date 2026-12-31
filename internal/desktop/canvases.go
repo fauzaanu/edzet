@@ -123,7 +123,7 @@ func (s *CanvasService) ExportJSONCanvasFile(ctx context.Context, id string, acc
 	if title == "" {
 		title = "canvas"
 	}
-	return s.rememberExport(s.exports.SaveCustom(title+".canvas", []byte(raw), s.choose))
+	return s.rememberExport(s.exports.SaveCustom(ctx, title+".canvas", []byte(raw), s.choose))
 }
 
 var pngMagicHeader = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
@@ -181,7 +181,7 @@ func (s *CanvasService) ExportCanvasImageFile(ctx context.Context, title string,
 	}
 
 	filename := canvas.SanitizeExportFilename(title, ext)
-	return s.rememberExport(s.exports.SaveCustomMax(filename, raw, canvas.MaxExportImageBytes, s.choose))
+	return s.rememberExport(s.exports.SaveCustomMax(ctx, filename, raw, canvas.MaxExportImageBytes, s.choose))
 }
 
 // ExportCanvasPDFFile wraps a rendered JPEG canvas snapshot in a single-page
@@ -200,5 +200,5 @@ func (s *CanvasService) ExportCanvasPDFFile(ctx context.Context, title string, j
 	}
 	filename := canvas.SanitizeExportFilename(title, ".pdf")
 	// PDF overhead is ~1 KiB over the JPEG stream; allow a tiny margin above MaxExportImageBytes.
-	return s.rememberExport(s.exports.SaveCustomMax(filename, pdfBytes, canvas.MaxExportImageBytes+(64<<10), s.choose))
+	return s.rememberExport(s.exports.SaveCustomMax(ctx, filename, pdfBytes, canvas.MaxExportImageBytes+(64<<10), s.choose))
 }

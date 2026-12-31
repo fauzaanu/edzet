@@ -697,7 +697,7 @@ func (s *RecorderService) StartExport(ctx context.Context, req recorder.ExportRe
 				defaultName = name + fmtInfo.Extension
 			}
 		}
-		picked, err := s.choose(defaultName, fmtInfo)
+		picked, err := s.choose(ctx, defaultName, fmtInfo)
 		if err != nil {
 			return recorder.ExportJob{}, err
 		}

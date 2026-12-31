@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"image"
@@ -65,7 +66,7 @@ func TestCanvasServiceExportImageAndPDF(t *testing.T) {
 	var offeredExt string
 	gate := NewTestCoreGate()
 	exportSvc := NewExportService(gate, exports, nil)
-	svc := NewCanvasService(gate, workspace, exports, func(name string, format export.FormatInfo) (string, error) {
+	svc := NewCanvasService(gate, workspace, exports, func(_ context.Context, name string, format export.FormatInfo) (string, error) {
 		offeredName = name
 		offeredExt = format.Extension
 		return chosen, nil

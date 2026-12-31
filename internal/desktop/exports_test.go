@@ -42,7 +42,7 @@ func TestExportedFileAllowlist(t *testing.T) {
 
 	selected := filepath.Join(dir, "Selected document.html")
 	exports := app.NewExports(workspace, dir)
-	service := NewExportService(NewTestCoreGate(), exports, func(string, export.FormatInfo) (string, error) {
+	service := NewExportService(NewTestCoreGate(), exports, func(context.Context, string, export.FormatInfo) (string, error) {
 		return selected, nil
 	})
 	request := model.ExportRequest{DocumentID: document.ID, Format: model.ExportHTML}
@@ -120,7 +120,7 @@ func TestStyledAndCustomExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	var chosen, offered string
-	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), func(name string, format export.FormatInfo) (string, error) {
+	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), func(_ context.Context, name string, format export.FormatInfo) (string, error) {
 		offered = name + "|" + format.Extension
 		return chosen, nil
 	})
@@ -259,13 +259,13 @@ func TestDesktopMailMergeService(t *testing.T) {
 	pickTarget := csvPath
 	var progress []MailMergeProgress
 
-	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, appDir), func(string, export.FormatInfo) (string, error) {
+	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, appDir), func(context.Context, string, export.FormatInfo) (string, error) {
 		return outZip, nil
 	})
 	AttachExportWorkspace(service, workspace)
-	AttachExportMailMerge(service, func(string) (string, error) {
+	AttachExportMailMerge(service, func(context.Context, string) (string, error) {
 		return outFolder, nil
-	}, func(string, []string) (string, error) {
+	}, func(context.Context, string, []string) (string, error) {
 		return pickTarget, nil
 	}, func(p MailMergeProgress) {
 		progress = append(progress, p)

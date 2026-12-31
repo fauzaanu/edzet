@@ -436,7 +436,7 @@ func TestExportDestinations(t *testing.T) {
 	checkError(t, err, model.ErrValidation)
 	request.Destination = ""
 	selected := must[string](t)(filepath.EvalSymlinks(t.TempDir()))
-	result = must[model.ExportResult](t)(exports.ExportWithDialog(ctx, request, func(_ string, _ export.FormatInfo) (string, error) {
+	result = must[model.ExportResult](t)(exports.ExportWithDialog(ctx, request, func(_ context.Context, _ string, _ export.FormatInfo) (string, error) {
 		return filepath.Join(selected, "desktop.html"), nil
 	}))
 	if !filepath.IsAbs(result.Path) {

@@ -26,7 +26,7 @@ type Exports struct {
 	workspaceDir string
 }
 
-type SaveDialog func(filename string, format export.FormatInfo) (string, error)
+type SaveDialog func(ctx context.Context, filename string, format export.FormatInfo) (string, error)
 
 func NewExports(workspace *Workspace, workspaceDir string) *Exports {
 	return &Exports{workspace: workspace, workspaceDir: workspaceDir}
@@ -115,13 +115,13 @@ var customExtension = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
 
 // SaveCustom writes content produced in the desktop webview, such as a plugin
 // export format, to the path the user picks in the native save dialog.
-func (s *Exports) SaveCustom(filename string, data []byte, choose SaveDialog) (model.ExportResult, error) {
-	return s.SaveCustomMax(filename, data, MaxCustomExport, choose)
+func (s *Exports) SaveCustom(ctx context.Context, filename string, data []byte, choose SaveDialog) (model.ExportResult, error) {
+	return s.SaveCustomMax(ctx, filename, data, MaxCustomExport, choose)
 }
 
 // SaveCustomMax writes content up to maxBytes to the path the user picks in
 // the native save dialog.
-func (s *Exports) SaveCustomMax(filename string, data []byte, maxBytes int, choose SaveDialog) (model.ExportResult, error) {
+func (s *Exports) SaveCustomMax(ctx context.Context, filename string, data []byte, maxBytes int, choose SaveDialog) (model.ExportResult, error) {
 	extension := strings.ToLower(filepath.Ext(filename))
 	if !customExtension.MatchString(extension) {
 		return model.ExportResult{}, invalid("export filename needs a short alphanumeric extension")
@@ -138,7 +138,7 @@ func (s *Exports) SaveCustomMax(filename string, data []byte, maxBytes int, choo
 	format := export.FormatInfo{Extension: extension, MediaType: "application/octet-stream", Binary: true}
 	result := model.ExportResult{MediaType: format.MediaType,
 		Filename: suggestedName(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))) + extension}
-	destination, err := choose(result.Filename, format)
+	destination, err := choose(ctx, result.Filename, format)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
@@ -159,7 +159,7 @@ func (s *Exports) SaveCustomMax(filename string, data []byte, maxBytes int, choo
 
 // SaveCustomBytes decodes a base64 binary payload (up to 16 MiB) and writes it
 // via SaveCustom using the normalized defaultName + ext.
-func (s *Exports) SaveCustomBytes(defaultName, ext, base64Data string, choose SaveDialog) (model.ExportResult, error) {
+func (s *Exports) SaveCustomBytes(ctx context.Context, defaultName, ext, base64Data string, choose SaveDialog) (model.ExportResult, error) {
 	ext = strings.TrimSpace(ext)
 	if ext != "" && !strings.HasPrefix(ext, ".") {
 		ext = "." + ext
@@ -179,7 +179,7 @@ func (s *Exports) SaveCustomBytes(defaultName, ext, base64Data string, choose Sa
 	if base == "" || base == "." || base == "/" {
 		base = "export"
 	}
-	return s.SaveCustom(base+ext, data, choose)
+	return s.SaveCustom(ctx, base+ext, data, choose)
 }
 
 func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
@@ -218,7 +218,7 @@ func (s *Exports) exportWith(ctx context.Context, request model.ExportRequest, c
 	result := model.ExportResult{Format: request.Format, Filename: suggestedName(document.Title) + format.Extension, MediaType: format.MediaType}
 	selected := destination == "" && choose != nil
 	if selected {
-		destination, err = choose(result.Filename, format)
+		destination, err = choose(ctx, result.Filename, format)
 		if err != nil {
 			return model.ExportResult{}, err
 		}

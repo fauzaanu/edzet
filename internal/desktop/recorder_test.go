@@ -247,7 +247,7 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	var stateUpdates []string
 	var dialogPicked string
 	var revealed string
-	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, func(filename string, format export.FormatInfo) (string, error) {
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, func(_ context.Context, filename string, format export.FormatInfo) (string, error) {
 		return dialogPicked, nil
 	}, func(st recorder.RecorderState) {
 		stateUpdates = append(stateUpdates, st.State)
@@ -560,7 +560,7 @@ func TestRecorderServiceStartExportUnsupportedFailsBeforeDialog(t *testing.T) {
 	t.Cleanup(func() { _ = mgr.Close() })
 
 	dialogCalled := false
-	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, func(filename string, format export.FormatInfo) (string, error) {
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, func(_ context.Context, filename string, format export.FormatInfo) (string, error) {
 		dialogCalled = true
 		return filepath.Join(dir, "never.mp4"), nil
 	}, nil)

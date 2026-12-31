@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestDesignServiceExportRegistersExportedFile(t *testing.T) {
 	exportSvc := NewExportService(gate, exports, nil)
 
 	chosen := filepath.Join(dir, "poster.png")
-	svc := NewDesignService(gate, workspace, exports, func(string, export.FormatInfo) (string, error) {
+	svc := NewDesignService(gate, workspace, exports, func(context.Context, string, export.FormatInfo) (string, error) {
 		return chosen, nil
 	}, exportSvc)
 

@@ -144,8 +144,11 @@
       failed = key
     } finally {
       // The registry is the source of truth, including after a failed action.
-      await plugins.sync()
-      busy = ''
+      try {
+        await plugins.sync()
+      } finally {
+        busy = ''
+      }
     }
     return ok
   }

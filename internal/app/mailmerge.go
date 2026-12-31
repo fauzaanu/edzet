@@ -29,11 +29,11 @@ const MaxMailMergeExternalBytes = 16 << 20
 
 // DirDialog opens a native directory chooser and returns the selected directory
 // path, or "" if cancelled.
-type DirDialog func(title string) (string, error)
+type DirDialog func(ctx context.Context, title string) (string, error)
 
 // OpenFileDialog opens a native file chooser filtered to exts (e.g. [".xlsx", ".csv", ".tsv"])
 // and returns the selected file path, or "" if cancelled.
-type OpenFileDialog func(title string, exts []string) (string, error)
+type OpenFileDialog func(ctx context.Context, title string, exts []string) (string, error)
 
 // MailMergeSource identifies the tabular data source for a mail merge operation:
 // either a vault spreadsheet (SpreadsheetID) or an external file supplied as
@@ -1392,7 +1392,7 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 				return MailMergeExportResult{}, &model.Error{Code: model.ErrUnavailable, Message: "save dialog is unavailable"}
 			}
 			defaultName := suggestedName(document.Title) + "-merged" + targetInfo.Extension
-			dest, err := chooseFile(defaultName, targetInfo)
+			dest, err := chooseFile(ctx, defaultName, targetInfo)
 			if err != nil {
 				return MailMergeExportResult{}, err
 			}
@@ -1408,7 +1408,7 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 			if chooseDir == nil {
 				return MailMergeExportResult{}, &model.Error{Code: model.ErrUnavailable, Message: "folder picker is unavailable"}
 			}
-			dir, err := chooseDir("Choose folder for mail merge output")
+			dir, err := chooseDir(ctx, "Choose folder for mail merge output")
 			if err != nil {
 				return MailMergeExportResult{}, err
 			}

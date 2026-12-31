@@ -3,13 +3,17 @@ package docmodel
 import (
 	"strconv"
 	"strings"
+	"sync"
 )
 
-var cssPropertyOrder []string
+var (
+	cssPropertyOrderOnce sync.Once
+	cssPropertyOrder     []string
+)
 
 func propertyOrder() []string {
-	load()
-	if cssPropertyOrder == nil {
+	cssPropertyOrderOnce.Do(func() {
+		load()
 		seen := map[string]bool{}
 		var order []string
 		for _, spec := range schema.Properties {
@@ -19,7 +23,7 @@ func propertyOrder() []string {
 			}
 		}
 		cssPropertyOrder = order
-	}
+	})
 	return cssPropertyOrder
 }
 

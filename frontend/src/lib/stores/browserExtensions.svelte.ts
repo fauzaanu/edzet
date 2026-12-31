@@ -153,6 +153,7 @@ export class BrowserExtensionsStore {
   }
 
   async installFromStore(idOrUrl: string): Promise<BrowserExtensionRecord | null> {
+    if (this.installing) return null
     const clean = idOrUrl.trim()
     if (!clean) return null
     const bridge = this.getBridge()
@@ -174,6 +175,7 @@ export class BrowserExtensionsStore {
   }
 
   async installUnpacked(): Promise<BrowserExtensionRecord | null> {
+    if (this.installing) return null
     const bridge = this.getBridge()
     if (typeof bridge?.installBrowserExtensionUnpacked !== 'function') {
       return null
@@ -193,6 +195,7 @@ export class BrowserExtensionsStore {
   }
 
   async installCrx(): Promise<BrowserExtensionRecord | null> {
+    if (this.installing) return null
     const bridge = this.getBridge()
     if (typeof bridge?.installBrowserExtensionCrx !== 'function') {
       return null
