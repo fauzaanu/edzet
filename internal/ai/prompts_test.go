@@ -267,3 +267,18 @@ func TestSkillDiscoveryPromptGuidance(t *testing.T) {
 		t.Errorf("SkillDiscovery=false prompt should not mention edzet_discover_skills:\n%s", disabled)
 	}
 }
+
+func TestDelegationProactiveSubagentGuidance(t *testing.T) {
+	t.Parallel()
+	const want = "When a request involves multiple independent research tracks or deliverables (such as web research alongside documents, spreadsheets, slides, designs, or a canvas), proactively delegate independent tracks to parallel sub-agents with edzet_delegate_task instead of working sequentially in one turn."
+
+	enabled := ChatPrompt(WritingContext{Delegation: true}, Scope{ProjectID: "proj-1"}, "Research competitors and build a deck")
+	if !strings.Contains(enabled, want) {
+		t.Errorf("Delegation=true prompt missing proactive sub-agent guidance %q:\n%s", want, enabled)
+	}
+
+	disabled := ChatPrompt(WritingContext{Delegation: false}, Scope{ProjectID: "proj-1"}, "Research competitors and build a deck")
+	if strings.Contains(disabled, want) {
+		t.Errorf("Delegation=false prompt should omit proactive sub-agent guidance:\n%s", disabled)
+	}
+}

@@ -109,9 +109,19 @@ type builtinDriver struct {
 func (b builtinDriver) ID() string    { return b.id }
 func (b builtinDriver) Label() string { return b.label }
 
-func (b builtinDriver) Available(_ context.Context) bool {
-	_, err := executable(b.id)
-	return err == nil
+func (b builtinDriver) Available(ctx context.Context) bool {
+	path, err := executable(b.id)
+	if err != nil {
+		return false
+	}
+	if b.id == "grok" {
+		dir := ""
+		if b.r != nil {
+			dir = b.r.dir
+		}
+		return grokAvailable(ctx, path, dir)
+	}
+	return true
 }
 
 func (b builtinDriver) ListModels(ctx context.Context) ([]Model, error) {

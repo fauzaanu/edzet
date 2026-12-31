@@ -314,7 +314,8 @@ type acpInitialization struct {
 		Name string `json:"name"`
 	} `json:"agentInfo"`
 	Meta struct {
-		ModelState struct {
+		DefaultAuthMethodID string `json:"defaultAuthMethodId"`
+		ModelState          struct {
 			CurrentModelID  string `json:"currentModelId"`
 			AvailableModels []struct {
 				ID   string `json:"modelId"`

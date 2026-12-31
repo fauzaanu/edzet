@@ -92,7 +92,7 @@ func TestGrokBinaryDiscovery(t *testing.T) {
 
 func TestParseGrokModelsOutput(t *testing.T) {
 	t.Parallel()
-	raw := []byte("You are not authenticated.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n  - bad model!\n  - grok-4.6\n")
+	raw := []byte("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n  - bad model!\n  - grok-4.6\n")
 	got := parseGrokModelsOutput(raw)
 	want := []Model{
 		{ID: "grok-4.6", Label: "Grok 4.6"},
@@ -101,6 +101,213 @@ func TestParseGrokModelsOutput(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseGrokModelsOutput = %+v, want %+v", got, want)
 	}
+	unauth := []byte("You are not authenticated.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n")
+	if got := parseGrokModelsOutput(unauth); len(got) != 0 {
+		t.Fatalf("parseGrokModelsOutput(unauthenticated) = %+v, want empty", got)
+	}
+}
+
+func TestGrokInitAuthenticated(t *testing.T) {
+	t.Parallel()
+	decode := func(raw string) acpInitialization {
+		t.Helper()
+		var init acpInitialization
+		if err := json.Unmarshal([]byte(raw), &init); err != nil {
+			t.Fatal(err)
+		}
+		return init
+	}
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{
+			name: "unauthenticated interactive only",
+			raw:  `{"protocolVersion":1,"authMethods":[{"id":"grok.com"}],"_meta":{"defaultAuthMethodId":null}}`,
+			want: false,
+		},
+		{
+			name: "interactive defaultAuthMethodId rejected",
+			raw:  `{"protocolVersion":1,"authMethods":[{"id":"grok.com"}],"_meta":{"defaultAuthMethodId":"grok.com"}}`,
+			want: false,
+		},
+		{
+			name: "cached_token default",
+			raw:  `{"protocolVersion":1,"authMethods":[{"id":"cached_token"},{"id":"grok.com"}],"_meta":{"defaultAuthMethodId":"cached_token"}}`,
+			want: true,
+		},
+		{
+			name: "xai.api_key default",
+			raw:  `{"protocolVersion":1,"authMethods":[{"id":"xai.api_key"},{"id":"grok.com"}],"_meta":{"defaultAuthMethodId":"xai.api_key"}}`,
+			want: true,
+		},
+		{
+			name: "cached_token advertised without defaultAuthMethodId",
+			raw:  `{"protocolVersion":1,"authMethods":[{"id":"cached_token"},{"id":"grok.com"}]}`,
+			want: true,
+		},
+		{
+			name: "no authMethods required",
+			raw:  `{"protocolVersion":1}`,
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		if got := grokInitAuthenticated(decode(tc.raw)); got != tc.want {
+			t.Errorf("%s: grokInitAuthenticated = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func grokHarnessEntry(t *testing.T, harnesses []Harness) Harness {
+	t.Helper()
+	for _, h := range harnesses {
+		if h.ID == "grok" {
+			return h
+		}
+	}
+	t.Fatalf("ListHarnesses() missing grok entry: %+v", harnesses)
+	return Harness{}
+}
+
+func TestGrokAvailability(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fake CLI")
+	}
+
+	t.Run("missing binary", func(t *testing.T) {
+		InvalidateHarnessCache()
+		t.Setenv("PATH", t.TempDir())
+		t.Setenv("HOME", tempHome(t))
+		runner := NewRunner(t.TempDir(), nil, nil, nil)
+		defer runner.Close()
+
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); h.Available {
+			t.Fatalf("missing grok reported Available=true: %+v", h)
+		}
+		driver, ok := runner.Registry().Get("grok")
+		if !ok || driver.Available(context.Background()) {
+			t.Fatalf("grok driver Available = %v (found=%v), want false", ok && driver.Available(context.Background()), ok)
+		}
+		wantModels := []Model{{Label: "Default"}}
+		if got := runner.ListModels(context.Background(), "grok"); !reflect.DeepEqual(got, wantModels) {
+			t.Fatalf("ListModels(missing grok) = %+v, want %+v", got, wantModels)
+		}
+	})
+
+	path := fakeGrokScenarioBinary(t)
+
+	t.Run("installed but unauthenticated", func(t *testing.T) {
+		InvalidateHarnessCache()
+		t.Setenv("PATH", filepath.Dir(path))
+		t.Setenv("HOME", tempHome(t))
+		dir := runnerDirWithScenario(t, "discover-unauthenticated")
+		runner := NewRunner(dir, nil, nil, nil)
+		defer runner.Close()
+
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); h.Available {
+			t.Fatalf("unauthenticated grok reported Available=true: %+v", h)
+		}
+		driver, ok := runner.Registry().Get("grok")
+		if !ok || driver.Available(context.Background()) {
+			t.Fatalf("unauthenticated grok driver Available = true, want false")
+		}
+		wantModels := []Model{{Label: "Default"}}
+		if got := runner.ListModels(context.Background(), "grok"); !reflect.DeepEqual(got, wantModels) {
+			t.Fatalf("ListModels(unauthenticated grok) = %+v, want %+v", got, wantModels)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "interactive-login-triggered")); err == nil {
+			t.Fatal("unauthenticated availability probe triggered interactive login")
+		}
+	})
+
+	t.Run("installed and authenticated via cached_token", func(t *testing.T) {
+		InvalidateHarnessCache()
+		t.Setenv("PATH", filepath.Dir(path))
+		t.Setenv("HOME", tempHome(t))
+		dir := runnerDirWithScenario(t, "discover")
+		runner := NewRunner(dir, nil, nil, nil)
+		defer runner.Close()
+
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); !h.Available {
+			t.Fatalf("authenticated grok reported Available=false: %+v", h)
+		}
+		driver, ok := runner.Registry().Get("grok")
+		if !ok || !driver.Available(context.Background()) {
+			t.Fatalf("authenticated grok driver Available = false, want true")
+		}
+		wantModels := []Model{
+			{Label: "Default"},
+			{ID: "grok-4.6", Label: "Grok 4.6", Efforts: []string{"low", "medium", "high", "xhigh"}},
+			{ID: "grok-4.5", Label: "Grok 4.5", Efforts: []string{"low", "medium", "high"}},
+		}
+		if got := runner.ListModels(context.Background(), "grok"); !reflect.DeepEqual(got, wantModels) {
+			t.Fatalf("ListModels(authenticated grok) = %+v, want %+v", got, wantModels)
+		}
+	})
+
+	t.Run("installed and authenticated via xai.api_key", func(t *testing.T) {
+		InvalidateHarnessCache()
+		t.Setenv("PATH", filepath.Dir(path))
+		t.Setenv("HOME", tempHome(t))
+		dir := runnerDirWithScenario(t, "discover-api-key")
+		runner := NewRunner(dir, nil, nil, nil)
+		defer runner.Close()
+
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); !h.Available {
+			t.Fatalf("API-key authenticated grok reported Available=false: %+v", h)
+		}
+		models := runner.ListModels(context.Background(), "grok")
+		if len(models) != 3 || models[1].ID != "grok-4.6" || models[2].ID != "grok-4.5" {
+			t.Fatalf("ListModels(api-key grok) = %+v", models)
+		}
+	})
+
+	t.Run("caches probe result and refreshes on InvalidateHarnessCache", func(t *testing.T) {
+		InvalidateHarnessCache()
+		t.Setenv("PATH", filepath.Dir(path))
+		t.Setenv("HOME", tempHome(t))
+		dir := runnerDirWithScenario(t, "discover-unauthenticated")
+		if err := os.WriteFile(filepath.Join(dir, ".count-probes"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		runner := NewRunner(dir, nil, nil, nil)
+		defer runner.Close()
+
+		probeCount := func() int {
+			data, err := os.ReadFile(filepath.Join(dir, "probe-count"))
+			if err != nil {
+				return 0
+			}
+			return len(strings.Split(strings.TrimSpace(string(data)), "\n"))
+		}
+
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); h.Available {
+			t.Fatalf("initial unauthenticated Available = true, want false")
+		}
+		if got := probeCount(); got != 1 {
+			t.Fatalf("probe count after first ListHarnesses = %d, want 1", got)
+		}
+		// Flip scenario to authenticated; cached result must still be returned without re-probing.
+		if err := os.WriteFile(filepath.Join(dir, ".scenario"), []byte("discover\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); h.Available {
+			t.Fatalf("cached ListHarnesses unexpectedly re-probed before invalidation")
+		}
+		if got := probeCount(); got != 1 {
+			t.Fatalf("probe count after cached ListHarnesses = %d, want 1", got)
+		}
+		// Refresh clears the cache and re-probes fresh auth state.
+		InvalidateHarnessCache()
+		if h := grokHarnessEntry(t, runner.ListHarnesses()); !h.Available {
+			t.Fatalf("ListHarnesses after InvalidateHarnessCache Available = false, want true")
+		}
+		if got := probeCount(); got != 2 {
+			t.Fatalf("probe count after refresh = %d, want 2", got)
+		}
+	})
 }
 
 func TestGrokModelDiscovery(t *testing.T) {
@@ -136,13 +343,23 @@ func TestGrokModelDiscovery(t *testing.T) {
 		}
 	})
 
-	t.Run("static fallback when both probes fail", func(t *testing.T) {
+	t.Run("unauthenticated install never fabricates fallback models", func(t *testing.T) {
+		dir := runnerDirWithScenario(t, "discover-unauthenticated")
+		runner := NewRunner(dir, nil, nil, nil)
+		defer runner.Close()
+		want := []Model{{Label: "Default"}}
+		if got := runner.ListModels(context.Background(), "grok"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("ListModels(unauthenticated grok) = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("probe failure returns only Default without fallback models", func(t *testing.T) {
 		dir := runnerDirWithScenario(t, "discover-empty")
 		runner := NewRunner(dir, nil, nil, nil)
 		defer runner.Close()
-		want := append([]Model{{Label: "Default"}}, grokFallbackModels()...)
+		want := []Model{{Label: "Default"}}
 		if got := runner.ListModels(context.Background(), "grok"); !reflect.DeepEqual(got, want) {
-			t.Fatalf("ListModels(grok) static fallback = %+v, want %+v", got, want)
+			t.Fatalf("ListModels(grok) probe failure = %+v, want %+v", got, want)
 		}
 	})
 }
@@ -401,10 +618,19 @@ func TestGrokACPProcess(t *testing.T) {
 			t.Fatal(msg)
 		}
 	}
+	work, err := os.Getwd()
+	require(err == nil, "missing cwd")
+	if len(args) > 0 && (args[0] == "login" || args[0] == "auth") {
+		_ = os.WriteFile(filepath.Join(work, "interactive-login-triggered"), []byte(strings.Join(args, " ")), 0600)
+		t.Fatalf("unexpected interactive grok command: %v", args)
+	}
 	if len(args) > 0 && args[0] == "models" {
 		require(os.Getenv("GROK_DISABLE_AUTOUPDATER") == "1", "models probe did not set GROK_DISABLE_AUTOUPDATER=1")
-		if scenario == "discover-cli-fallback" {
+		switch scenario {
+		case "discover-cli-fallback":
 			_, _ = io.WriteString(os.Stdout, "Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n")
+		case "discover-unauthenticated":
+			_, _ = io.WriteString(os.Stdout, "You are not authenticated.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n")
 		}
 		return
 	}
@@ -415,14 +641,19 @@ func TestGrokACPProcess(t *testing.T) {
 	require(slices.Contains(args, "--no-leader"), "missing --no-leader flag")
 	require(!strings.Contains(strings.Join(os.Args, " "), fakeGrokToken) && !strings.Contains(strings.Join(os.Environ(), " "), fakeGrokToken), "bearer token leaked to args/env")
 
+	if _, err := os.Stat(filepath.Join(work, ".count-probes")); err == nil {
+		f, err := os.OpenFile(filepath.Join(work, "probe-count"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		require(err == nil, "open probe-count failed")
+		_, _ = io.WriteString(f, "1\n")
+		_ = f.Close()
+	}
+
 	if scenario == "new" {
 		require(slices.Contains(args, "--always-approve"), "missing --always-approve")
 		require(slices.Contains(args, "--model") && slices.Contains(args, "grok-4.6"), "missing --model grok-4.6")
 		require(slices.Contains(args, "--reasoning-effort") && slices.Contains(args, "high"), "missing --reasoning-effort high")
 	}
 
-	work, err := os.Getwd()
-	require(err == nil, "missing cwd")
 	input := bufio.NewScanner(os.Stdin)
 	output := json.NewEncoder(os.Stdout)
 	read := func(method string) acpIncoming {
@@ -451,47 +682,75 @@ func TestGrokACPProcess(t *testing.T) {
 	if scenario != "resume-load" {
 		capabilities["sessionCapabilities"] = map[string]any{"resume": map[string]any{}, "list": map[string]any{}}
 	}
-	initResult := map[string]any{
-		"protocolVersion":   1,
-		"agentCapabilities": capabilities,
-		"authMethods":       []map[string]string{{"id": "grok.com", "name": "Grok"}},
+	var authMethods []map[string]string
+	var defaultAuthMethod any
+	switch scenario {
+	case "discover-unauthenticated", "fail-auth":
+		authMethods = []map[string]string{{"id": "grok.com", "name": "Grok"}}
+		defaultAuthMethod = nil
+	case "discover-api-key":
+		authMethods = []map[string]string{
+			{"id": "xai.api_key", "name": "xai.api_key"},
+			{"id": "grok.com", "name": "Grok"},
+		}
+		defaultAuthMethod = "xai.api_key"
+	default:
+		authMethods = []map[string]string{
+			{"id": "cached_token", "name": "Cached Token"},
+			{"id": "grok.com", "name": "Grok"},
+		}
+		defaultAuthMethod = "cached_token"
+	}
+	meta := map[string]any{
+		"defaultAuthMethodId": defaultAuthMethod,
 	}
 	if scenario != "discover-cli-fallback" {
-		initResult["_meta"] = map[string]any{
-			"modelState": map[string]any{
-				"currentModelId": "grok-4.6",
-				"availableModels": []map[string]any{
-					{
-						"modelId": "grok-4.6",
-						"name":    "Grok 4.6",
-						"_meta": map[string]any{
-							"supportsReasoningEffort": true,
-							"reasoningEfforts": []map[string]any{
-								{"id": "xhigh", "value": "xhigh"},
-								{"id": "high", "value": "high"},
-								{"id": "medium", "value": "medium"},
-								{"id": "low", "value": "low"},
-								{"id": "bogus", "value": "bogus"},
-							},
+		meta["modelState"] = map[string]any{
+			"currentModelId": "grok-4.6",
+			"availableModels": []map[string]any{
+				{
+					"modelId": "grok-4.6",
+					"name":    "Grok 4.6",
+					"_meta": map[string]any{
+						"supportsReasoningEffort": true,
+						"reasoningEfforts": []map[string]any{
+							{"id": "xhigh", "value": "xhigh"},
+							{"id": "high", "value": "high"},
+							{"id": "medium", "value": "medium"},
+							{"id": "low", "value": "low"},
+							{"id": "bogus", "value": "bogus"},
 						},
 					},
-					{
-						"modelId": "grok-4.5",
-						"name":    "Grok 4.5",
-						"_meta": map[string]any{
-							"supportsReasoningEffort": true,
-							"reasoningEfforts": []map[string]any{
-								{"id": "high", "value": "high"},
-								{"id": "medium", "value": "medium"},
-								{"id": "low", "value": "low"},
-							},
+				},
+				{
+					"modelId": "grok-4.5",
+					"name":    "Grok 4.5",
+					"_meta": map[string]any{
+						"supportsReasoningEffort": true,
+						"reasoningEfforts": []map[string]any{
+							{"id": "high", "value": "high"},
+							{"id": "medium", "value": "medium"},
+							{"id": "low", "value": "low"},
 						},
 					},
 				},
 			},
 		}
 	}
+	initResult := map[string]any{
+		"protocolVersion":   1,
+		"agentCapabilities": capabilities,
+		"authMethods":       authMethods,
+		"_meta":             meta,
+	}
 	reply(init, initResult)
+	if scenario == "discover-unauthenticated" {
+		if input.Scan() {
+			_ = os.WriteFile(filepath.Join(work, "interactive-login-triggered"), input.Bytes(), 0600)
+			t.Fatalf("unexpected follow-up ACP message on unauthenticated probe: %s", input.Text())
+		}
+		return
+	}
 	if strings.HasPrefix(scenario, "discover") || scenario == "fail-no-mcp" {
 		return
 	}

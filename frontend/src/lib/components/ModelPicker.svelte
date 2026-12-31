@@ -23,7 +23,7 @@
     type ThinkingLevel,
     type WriterPick,
   } from '../ai/modelPicker'
-  import { isLocalProvider, providerById, providers, type HarnessId } from '../ai/providers'
+  import { providerLabel, providers, type HarnessId } from '../ai/providers'
   import { refreshUsage } from '../ai/refresh'
   import { quotaSummary, quotaTone } from '../ai/quota'
   import { assistant } from '../stores/assistant.svelte'
@@ -54,6 +54,7 @@
   let anchor = $state<HTMLButtonElement>()
   let surface = $state<HTMLDivElement>()
   let searchInput = $state<HTMLInputElement>()
+  let setupButton = $state<HTMLButtonElement>()
   let listContainer = $state<HTMLDivElement>()
 
   let open = $state(false)
@@ -74,7 +75,11 @@
   }
   const pickIcons = { best: Star, cheapest: Coins, quota: Gauge }
 
-  const active = $derived(modelPicker.activeSelection(running))
+  const active = $derived.by(() => {
+    const selection = modelPicker.activeSelection(running && assistant.available(running.harness) ? running : undefined)
+    if (selection.rawModelId && !selection.entry) return { ...selection, modelLabel: 'Choose model', effortLabel: '' }
+    return selection
+  })
   const activeFit = $derived(dhivehiFeature.enabled && active.entry ? dhivehiFit(active.entry) : undefined)
   const activeQuota = $derived(active.harness ? modelPicker.quotaFor(active.harness) : undefined)
   const entriesByHarness = $derived(modelPicker.entriesByHarness())
@@ -86,7 +91,7 @@
     filter,
     favorites: modelPicker.favorites,
     availableHarnesses,
-    picks: modelPicker.picks(),
+    picks: modelPicker.picks(entriesByHarness),
     expanded,
     activeKey: active.harness && active.entry ? favoriteKey(active.harness, active.entry.baseId) : undefined,
   }) : [])
@@ -104,11 +109,11 @@
   /** Short chip names; the tooltip and accessible name carry the provider's full label. */
   const cliChips: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' }
   const cliOrder = ['claude', 'codex', 'antigravity', 'grok']
-  /** The CLIs first, then every other provider in list order. */
-  const chipOrder = $derived([
-    ...cliOrder.filter(id => providers.some(item => item.id === id)),
-    ...providers.map(item => item.id).filter(id => !cliOrder.includes(id)),
-  ])
+  /** Ready CLIs first, then ready plugin providers in registration order. */
+  const chipOrder = $derived(availableHarnesses.size > 1 ? [
+    ...cliOrder.filter(id => availableHarnesses.has(id)),
+    ...Array.from(availableHarnesses).filter(id => !cliOrder.includes(id)),
+  ] : [])
   const chipLabel = (id: HarnessId) => cliChips[id] ?? providerLabel(id)
 
   function setFilter(next: PickerFilter) {
@@ -130,17 +135,6 @@
 
   const activeDescendantId = $derived(rows[highlightedIndex] ? `${listId}-opt-${highlightedIndex}` : undefined)
 
-  function providerLabel(id: HarnessId): string {
-    return providers.find(item => item.id === id)?.label ?? id
-  }
-
-  function providerState(id: HarnessId): string {
-    if (!assistant.harnesses) return 'Checking…'
-    if (assistant.available(id)) return 'Ready'
-    if (isLocalProvider(id)) return 'Not installed'
-    return providerById(id)?.status || 'Set up'
-  }
-
   function isActiveEntry(entry: ModelEntry | undefined): boolean {
     if (!entry || !active.harness || entry.harness !== active.harness) return false
     if (active.entry) return entry.baseId === active.entry.baseId
@@ -152,7 +146,6 @@
   }
 
   function pickNote(pick: WriterPick): string {
-    if (!pick.entry) return 'Needs ' + pick.needs.map(providerLabel).join(' or ')
     const provider = providerLabel(pick.entry.harness)
     return `${provider} · ${pick.entry.label}` + (pick.level ? ` · ${THINKING_LABELS[pick.level]}` : '')
   }
@@ -227,10 +220,8 @@
       expanded = new Set([...expanded, row.harness])
     } else if (row.kind === 'model') {
       selectModel(row.entry)
-    } else if (row.pick.entry) {
-      selectModel(row.pick.entry, row.pick.level)
     } else {
-      openSetup()
+      selectModel(row.pick.entry, row.pick.level)
     }
   }
 
@@ -298,6 +289,14 @@
       activate(rows[highlightedIndex])
     }
   }
+
+  $effect(() => {
+    if (!PICKER_CONCEPT_FILTERS.some(item => item.id === filter) && !chipOrder.includes(filter)) {
+      filter = 'all'
+      highlightedIndex = 0
+      keyboardNav = false
+    }
+  })
 
   $effect(() => {
     if (rows.length === 0) highlightedIndex = 0
@@ -382,7 +381,8 @@
     void tick().then(() => {
       if (!open || surface !== panel) return
       try { position() } catch { /* ignore */ }
-      searchInput?.focus({ preventScroll: true })
+      const target = searchInput ?? setupButton
+      target?.focus({ preventScroll: true })
     })
 
     const hostEl = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat') : null
@@ -413,11 +413,9 @@
   {/if}
 {/snippet}
 
-{#snippet trailing(index: number, current: boolean, ready: boolean)}
+{#snippet trailing(index: number, current: boolean)}
   {@const keys = shortcutLabel(index, mac)}
-  {#if !ready}
-    <span class="status-pill">Set up</span>
-  {:else if keys}
+  {#if keys}
     <kbd class="shortcut-hint">{keys}</kbd>
   {/if}
   <span class="check-slot">
@@ -433,17 +431,9 @@
   {:else if section.id === 'pinned'}
     <span class="head-name">Pinned</span>
   {:else}
-    {@const ready = assistant.available(section.id)}
-    <span class="head-brand" class:dim={!ready}><ProviderIcon provider={section.id} size={14} colored={ready} /></span>
+    <span class="head-brand"><ProviderIcon provider={section.id} size={14} /></span>
     <span class="head-name">{providerLabel(section.id)}</span>
-    {#if ready}
-      {@render quotaLeft(section.id, true)}
-    {:else}
-      <span class="head-state">{providerState(section.id)}</span>
-      {#if assistant.harnesses}
-        <Button class="head-setup" aria-label={`Set up ${providerLabel(section.id)}`} onclick={openSetup}>Set up</Button>
-      {/if}
-    {/if}
+    {@render quotaLeft(section.id, true)}
   {/if}
 {/snippet}
 
@@ -488,158 +478,163 @@
     aria-label="Choose what writes for you"
     tabindex="-1"
     class="model-picker-popover"
+    class:empty={availableHarnesses.size === 0}
     class:slip={variant === 'slip'}
   >
     <div class="picker-shell">
-      <div class="search-bar">
-      <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
-      <Input
-        bind:ref={searchInput}
-        bind:value={query}
-        type="text"
-        dir="auto"
-        role="combobox"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="Search models and providers…"
-        aria-label="Search models and providers"
-        aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-activedescendant={activeDescendantId}
-        oninput={() => { highlightedIndex = 0; keyboardNav = true }}
-      />
-      {#if query}
-        <Button variant="plain" class="clear-search" aria-label="Clear search" title="Clear search" onclick={clearSearch}>
-          <X size={13} />
-        </Button>
-      {/if}
-    </div>
+      {#if availableHarnesses.size === 0}
+        <div class="empty-state">
+          <p>No AI providers are ready yet.</p>
+          <Button bind:ref={setupButton} onclick={openSetup}>Open AI Setup</Button>
+        </div>
+      {:else}
+        <div class="search-bar">
+          <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
+          <Input
+            bind:ref={searchInput}
+            bind:value={query}
+            type="text"
+            dir="auto"
+            role="combobox"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Search models and providers…"
+            aria-label="Search models and providers"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={listId}
+            aria-activedescendant={activeDescendantId}
+            oninput={() => { highlightedIndex = 0; keyboardNav = true }}
+          />
+          {#if query}
+            <Button variant="plain" class="clear-search" aria-label="Clear search" title="Clear search" onclick={clearSearch}>
+              <X size={13} />
+            </Button>
+          {/if}
+        </div>
 
-    <!-- Filter chips: a concept first, then one provider at a time. -->
-    <div class="filters" role="toolbar" aria-label="Filter models">
-      {#each PICKER_CONCEPT_FILTERS as item (item.id)}
-        <Button variant="plain" class="filter-chip" aria-pressed={filter === item.id} title={item.title}
-          onclick={() => setFilter(item.id)}>{item.label}</Button>
-      {/each}
-      <div class="providers">
-        {#each chipOrder as harness (harness)}
-          {@const ready = assistant.available(harness)}
-          <Button variant="plain" class="filter-chip provider" data-dim={!ready || undefined} aria-pressed={filter === harness}
-            aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models${ready ? '' : ' · ' + providerState(harness)}`}
-            onclick={() => setFilter(harness)}>
-            <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{chipLabel(harness)}</span>
-          </Button>
-        {/each}
-      </div>
-    </div>
+        <!-- Filter chips: a concept first, then one provider at a time. -->
+        <div class="filters" role="toolbar" aria-label="Filter models">
+          {#each PICKER_CONCEPT_FILTERS as item (item.id)}
+            <Button variant="plain" class="filter-chip" aria-pressed={filter === item.id} title={item.title}
+              onclick={() => setFilter(item.id)}>{item.label}</Button>
+          {/each}
+          {#if chipOrder.length}
+            <div class="providers">
+              {#each chipOrder as harness (harness)}
+                <Button variant="plain" class="filter-chip provider" aria-pressed={filter === harness}
+                  aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models`}
+                  onclick={() => setFilter(harness)}>
+                  <ProviderIcon provider={harness} size={13} /><span class="chip-name">{chipLabel(harness)}</span>
+                </Button>
+              {/each}
+            </div>
+          {/if}
+        </div>
 
-    <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
-    <div class="model-list" class:keyboard={keyboardNav} bind:this={listContainer} id={listId} role="listbox"
-      tabindex="-1" aria-label="Picks and models" onpointermove={() => { if (keyboardNav) keyboardNav = false }}>
-      {#each sections as section (section.id)}
-        <div class="section" role="group" aria-labelledby={`${listId}-head-${section.id}`}>
-          <div class="section-head" id={`${listId}-head-${section.id}`}>{@render sectionHead(section)}</div>
-          {#each section.rows as row (row.key)}
-            {@const index = rowIndex.get(row.key) ?? 0}
-            {@const entry = rowEntry(row)}
-            {@const current = isActiveEntry(entry)}
-            {@const ready = entry ? assistant.available(entry.harness) : false}
-            <div class="model-row" class:pick={row.kind === 'pick'} class:highlighted={index === highlightedIndex}
-              class:unavailable={row.kind !== 'more' && !ready} data-index={index}>
-              {#if row.kind === 'pick'}
-                {@const Icon = pickIcons[row.pick.id]}
-                <Button variant="plain" class="model-select" id={`${listId}-opt-${index}`} role="option"
-                  aria-selected={current} onclick={() => activate(row)}>
-                  <span class="pick-icon"><Icon size={15} strokeWidth={1.9} aria-hidden="true" /></span>
-                  <span class="pick-text">
-                    <span class="pick-title">{row.pick.title}</span>
-                    <span class="pick-note" dir="auto" title={pickNote(row.pick)}>{pickNote(row.pick)}</span>
-                  </span>
-                  {#if row.pick.entry}
-                    <span class="row-icon"><ProviderIcon provider={row.pick.entry.harness} size={14} /></span>
-                    {@render quotaLeft(row.pick.entry.harness, false)}
+        <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
+        <div class="model-list" class:keyboard={keyboardNav} bind:this={listContainer} id={listId} role="listbox"
+          tabindex="-1" aria-label="Picks and models" onpointermove={() => { if (keyboardNav) keyboardNav = false }}>
+          {#each sections as section (section.id)}
+            <div class="section" role="group" aria-labelledby={`${listId}-head-${section.id}`}>
+              <div class="section-head" id={`${listId}-head-${section.id}`}>{@render sectionHead(section)}</div>
+              {#each section.rows as row (row.key)}
+                {@const index = rowIndex.get(row.key) ?? 0}
+                {@const entry = rowEntry(row)}
+                {@const current = isActiveEntry(entry)}
+                <div class="model-row" class:pick={row.kind === 'pick'} class:highlighted={index === highlightedIndex} data-index={index}>
+                  {#if row.kind === 'pick'}
+                    {@const Icon = pickIcons[row.pick.id]}
+                    <Button variant="plain" class="model-select" id={`${listId}-opt-${index}`} role="option"
+                      aria-selected={current} onclick={() => activate(row)}>
+                      <span class="pick-icon"><Icon size={15} strokeWidth={1.9} aria-hidden="true" /></span>
+                      <span class="pick-text">
+                        <span class="pick-title">{row.pick.title}</span>
+                        <span class="pick-note" dir="auto" title={pickNote(row.pick)}>{pickNote(row.pick)}</span>
+                      </span>
+                      <span class="row-icon"><ProviderIcon provider={row.pick.entry.harness} size={14} /></span>
+                      {@render quotaLeft(row.pick.entry.harness, false)}
+                    </Button>
+                    <div class="row-trailing">{@render trailing(index, current)}</div>
+                  {:else if row.kind === 'model'}
+                    {@const pinned = modelPicker.isFavorite(row.entry.harness, row.entry.baseId)}
+                    {@const tip = fitTip(row.entry)}
+                    <Button variant="plain" class="model-select" id={`${listId}-opt-${index}`} role="option"
+                      aria-selected={current} onclick={() => activate(row)}>
+                      {#if section.id === 'pinned'}
+                        <span class="row-icon"><ProviderIcon provider={row.entry.harness} size={14} /></span>
+                      {/if}
+                      <span class="row-label" dir="auto">{row.entry.label}</span>
+                      {#if tip}
+                        {@const rank = dhivehiFit(row.entry).rank}
+                        <span class="dhivehi-tag" title={tip}>
+                          <Languages size={12} strokeWidth={2} aria-hidden="true" />
+                          {#if rank}<span aria-hidden="true">{rank === 'best' ? 'Best' : 'Cheapest'}</span>{/if}
+                          <span class="sr-only">{tip}</span>
+                        </span>
+                      {/if}
+                    </Button>
+                    <div class="row-trailing">
+                      <Button variant="plain" class={['pin-toggle', { pinned }]}
+                        aria-label={pinned ? `Unpin ${row.entry.label}` : `Pin ${row.entry.label}`}
+                        aria-pressed={pinned}
+                        title={pinned ? 'Unpin' : 'Pin to the top'}
+                        onclick={event => togglePin(event, row.entry)}
+                      >
+                        <Pin size={13} strokeWidth={1.85} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
+                      </Button>
+                      {@render trailing(index, current)}
+                    </div>
+                  {:else}
+                    <Button variant="plain" class="model-select more" id={`${listId}-opt-${index}`} role="option"
+                      aria-selected="false" title={`Show every ${providerLabel(row.harness)} model`} onclick={() => activate(row)}>
+                      {row.hidden} more models
+                    </Button>
                   {/if}
-                </Button>
-                <div class="row-trailing">{@render trailing(index, current, ready)}</div>
-              {:else if row.kind === 'model'}
-                {@const pinned = modelPicker.isFavorite(row.entry.harness, row.entry.baseId)}
-                {@const tip = fitTip(row.entry)}
-                <Button variant="plain" class="model-select" id={`${listId}-opt-${index}`} role="option"
-                  aria-selected={current} onclick={() => activate(row)}>
-                  {#if section.id === 'pinned' || !ready}
-                    <span class="row-icon"><ProviderIcon provider={row.entry.harness} size={14} colored={ready} /></span>
-                  {/if}
-                  <span class="row-label" dir="auto">{row.entry.label}</span>
-                  {#if tip}
-                    {@const rank = dhivehiFit(row.entry).rank}
-                    <span class="dhivehi-tag" title={tip}>
-                      <Languages size={12} strokeWidth={2} aria-hidden="true" />
-                      {#if rank}<span aria-hidden="true">{rank === 'best' ? 'Best' : 'Cheapest'}</span>{/if}
-                      <span class="sr-only">{tip}</span>
-                    </span>
-                  {/if}
-                </Button>
-                <div class="row-trailing">
-                  <Button variant="plain" class={['pin-toggle', { pinned }]}
-                    aria-label={pinned ? `Unpin ${row.entry.label}` : `Pin ${row.entry.label}`}
-                    aria-pressed={pinned}
-                    title={pinned ? 'Unpin' : 'Pin to the top'}
-                    onclick={event => togglePin(event, row.entry)}
-                  >
-                    <Pin size={13} strokeWidth={1.85} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
-                  </Button>
-                  {@render trailing(index, current, ready)}
                 </div>
-              {:else}
-                <Button variant="plain" class="model-select more" id={`${listId}-opt-${index}`} role="option"
-                  aria-selected="false" title={`Show every ${providerLabel(row.harness)} model`} onclick={() => activate(row)}>
-                  {row.hidden} more models
-                </Button>
+              {/each}
+              {#if section.rows.length === 1 && section.id !== 'picks' && section.id !== 'pinned' && !query.trim()
+                && !assistant.models[section.id]}
+                <p class="section-note">Finding models…</p>
               {/if}
             </div>
           {/each}
-          {#if section.rows.length === 1 && section.id !== 'picks' && section.id !== 'pinned' && !query.trim()
-            && assistant.available(section.id) && !assistant.models[section.id]}
-            <p class="section-note">Finding models…</p>
-          {/if}
-        </div>
-      {/each}
 
-      {#if rows.length === 0 && (query.trim() || filter === 'pinned' || filter === 'picks' || filter === 'dhivehi')}
-        <div class="empty-state">
-          {#if query.trim()}
-            <p>Nothing matches “<span dir="auto">{query.trim()}</span>”.</p>
-          {:else}
-            <p>{filter === 'pinned' ? 'No pinned models yet. Pin one from its row.' : 'Nothing here yet. Set up an AI to see models.'}</p>
+          {#if rows.length === 0 && (query.trim() || filter === 'pinned' || filter === 'picks' || filter === 'dhivehi')}
+            <div class="empty-state">
+              {#if query.trim()}
+                <p>Nothing matches “<span dir="auto">{query.trim()}</span>”.</p>
+              {:else}
+                <p>{filter === 'pinned' ? 'No pinned models yet. Pin one from its row.' : 'No recommendations available.'}</p>
+              {/if}
+              <Button class="reset-search" onclick={clearSearch}>Show all</Button>
+            </div>
           {/if}
-          <Button class="reset-search" onclick={clearSearch}>Show all</Button>
         </div>
+
+        {#if thinkingEntry}
+          <div class="thinking-strip">
+            <span class="thinking-title">
+              Thinking <span class="thinking-model" dir="auto" title={thinkingEntry.label}>{thinkingEntry.shortLabel}</span>
+            </span>
+            <SegmentedControl label={`Thinking · ${thinkingEntry.shortLabel}`} value={thinkingLevel}
+              options={thinkingEntry.levels.map(id => ({ id, label: THINKING_LABELS[id], title: levelHints[id] }))}
+              onchange={selectThinking} />
+          </div>
+        {/if}
       {/if}
-    </div>
 
-    {#if thinkingEntry}
-      <div class="thinking-strip">
-        <span class="thinking-title">
-          Thinking <span class="thinking-model" dir="auto" title={thinkingEntry.label}>{thinkingEntry.shortLabel}</span>
-        </span>
-        <SegmentedControl label={`Thinking · ${thinkingEntry.shortLabel}`} value={thinkingLevel}
-          options={thinkingEntry.levels.map(id => ({ id, label: THINKING_LABELS[id], title: levelHints[id] }))}
-          onchange={selectThinking} />
-      </div>
-    {/if}
-
-    <footer class="picker-footer">
-      <Button variant="plain" class="footer-btn" title="Check models and quota again" disabled={refreshing}
-        onclick={() => void refresh()}>
-        <RefreshCw size={13} strokeWidth={1.9} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
-        <span>Refresh</span>
-      </Button>
-      <Button variant="plain" class="footer-btn" title="Open AI Setup" onclick={openSetup}>
-        <SlidersHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
-        <span>AI Setup</span>
-      </Button>
-    </footer>
+      <footer class="picker-footer">
+        <Button variant="plain" class="footer-btn" title="Check models and quota again" disabled={refreshing}
+          onclick={() => void refresh()}>
+          <RefreshCw size={13} strokeWidth={1.9} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
+          <span>Refresh</span>
+        </Button>
+        <Button variant="plain" class="footer-btn" title="Open AI Setup" onclick={openSetup}>
+          <SlidersHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
+          <span>AI Setup</span>
+        </Button>
+      </footer>
     </div>
   </div>
 {/if}
@@ -756,6 +751,7 @@
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
   }
+  .model-picker-popover.empty { block-size: auto; }
   .model-picker-popover.slip { inline-size: min(310px, calc(100vw - 16px)); }
   .picker-shell {
     display: flex;
@@ -813,7 +809,6 @@
     background: var(--accent-tint);
     color: var(--accent);
   }
-  .model-picker-popover :global(.filter-chip[data-dim]:not([aria-pressed="true"])) { color: var(--quiet); }
   @container picker (max-width: 370px) {
     .chip-name { display: none; }
     .model-picker-popover :global(.filter-chip) { padding-inline: 2px; font-size: var(--fs-11); }
@@ -888,21 +883,7 @@
     letter-spacing: .01em;
   }
   .head-brand { display: inline-grid; place-items: center; flex: none; }
-  .head-brand.dim { opacity: .45; }
   .head-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .head-state { flex: none; color: var(--quiet); font-weight: 500; letter-spacing: 0; }
-  .model-picker-popover :global(.head-setup) {
-    flex: none;
-    min-block-size: 22px;
-    block-size: 22px;
-    padding: 0 8px;
-    border-radius: var(--r-chip);
-    background: var(--surface);
-    color: var(--ink);
-    font-size: var(--fs-11);
-    font-weight: 500;
-    letter-spacing: 0;
-  }
   .section-note { padding: 2px 10px 4px; color: var(--quiet); font-size: var(--fs-12); }
 
   .model-row {
@@ -916,7 +897,6 @@
   }
   .model-list:not(.keyboard) .model-row:hover { background: var(--hover); }
   .model-list.keyboard .model-row.highlighted { background: var(--selection); }
-  .model-row.unavailable :global(.model-select) { color: var(--muted); }
 
   .model-picker-popover :global(.model-select) {
     white-space: nowrap;
@@ -979,7 +959,6 @@
     background: var(--accent-tint);
     color: var(--accent);
   }
-  .model-row.pick.unavailable .pick-icon { background: var(--surface); color: var(--quiet); }
   .pick-text { flex: 1; min-inline-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
   .pick-title { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; line-height: 1.25; }
   .pick-note {
@@ -1039,18 +1018,6 @@
   .active-check {
     display: inline-flex;
     color: var(--accent);
-  }
-  .status-pill {
-    display: inline-flex;
-    align-items: center;
-    block-size: 18px;
-    padding-inline: 6px;
-    border-radius: var(--r-option);
-    background: var(--surface);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    font-weight: 500;
-    white-space: nowrap;
   }
 
   .empty-state {

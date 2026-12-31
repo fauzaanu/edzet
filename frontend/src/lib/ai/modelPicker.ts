@@ -1,5 +1,5 @@
 import type { Model } from '../api/ai'
-import { apiProviders, isLocalProvider, providers, type HarnessId } from './providers'
+import { providers, type HarnessId } from './providers'
 
 export type ThinkingLevel = 'low' | 'medium' | 'high' | 'extra' | 'max'
 /** A model's level variants, plus `default` for its bare ID without a level suffix. */
@@ -339,9 +339,7 @@ export interface WriterPick {
   id: WriterPickId
   title: string
   /** The model this pick resolves to among the ready providers. */
-  entry?: ModelEntry
-  /** Providers that would offer this pick, when no ready provider does. */
-  needs: HarnessId[]
+  entry: ModelEntry
   /** The Thinking Level the pick sets; the best overall pick uses Low when available. */
   level?: ThinkingLevel
   /** Quota left for the pick's provider, when its CLI reports one. */
@@ -366,21 +364,10 @@ export const WRITER_PICK_TITLES: Record<WriterPickId, string> = {
 const NEARLY_OUT = 5
 
 /**
- * Providers that could offer a pick: the CLI that ships the model family
- * (Antigravity for Gemini, Claude Code for Claude), then every API provider in
- * list order, since those serve models from any vendor.
- */
-function pickSources(id: 'best' | 'cheapest'): HarnessId[] {
-  const cli = id === 'best' ? 'antigravity' : 'claude'
-  return [cli, ...apiProviders().map(item => item.id).filter(harness => !isLocalProvider(harness))]
-}
-
-/**
  * Resolves the writer's picks to real models. Best overall and Cheapest good
  * follow `dhivehiFit` and take the first ready provider that still has quota.
  * Most quota left appears once two ready providers report quota, and keeps the
- * model the writer last used there. A pick no ready provider offers names the
- * providers to set up; one that cannot be resolved at all is left out.
+ * model the writer last used there. Omit picks without a ready model.
  */
 export function writerPicks(entriesByHarness: EntriesByHarness, options: WriterPickOptions): WriterPick[] {
   const quotaLeft = options.quotaLeft ?? {}
@@ -395,14 +382,11 @@ export function writerPicks(entriesByHarness: EntriesByHarness, options: WriterP
     const entry = candidates.find(item => (quotaLeft[item.harness] ?? 100) > NEARLY_OUT) ?? candidates[0]
     if (entry) {
       picks.push({
-        id, title: WRITER_PICK_TITLES[id], entry, needs: [],
+        id, title: WRITER_PICK_TITLES[id], entry,
         level: id === 'best' && entry.levels.includes('low') ? 'low' : undefined,
         left: quotaLeft[entry.harness],
       })
-      continue
     }
-    const needs = pickSources(id).filter(harness => !options.availableHarnesses.has(harness))
-    if (needs.length) picks.push({ id, title: WRITER_PICK_TITLES[id], needs })
   }
 
   const reported = ready.filter(harness => quotaLeft[harness] != null)
@@ -410,7 +394,7 @@ export function writerPicks(entriesByHarness: EntriesByHarness, options: WriterP
     const harness = reported.reduce((most, item) => quotaLeft[item]! > quotaLeft[most]! ? item : most)
     const entry = findEntryAndLevel(entriesByHarness[harness] ?? [], options.savedModels?.[harness] ?? '').entry
       ?? entriesByHarness[harness]?.find(item => item.isDefault)
-    if (entry) picks.push({ id: 'quota', title: WRITER_PICK_TITLES.quota, entry, needs: [], left: quotaLeft[harness] })
+    if (entry) picks.push({ id: 'quota', title: WRITER_PICK_TITLES.quota, entry, left: quotaLeft[harness] })
   }
   return picks
 }
@@ -472,26 +456,22 @@ function shortListed(list: readonly ModelEntry[], options: PickerSectionOptions)
 
 /**
  * Lays the picker out as one list: the writer's picks, pinned models, then
- * every provider (ready ones first) with its models. A long provider list is
- * shortened until opened, and a search runs across every provider's whole
- * list, so every model stays reachable. A provider that is not set up keeps
- * its section, with no rows, so it can offer setup.
+ * each ready provider with its models. Search includes the full model lists
+ * even when long sections are collapsed.
  */
 export function pickerSections(entriesByHarness: EntriesByHarness, options: PickerSectionOptions): PickerSection[] {
   const terms = searchTerms(options.query)
   const sections: PickerSection[] = []
-  const ordered = [
-    ...providers.filter(item => options.availableHarnesses.has(item.id)),
-    ...providers.filter(item => !options.availableHarnesses.has(item.id)),
-  ].map(item => item.id)
+  const ordered = providers.filter(item => options.availableHarnesses.has(item.id)).map(item => item.id)
   const modelRow = (section: string, entry: ModelEntry): PickerRow =>
     ({ kind: 'model', key: `${section}|${favoriteKey(entry.harness, entry.baseId)}`, entry })
 
   const filter = options.filter ?? 'all'
   const picks = filter !== 'all' && filter !== 'picks' ? [] : options.picks.filter(pick => {
-    if (!terms.length) return true
     const { entry, title } = pick
-    const haystack = (entry ? `${title} ${entry.label} ${providerLabel(entry.harness)} ${fitWords(entry)}` : title).toLowerCase()
+    if (!options.availableHarnesses.has(entry.harness)) return false
+    if (!terms.length) return true
+    const haystack = `${title} ${entry.label} ${providerLabel(entry.harness)} ${fitWords(entry)}`.toLowerCase()
     return terms.every(term => haystack.includes(term))
   })
   if (picks.length) {
@@ -520,20 +500,15 @@ export function pickerSections(entriesByHarness: EntriesByHarness, options: Pick
 
   for (const harness of ordered) {
     if (filter !== 'all' && filter !== harness) continue
-    const ready = options.availableHarnesses.has(harness)
     const list = entriesByHarness[harness] ?? []
     // One provider's chip opens its whole list.
-    if (filter === harness && ready && !terms.length) {
+    if (filter === harness && !terms.length) {
       sections.push({ id: harness, rows: list.map(entry => modelRow(harness, entry)) })
       continue
     }
     if (terms.length) {
       const matches = list.filter(entry => matchesQuery(entry, terms))
       if (matches.length) sections.push({ id: harness, rows: matches.map(entry => modelRow(harness, entry)) })
-      continue
-    }
-    if (!ready) {
-      sections.push({ id: harness, rows: [] })
       continue
     }
     const shown = options.expanded?.has(harness) ? [...list] : shortListed(list, options)

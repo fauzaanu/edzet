@@ -143,13 +143,14 @@ var (
 	claudeEffortsCache []string
 )
 
-// InvalidateHarnessCache clears the cached codex login status probe so the
+// InvalidateHarnessCache clears the cached CLI login status probes so the
 // next ListHarnesses call checks fresh CLI state.
 func InvalidateHarnessCache() {
 	codexLoginMu.Lock()
 	codexLoginAt = time.Time{}
 	codexLoginActive = nil
 	codexLoginMu.Unlock()
+	invalidateGrokAuthCache()
 }
 
 func codexLoggedIn(path string) bool {
@@ -194,20 +195,36 @@ func codexLoggedIn(path string) bool {
 }
 
 func ListHarnesses() []Harness {
+	return listHarnesses(context.Background(), "")
+}
+
+func listHarnesses(ctx context.Context, dir string) []Harness {
 	list := []Harness{
 		{ID: "codex", Label: "Codex"},
 		{ID: "claude", Label: "Claude Code"},
 		{ID: "antigravity", Label: "Antigravity"},
 		{ID: "grok", Label: "Grok Build"},
 	}
+	var probes sync.WaitGroup
 	for i := range list {
 		path, err := executable(list[i].ID)
-		list[i].Available = err == nil
-		list[i].Image = err == nil && list[i].ID == "antigravity"
-		if err == nil && list[i].ID == "codex" {
-			list[i].Image = codexLoggedIn(path)
+		if err != nil {
+			continue
+		}
+		switch list[i].ID {
+		case "codex":
+			list[i].Available = true
+			probes.Go(func() { list[i].Image = codexLoggedIn(path) })
+		case "antigravity":
+			list[i].Available = true
+			list[i].Image = true
+		case "grok":
+			probes.Go(func() { list[i].Available = grokAvailable(ctx, path, dir) })
+		default:
+			list[i].Available = true
 		}
 	}
+	probes.Wait()
 	return list
 }
 

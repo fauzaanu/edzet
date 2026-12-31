@@ -93,13 +93,13 @@ class ModelPickerStore {
   }
 
   /** The writer's picks, resolved against the ready providers, their models and quota. */
-  picks(): WriterPick[] {
+  picks(entries = this.entriesByHarness()): WriterPick[] {
     const quotaLeft: Partial<Record<HarnessId, number>> = {}
     for (const provider of providers) {
       const quota = this.quotaFor(provider.id)
       if (quota) quotaLeft[provider.id] = quota.left
     }
-    return writerPicks(this.entriesByHarness(), {
+    return writerPicks(entries, {
       availableHarnesses: new Set(providers.filter(item => assistant.available(item.id)).map(item => item.id)),
       quotaLeft,
       savedModels: assistant.preference.models,
@@ -107,13 +107,14 @@ class ModelPickerStore {
   }
 
   entriesFor(harness: HarnessId): ModelEntry[] {
-    return groupProviderModels(harness, assistant.modelChoices(harness))
+    // modelChoices also includes saved IDs that discovery no longer returns.
+    return groupProviderModels(harness, assistant.models[harness] ?? [])
   }
 
   entriesByHarness(): Partial<Record<HarnessId, ModelEntry[]>> {
     const map: Partial<Record<HarnessId, ModelEntry[]>> = {}
     for (const provider of providers) {
-      map[provider.id] = this.entriesFor(provider.id)
+      if (assistant.available(provider.id)) map[provider.id] = this.entriesFor(provider.id)
     }
     return map
   }

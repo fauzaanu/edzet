@@ -242,7 +242,7 @@ func cloneModels(models []Model) []Model {
 }
 
 func (r *Runner) ListHarnesses() []Harness {
-	list := ListHarnesses()
+	list := listHarnesses(r.root, r.dir)
 	for i := range list {
 		list[i].Source, list[i].Name = "builtin", list[i].Label
 	}

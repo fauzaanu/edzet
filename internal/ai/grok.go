@@ -12,15 +12,49 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	grokProviderName      = "Grok Build"
 	grokAuthCachedToken   = "cached_token"
+	grokAuthAPIKey        = "xai.api_key"
+	grokAuthInteractive   = "grok.com"
 	grokDiscoverTimeout   = 15 * time.Second
+	grokAuthProbeTimeout  = 4 * time.Second
+	grokAuthTTL           = 60 * time.Second
 	grokDisableUpdaterEnv = "GROK_DISABLE_AUTOUPDATER=1"
 )
+
+type grokAuthKey struct {
+	stamp binStamp
+	home  string
+	dir   string
+}
+
+type grokAuthEntry struct {
+	at time.Time
+	ok bool
+}
+
+type grokAuthFlight struct {
+	done chan struct{}
+	ok   bool
+}
+
+var (
+	grokAuthMu      sync.Mutex
+	grokAuthCache   = map[grokAuthKey]grokAuthEntry{}
+	grokAuthFlights = map[grokAuthKey]*grokAuthFlight{}
+)
+
+func invalidateGrokAuthCache() {
+	grokAuthMu.Lock()
+	clear(grokAuthCache)
+	clear(grokAuthFlights)
+	grokAuthMu.Unlock()
+}
 
 // grokProbeEnv returns childEnv with GROK_DISABLE_AUTOUPDATER=1 so background
 // probes (model discovery, usage checks) never trigger Grok's auto-updater.
@@ -75,12 +109,102 @@ func grokWorkspace(dir string) (string, error) {
 	return workspace, err
 }
 
-// grokFallbackModels is used only when the installed Grok Build CLI returns
-// neither ACP initialize modelState nor `grok models` output.
-func grokFallbackModels() []Model {
-	return []Model{
-		{ID: "grok-4.6", Label: "Grok 4.6", Efforts: []string{"low", "medium", "high", "xhigh"}},
-		{ID: "grok-4.5", Label: "Grok 4.5", Efforts: []string{"low", "medium", "high"}},
+// grokNonInteractiveAuthMethod returns a non-interactive ACP auth method ID
+// advertised by Grok Build's initialize response, or "" when only interactive
+// sign-in (such as grok.com) is available.
+func grokNonInteractiveAuthMethod(init acpInitialization) string {
+	if id := strings.TrimSpace(init.Meta.DefaultAuthMethodID); id != "" && id != grokAuthInteractive {
+		return id
+	}
+	for _, preferred := range []string{grokAuthCachedToken, grokAuthAPIKey} {
+		for _, method := range init.Auth {
+			if strings.TrimSpace(method.ID) == preferred {
+				return preferred
+			}
+		}
+	}
+	return ""
+}
+
+// grokInitAuthenticated reports whether an ACP initialize response indicates
+// Grok Build can run without triggering an interactive sign-in flow.
+//
+// When unauthenticated, `grok agent --no-leader stdio` advertises only the
+// interactive `grok.com` auth method with `_meta.defaultAuthMethodId: null`.
+// When signed in (cached session token or valid API key), it reports a
+// non-interactive `defaultAuthMethodId` and/or advertises `cached_token` or
+// `xai.api_key` in `authMethods`. An ACP server that advertises no authMethods
+// at all requires no authentication.
+func grokInitAuthenticated(init acpInitialization) bool {
+	if grokNonInteractiveAuthMethod(init) != "" {
+		return true
+	}
+	return len(init.Auth) == 0
+}
+
+// grokAvailable reports whether the installed Grok Build binary is
+// authenticated and ready to run non-interactively. Results are cached for
+// grokAuthTTL per (binary stamp, home, workspace) and cleared by
+// InvalidateHarnessCache so ListHarnesses stays fast and Refresh re-probes.
+func grokAvailable(ctx context.Context, path, dir string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	workspace, err := grokWorkspace(dir)
+	if err != nil {
+		return false
+	}
+	stamp, hasStamp := statBinary(path)
+	home, _ := os.UserHomeDir()
+	key := grokAuthKey{stamp: stamp, home: home, dir: workspace}
+
+	grokAuthMu.Lock()
+	if hasStamp {
+		if entry, ok := grokAuthCache[key]; ok && time.Since(entry.at) < grokAuthTTL {
+			grokAuthMu.Unlock()
+			return entry.ok
+		}
+		if flight := grokAuthFlights[key]; flight != nil {
+			grokAuthMu.Unlock()
+			select {
+			case <-flight.done:
+				return flight.ok
+			case <-ctx.Done():
+				return false
+			}
+		}
+	}
+	flight := &grokAuthFlight{done: make(chan struct{})}
+	if hasStamp {
+		grokAuthFlights[key] = flight
+	}
+	grokAuthMu.Unlock()
+
+	go func() {
+		ready, _ := grokProbeACP(context.Background(), path, workspace, grokAuthProbeTimeout)
+		flight.ok = ready
+		if hasStamp {
+			grokAuthMu.Lock()
+			if grokAuthFlights[key] == flight {
+				if len(grokAuthCache) >= 32 {
+					clear(grokAuthCache)
+				}
+				grokAuthCache[key] = grokAuthEntry{at: time.Now(), ok: ready}
+				delete(grokAuthFlights, key)
+			}
+			grokAuthMu.Unlock()
+		}
+		close(flight.done)
+	}()
+
+	select {
+	case <-flight.done:
+		return flight.ok
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -118,7 +242,12 @@ func grokInitModels(init acpInitialization) []Model {
 //
 //	* grok-4.6 (default)
 //	- grok-4.5
+//
+// Returns nil when the CLI reports that the user is not authenticated.
 func parseGrokModelsOutput(output []byte) []Model {
+	if strings.Contains(strings.ToLower(string(output)), "not authenticated") {
+		return nil
+	}
 	var models []Model
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(strings.NewReader(string(output)))
@@ -152,38 +281,42 @@ func grokModelLabel(id string) string {
 }
 
 // grokModels discovers Grok Build's live models and per-model reasoning
-// efforts via ACP initialize, falling back to `grok models` and finally the
-// built-in catalog. Never starts an interactive sign-in flow or auto-updater.
+// efforts via ACP initialize (falling back to `grok models` only when ACP
+// initialize confirms the CLI is authenticated but omits modelState).
+// Returns nil when Grok Build is unauthenticated or unreachable so Edzet never
+// fabricates fallback models for an unusable install. Never starts an
+// interactive sign-in flow or auto-updater.
 func grokModels(ctx context.Context, path, dir string) []Model {
-	if models := grokDiscoverACP(ctx, path, dir); len(models) > 0 {
+	ready, models := grokProbeACP(ctx, path, dir, grokDiscoverTimeout)
+	if !ready {
+		return nil
+	}
+	if len(models) > 0 {
 		return models
 	}
-	if models := grokDiscoverCLI(ctx, path, dir); len(models) > 0 {
-		return models
-	}
-	return grokFallbackModels()
+	return grokDiscoverCLI(ctx, path, dir)
 }
 
-func grokDiscoverACP(ctx context.Context, path, dir string) []Model {
-	ctx, cancel := context.WithTimeout(ctx, grokDiscoverTimeout)
+func grokProbeACP(ctx context.Context, path, dir string, timeout time.Duration) (bool, []Model) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	workspace, err := grokWorkspace(dir)
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	cmd := exec.Command(path, "agent", "--no-leader", "stdio")
 	cmd.Dir, cmd.Env, cmd.Stderr = workspace, grokProbeEnv(), io.Discard
 	setProcessGroup(cmd)
 	client, err := startACPCommand(ctx, cmd, acpProfile{workspace: workspace}, nil, false, grokProviderName)
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	defer client.close(false)
 	init, err := client.initializeWithMeta(ctx, map[string]any{"clientType": "extension"})
-	if err != nil {
-		return nil
+	if err != nil || !grokInitAuthenticated(init) {
+		return false, nil
 	}
-	return grokInitModels(init)
+	return true, grokInitModels(init)
 }
 
 func grokDiscoverCLI(ctx context.Context, path, dir string) []Model {
@@ -258,18 +391,12 @@ func executeGrok(ctx context.Context, path, dir string, access Access, req Reque
 	session, err := setup()
 	var rpcErr *acpRPCError
 	if errors.As(err, &rpcErr) && rpcErr.Code == acpAuthRequired {
-		// If the CLI advertises cached_token auth, complete non-interactive
-		// auth once before surfacing the sign-in error.
-		hasCached := false
-		for _, method := range init.Auth {
-			if method.ID == grokAuthCachedToken {
-				hasCached = true
-				break
-			}
-		}
-		if hasCached {
+		// If the CLI advertises a non-interactive auth method (cached_token,
+		// xai.api_key, etc.), complete non-interactive auth once before
+		// surfacing the sign-in error.
+		if methodID := grokNonInteractiveAuthMethod(init); methodID != "" {
 			authCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
-			authErr := client.call(authCtx, "authenticate", map[string]string{"methodId": grokAuthCachedToken}, nil)
+			authErr := client.call(authCtx, "authenticate", map[string]string{"methodId": methodID}, nil)
 			cancel()
 			if authErr == nil {
 				session, err = setup()

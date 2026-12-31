@@ -40,6 +40,21 @@ const stubRuntimePlugin = {
   },
 }
 
+// Render the open popover in SSR without adding a test-only prop to the picker.
+const openPickerPlugin = {
+  name: 'open-model-picker-fixture',
+  enforce: 'pre',
+  resolveId(id) {
+    if (id === 'open-model-picker') return root + 'src/lib/components/OpenModelPicker.svelte'
+  },
+  load(id) {
+    if (id.endsWith('/OpenModelPicker.svelte')) {
+      return readFileSync(new URL('../src/lib/components/ModelPicker.svelte', import.meta.url), 'utf8')
+        .replace('let open = $state(false)', 'let open = $state(true)')
+    }
+  },
+}
+
 let server
 let picker
 let modelPickerStore
@@ -57,7 +72,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntimePlugin],
+    plugins: [stubRuntimePlugin, openPickerPlugin],
     optimizeDeps: { noDiscovery: true },
   })
 
@@ -150,6 +165,7 @@ function writerFixture() {
       { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
       { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
     ]),
+    grok: picker.groupProviderModels('grok', [{ id: 'grok-4.6', label: 'Grok 4.6' }]),
     codex: picker.groupProviderModels('codex', [{ id: 'gpt-5.4', label: 'GPT-5.4' }]),
     claude: picker.groupProviderModels('claude', [
       { id: 'opus', label: 'Opus' },
@@ -167,7 +183,7 @@ function writerFixture() {
 test('resolves the writer picks from dhivehiFit, ready providers and quota left', () => {
   const byHarness = writerFixture()
   const all = new Set(['antigravity', 'codex', 'claude', 'openrouter'])
-  const key = pick => pick.entry ? `${pick.id}=${pick.entry.harness}:${pick.entry.baseId}` : `${pick.id}?${pick.needs.join('|')}`
+  const key = pick => `${pick.id}=${pick.entry.harness}:${pick.entry.baseId}`
 
   // Best overall is Gemini Hydrogen at Low; Cheapest good is Claude Haiku.
   const picks = picker.writerPicks(byHarness, { availableHarnesses: all })
@@ -196,9 +212,9 @@ test('resolves the writer picks from dhivehiFit, ready providers and quota left'
   const fallback = picker.writerPicks(byHarness, { availableHarnesses: all, quotaLeft: { codex: 90, claude: 20 } })
   assert.equal(fallback.at(-1).entry.isDefault, true)
 
-  // With no ready provider offering a pick, it names the providers to set up.
+  // No ready provider offers a pick.
   const codexOnly = picker.writerPicks(byHarness, { availableHarnesses: new Set(['codex']) })
-  assert.deepEqual(codexOnly.map(key), ['best?antigravity|openrouter', 'cheapest?claude|openrouter'])
+  assert.deepEqual(codexOnly, [])
   // Ready providers that list no such model leave the pick out instead of guessing.
   const none = picker.writerPicks({ ...byHarness, antigravity: [], openrouter: [] }, {
     availableHarnesses: new Set(['antigravity', 'openrouter', 'claude']),
@@ -206,7 +222,7 @@ test('resolves the writer picks from dhivehiFit, ready providers and quota left'
   assert.deepEqual(none.map(key), ['cheapest=claude:haiku'])
 })
 
-test('lays the picker out as picks, pinned and every provider, with every model reachable', () => {
+test('lays the picker out as picks, pinned and ready providers, with every available model reachable', () => {
   const byHarness = writerFixture()
   const available = new Set(['antigravity', 'claude', 'openrouter'])
   const picks = picker.writerPicks(byHarness, { availableHarnesses: available })
@@ -215,8 +231,7 @@ test('lays the picker out as picks, pinned and every provider, with every model 
   const ids = section => section.rows.map(row => row.kind === 'model' ? row.entry.baseId : row.kind === 'pick' ? row.pick.id : `+${row.hidden}`)
 
   const sections = picker.pickerSections(byHarness, options)
-  // Ready providers come before the ones that still need setup, which keep an empty section.
-  assert.deepEqual(sections.map(section => section.id), ['picks', 'pinned', 'antigravity', 'claude', 'openrouter', 'codex', 'grok'])
+  assert.deepEqual(sections.map(section => section.id), ['picks', 'pinned', 'antigravity', 'claude', 'openrouter'])
   assert.deepEqual(ids(sections[0]), ['best', 'cheapest'])
   assert.deepEqual(ids(sections[1]), ['opus', 'vendor/model-19'])
   assert.deepEqual(ids(sections[2]), ['', 'gemini-4-neon', 'gemini-4-hydrogen'])
@@ -225,7 +240,6 @@ test('lays the picker out as picks, pinned and every provider, with every model 
   assert.deepEqual(ids(sections[4]), [
     '', 'google/gemini-4-hydrogen', 'anthropic/claude-haiku-5-5', 'vendor/model-0', 'vendor/model-12', 'vendor/model-19', '+17',
   ])
-  assert.deepEqual(sections[5].rows, [])
   const keys = sections.flatMap(section => section.rows.map(row => row.key))
   assert.equal(new Set(keys).size, keys.length)
 
@@ -233,11 +247,11 @@ test('lays the picker out as picks, pinned and every provider, with every model 
   assert.equal(open[4].rows.length, 23)
   assert.equal(open[4].rows.every(row => row.kind === 'model'), true)
 
-  // Search runs over every provider's whole list, set up or not, and drops empty sections.
+  // Search includes collapsed models from ready providers.
   const search = picker.pickerSections(byHarness, { ...options, query: 'model-7' })
   assert.deepEqual(search.map(section => [section.id, ids(section)]), [['openrouter', ['vendor/model-7']]])
   const gpt = picker.pickerSections(byHarness, { ...options, query: 'codex gpt' })
-  assert.deepEqual(gpt.map(section => [section.id, ids(section)]), [['codex', ['gpt-5.4']]])
+  assert.deepEqual(gpt, [])
 
   // A writer can search by what they want, not only by name.
   const dhivehi = picker.pickerSections(byHarness, { ...options, query: 'dhivehi' })
@@ -287,8 +301,7 @@ test('filter chips narrow the list to a concept or one provider, and search stil
   assert.deepEqual(router.map(section => section.id), ['openrouter'])
   assert.equal(router[0].rows.length, 23)
   assert.equal(router[0].rows.every(row => row.kind === 'model'), true)
-  // A provider that is not set up keeps its empty section, which offers setup.
-  assert.deepEqual(lay({ filter: 'codex' }), [['codex', []]])
+  assert.deepEqual(lay({ filter: 'codex' }), [])
   // Search runs inside the filter.
   assert.deepEqual(lay({ filter: 'openrouter', query: 'model-7' }), [['openrouter', ['vendor/model-7']]])
   assert.deepEqual(lay({ filter: 'claude', query: 'model-7' }), [])
@@ -299,13 +312,83 @@ test('filter chips narrow the list to a concept or one provider, and search stil
   assert.equal(new Set(keys).size, keys.length)
 })
 
+test('cached models, picks and pins disappear when their providers become unavailable', () => {
+  const entries = writerFixture()
+  const availableHarnesses = new Set(['codex', 'antigravity'])
+  const favorites = new Set(['claude:haiku', 'grok:grok-4.6', 'openrouter:vendor/model-7', 'codex:gpt-5.4'])
+  const all = new Set(Object.keys(entries))
+  const quotaLeft = { grok: 99, claude: 80, codex: 50 }
+  const picks = picker.writerPicks(entries, { availableHarnesses: all, quotaLeft })
+  const options = { availableHarnesses, favorites, picks, query: '' }
+  const sections = extra => picker.pickerSections(entries, { ...options, ...extra })
+
+  assert.deepEqual(picker.writerPicks(entries, { availableHarnesses, quotaLeft }).map(pick => pick.entry.harness), ['antigravity'])
+  assert.deepEqual(sections().map(section => section.id), ['picks', 'pinned', 'antigravity', 'codex'])
+  assert.deepEqual(sections({ filter: 'picks' })[0].rows.map(row => row.pick.entry.harness), ['antigravity'])
+  assert.deepEqual(sections({ filter: 'pinned' })[0].rows.map(row => row.entry.harness), ['codex'])
+  assert.deepEqual(sections({ filter: 'dhivehi' }).map(section => section.id), ['antigravity'])
+  for (const query of ['claude', 'haiku', 'grok', 'openrouter', 'vendor/model-7']) {
+    for (const filter of ['all', 'picks', 'pinned', 'dhivehi']) assert.deepEqual(sections({ filter, query }), [])
+  }
+  assert.deepEqual(sections({ availableHarnesses: new Set() }), [])
+  assert.equal(sections({ filter: 'pinned', availableHarnesses: all })[0].rows.length, 4)
+})
+
+test('the open picker shows only ready provider chips and offers AI Setup when none are ready', async () => {
+  const OpenPicker = (await server.ssrLoadModule('open-model-picker')).default
+  const previous = assistantStore.harnesses
+  const render = (...ready) => {
+    assistantStore.harnesses = ['codex', 'antigravity', 'claude', 'grok', 'openrouter']
+      .map(id => ({ id, available: ready.includes(id) }))
+    return renderSvelte(OpenPicker, {
+      props: { running: { harness: 'claude', model: 'haiku', effort: '' }, onsetup: () => {} },
+    }).html
+  }
+  try {
+    const two = render('codex', 'antigravity')
+    assert.deepEqual([...two.matchAll(/<button[^>]*aria-label="([^"]+) models"/g)].map(match => match[1]), ['Codex', 'Antigravity'])
+    assert.doesNotMatch(two, /claude|haiku|grok|openrouter|Not installed|Add an API key|Set up/i)
+    const one = render('codex')
+    assert.doesNotMatch(one, /class="providers|aria-label="Codex models"/)
+    assert.match(one, /Filter models/)
+    assert.match(one, /Open AI Setup/)
+    const none = render()
+    assert.doesNotMatch(none, /Filter models|Search models|class="providers|role="option"/)
+    assert.match(none, /No AI providers are ready yet\./)
+    assert.match(none.replace(/<!--.*?-->/g, ''), /<button[^>]*>Open AI Setup<\/button>/)
+    assert.match(none, /title="Open AI Setup"/)
+  } finally {
+    assistantStore.harnesses = previous
+  }
+})
+
+test('saved models missing from a ready provider stay out of the picker without losing their settings', async () => {
+  const OpenPicker = (await server.ssrLoadModule('open-model-picker')).default
+  const { harnesses, models, preference } = assistantStore
+  const favorites = modelPickerStore.favorites
+  try {
+    assistantStore.harnesses = [{ id: 'codex', available: true }]
+    assistantStore.models = { codex: [{ id: 'gpt-5.4', label: 'GPT-5.4' }] }
+    assistantStore.preference = { ...preference, provider: 'codex', models: { codex: 'retired-model' } }
+    modelPickerStore.favorites = new Set(['codex:retired-model'])
+    const render = () => renderSvelte(OpenPicker, { props: { onsetup: () => {} } }).html
+    const missing = render()
+    assert.doesNotMatch(missing, /retired-model|Unpin/)
+    assert.match(missing, /Choose model/)
+    assert.match(missing, /GPT-5.4/)
+    assert.equal(assistantStore.selectedModel('codex'), 'retired-model')
+    assistantStore.models.codex.push({ id: 'retired-model', label: 'Restored model' })
+    assert.match(render(), /Unpin Restored model/)
+  } finally {
+    Object.assign(assistantStore, { harnesses, models, preference })
+    modelPickerStore.favorites = favorites
+  }
+})
+
 test('the picker sheet matches the chat sidebar and stays compact in the slip', () => {
   const source = readFileSync(new URL('../src/lib/components/ModelPicker.svelte', import.meta.url), 'utf8')
   // Chips: three concepts, then the available provider chips.
   assert.match(source, /<div class="filters" role="toolbar" aria-label="Filter models">\s*\{#each PICKER_CONCEPT_FILTERS as item/)
-  // The CLIs in fixed order, then every other provider from the live provider list; no provider is named.
-  assert.match(source, /const cliOrder = \['claude', 'codex', 'antigravity', 'grok'\]/)
-  assert.match(source, /const chipOrder = \$derived\(\[\s*\.\.\.cliOrder\.filter\(id => providers\.some\(item => item\.id === id\)\),\s*\.\.\.providers\.map\(item => item\.id\)\.filter\(id => !cliOrder\.includes\(id\)\),\s*\]\)/)
   assert.doesNotMatch(source, /'openrouter'/)
   assert.match(source, /class="filter-chip provider"[^>]*aria-pressed=\{filter === harness\}\s*aria-label=[^]*?onclick=\{\(\) => setFilter\(harness\)\}>\s*<ProviderIcon provider=\{harness\}/)
   assert.match(source, /pickerSections\(entriesByHarness, \{\s*query,\s*filter,/)

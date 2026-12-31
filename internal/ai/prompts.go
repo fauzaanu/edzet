@@ -262,7 +262,7 @@ func toolsLine(c WritingContext) string {
 		if c.BrowserAccess == BrowserInteractive {
 			line += "Give each parallel research agent a distinct Browser file title to use with newFileTitle.\n"
 		}
-		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task. Omit target to inherit this chat's provider and model. For a named model, call edzet_orchestrator_capabilities once with query before delegating. Reuse the exact available harness.id and model.id as target.harness and target.model for parallel tasks. Never guess or substitute. If ambiguous or unavailable, ask the user. Do not poll edzet_task_status: you are given each result when it is ready.\n"
+		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task. When a request involves multiple independent research tracks or deliverables (such as web research alongside documents, spreadsheets, slides, designs, or a canvas), proactively delegate independent tracks to parallel sub-agents with edzet_delegate_task instead of working sequentially in one turn. Omit target to inherit this chat's provider and model. For a named model, call edzet_orchestrator_capabilities once with query before delegating. Reuse the exact available harness.id and model.id as target.harness and target.model for parallel tasks. Never guess or substitute. If ambiguous or unavailable, ask the user. Do not poll edzet_task_status: you are given each result when it is ready.\n"
 	}
 	return line
 }
