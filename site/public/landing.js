@@ -269,3 +269,31 @@ if (pair) {
   bounds.observe(pages)
   bounds.observe(pages.parentElement)
 }
+
+// Keep every screenshot and its direct link available without JavaScript.
+const filters = document.querySelector('#workspace .workspace-nav')
+if (filters) {
+  const gallery = document.querySelector('#workspace .gallery')
+  const tiles = gallery.querySelectorAll('article')
+  const buttons = filters.querySelectorAll('button')
+  function filterWorkspace(category) {
+    for (const button of buttons) button.setAttribute('aria-pressed', button.value === category)
+    for (const tile of tiles) tile.hidden = category !== 'all' && tile.dataset.category !== category
+    if (category === 'all') delete gallery.dataset.filter
+    else gallery.dataset.filter = category
+    if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      gallery.animate({ opacity: [.65, 1] }, { duration: 200, easing: 'ease-out' })
+    }
+  }
+  for (const button of buttons) {
+    button.addEventListener('click', () => filterWorkspace(button.value))
+  }
+  filters.hidden = false
+  window.addEventListener('hashchange', () => {
+    const tile = document.getElementById(location.hash.slice(1))?.closest('#workspace article')
+    if (tile?.hidden) {
+      filterWorkspace('all')
+      tile.scrollIntoView()
+    }
+  })
+}
