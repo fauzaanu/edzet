@@ -182,14 +182,21 @@ async function redeem() {
   coreToken = token
 }
 
-/** A presentation's audience window shows slides only and calls nothing in Go. */
+/** Audience and transparent browser-bubbles overlay windows call nothing in Go. */
 const audience = globalThis.location?.hash === '#edzet-audience'
+const bubblesOverlay = (() => {
+  try {
+    return new URLSearchParams(globalThis.location?.search ?? '').get('browserBubblesOverlay') === '1'
+  } catch {
+    return false
+  }
+})()
 
 /**
  * Resolves once this window holds the capability (or is backed by Electron main's
  * header-injected session). Plugins must not start before it does.
  */
-export const coreReady: Promise<void> = audience ? Promise.resolve() : redeem()
+export const coreReady: Promise<void> = audience || bubblesOverlay ? Promise.resolve() : redeem()
 // The caller decides what a failure means; an unobserved one must not be reported twice.
 coreReady.catch(() => undefined)
 

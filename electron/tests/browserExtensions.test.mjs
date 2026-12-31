@@ -14,6 +14,7 @@ const {
   BrowserExtensionManager,
   buildChromeWebStoreBridgeScript,
   bytesToChromeExtensionId,
+  deriveExtensionIdFromBytes,
   extractWebStoreExtensionId,
   extractZipSafely,
   isAllowedBrowserPartition,
@@ -21,6 +22,13 @@ const {
   parseCrxBuffer,
 } = require('../dist/browserExtensions.js');
 const { BrowserTabManager } = require('../dist/browserTabs.js');
+const {
+  ChromeExtensionApiBridge,
+  matchesChromeUrlPattern,
+} = require('../dist/extensionApiBridge.js');
+const {
+  installChromeExtensionApiBridgeInMainWorld,
+} = require('../dist/extensionApiPreload.js');
 const { OriginPolicy } = require('../dist/urlPolicy.js');
 
 // ---------------------------------------------------------------------------
@@ -121,19 +129,35 @@ function encodeVarint(num) {
   return Buffer.from(out);
 }
 
-function buildCrx3(zipBuf, crxIdBytes16) {
+function buildCrx3(zipBuf, crxIdBytes16, publicKeyDer) {
   // SignedData { bytes crx_id = 1; }
   const signedData = Buffer.concat([
     encodeVarint((1 << 3) | 2),
     encodeVarint(crxIdBytes16.length),
     crxIdBytes16,
   ]);
+  const headerParts = [];
+  if (publicKeyDer) {
+    // AsymmetricKeyProof { bytes public_key = 1; bytes signature = 2; }
+    const sig = Buffer.from('test-sig');
+    const proof = Buffer.concat([
+      encodeVarint((1 << 3) | 2),
+      encodeVarint(publicKeyDer.length),
+      publicKeyDer,
+      encodeVarint((2 << 3) | 2),
+      encodeVarint(sig.length),
+      sig,
+    ]);
+    // CrxFileHeader.sha256_with_rsa = 2
+    headerParts.push(encodeVarint((2 << 3) | 2), encodeVarint(proof.length), proof);
+  }
   // CrxFileHeader { bytes signed_header_data = 10000; }
-  const headerBuf = Buffer.concat([
+  headerParts.push(
     encodeVarint((10000 << 3) | 2),
     encodeVarint(signedData.length),
     signedData,
-  ]);
+  );
+  const headerBuf = Buffer.concat(headerParts);
   const prefix = Buffer.alloc(12);
   prefix.write('Cr24', 0, 'ascii');
   prefix.writeUInt32LE(3, 4);
@@ -799,15 +823,460 @@ test('BrowserTabManager wires CWS install/remove validation and Go RPC browser.l
     );
     assert.equal(openedExtTabs.length, 0);
 
-    // Enable Allow AI Chat -> browser.triggerExtension opens popup via browser.openExtensionTab!
+    // Enable Allow AI Chat -> browser.triggerExtension opens dedicated extensionPopupView
+    // WITHOUT disturbing the active webpage tab (tab-cws stays alive & visible!)
     extMgr.setAllowAiChat(extId, true);
     const trig = await handlers.get('browser.triggerExtension')({ id: extId });
     assert.equal(trig.ok, true);
     assert.equal(trig.action, 'opened_popup');
-    assert.equal(trig.tabId, 'tab-ext-1');
+    assert.equal(trig.popup?.open, true);
+    assert.equal(trig.popup?.extensionId, extId);
+    assert.match(trig.url, /^chrome-extension:\/\/[a-p]{32}\/popup\.html$/);
+    assert.equal(openedExtTabs.length, 0);
+
+    // Explicit openInTab: true pops the extension full-width via browser.openExtensionTab
+    // and closes the docked extensionPopupView cleanly.
+    const trigTab = await handlers.get('browser.triggerExtension')({ id: extId, openInTab: true });
+    assert.equal(trigTab.ok, true);
+    assert.equal(trigTab.action, 'opened_popup');
+    assert.equal(trigTab.tabId, 'tab-ext-1');
     assert.equal(openedExtTabs.length, 1);
     assert.match(openedExtTabs[0], /^chrome-extension:\/\/[a-p]{32}\/popup\.html$/);
+    assert.equal(tabMgr.getExtensionPopupState().open, false);
   } finally {
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 6. CRX3 Public Key -> manifest.json "key" Preservation
+// ---------------------------------------------------------------------------
+
+test('CRX3 installation extracts DER public key and injects manifest.json "key" to preserve stable Chrome Web Store ID', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-crxkey-'));
+  try {
+    const pubKey = Buffer.from('mock-rsa-subject-public-key-info-bytes-for-bitwarden-id-test');
+    const expectedId = deriveExtensionIdFromBytes(pubKey);
+    const idBytes16 = crypto.createHash('sha256').update(pubKey).digest().subarray(0, 16);
+
+    const zipBuf = buildZip([
+      {
+        name: 'manifest.json',
+        data: JSON.stringify({
+          manifest_version: 3,
+          name: 'Key Preserved Ext',
+          version: '1.0.0',
+          action: { default_popup: 'popup.html' },
+        }),
+      },
+      { name: 'popup.html', data: '<div>Hello</div>' },
+    ]);
+    const crx3 = buildCrx3(zipBuf, idBytes16, pubKey);
+    const parsed = parseCrxBuffer(crx3);
+    assert.equal(parsed.version, 3);
+    assert.equal(parsed.crxId, expectedId);
+    assert.equal(parsed.publicKeyBase64, pubKey.toString('base64'));
+
+    const mgr = new BrowserExtensionManager({
+      userDataDir,
+      downloadCrx: async () => crx3,
+    });
+    const rec = await mgr.installFromWebStore(expectedId);
+    assert.equal(rec.id, expectedId);
+
+    const writtenManifest = JSON.parse(
+      fs.readFileSync(path.join(rec.path, 'manifest.json'), 'utf8'),
+    );
+    assert.equal(writtenManifest.key, pubKey.toString('base64'));
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 7. Dedicated extensionPopupView Lifecycle (Never Replaces Active Webpage Tab!)
+// ---------------------------------------------------------------------------
+
+test('BrowserTabManager manages dedicated extensionPopupView side panel without disturbing the active webpage tab', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-popupview-'));
+  try {
+    const extId = 'nngceckbapebfimnlniiiahkandclblb';
+    const extDir = path.join(userDataDir, 'bitwarden-unpacked');
+    fs.mkdirSync(extDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Bitwarden Test',
+        version: '2026.11.3',
+        action: { default_popup: 'popup/index.html' },
+        commands: {
+          autofill_login: {
+            suggested_key: { default: 'Ctrl+Shift+L' },
+            description: 'Auto-fill login',
+          },
+        },
+      }),
+    );
+    fs.mkdirSync(path.join(extDir, 'popup'), { recursive: true });
+    fs.writeFileSync(path.join(extDir, 'popup/index.html'), '<div>Bitwarden</div>');
+
+    const originPolicy = new OriginPolicy();
+    const browserSession = createFakeExtensionSession('popupview');
+    const extMgr = new BrowserExtensionManager({
+      userDataDir,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+    const rec = await extMgr.installUnpacked(extDir);
+
+    const handlers = new Map();
+    const fakeBridge = {
+      handle: (method, fn) => handlers.set(method, fn),
+      onNotification: () => {},
+      notify: () => {},
+      isConnected: () => true,
+      call: async () => ({}),
+    };
+
+    const makeHostWin = (id, width = 1280, height = 800) => {
+      const children = [];
+      return Object.assign(new EventEmitter(), {
+        id,
+        children,
+        webContents: Object.assign(new EventEmitter(), {
+          id: id * 100,
+          isDestroyed: () => false,
+          isFocused: () => true,
+          focus: () => {},
+        }),
+        contentView: {
+          addChildView: (v) => {
+            if (!children.includes(v)) children.push(v);
+          },
+          removeChildView: (v) => {
+            const idx = children.indexOf(v);
+            if (idx >= 0) children.splice(idx, 1);
+          },
+        },
+        isDestroyed: () => false,
+        isFocused: () => true,
+        getContentSize: () => [width, height],
+        getBounds: () => ({ x: 0, y: 0, width, height }),
+      });
+    };
+
+    const mainWin = makeHostWin(1, 1280, 800);
+    const detachedWin = makeHostWin(2, 1000, 720);
+
+    let nextWcId = 10;
+    const createdViews = [];
+    const createWebContentsView = (opts) => {
+      const wcId = nextWcId++;
+      const wcEmitter = new EventEmitter();
+      let currentUrl = 'about:blank';
+      let destroyed = false;
+      let closedCount = 0;
+      const wc = Object.assign(wcEmitter, {
+        id: wcId,
+        partition: opts?.webPreferences?.partition,
+        isDestroyed: () => destroyed,
+        isFocused: () => false,
+        focus: () => {},
+        getUserAgent: () => 'Chrome/140.0.0.0',
+        setUserAgent: () => {},
+        setZoomFactor: () => {},
+        setAudioMuted: () => {},
+        loadURL: async (u) => {
+          currentUrl = u;
+        },
+        getURL: () => currentUrl,
+        getTitle: () => (currentUrl.includes('example.com') ? 'Example Domain' : 'Bitwarden'),
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+        setWindowOpenHandler: () => {},
+        executeJavaScript: async () => undefined,
+        close: () => {
+          closedCount += 1;
+          destroyed = true;
+          wcEmitter.emit('destroyed');
+        },
+        getClosedCount: () => closedCount,
+        debugger: Object.assign(new EventEmitter(), {
+          isAttached: () => false,
+          attach: () => {},
+          detach: () => {},
+        }),
+      });
+      const view = {
+        webContents: wc,
+        visible: false,
+        bounds: { x: 0, y: 0, width: 0, height: 0 },
+        setVisible: (v) => {
+          view.visible = Boolean(v);
+        },
+        setBounds: (b) => {
+          view.bounds = { ...b };
+        },
+      };
+      createdViews.push(view);
+      return view;
+    };
+
+    const popupStateEvents = [];
+    const tabMgr = new BrowserTabManager({
+      bridge: fakeBridge,
+      getMainWindow: () => mainWin,
+      originPolicy,
+      isHeadlessTest: true,
+      extensionManager: extMgr,
+      onExtensionPopupChanged: (s) => popupStateEvents.push(s),
+      createWebContentsView,
+      getSessionFromPartition: () => browserSession,
+    });
+    tabMgr.registerHandlers();
+    tabMgr.attachMainWindow(mainWin);
+
+    // 1. Open active webpage tab
+    await handlers.get('browser.openTab')({
+      tabId: 'tab-web-1',
+      url: 'https://example.com/login',
+      bounds: { x: 0, y: 40, width: 900, height: 760 },
+      visible: true,
+    });
+    const webView = createdViews[0];
+    assert.equal(webView.visible, true);
+    assert.equal(webView.webContents.getURL(), 'https://example.com/login');
+
+    // 2. Open extension popup in dedicated secondary WebContentsView
+    const state = await tabMgr.openExtensionPopup(rec.id, undefined, {
+      x: 900,
+      y: 40,
+      width: 380,
+      height: 760,
+    });
+    assert.equal(state.open, true);
+    assert.equal(state.extensionId, rec.id);
+    assert.equal(state.name, 'Bitwarden Test');
+    assert.match(state.url, /^chrome-extension:\/\/[a-p]{32}\/popup\/index\.html$/);
+
+    const popupView = createdViews[1];
+    assert.ok(popupView, 'expected dedicated secondary WebContentsView for extension popup');
+    assert.equal(popupView.webContents.partition, webView.webContents.partition);
+    assert.equal(popupView.visible, true);
+    assert.deepEqual(popupView.bounds, { x: 900, y: 40, width: 380, height: 760 });
+
+    // Active webpage tab MUST stay alive, visible, and at its original URL!
+    assert.equal(webView.visible, true);
+    assert.equal(webView.webContents.getURL(), 'https://example.com/login');
+    assert.equal(webView.webContents.isDestroyed(), false);
+
+    // 3. chrome.tabs.query({ active: true, currentWindow: true }) returns ONLY the active webpage tab!
+    const apiBridge = tabMgr.getExtensionApiBridge();
+    const activeTabs = await apiBridge.handleCall(
+      'tabs.query',
+      { active: true, currentWindow: true },
+      { extensionId: rec.runtimeId || rec.id },
+    );
+    assert.equal(activeTabs.length, 1);
+    assert.equal(activeTabs[0].id, webView.webContents.id);
+    assert.equal(activeTabs[0].url, 'https://example.com/login');
+    assert.equal(activeTabs[0].active, true);
+
+    // 4. Bounds clamping and zero-size hiding
+    tabMgr.setExtensionPopupBounds({ x: 1100, y: 40, width: 380, height: 900 });
+    assert.deepEqual(popupView.bounds, { x: 1100, y: 40, width: 180, height: 760 });
+    assert.equal(popupView.visible, true);
+
+    tabMgr.setExtensionPopupBounds({ x: 900, y: 40, width: 0, height: 760 });
+    assert.equal(popupView.visible, false);
+
+    tabMgr.setExtensionPopupBounds({ x: 900, y: 40, width: 380, height: 760 });
+    assert.equal(popupView.visible, true);
+
+    // 5. Reparenting moves both webpage tab and extensionPopupView to detached browser window
+    tabMgr.reparentToWindow(detachedWin);
+    assert.equal(mainWin.children.includes(popupView), false);
+    assert.equal(detachedWin.children.includes(popupView), true);
+    assert.equal(detachedWin.children.includes(webView), true);
+
+    // 6. Disabling the extension auto-closes its open extensionPopupView
+    await extMgr.setEnabled(rec.id, false);
+    assert.equal(tabMgr.getExtensionPopupState().open, false);
+    assert.equal(popupView.webContents.isDestroyed(), true);
+    assert.equal(popupStateEvents.at(-1)?.open, false);
+    // Active webpage tab is STILL untouched!
+    assert.equal(webView.webContents.isDestroyed(), false);
+    assert.equal(webView.webContents.getURL(), 'https://example.com/login');
+
+    // Keep extId referenced to verify valid format
+    assert.match(extId, /^[a-p]{32}$/);
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 8. Chrome Extension API Bridge (tabs, windows, contextMenus, webNavigation, etc.)
+// ---------------------------------------------------------------------------
+
+test('ChromeExtensionApiBridge + main-world installer provide tabs, windows, contextMenus, webNavigation, sidePanel, commands, notifications, and privacy APIs', async () => {
+  const sampleTabs = [
+    {
+      id: 101,
+      index: 0,
+      windowId: 7,
+      active: true,
+      highlighted: true,
+      selected: true,
+      pinned: false,
+      audible: false,
+      discarded: false,
+      autoDiscardable: true,
+      incognito: false,
+      url: 'https://vault.bitwarden.com/#/login',
+      title: 'Bitwarden Web Vault',
+      status: 'complete',
+      mutedInfo: { muted: false, reason: 'user' },
+    },
+    {
+      id: 102,
+      index: 1,
+      windowId: 7,
+      active: false,
+      highlighted: false,
+      selected: false,
+      pinned: false,
+      audible: false,
+      discarded: false,
+      autoDiscardable: true,
+      incognito: false,
+      url: 'https://github.com/login',
+      title: 'Sign in to GitHub',
+      status: 'complete',
+      mutedInfo: { muted: false, reason: 'user' },
+    },
+  ];
+
+  const bridge = new ChromeExtensionApiBridge({
+    listManagedTabs: () => sampleTabs,
+    getHostWindowDescriptor: () => ({
+      id: 7,
+      focused: true,
+      top: 50,
+      left: 100,
+      width: 1280,
+      height: 800,
+      incognito: false,
+      type: 'normal',
+      state: 'normal',
+      alwaysOnTop: false,
+    }),
+    getExtensionCommands: () => [
+      { name: 'autofill_login', description: 'Auto-fill login', shortcut: 'Ctrl+Shift+L' },
+    ],
+    isAllowedExtensionUrl: () => true,
+    isManagedBrowserSession: () => true,
+    isHeadlessTest: true,
+  });
+
+  // Run the exact serialized installer function in an isolated VM context mimicking an extension worker!
+  const eventDispatchers = [];
+  const fakeChrome = {
+    runtime: { id: 'nngceckbapebfimnlniiiahkandclblb' },
+    tabs: {},
+    extension: {},
+  };
+  const sandbox = {
+    chrome: fakeChrome,
+    queueMicrotask,
+    Promise,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+  };
+  sandbox.globalThis = sandbox;
+
+  const installerFn = vm.runInNewContext(
+    `(${installChromeExtensionApiBridgeInMainWorld.toString()})`,
+    sandbox,
+  );
+  const installed = installerFn({
+    invoke: (method, params) =>
+      bridge.handleCall(method, params, {
+        extensionId: 'nngceckbapebfimnlniiiahkandclblb',
+      }),
+    onEvent: (fn) => eventDispatchers.push(fn),
+  });
+  assert.equal(installed, true);
+
+  // chrome.tabs.query (Promise & callback styles + URL pattern filtering)
+  const active = await fakeChrome.tabs.query({ active: true, currentWindow: true });
+  assert.equal(active.length, 1);
+  assert.equal(active[0].id, 101);
+  assert.equal(active[0].url, 'https://vault.bitwarden.com/#/login');
+
+  const githubTabs = await new Promise((resolve) =>
+    fakeChrome.tabs.query({ url: 'https://github.com/*' }, resolve),
+  );
+  assert.equal(githubTabs.length, 1);
+  assert.equal(githubTabs[0].id, 102);
+  assert.equal(fakeChrome.tabs.TAB_ID_NONE, -1);
+
+  // chrome.windows
+  assert.equal(fakeChrome.windows.WINDOW_ID_CURRENT, -2);
+  const curWin = await fakeChrome.windows.getCurrent({ populate: true });
+  assert.equal(curWin.id, 7);
+  assert.equal(curWin.tabs.length, 2);
+
+  // chrome.contextMenus
+  const cmId = fakeChrome.contextMenus.create({
+    id: 'bw-autofill',
+    title: 'Bitwarden Autofill',
+    contexts: ['editable'],
+  });
+  assert.equal(cmId, 'bw-autofill');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(bridge.getContextMenuItems('nngceckbapebfimnlniiiahkandclblb').length, 1);
+  await fakeChrome.contextMenus.remove('bw-autofill');
+  assert.equal(bridge.getContextMenuItems('nngceckbapebfimnlniiiahkandclblb').length, 0);
+
+  // chrome.webNavigation listener dispatch + getAllFrames
+  const committed = [];
+  fakeChrome.webNavigation.onCommitted.addListener((details) => committed.push(details));
+  for (const d of eventDispatchers) {
+    d('webNavigation.onCommitted', [{ tabId: 101, frameId: 0, url: 'https://vault.bitwarden.com/' }]);
+  }
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0].tabId, 101);
+  const frames = await fakeChrome.webNavigation.getAllFrames({ tabId: 101 });
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].url, 'https://vault.bitwarden.com/#/login');
+
+  // chrome.commands, chrome.sidePanel, chrome.notifications, chrome.privacy
+  const cmds = await fakeChrome.commands.getAll();
+  assert.equal(cmds.length, 1);
+  assert.equal(cmds[0].name, 'autofill_login');
+
+  await fakeChrome.sidePanel.setOptions({ enabled: true, path: 'popup/index.html' });
+  const spOpts = await fakeChrome.sidePanel.getOptions({});
+  assert.equal(spOpts.enabled, true);
+
+  const notifId = await fakeChrome.notifications.create('bw-n1', {
+    title: 'Bitwarden',
+    message: 'Locked',
+  });
+  assert.equal(notifId, 'bw-n1');
+  const cleared = await fakeChrome.notifications.clear('bw-n1');
+  assert.equal(cleared, true);
+
+  const priv = await fakeChrome.privacy.services.autofillEnabled.get({});
+  assert.equal(priv.value, true);
+
+  // URL match pattern helper
+  assert.equal(matchesChromeUrlPattern('https://*.bitwarden.com/*', 'https://vault.bitwarden.com/login'), true);
+  assert.equal(matchesChromeUrlPattern('<all_urls>', 'https://example.com/'), true);
+  assert.equal(matchesChromeUrlPattern('https://github.com/*', 'https://gitlab.com/login'), false);
 });

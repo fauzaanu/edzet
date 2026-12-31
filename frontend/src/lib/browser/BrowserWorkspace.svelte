@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Button, IconButton, Input, type Choice } from '../ui'
-  import { ArrowRight, Globe, Plus } from '@lucide/svelte'
-  import { onMount } from 'svelte'
+  import { Button, IconButton, Input, PanelFrame, type Choice } from '../ui'
+  import { ArrowRight, Globe, Plus, X } from '@lucide/svelte'
+  import { onMount, untrack } from 'svelte'
   import { innerWidth } from 'svelte/reactivity/window'
   import {
     browserStore,
@@ -11,33 +11,41 @@
   } from '../stores/browser.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
+  import BrowserExtensionPopupPane from './BrowserExtensionPopupPane.svelte'
   import BrowserExtensionsPanel from './BrowserExtensionsPanel.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
-  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
+  import { browserExtensions } from '../stores/browserExtensions.svelte'
 
   let {
     store = browserStore,
     onswitchtosidepane,
     layoutOptions,
     onlayoutaction,
+    onclose,
   }: {
     store?: BrowserStore
     onswitchtosidepane?: () => void
     layoutOptions?: readonly Choice<string>[]
     onlayoutaction?: (action: string) => void
+    onclose?: () => void
   } = $props()
 
   let toolbar = $state<{ focusAddressBar?: () => void }>()
   let width = $state(0)
   const rightDockedOpen = $derived(store.commentsPanelOpen || store.extensionsPanelOpen)
+  const extensionPopupOpen = $derived(browserExtensions.popupState.open)
   // Measure the whole workspace. Opening a dock must never change its own breakpoint.
   $effect(() => {
     store.narrowWorkspace = (width > 0 && width < 800) || (innerWidth.current ?? Infinity) <= 1100
   })
-  const stacked = $derived(width > 0 && width <= (store.workspaceTrailOpen && rightDockedOpen ? 820 : 625))
+  const stacked = $derived(width > 0 && width <= 625)
+  $effect(() => {
+    void extensionPopupOpen
+    untrack(() => store.requestBoundsSync())
+  })
   let quickUrl = $state('')
   let creating = $state(false)
 
@@ -152,14 +160,29 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
   class="browser-workspace" class:stacked class:resizing={draggingPanel}
-  class:with-pages={store.workspaceTrailOpen}
   bind:clientWidth={width}
   aria-label="Browser workspace"
   data-browser-surface="workspace"
   onkeydown={handleKeydown}
 >
   {#if !store.activeFile}
-    <div class="browser-empty" data-browser-empty>
+    <div class="browser-empty-wrap">
+      {#if onclose}
+        <header class="browser-empty-header">
+          <PanelFrame />
+          <span class="empty-header-title">Browser</span>
+          <IconButton
+            size="sm"
+            label="Close"
+            title="Close"
+            data-main-close="browser"
+            onclick={onclose}
+          >
+            <X size={14} strokeWidth={1.75} />
+          </IconButton>
+        </header>
+      {/if}
+      <div class="browser-empty" data-browser-empty>
       <span class="empty-icon" aria-hidden="true">
         <Globe size={24} strokeWidth={1.5} />
       </span>
@@ -199,13 +222,9 @@
       {#if store.error}
         <p class="error empty-error" role="alert" dir="auto">{store.error}</p>
       {/if}
+      </div>
     </div>
   {:else}
-    {#if store.workspaceTrailOpen}
-      {#key store.activeFile.id}
-        <BrowserSidebar {store} {stacked} onswitchsurface={onswitchtosidepane} />
-      {/key}
-    {/if}
     <div class="browser-main">
       <BrowserToolbar
         bind:this={toolbar}
@@ -214,6 +233,7 @@
         ontoggle={() => store.toggleTrailPanel('workspace')}
         {layoutOptions}
         {onlayoutaction}
+        {onclose}
       />
       {#if store.activeToolbarBar === 'adblock'}
         <BrowserAdBlockBar {store} />
@@ -225,6 +245,9 @@
       {/if}
       <div class="browser-stage">
         <BrowserViewport {store} />
+        {#if extensionPopupOpen}
+          <BrowserExtensionPopupPane browser={store} />
+        {/if}
       </div>
     </div>
     {#if rightDockedOpen}
@@ -275,7 +298,6 @@
   }
 
   .browser-workspace { flex-direction: row; }
-  .browser-workspace.with-pages { --pages-width: 240px; }
   .browser-main { flex: 1; padding-block-end: 1px; }
   .browser-stage {
     flex: 1 1 auto;
@@ -293,7 +315,7 @@
   .docked-panel {
     position: relative;
     flex: none;
-    max-inline-size: min(55%, 100% - var(--pages-width, 0px) - 260px);
+    max-inline-size: 55%;
     min-block-size: 0;
     block-size: 100%;
     display: flex;
@@ -311,11 +333,10 @@
   .browser-workspace.stacked {
     flex-direction: column;
   }
-  .stacked.with-pages:has(.docked-panel) { --browser-drawer-height: 30%; }
   .stacked .docked-panel {
     inline-size: 100%;
     max-inline-size: none;
-    block-size: var(--browser-drawer-height, 40%);
+    block-size: 46%;
     border-inline: 0;
     border-block-end: 1px solid var(--line);
   }
@@ -355,6 +376,34 @@
   .panel-resize-handle:focus-visible::after,
   .docked-panel.dragging .panel-resize-handle::after {
     background: var(--accent);
+  }
+
+  .browser-empty-wrap {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .browser-empty-header {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    block-size: var(--h-workspace-header);
+    padding-inline: 12px 8px;
+    background: var(--chrome);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .empty-header-title {
+    font-size: var(--fs-13);
+    font-weight: 600;
+    color: var(--ink);
   }
 
   .browser-empty {

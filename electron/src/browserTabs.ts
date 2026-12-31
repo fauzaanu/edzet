@@ -31,6 +31,11 @@ import {
   isChromeWebStoreUrl,
 } from './browserExtensions';
 import {
+  ChromeExtensionApiBridge,
+  ChromeTabDescriptor,
+  describeElectronWindow,
+} from './extensionApiBridge';
+import {
   buildAcceptLanguages,
   buildCleanBrowserUserAgent,
   buildMobileBrowserUserAgent,
@@ -39,9 +44,12 @@ import {
 } from './userAgent';
 import {
   Appearance,
+  BrowserBubblesOverlayAction,
+  BrowserBubblesOverlayState,
   BrowserExtensionSummary,
   BrowserViewportPreset,
   CdpCommandError,
+  ExtensionPopupState,
   FindResult,
   NavStatus,
   OpenTabParams,
@@ -108,12 +116,42 @@ interface ManagedTab {
   closed: boolean;
 }
 
+interface ManagedExtensionPopup {
+  extensionId: string;
+  name: string;
+  iconDataUrl?: string;
+  url: string;
+  partition: string;
+  view: WebContentsView;
+  webContents: WebContents;
+  bounds?: ViewportRect;
+  viewVisible: boolean;
+  attachedToWindow: boolean;
+  closed: boolean;
+}
+
+interface ManagedBubblesOverlay {
+  view: WebContentsView;
+  webContents: WebContents;
+  url: string;
+  bounds?: ViewportRect;
+  visible: boolean;
+  viewVisible: boolean;
+  attachedToWindow: boolean;
+  ready: boolean;
+  closed: boolean;
+}
+
 export interface BrowserTabManagerOptions {
   bridge: ShellBridge;
   getMainWindow: () => BrowserWindow | null;
+  getAppUrl?: () => string;
+  preloadPath?: string;
   originPolicy: OriginPolicy;
   isHeadlessTest: boolean;
   extensionManager?: BrowserExtensionManager;
+  onExtensionPopupChanged?: (state: ExtensionPopupState) => void;
+  onBubblesOverlayAction?: (action: BrowserBubblesOverlayAction) => void;
   /** Optional dependency injection hooks for headless unit tests. */
   createWebContentsView?: (options: Electron.WebContentsViewConstructorOptions) => WebContentsView;
   getSessionFromPartition?: (partition: string) => Session;
@@ -160,9 +198,14 @@ export function isCdpSyntheticInputMethod(method: string): boolean {
 export class BrowserTabManager {
   private readonly bridge: ShellBridge;
   private readonly getMainWindow: () => BrowserWindow | null;
+  private readonly getAppUrl?: () => string;
+  private readonly preloadPath: string;
   private readonly originPolicy: OriginPolicy;
   private readonly isHeadlessTest: boolean;
   private readonly extensionManager?: BrowserExtensionManager;
+  private readonly onExtensionPopupChanged?: (state: ExtensionPopupState) => void;
+  private readonly onBubblesOverlayAction?: (action: BrowserBubblesOverlayAction) => void;
+  private readonly extensionApiBridge: ChromeExtensionApiBridge;
   private readonly createWebContentsView: (
     options: Electron.WebContentsViewConstructorOptions,
   ) => WebContentsView;
@@ -177,6 +220,11 @@ export class BrowserTabManager {
   private readonly configuredSessions = new WeakSet<Session>();
   private readonly managedSessions = new Map<string, Session>();
   private readonly busyExtensionIds = new Set<string>();
+  private extensionPopup: ManagedExtensionPopup | null = null;
+  private lastExtensionPopupBounds?: ViewportRect;
+  private bubblesOverlay: ManagedBubblesOverlay | null = null;
+  private lastBubblesOverlayState: BrowserBubblesOverlayState | null = null;
+  private unsubscribeExtensionDeactivated: (() => void) | null = null;
 
   private profilesRoot = '';
   private detachWindowListeners: (() => void) | null = null;
@@ -191,9 +239,13 @@ export class BrowserTabManager {
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
     this.getMainWindow = options.getMainWindow;
+    this.getAppUrl = options.getAppUrl;
+    this.preloadPath = options.preloadPath ?? path.join(__dirname, 'preload.js');
     this.originPolicy = options.originPolicy;
     this.isHeadlessTest = options.isHeadlessTest;
     this.extensionManager = options.extensionManager;
+    this.onExtensionPopupChanged = options.onExtensionPopupChanged;
+    this.onBubblesOverlayAction = options.onBubblesOverlayAction;
     this.createWebContentsView =
       options.createWebContentsView ?? ((viewOpts) => new WebContentsView(viewOpts));
     this.getSessionFromPartition =
@@ -204,6 +256,42 @@ export class BrowserTabManager {
       flushIntervalMs: ADBLOCK_BATCH_FLUSH_INTERVAL_MS,
       onFlush: (counts) => this.bridge.notify('browser.adBlockBlockedBatch', { counts }),
     });
+    this.extensionApiBridge = new ChromeExtensionApiBridge({
+      listManagedTabs: () => this.listChromeTabDescriptors(),
+      getHostWindowDescriptor: () => describeElectronWindow(this.getHostWindow()),
+      createTab: (url, active) => this.createTabFromExtensionApi(url, active),
+      updateTab: (tabId, props) => this.updateTabFromExtensionApi(tabId, props),
+      removeTabs: (tabIds) => this.removeTabsFromExtensionApi(tabIds),
+      captureVisibleTab: (opts) => this.captureVisibleTabFromExtensionApi(opts),
+      openSidePanelOrPopup: async (extRuntimeId, panelPath) => {
+        const rec = this.extensionManager?.getExtension(extRuntimeId);
+        if (!rec || !rec.enabled) return;
+        const runtimeId = rec.runtimeId || rec.id;
+        const rel = (panelPath || rec.defaultPopup || '').replace(/^\/+/, '');
+        if (!rel) return;
+        await this.openExtensionPopup(rec.id, `chrome-extension://${runtimeId}/${rel}`);
+      },
+      getExtensionCommands: (extRuntimeId) =>
+        this.extensionManager?.getExtensionCommands(extRuntimeId) ?? [],
+      isAllowedExtensionUrl: (rawUrl) => this.originPolicy.isAllowedExtensionUrl(rawUrl),
+      isManagedBrowserSession: (ses) => {
+        if (!ses) return false;
+        for (const managed of this.managedSessions.values()) {
+          if (managed === ses) return true;
+        }
+        return false;
+      },
+      isHeadlessTest: this.isHeadlessTest,
+    });
+
+    if (this.extensionManager) {
+      this.unsubscribeExtensionDeactivated = this.extensionManager.onDeactivated((extId) => {
+        this.extensionApiBridge.clearExtensionState(extId);
+        if (this.extensionPopup && this.extensionPopup.extensionId === extId) {
+          this.closeExtensionPopup();
+        }
+      });
+    }
   }
 
   /** Registers every browser.* RPC method on the ShellBridge. */
@@ -245,10 +333,857 @@ export class BrowserTabManager {
    */
   async ensureDefaultExtensionSession(): Promise<void> {
     if (!this.extensionManager) return;
-    const partition = 'persist:edzet-default';
+    const partition = this.resolveActiveBrowserPartition();
     const sess = this.managedSessions.get(partition) ?? this.getSessionFromPartition(partition);
     this.ensureSessionHooks(partition, sess);
     await this.extensionManager.attachSession(partition, sess);
+  }
+
+  getExtensionApiBridge(): ChromeExtensionApiBridge {
+    return this.extensionApiBridge;
+  }
+
+  private resolveActiveBrowserPartition(): string {
+    const activeTab = this.findActiveManagedTab();
+    if (activeTab && isAllowedBrowserPartition(activeTab.partition)) {
+      return activeTab.partition;
+    }
+    for (const partition of this.managedSessions.keys()) {
+      if (isAllowedBrowserPartition(partition)) {
+        return partition;
+      }
+    }
+    return 'persist:edzet-default';
+  }
+
+  private findActiveManagedTab(): ManagedTab | null {
+    if (this.topVisibleTabId) {
+      const top = this.tabs.get(this.topVisibleTabId);
+      if (top && !top.closed && !top.webContents.isDestroyed()) {
+        return top;
+      }
+    }
+    for (const tab of this.tabs.values()) {
+      if (!tab.closed && !tab.webContents.isDestroyed() && tab.visible) {
+        return tab;
+      }
+    }
+    let lastOpen: ManagedTab | null = null;
+    for (const tab of this.tabs.values()) {
+      if (!tab.closed && !tab.webContents.isDestroyed()) {
+        lastOpen = tab;
+      }
+    }
+    return lastOpen;
+  }
+
+  private listChromeTabDescriptors(): ChromeTabDescriptor[] {
+    const hostWin = describeElectronWindow(this.getHostWindow());
+    const activeTab = this.findActiveManagedTab();
+    const out: ChromeTabDescriptor[] = [];
+    let index = 0;
+
+    for (const tab of this.tabs.values()) {
+      if (tab.closed || tab.webContents.isDestroyed()) continue;
+      const wc = tab.webContents;
+      const isActive = activeTab ? tab === activeTab : tab.visible;
+      const currentUrl = wc.getURL() || tab.url || 'about:blank';
+      const currentTitle = wc.getTitle() || tab.title || '';
+      out.push({
+        id: wc.id,
+        index: index++,
+        windowId: hostWin.id,
+        active: isActive,
+        highlighted: isActive,
+        selected: isActive,
+        pinned: false,
+        audible: typeof wc.isCurrentlyAudible === 'function' ? wc.isCurrentlyAudible() : false,
+        discarded: false,
+        autoDiscardable: true,
+        incognito: false,
+        url: currentUrl,
+        title: currentTitle,
+        ...(tab.faviconUrl ? { favIconUrl: tab.faviconUrl } : {}),
+        status: tab.status === 'loading' ? 'loading' : 'complete',
+        mutedInfo: { muted: tab.muted, reason: 'user' },
+        ...(tab.bounds ? { width: tab.bounds.width, height: tab.bounds.height } : {}),
+      });
+    }
+    return out;
+  }
+
+  private async createTabFromExtensionApi(
+    rawUrl: string,
+    active: boolean,
+  ): Promise<ChromeTabDescriptor | null> {
+    const url = String(rawUrl ?? '').trim();
+    if (!url || this.originPolicy.isBlockedRequest(url, true)) {
+      return null;
+    }
+    if (this.originPolicy.isAllowedExtensionUrl(url)) {
+      await this.openExtensionTab(url);
+    } else if (this.bridge.isConnected()) {
+      const activeTab = this.findActiveManagedTab();
+      const popup: PopupRequest = {
+        parentTabId: activeTab?.tabId ?? '',
+        engine: 'chromium',
+        instanceToken: activeTab?.instanceToken || undefined,
+        url,
+        background: !active,
+        isOAuth: isLikelyOAuthUrl(url),
+        preserveOpener: false,
+      };
+      this.bridge.notify('browser.popupRequested', popup);
+    }
+    const hostWin = describeElectronWindow(this.getHostWindow());
+    return {
+      id: -1,
+      index: this.tabs.size,
+      windowId: hostWin.id,
+      active,
+      highlighted: active,
+      selected: active,
+      pinned: false,
+      audible: false,
+      discarded: false,
+      autoDiscardable: true,
+      incognito: false,
+      url,
+      title: '',
+      status: 'loading',
+      mutedInfo: { muted: false, reason: 'user' },
+    };
+  }
+
+  private async updateTabFromExtensionApi(
+    webContentsId: number,
+    props: { url?: string; active?: boolean; muted?: boolean },
+  ): Promise<ChromeTabDescriptor | null> {
+    const tab = this.tabsByWebContentsId.get(webContentsId);
+    if (!tab || tab.closed || tab.webContents.isDestroyed()) {
+      return null;
+    }
+    if (props.muted !== undefined) {
+      tab.muted = props.muted;
+      tab.webContents.setAudioMuted(props.muted);
+    }
+    if (props.url && !this.originPolicy.isBlockedRequest(props.url, true)) {
+      tab.url = props.url;
+      tab.status = 'loading';
+      void tab.webContents.loadURL(props.url).catch(() => {
+        // ignore aborted navigations
+      });
+    }
+    return this.listChromeTabDescriptors().find((t) => t.id === webContentsId) ?? null;
+  }
+
+  private async removeTabsFromExtensionApi(webContentsIds: number[]): Promise<void> {
+    for (const wcId of webContentsIds) {
+      const tab = this.tabsByWebContentsId.get(wcId);
+      if (tab && !tab.closed) {
+        this.destroyTab(tab.tabId, true);
+      }
+    }
+  }
+
+  private async captureVisibleTabFromExtensionApi(
+    options?: { format?: string; quality?: number },
+  ): Promise<string> {
+    const activeTab = this.findActiveManagedTab();
+    if (!activeTab || activeTab.webContents.isDestroyed()) {
+      return '';
+    }
+    if (typeof activeTab.webContents.capturePage !== 'function') {
+      return '';
+    }
+    try {
+      const img = await activeTab.webContents.capturePage();
+      if (options?.format === 'jpeg') {
+        const quality =
+          typeof options.quality === 'number' && Number.isFinite(options.quality)
+            ? Math.max(0, Math.min(100, Math.round(options.quality)))
+            : 90;
+        return `data:image/jpeg;base64,${img.toJPEG(quality).toString('base64')}`;
+      }
+      return img.toDataURL();
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Opens a Chrome extension popup in a dedicated secondary `WebContentsView`
+   * docked beside the active webpage tab so the webpage tab is NEVER replaced
+   * or navigated away from, while sharing the exact same isolated browser
+   * session (`persist:edzet-*`).
+   */
+  async openExtensionPopup(
+    extensionId: string,
+    urlOverride?: string,
+    bounds?: ViewportRect,
+  ): Promise<ExtensionPopupState> {
+    const trimmedId = String(extensionId ?? '').trim();
+    if (!trimmedId) {
+      throw new Error('openExtensionPopup requires extensionId');
+    }
+
+    const hostWindow = this.getHostWindow();
+    if (!hostWindow || hostWindow.isDestroyed()) {
+      throw new Error('Main window is not available');
+    }
+
+    await this.ensureDefaultExtensionSession();
+
+    const record = this.extensionManager?.getExtension(trimmedId);
+    let targetUrl = String(urlOverride ?? '').trim();
+    if (!targetUrl && this.extensionManager) {
+      const resolved = this.extensionManager.resolvePopupTarget(trimmedId);
+      targetUrl = resolved.url;
+    }
+    if (!targetUrl) {
+      throw new Error(`No popup URL available for extension: ${trimmedId}`);
+    }
+    if (!this.originPolicy.isAllowedExtensionUrl(targetUrl)) {
+      throw new Error(`Extension popup URL is not permitted: ${targetUrl}`);
+    }
+
+    const partition = this.resolveActiveBrowserPartition();
+    const sess = this.managedSessions.get(partition) ?? this.getSessionFromPartition(partition);
+    this.ensureSessionHooks(partition, sess);
+    if (this.extensionManager && isAllowedBrowserPartition(partition)) {
+      await this.extensionManager.attachSession(partition, sess);
+    }
+
+    const sanitizedBounds = sanitizeBounds(bounds) ?? this.lastExtensionPopupBounds;
+    if (bounds && sanitizedBounds) {
+      this.lastExtensionPopupBounds = sanitizedBounds;
+    }
+
+    // Reuse existing popup view if the exact same extension & session are already open.
+    if (
+      this.extensionPopup &&
+      !this.extensionPopup.closed &&
+      !this.extensionPopup.webContents.isDestroyed() &&
+      this.extensionPopup.extensionId === (record?.id ?? trimmedId) &&
+      this.extensionPopup.partition === partition
+    ) {
+      const existing = this.extensionPopup;
+      if (existing.url !== targetUrl) {
+        existing.url = targetUrl;
+        void existing.webContents.loadURL(targetUrl).catch(() => {
+          // ignore aborted loads
+        });
+      }
+      if (sanitizedBounds) {
+        existing.bounds = sanitizedBounds;
+        this.applyExtensionPopupVisibility(existing, hostWindow, true);
+      }
+      const state = this.getExtensionPopupState();
+      this.emitExtensionPopupChanged(state);
+      return state;
+    }
+
+    // Close any previously open popup cleanly without touching active webpage tabs.
+    if (this.extensionPopup) {
+      this.closeExtensionPopupInternal(false);
+    }
+
+    const view = this.createWebContentsView({
+      webPreferences: buildBrowserTabWebPreferences(partition),
+    });
+    const wc = view.webContents;
+    this.extensionApiBridge.trackExtensionWebContents(wc);
+
+    const popup: ManagedExtensionPopup = {
+      extensionId: record?.id ?? trimmedId,
+      name: record?.name ?? trimmedId,
+      ...(record?.iconDataUrl ? { iconDataUrl: record.iconDataUrl } : {}),
+      url: targetUrl,
+      partition,
+      view,
+      webContents: wc,
+      ...(sanitizedBounds ? { bounds: sanitizedBounds } : {}),
+      viewVisible: false,
+      attachedToWindow: false,
+      closed: false,
+    };
+
+    this.extensionPopup = popup;
+    this.wireExtensionPopupEvents(popup);
+
+    // Hide before attaching so unpositioned popups never flash over the Studio UI.
+    view.setVisible(false);
+    hostWindow.contentView.addChildView(view);
+    popup.attachedToWindow = true;
+
+    if (sanitizedBounds) {
+      this.applyExtensionPopupVisibility(popup, hostWindow, true);
+    } else {
+      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    }
+
+    void wc.loadURL(targetUrl).catch((err: unknown) => {
+      if (popup.closed) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('ERR_ABORTED') || msg.includes('(-3)')) {
+        return;
+      }
+      console.error(`[edzet] Failed to load extension popup (${targetUrl}):`, msg);
+    });
+
+    const state = this.getExtensionPopupState();
+    this.emitExtensionPopupChanged(state);
+    return state;
+  }
+
+  /**
+   * Synchronizes the docked Extension Popup Pane geometry from the renderer.
+   * Clamps cleanly to the host window and hides the view if width <= 0 || height <= 0.
+   */
+  setExtensionPopupBounds(rawBounds: ViewportRect): void {
+    const sanitized = sanitizeBounds(rawBounds);
+    if (!sanitized) {
+      return;
+    }
+    this.lastExtensionPopupBounds = sanitized;
+    const popup = this.extensionPopup;
+    if (!popup || popup.closed || popup.webContents.isDestroyed()) {
+      return;
+    }
+    popup.bounds = sanitized;
+    this.applyExtensionPopupVisibility(popup, this.getHostWindow(), false);
+  }
+
+  /**
+   * Detaches and destroys the dedicated `extensionPopupView` cleanly without
+   * disturbing any open browser webpage tabs.
+   */
+  closeExtensionPopup(): void {
+    this.closeExtensionPopupInternal(true);
+  }
+
+  getExtensionPopupState(): ExtensionPopupState {
+    const popup = this.extensionPopup;
+    if (!popup || popup.closed || popup.webContents.isDestroyed()) {
+      return { open: false };
+    }
+    return {
+      open: true,
+      extensionId: popup.extensionId,
+      name: popup.name,
+      ...(popup.iconDataUrl ? { iconDataUrl: popup.iconDataUrl } : {}),
+      url: popup.url,
+    };
+  }
+
+  private emitExtensionPopupChanged(state: ExtensionPopupState): void {
+    try {
+      this.onExtensionPopupChanged?.(state);
+    } catch {
+      // ignore listener errors
+    }
+  }
+
+  private applyExtensionPopupVisibility(
+    popup: ManagedExtensionPopup,
+    hostWindow: BrowserWindow | null,
+    focusOnShow: boolean,
+  ): void {
+    if (popup.closed || popup.webContents.isDestroyed()) return;
+    const rect = popup.bounds ? this.toClampedElectronRect(popup.bounds, hostWindow) : null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      const wasFocused = popup.webContents.isFocused();
+      popup.view.setVisible(false);
+      popup.viewVisible = false;
+      if (rect) {
+        popup.view.setBounds(rect);
+      }
+      this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
+      return;
+    }
+
+    if (!popup.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
+      hostWindow.contentView.addChildView(popup.view);
+      popup.attachedToWindow = true;
+    }
+    popup.view.setBounds(rect);
+    const becomingVisible = !popup.viewVisible;
+    if (becomingVisible) {
+      popup.view.setVisible(true);
+      popup.viewVisible = true;
+    }
+    if (
+      focusOnShow &&
+      !this.isHeadlessTest &&
+      hostWindow &&
+      !hostWindow.isDestroyed() &&
+      hostWindow.isFocused()
+    ) {
+      this.clearAllTabFocusAuthorizations();
+      try {
+        popup.webContents.focus();
+      } catch {
+        // ignore focus errors
+      }
+    }
+  }
+
+  private wireExtensionPopupEvents(popup: ManagedExtensionPopup): void {
+    const wc = popup.webContents;
+
+    wc.on('will-navigate', (event, url) => {
+      if (this.originPolicy.isBlockedRequest(url, true)) {
+        event.preventDefault();
+      }
+    });
+
+    wc.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+      if (this.originPolicy.isBlockedRequest(url, isMainFrame)) {
+        event.preventDefault();
+      }
+    });
+
+    wc.setWindowOpenHandler((details) => {
+      if (!popup.closed && details.url && !this.originPolicy.isBlockedRequest(details.url, true)) {
+        void this.createTabFromExtensionApi(details.url, details.disposition !== 'background-tab');
+      }
+      return { action: 'deny' };
+    });
+
+    const handlePopupPointerInteraction = (eventType: unknown) => {
+      if (popup.closed || !popup.viewVisible) return;
+      if (!isUserPointerFocusEventType(eventType)) return;
+      this.clearAllTabFocusAuthorizations();
+    };
+
+    wc.on('before-mouse-event', (_event, mouse) => {
+      handlePopupPointerInteraction(mouse?.type);
+    });
+    wc.on('input-event', (_event, inputEvent) => {
+      handlePopupPointerInteraction(inputEvent?.type);
+    });
+
+    wc.on('context-menu', (_event, params) => {
+      if (popup.closed || this.isHeadlessTest) return;
+      const hostWindow = this.getHostWindow();
+      if (!hostWindow || hostWindow.isDestroyed()) return;
+
+      const template: Electron.MenuItemConstructorOptions[] = [
+        { role: 'cut', enabled: params.editFlags?.canCut ?? false },
+        { role: 'copy', enabled: params.editFlags?.canCopy ?? Boolean(params.selectionText) },
+        { role: 'paste', enabled: params.editFlags?.canPaste ?? false },
+        { role: 'selectAll', enabled: params.editFlags?.canSelectAll ?? true },
+        { type: 'separator' },
+        {
+          label: 'Reload Popup',
+          click: () => {
+            if (!wc.isDestroyed()) wc.reload();
+          },
+        },
+        {
+          label: 'Inspect Popup',
+          click: () => {
+            if (!wc.isDestroyed()) {
+              wc.openDevTools({ mode: 'detach' });
+              wc.inspectElement(params.x, params.y);
+            }
+          },
+        },
+      ];
+      Menu.buildFromTemplate(template).popup({ window: hostWindow });
+    });
+
+    // If the extension itself calls window.close(), close the docked popup pane cleanly.
+    wc.once('destroyed', () => {
+      if (this.extensionPopup === popup) {
+        this.extensionPopup = null;
+      }
+      if (!popup.closed) {
+        popup.closed = true;
+        this.emitExtensionPopupChanged({ open: false });
+      }
+    });
+  }
+
+  private closeExtensionPopupInternal(emitEvent: boolean): void {
+    const popup = this.extensionPopup;
+    if (!popup) {
+      if (emitEvent) {
+        this.emitExtensionPopupChanged({ open: false });
+      }
+      return;
+    }
+
+    this.extensionPopup = null;
+    popup.closed = true;
+
+    const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
+    const wasFocused = !popup.webContents.isDestroyed() && popup.webContents.isFocused();
+    popup.view.setVisible(false);
+    popup.viewVisible = false;
+
+    if (popup.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
+      try {
+        hostWindow.contentView.removeChildView(popup.view);
+      } catch {
+        // ignore if already removed
+      }
+      popup.attachedToWindow = false;
+    }
+
+    if (!popup.webContents.isDestroyed()) {
+      try {
+        popup.webContents.close({ waitForBeforeUnload: false });
+      } catch {
+        // ignore
+      }
+    }
+
+    this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
+    if (emitEvent) {
+      this.emitExtensionPopupChanged({ open: false });
+    }
+  }
+
+  /**
+   * Returns a sender descriptor for the dedicated transparent bubblesOverlayView
+   * so main.ts can authorize its preload IPC calls strictly on the Edzet origin.
+   */
+  getBubblesOverlaySender(): { isDestroyed: () => boolean; webContents: { id: number } } | null {
+    const overlay = this.bubblesOverlay;
+    if (!overlay || overlay.closed || overlay.webContents.isDestroyed()) {
+      return null;
+    }
+    return {
+      isDestroyed: () => overlay.closed || overlay.webContents.isDestroyed(),
+      webContents: { id: overlay.webContents.id },
+    };
+  }
+
+  /** Returns the currently active host window (main or detached browser window). */
+  getActiveHostWindow(): BrowserWindow | null {
+    return this.getHostWindow();
+  }
+
+  private buildBubblesOverlayUrl(): string {
+    const base = String(this.getAppUrl?.() ?? '').trim();
+    if (!base) {
+      return '';
+    }
+    try {
+      const parsed = new URL(base);
+      parsed.searchParams.set('browserBubblesOverlay', '1');
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  }
+
+  private ensureBubblesOverlayView(hostWindow: BrowserWindow): ManagedBubblesOverlay | null {
+    if (this.bubblesOverlay && !this.bubblesOverlay.closed && !this.bubblesOverlay.webContents.isDestroyed()) {
+      return this.bubblesOverlay;
+    }
+
+    const overlayUrl = this.buildBubblesOverlayUrl();
+    if (!overlayUrl) {
+      return null;
+    }
+
+    const allowedOrigin = new URL(overlayUrl).origin;
+    const viewOpts: Electron.WebContentsViewConstructorOptions & { transparent?: boolean } = {
+      transparent: true,
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        transparent: true,
+      } as Electron.WebPreferences,
+    };
+    const view = this.createWebContentsView(viewOpts);
+    if (typeof view.setBackgroundColor === 'function') {
+      view.setBackgroundColor('#00000000');
+    }
+    const wc = view.webContents;
+
+    const overlay: ManagedBubblesOverlay = {
+      view,
+      webContents: wc,
+      url: overlayUrl,
+      visible: false,
+      viewVisible: false,
+      attachedToWindow: false,
+      ready: false,
+      closed: false,
+    };
+
+    this.bubblesOverlay = overlay;
+    this.wireBubblesOverlayEvents(overlay, allowedOrigin);
+
+    view.setVisible(false);
+    hostWindow.contentView.addChildView(view);
+    overlay.attachedToWindow = true;
+    view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    this.keepOverlaysAboveWebpage(hostWindow);
+
+    void wc.loadURL(overlayUrl).catch((err: unknown) => {
+      if (overlay.closed) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('ERR_ABORTED') || msg.includes('(-3)')) {
+        return;
+      }
+      console.error(`[edzet] Failed to load browser bubbles overlay (${overlayUrl}):`, msg);
+    });
+
+    return overlay;
+  }
+
+  private wireBubblesOverlayEvents(overlay: ManagedBubblesOverlay, allowedOrigin: string): void {
+    const wc = overlay.webContents;
+
+    wc.on('will-navigate', (event, targetUrl) => {
+      try {
+        if (new URL(targetUrl).origin !== allowedOrigin) {
+          event.preventDefault();
+        }
+      } catch {
+        event.preventDefault();
+      }
+    });
+
+    wc.on('will-redirect', (event, targetUrl, _isInPlace, isMainFrame) => {
+      if (!isMainFrame) return;
+      try {
+        if (new URL(targetUrl).origin !== allowedOrigin) {
+          event.preventDefault();
+        }
+      } catch {
+        event.preventDefault();
+      }
+    });
+
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+    const handleOverlayPointer = (eventType: unknown) => {
+      if (overlay.closed || !overlay.viewVisible) return;
+      if (!isUserPointerFocusEventType(eventType)) return;
+      this.clearAllTabFocusAuthorizations();
+    };
+
+    wc.on('before-mouse-event', (_event, mouse) => {
+      handleOverlayPointer(mouse?.type);
+    });
+    wc.on('input-event', (_event, inputEvent) => {
+      handleOverlayPointer(inputEvent?.type);
+    });
+
+    wc.on('did-finish-load', () => {
+      if (overlay.closed || wc.isDestroyed()) return;
+      if (this.lastBubblesOverlayState) {
+        this.pushBubblesOverlayStateToView(overlay, this.lastBubblesOverlayState);
+      }
+    });
+
+    wc.once('destroyed', () => {
+      if (this.bubblesOverlay === overlay) {
+        this.bubblesOverlay = null;
+      }
+      overlay.closed = true;
+    });
+  }
+
+  private pushBubblesOverlayStateToView(
+    overlay: ManagedBubblesOverlay,
+    state: BrowserBubblesOverlayState,
+  ): void {
+    if (overlay.closed || overlay.webContents.isDestroyed()) return;
+    if (typeof overlay.webContents.send === 'function') {
+      try {
+        overlay.webContents.send('edzet:browser-bubbles-state', state);
+      } catch {
+        // ignore if view is tearing down
+      }
+    }
+  }
+
+  private keepOverlaysAboveWebpage(hostWindow: BrowserWindow | null): void {
+    if (!hostWindow || hostWindow.isDestroyed()) return;
+    if (
+      this.bubblesOverlay &&
+      !this.bubblesOverlay.closed &&
+      this.bubblesOverlay.attachedToWindow
+    ) {
+      hostWindow.contentView.addChildView(this.bubblesOverlay.view);
+    }
+    if (
+      this.extensionPopup &&
+      !this.extensionPopup.closed &&
+      this.extensionPopup.attachedToWindow
+    ) {
+      hostWindow.contentView.addChildView(this.extensionPopup.view);
+    }
+  }
+
+  /**
+   * Receives live Pages/Trails overlay state from the active browser renderer
+   * and synchronizes the dedicated transparent bubblesOverlayView above the
+   * active webpage WebContentsView.
+   */
+  updateBubblesOverlayState(state: BrowserBubblesOverlayState): void {
+    if (!state || typeof state !== 'object') {
+      return;
+    }
+    this.lastBubblesOverlayState = state;
+
+    const hostWindow = this.getHostWindow();
+    if (!state.visible) {
+      const existing = this.bubblesOverlay;
+      if (existing && !existing.closed && !existing.webContents.isDestroyed()) {
+        existing.visible = false;
+        this.hideBubblesOverlayView(existing, hostWindow);
+        this.pushBubblesOverlayStateToView(existing, state);
+      }
+      return;
+    }
+
+    if (!hostWindow || hostWindow.isDestroyed()) {
+      return;
+    }
+
+    const overlay = this.ensureBubblesOverlayView(hostWindow);
+    if (!overlay) {
+      return;
+    }
+    overlay.visible = true;
+    this.pushBubblesOverlayStateToView(overlay, state);
+    if (overlay.bounds) {
+      this.applyBubblesOverlayVisibility(overlay, hostWindow);
+    }
+  }
+
+  /** Called by BrowserBubblesOverlayShell once mounted and subscribed to IPC. */
+  markBubblesOverlayReady(): void {
+    const overlay = this.bubblesOverlay;
+    if (!overlay || overlay.closed || overlay.webContents.isDestroyed()) {
+      return;
+    }
+    overlay.ready = true;
+    if (this.lastBubblesOverlayState) {
+      this.pushBubblesOverlayStateToView(overlay, this.lastBubblesOverlayState);
+    }
+  }
+
+  /**
+   * Applies the tight click-through bounding rect measured by the bubbles overlay
+   * renderer (relative to the host window) and stacks the overlay above the
+   * active webpage tab. Zero-sized rects hide the view cleanly.
+   */
+  setBubblesOverlayBounds(rawBounds: ViewportRect): void {
+    const sanitized = sanitizeBounds(rawBounds);
+    if (!sanitized) {
+      return;
+    }
+    const overlay = this.bubblesOverlay;
+    if (!overlay || overlay.closed || overlay.webContents.isDestroyed()) {
+      return;
+    }
+    overlay.bounds = sanitized;
+    const hostWindow = this.getHostWindow();
+    if (!overlay.visible || sanitized.width <= 0 || sanitized.height <= 0) {
+      this.hideBubblesOverlayView(overlay, hostWindow);
+      return;
+    }
+    this.applyBubblesOverlayVisibility(overlay, hostWindow);
+  }
+
+  /** Explicitly hides the floating bubbles overlay view without destroying it. */
+  hideBubblesOverlay(): void {
+    const overlay = this.bubblesOverlay;
+    if (!overlay || overlay.closed || overlay.webContents.isDestroyed()) {
+      return;
+    }
+    overlay.visible = false;
+    this.hideBubblesOverlayView(overlay, this.getHostWindow());
+  }
+
+  dispatchBubblesOverlayAction(action: BrowserBubblesOverlayAction): void {
+    if (!action || typeof action !== 'object') return;
+    try {
+      this.onBubblesOverlayAction?.(action);
+    } catch {
+      // ignore listener errors
+    }
+  }
+
+  private hideBubblesOverlayView(
+    overlay: ManagedBubblesOverlay,
+    hostWindow: BrowserWindow | null,
+  ): void {
+    if (overlay.closed || overlay.webContents.isDestroyed()) return;
+    const wasFocused = overlay.webContents.isFocused();
+    overlay.view.setVisible(false);
+    overlay.viewVisible = false;
+    overlay.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
+  }
+
+  private applyBubblesOverlayVisibility(
+    overlay: ManagedBubblesOverlay,
+    hostWindow: BrowserWindow | null,
+  ): void {
+    if (overlay.closed || overlay.webContents.isDestroyed()) return;
+    if (!overlay.visible) {
+      this.hideBubblesOverlayView(overlay, hostWindow);
+      return;
+    }
+    const rect = overlay.bounds ? this.toClampedElectronRect(overlay.bounds, hostWindow) : null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      this.hideBubblesOverlayView(overlay, hostWindow);
+      return;
+    }
+    if (!overlay.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
+      hostWindow.contentView.addChildView(overlay.view);
+      overlay.attachedToWindow = true;
+    }
+    this.keepOverlaysAboveWebpage(hostWindow);
+    overlay.view.setBounds(rect);
+    if (!overlay.viewVisible) {
+      overlay.view.setVisible(true);
+      overlay.viewVisible = true;
+    }
+  }
+
+  private destroyBubblesOverlay(): void {
+    const overlay = this.bubblesOverlay;
+    if (!overlay) return;
+
+    this.bubblesOverlay = null;
+    overlay.closed = true;
+    overlay.visible = false;
+
+    const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
+    const wasFocused = !overlay.webContents.isDestroyed() && overlay.webContents.isFocused();
+    overlay.view.setVisible(false);
+    overlay.viewVisible = false;
+
+    if (overlay.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
+      try {
+        hostWindow.contentView.removeChildView(overlay.view);
+      } catch {
+        // ignore if already removed
+      }
+      overlay.attachedToWindow = false;
+    }
+
+    if (!overlay.webContents.isDestroyed()) {
+      try {
+        overlay.webContents.close({ waitForBeforeUnload: false });
+      } catch {
+        // ignore
+      }
+    }
+
+    this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
   }
 
   /**
@@ -311,11 +1246,18 @@ export class BrowserTabManager {
     if (!id) {
       throw new Error('browser.triggerExtension requires extension id');
     }
+    const openInTab = Boolean(params.openInTab ?? params.open_in_tab);
     await this.ensureDefaultExtensionSession();
-    return this.extensionManager.triggerExtension(id, {
+    const result = await this.extensionManager.triggerExtension(id, {
       fromAi: true,
+      openInTab,
+      openPopup: async (rec, url) => this.openExtensionPopup(rec.id, url),
       openTabUrl: (url) => this.openExtensionTab(url),
     });
+    if (openInTab && this.extensionPopup?.extensionId === result.id) {
+      this.closeExtensionPopup();
+    }
+    return result;
   }
 
   getViewportPreset(): BrowserViewportPreset {
@@ -482,6 +1424,54 @@ export class BrowserTabManager {
       }
     }
 
+    // Reparent the transparent bubblesOverlayView cleanly alongside browser tabs (above webpage tabs).
+    const bubbles = this.bubblesOverlay;
+    if (bubbles && !bubbles.closed && !bubbles.webContents.isDestroyed()) {
+      bubbles.view.setVisible(false);
+      bubbles.viewVisible = false;
+      if (bubbles.attachedToWindow && prevWin && !prevWin.isDestroyed()) {
+        try {
+          prevWin.contentView.removeChildView(bubbles.view);
+        } catch {
+          // ignore if already removed during window close
+        }
+        bubbles.attachedToWindow = false;
+      }
+      if (targetWin && !targetWin.isDestroyed()) {
+        try {
+          targetWin.contentView.addChildView(bubbles.view);
+          bubbles.attachedToWindow = true;
+          bubbles.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        } catch {
+          bubbles.attachedToWindow = false;
+        }
+      }
+    }
+
+    // Reparent the dedicated extensionPopupView cleanly alongside browser tabs.
+    const popup = this.extensionPopup;
+    if (popup && !popup.closed && !popup.webContents.isDestroyed()) {
+      popup.view.setVisible(false);
+      popup.viewVisible = false;
+      if (popup.attachedToWindow && prevWin && !prevWin.isDestroyed()) {
+        try {
+          prevWin.contentView.removeChildView(popup.view);
+        } catch {
+          // ignore if already removed during window close
+        }
+        popup.attachedToWindow = false;
+      }
+      if (targetWin && !targetWin.isDestroyed()) {
+        try {
+          targetWin.contentView.addChildView(popup.view);
+          popup.attachedToWindow = true;
+          popup.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        } catch {
+          popup.attachedToWindow = false;
+        }
+      }
+    }
+
     if (targetWin && !targetWin.isDestroyed()) {
       this.attachMainWindow(targetWin);
     }
@@ -521,10 +1511,22 @@ export class BrowserTabManager {
           }
         }
       }
+
+      if (this.bubblesOverlay && !this.bubblesOverlay.closed && this.bubblesOverlay.visible && this.bubblesOverlay.bounds) {
+        this.applyBubblesOverlayVisibility(this.bubblesOverlay, win);
+      }
+
+      if (this.extensionPopup && !this.extensionPopup.closed && this.extensionPopup.bounds) {
+        this.applyExtensionPopupVisibility(this.extensionPopup, win, false);
+      }
     };
 
     const onHostWindowFocus = () => {
-      if (win.isDestroyed() || this.isHeadlessTest) return;
+      if (win.isDestroyed()) return;
+      this.extensionApiBridge.broadcastEvent('windows.onFocusChanged', [
+        describeElectronWindow(win).id,
+      ]);
+      if (this.isHeadlessTest) return;
       for (const tab of this.tabs.values()) {
         if (tab.closed || tab.webContents.isDestroyed()) continue;
         if (tab.webContents.isFocused() && !this.shouldAllowTabFocus(tab)) {
@@ -532,6 +1534,11 @@ export class BrowserTabManager {
           return;
         }
       }
+    };
+
+    const onHostWindowBlur = () => {
+      if (win.isDestroyed()) return;
+      this.extensionApiBridge.broadcastEvent('windows.onFocusChanged', [-1]);
     };
 
     const onHostWebContentsFocus = () => {
@@ -580,6 +1587,7 @@ export class BrowserTabManager {
       win.on(ev as 'resize', clampVisibleTabs);
     }
     win.on('focus', onHostWindowFocus);
+    win.on('blur', onHostWindowBlur);
 
     const hostWc = win.webContents;
     if (hostWc && typeof hostWc.on === 'function') {
@@ -600,6 +1608,7 @@ export class BrowserTabManager {
           win.off(ev as 'resize', clampVisibleTabs);
         }
         win.off('focus', onHostWindowFocus);
+        win.off('blur', onHostWindowBlur);
         win.off('closed', onClosed);
         if (hostWc && !hostWc.isDestroyed?.() && typeof hostWc.off === 'function') {
           hostWc.off('focus', onHostWebContentsFocus);
@@ -623,9 +1632,16 @@ export class BrowserTabManager {
     }
   }
 
-  /** Tears down all active WebContentsView tabs (e.g. on app quit). */
+  /** Tears down all active WebContentsView tabs and extension popup (e.g. on app quit). */
   shutdownAll(): void {
     this.detachMainWindow();
+    if (this.unsubscribeExtensionDeactivated) {
+      this.unsubscribeExtensionDeactivated();
+      this.unsubscribeExtensionDeactivated = null;
+    }
+    this.closeExtensionPopupInternal(false);
+    this.destroyBubblesOverlay();
+    this.extensionApiBridge.shutdown();
     this.adBlockTelemetry.flush(true);
     const ids = Array.from(this.tabs.keys());
     for (const tabId of ids) {
@@ -1192,6 +2208,8 @@ export class BrowserTabManager {
       // Re-adding an already attached view brings it to the top of contentView z-order.
       hostWindow.contentView.addChildView(tab.view);
       tab.attachedToWindow = true;
+      // Keep bubblesOverlayView and extensionPopupView above the active webpage tab in z-order.
+      this.keepOverlaysAboveWebpage(hostWindow);
     }
     tab.view.setBounds(rect);
     if (!tab.viewVisible || needsPromote) {
@@ -1521,6 +2539,20 @@ export class BrowserTabManager {
       });
     });
 
+    wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+      if (tab.closed || !isMainFrame || isInPlace) return;
+      this.extensionApiBridge.broadcastEvent('webNavigation.onBeforeNavigate', [
+        {
+          tabId: wc.id,
+          url,
+          frameId: 0,
+          parentFrameId: -1,
+          processId: -1,
+          timeStamp: this.now(),
+        },
+      ]);
+    });
+
     wc.on('did-navigate', (_event, url) => {
       if (tab.closed) return;
       tab.url = url;
@@ -1529,6 +2561,17 @@ export class BrowserTabManager {
         kind: 'navigated',
         url,
       });
+      this.extensionApiBridge.broadcastEvent('webNavigation.onCommitted', [
+        {
+          tabId: wc.id,
+          url,
+          frameId: 0,
+          transitionType: 'link',
+          transitionQualifiers: [],
+          processId: -1,
+          timeStamp: this.now(),
+        },
+      ]);
     });
 
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
@@ -1540,6 +2583,17 @@ export class BrowserTabManager {
         url,
       });
       this.maybeInjectChromeWebStoreBridge(tab, url);
+      this.extensionApiBridge.broadcastEvent('webNavigation.onHistoryStateUpdated', [
+        {
+          tabId: wc.id,
+          url,
+          frameId: 0,
+          transitionType: 'link',
+          transitionQualifiers: [],
+          processId: -1,
+          timeStamp: this.now(),
+        },
+      ]);
     });
 
     wc.on('page-title-updated', (_event, title) => {
@@ -1577,6 +2631,16 @@ export class BrowserTabManager {
         status: 'error',
         error: `${errorDescription} (${errorCode})`,
       });
+      this.extensionApiBridge.broadcastEvent('webNavigation.onErrorOccurred', [
+        {
+          tabId: wc.id,
+          url: validatedURL || tab.url,
+          frameId: 0,
+          error: `${errorDescription} (${errorCode})`,
+          processId: -1,
+          timeStamp: this.now(),
+        },
+      ]);
     });
 
     wc.on('found-in-page', (_event, result) => {
@@ -1737,10 +2801,34 @@ export class BrowserTabManager {
       }
     };
 
-    wc.on('dom-ready', guardSilentLoadFocus);
+    wc.on('dom-ready', () => {
+      guardSilentLoadFocus();
+      if (!tab.closed) {
+        this.extensionApiBridge.broadcastEvent('webNavigation.onDOMContentLoaded', [
+          {
+            tabId: wc.id,
+            url: wc.getURL() || tab.url,
+            frameId: 0,
+            processId: -1,
+            timeStamp: this.now(),
+          },
+        ]);
+      }
+    });
     wc.on('did-finish-load', () => {
       guardSilentLoadFocus();
       this.maybeInjectChromeWebStoreBridge(tab);
+      if (!tab.closed) {
+        this.extensionApiBridge.broadcastEvent('webNavigation.onCompleted', [
+          {
+            tabId: wc.id,
+            url: wc.getURL() || tab.url,
+            frameId: 0,
+            processId: -1,
+            timeStamp: this.now(),
+          },
+        ]);
+      }
     });
 
     wc.on('console-message', (detailsOrEvent: unknown, _level?: unknown, legacyMessage?: unknown) => {
@@ -1895,13 +2983,20 @@ export class BrowserTabManager {
   }
 
   /**
-   * Installs session-wide webRequest & will-download hooks once per partition
-   * session and routes each event to the owning ManagedTab via webContentsId.
+   * Installs session-wide webRequest, extension API preload/IPC, & will-download
+   * hooks once per partition session and routes each event to the owning
+   * ManagedTab via webContentsId.
    */
   private ensureSessionHooks(partition: string, sess: Session): void {
     this.managedSessions.set(partition, sess);
-    if (this.extensionManager && isAllowedBrowserPartition(partition)) {
-      void this.extensionManager.attachSession(partition, sess);
+    // Register Chrome Extension API preload & SW IPC BEFORE loading extensions
+    // so MV3 service workers have chrome.webNavigation/windows/contextMenus/etc.
+    // on their very first startup tick!
+    if (isAllowedBrowserPartition(partition)) {
+      this.extensionApiBridge.attachSession(sess);
+      if (this.extensionManager) {
+        void this.extensionManager.attachSession(partition, sess);
+      }
     }
     if (this.configuredSessions.has(sess)) {
       return;
@@ -1928,6 +3023,16 @@ export class BrowserTabManager {
 
     sess.webRequest.onBeforeRequest((details, callback) => {
       const wcId = details.webContentsId;
+      if (
+        this.extensionPopup &&
+        !this.extensionPopup.closed &&
+        !this.extensionPopup.webContents.isDestroyed() &&
+        wcId === this.extensionPopup.webContents.id
+      ) {
+        const isMainFrame = details.resourceType === 'mainFrame';
+        callback({ cancel: this.originPolicy.isBlockedRequest(details.url, isMainFrame) });
+        return;
+      }
       const tab = wcId !== undefined ? this.tabsByWebContentsId.get(wcId) : undefined;
       if (!tab || tab.closed) {
         callback({ cancel: false });

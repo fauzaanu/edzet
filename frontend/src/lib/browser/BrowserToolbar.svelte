@@ -22,6 +22,7 @@
     compact = false,
     layoutOptions,
     onlayoutaction,
+    onclose,
   }: {
     store?: BrowserStore
     sidebarOpen?: boolean
@@ -29,6 +30,7 @@
     compact?: boolean
     layoutOptions?: readonly Choice<string>[]
     onlayoutaction?: (action: string) => void
+    onclose?: () => void
   } = $props()
 
   onMount(() => browserExtensions.start())
@@ -196,9 +198,10 @@
             class="ext-action-btn"
             label={ext.name}
             title={ext.name}
+            aria-pressed={browserExtensions.popupState.open && browserExtensions.popupState.extensionId === ext.id}
             disabled={!ext.enabled || browserExtensions.isBusy(ext.id)}
             data-extension-action={ext.id}
-            onclick={() => void browserExtensions.trigger(ext.id)}
+            onclick={() => void browserExtensions.togglePopup(ext.id)}
           >
             {#if ext.iconDataUrl}
               <img class="ext-action-icon" src={ext.iconDataUrl} alt="" />
@@ -222,9 +225,23 @@
       </div>
     {/if}
 
-    {#if layoutOptions?.length && onlayoutaction}
+    {#if (layoutOptions?.length && onlayoutaction) || onclose}
       <div class="toolbar-end">
-        <PanelLayoutMenu label="Move browser to panel" options={layoutOptions} onselect={onlayoutaction} />
+        {#if layoutOptions?.length && onlayoutaction}
+          <PanelLayoutMenu label="Move browser to panel" options={layoutOptions} onselect={onlayoutaction} />
+        {/if}
+        {#if onclose}
+          <IconButton
+            size="sm"
+            class="toolbar-close-btn"
+            label="Close"
+            title="Close"
+            data-main-close="browser"
+            onclick={onclose}
+          >
+            <X size={14} strokeWidth={1.75} />
+          </IconButton>
+        {/if}
       </div>
     {/if}
   </div>

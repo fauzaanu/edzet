@@ -5,12 +5,13 @@ import { coreReady } from './lib/core/capability'
 import './lib/legacyStorage'
 import { mount } from 'svelte'
 import App from './App.svelte'
-import { getDetachedPanelParam } from './lib/core/detachedBridge'
+import { getBrowserBubblesOverlayParam, getDetachedPanelParam } from './lib/core/detachedBridge'
 import './app.css'
 import './lib/ui/controls.css'
 
 const target = document.getElementById('app')!
 const detachedPanel = getDetachedPanelParam()
+const bubblesOverlay = getBrowserBubblesOverlayParam()
 
 function showSessionError() {
   const notice = document.createElement('p')
@@ -23,6 +24,11 @@ function showSessionError() {
 // A presentation's audience window shows slides only.
 if (location.hash === '#edzet-audience') {
   void import('./lib/presentations/AudienceView.svelte').then(({ default: AudienceView }) => mount(AudienceView, { target }))
+} else if (bubblesOverlay) {
+  // Transparent Electron WebContentsView overlay for floating BrowserBubbles over full-width webpages.
+  void import('./lib/browser/BrowserBubblesOverlayShell.svelte').then(({ default: BrowserBubblesOverlayShell }) =>
+    mount(BrowserBubblesOverlayShell, { target }),
+  )
 } else if (detachedPanel) {
   // Detached multi-monitor panel window: mount the lean single-panel shell once core capability is ready.
   coreReady.then(

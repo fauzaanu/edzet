@@ -28,6 +28,8 @@ import { RecorderPermissionsController } from './recorderPermissions';
 import { RecorderTrayController } from './recorderTray';
 import { ShellBridge } from './shellBridge';
 import {
+  BrowserBubblesOverlayAction,
+  BrowserBubblesOverlayState,
   CoreHandshake,
   DefaultBrowserStatusResponse,
   FileFilterParam,
@@ -36,6 +38,7 @@ import {
   PrintHtmlResult,
   SaveFileDialogParams,
   SetAsDefaultBrowserResponse,
+  ViewportRect,
 } from './types';
 import { OriginPolicy, validateExternalUrl } from './urlPolicy';
 import { buildCleanBrowserUserAgent } from './userAgent';
@@ -1094,7 +1097,7 @@ function spawnEdzetCore(
 function registerPreloadIpc(
   getMainWin: () => BrowserWindow | null,
   getAllowedOrigin: () => string,
-  getAuthorizedWindows: () => readonly BrowserWindow[],
+  getAuthorizedWindows: () => readonly MainWindowLike[],
 ): void {
   const assertAuthorizedWindowSender = createMainWindowSenderGuard(
     getMainWin,
@@ -1230,16 +1233,26 @@ function registerPreloadIpc(
     return browserExtensions.removeExtension(String(id ?? ''));
   });
 
-  ipcMain.handle('edzet:browser-extensions-trigger', async (event, id: unknown) => {
+  ipcMain.handle('edzet:browser-extensions-trigger', async (event, id: unknown, rawOpts?: unknown) => {
     assertAuthorizedWindowSender(event);
     if (!browserExtensions) {
       throw new Error('Browser extension manager is not initialized');
     }
+    const opts =
+      rawOpts && typeof rawOpts === 'object' ? (rawOpts as { openInTab?: unknown }) : {};
+    const openInTab = Boolean(opts.openInTab);
     await browserTabs?.ensureDefaultExtensionSession();
-    return browserExtensions.triggerExtension(String(id ?? ''), {
+    const result = await browserExtensions.triggerExtension(String(id ?? ''), {
       fromAi: false,
+      openInTab,
+      openPopup: async (rec, url) =>
+        browserTabs ? browserTabs.openExtensionPopup(rec.id, url) : undefined,
       openTabUrl: (url) => (browserTabs ? browserTabs.openExtensionTab(url) : Promise.resolve('')),
     });
+    if (openInTab && browserTabs?.getExtensionPopupState().extensionId === result.id) {
+      browserTabs.closeExtensionPopup();
+    }
+    return result;
   });
 
   ipcMain.handle('edzet:browser-extensions-open-options', async (event, id: unknown) => {
@@ -1252,6 +1265,66 @@ function registerPreloadIpc(
       String(id ?? ''),
       (url) => (browserTabs ? browserTabs.openExtensionTab(url) : Promise.resolve('')),
     );
+  });
+
+  ipcMain.handle('edzet:browser-extension-popup-open', async (event, extensionId: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserExtensions || !browserTabs) {
+      throw new Error('Browser extension popup host is not initialized');
+    }
+    const id = String(extensionId ?? '').trim();
+    await browserTabs.ensureDefaultExtensionSession();
+    const { record, url } = browserExtensions.resolvePopupTarget(id);
+    return browserTabs.openExtensionPopup(record.id, url);
+  });
+
+  ipcMain.handle('edzet:browser-extension-popup-bounds', (event, rawRect: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserTabs || !rawRect || typeof rawRect !== 'object') {
+      return;
+    }
+    const rect = rawRect as { x: number; y: number; width: number; height: number };
+    browserTabs.setExtensionPopupBounds(rect);
+  });
+
+  ipcMain.handle('edzet:browser-extension-popup-close', (event) => {
+    assertAuthorizedWindowSender(event);
+    browserTabs?.closeExtensionPopup();
+    return { ok: true };
+  });
+
+  ipcMain.handle('edzet:browser-extension-popup-state', (event) => {
+    assertAuthorizedWindowSender(event);
+    return browserTabs ? browserTabs.getExtensionPopupState() : { open: false };
+  });
+
+  ipcMain.handle('edzet:browser-bubbles-state', (event, rawState: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserTabs || !rawState || typeof rawState !== 'object') {
+      return;
+    }
+    browserTabs.updateBubblesOverlayState(rawState as BrowserBubblesOverlayState);
+  });
+
+  ipcMain.handle('edzet:browser-bubbles-bounds', (event, rawRect: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserTabs || !rawRect || typeof rawRect !== 'object') {
+      return;
+    }
+    browserTabs.setBubblesOverlayBounds(rawRect as ViewportRect);
+  });
+
+  ipcMain.handle('edzet:browser-bubbles-ready', (event) => {
+    assertAuthorizedWindowSender(event);
+    browserTabs?.markBubblesOverlayReady();
+  });
+
+  ipcMain.handle('edzet:browser-bubbles-action', (event, rawAction: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserTabs || !rawAction || typeof rawAction !== 'object') {
+      return;
+    }
+    browserTabs.dispatchBubblesOverlayAction(rawAction as BrowserBubblesOverlayAction);
   });
 }
 
@@ -1882,7 +1955,14 @@ async function bootstrap(coreBoot: {
   registerPreloadIpc(
     () => mainWindow,
     () => mainAllowedOrigin,
-    () => (detachedPanels ? detachedPanels.getAllWindows() : []),
+    () => {
+      const authorized: MainWindowLike[] = detachedPanels ? [...detachedPanels.getAllWindows()] : [];
+      const overlaySender = browserTabs?.getBubblesOverlaySender();
+      if (overlaySender) {
+        authorized.push(overlaySender);
+      }
+      return authorized;
+    },
   );
   installApplicationMenu({
     isDev: !app.isPackaged || process.env.EDZET_DEV === '1',
@@ -1969,9 +2049,38 @@ async function bootstrap(coreBoot: {
   browserTabs = new BrowserTabManager({
     bridge,
     getMainWindow: () => mainWindow,
+    getAppUrl: () => mainCoreUrl,
     originPolicy,
     isHeadlessTest: IS_HEADLESS_TEST,
     extensionManager: browserExtensions,
+    onExtensionPopupChanged: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.webContents.send('edzet:browser-extension-popup-changed', state);
+        } catch {
+          // ignore if window is tearing down
+        }
+      }
+      for (const win of detachedPanels?.getAllWindows() ?? []) {
+        if (!win.isDestroyed()) {
+          try {
+            win.webContents.send('edzet:browser-extension-popup-changed', state);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    },
+    onBubblesOverlayAction: (action) => {
+      const targetWin = browserTabs?.getActiveHostWindow() ?? mainWindow;
+      if (targetWin && !targetWin.isDestroyed()) {
+        try {
+          targetWin.webContents.send('edzet:browser-bubbles-action', action);
+        } catch {
+          // ignore if window is tearing down
+        }
+      }
+    },
   });
   browserTabs.registerHandlers();
 

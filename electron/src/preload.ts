@@ -1,14 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BrowserBubblesOverlayAction,
+  BrowserBubblesOverlayState,
   BrowserExtensionRecord,
   BrowserViewportPreset,
   DetachedPanelChangePayload,
   DockPanelBackResponse,
+  ExtensionPopupState,
   OpenBrowserExtensionOptionsResult,
   OpenDetachedPanelResponse,
   RemoveBrowserExtensionResult,
   SetBrowserViewportPresetResponse,
+  TriggerBrowserExtensionOptions,
   TriggerBrowserExtensionResult,
+  ViewportRect,
 } from './types';
 
 export interface EdzetElectronBridge {
@@ -30,9 +35,28 @@ export interface EdzetElectronBridge {
   setBrowserExtensionEnabled: (id: string, enabled: boolean) => Promise<BrowserExtensionRecord>;
   setBrowserExtensionAllowAiChat: (id: string, allow: boolean) => Promise<BrowserExtensionRecord>;
   removeBrowserExtension: (id: string) => Promise<RemoveBrowserExtensionResult>;
-  triggerBrowserExtension: (id: string) => Promise<TriggerBrowserExtensionResult>;
+  triggerBrowserExtension: (
+    id: string,
+    options?: TriggerBrowserExtensionOptions,
+  ) => Promise<TriggerBrowserExtensionResult>;
   openBrowserExtensionOptions: (id: string) => Promise<OpenBrowserExtensionOptionsResult>;
   onBrowserExtensionsChanged: (cb: (items: BrowserExtensionRecord[]) => void) => () => void;
+  openBrowserExtensionPopup: (extensionId: string) => Promise<ExtensionPopupState>;
+  setBrowserExtensionPopupBounds: (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => Promise<void>;
+  closeBrowserExtensionPopup: () => Promise<{ ok: boolean }>;
+  getBrowserExtensionPopupState: () => Promise<ExtensionPopupState>;
+  onBrowserExtensionPopupChanged: (cb: (state: ExtensionPopupState) => void) => () => void;
+  updateBrowserBubblesOverlay: (state: BrowserBubblesOverlayState) => Promise<void>;
+  setBrowserBubblesOverlayBounds: (rect: ViewportRect) => Promise<void>;
+  browserBubblesOverlayReady: () => Promise<void>;
+  sendBrowserBubblesAction: (action: BrowserBubblesOverlayAction) => Promise<void>;
+  onBrowserBubblesState: (cb: (state: BrowserBubblesOverlayState) => void) => () => void;
+  onBrowserBubblesAction: (cb: (action: BrowserBubblesOverlayAction) => void) => () => void;
 }
 
 const bridge: EdzetElectronBridge = {
@@ -76,8 +100,11 @@ const bridge: EdzetElectronBridge = {
     ipcRenderer.invoke('edzet:browser-extensions-set-allow-ai', String(id ?? ''), Boolean(allow)),
   removeBrowserExtension: (id: string): Promise<RemoveBrowserExtensionResult> =>
     ipcRenderer.invoke('edzet:browser-extensions-remove', String(id ?? '')),
-  triggerBrowserExtension: (id: string): Promise<TriggerBrowserExtensionResult> =>
-    ipcRenderer.invoke('edzet:browser-extensions-trigger', String(id ?? '')),
+  triggerBrowserExtension: (
+    id: string,
+    options?: TriggerBrowserExtensionOptions,
+  ): Promise<TriggerBrowserExtensionResult> =>
+    ipcRenderer.invoke('edzet:browser-extensions-trigger', String(id ?? ''), options),
   openBrowserExtensionOptions: (id: string): Promise<OpenBrowserExtensionOptionsResult> =>
     ipcRenderer.invoke('edzet:browser-extensions-open-options', String(id ?? '')),
   onBrowserExtensionsChanged: (cb: (items: BrowserExtensionRecord[]) => void): (() => void) => {
@@ -87,6 +114,58 @@ const bridge: EdzetElectronBridge = {
     ipcRenderer.on('edzet:browser-extensions-changed', handler);
     return () => {
       ipcRenderer.off('edzet:browser-extensions-changed', handler);
+    };
+  },
+  openBrowserExtensionPopup: (extensionId: string): Promise<ExtensionPopupState> =>
+    ipcRenderer.invoke('edzet:browser-extension-popup-open', String(extensionId ?? '')),
+  setBrowserExtensionPopupBounds: (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): Promise<void> =>
+    ipcRenderer.invoke('edzet:browser-extension-popup-bounds', rect),
+  closeBrowserExtensionPopup: (): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('edzet:browser-extension-popup-close'),
+  getBrowserExtensionPopupState: (): Promise<ExtensionPopupState> =>
+    ipcRenderer.invoke('edzet:browser-extension-popup-state'),
+  onBrowserExtensionPopupChanged: (cb: (state: ExtensionPopupState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: ExtensionPopupState) => {
+      cb(state && typeof state === 'object' ? state : { open: false });
+    };
+    ipcRenderer.on('edzet:browser-extension-popup-changed', handler);
+    return () => {
+      ipcRenderer.off('edzet:browser-extension-popup-changed', handler);
+    };
+  },
+  updateBrowserBubblesOverlay: (state: BrowserBubblesOverlayState): Promise<void> =>
+    ipcRenderer.invoke('edzet:browser-bubbles-state', state),
+  setBrowserBubblesOverlayBounds: (rect: ViewportRect): Promise<void> =>
+    ipcRenderer.invoke('edzet:browser-bubbles-bounds', rect),
+  browserBubblesOverlayReady: (): Promise<void> =>
+    ipcRenderer.invoke('edzet:browser-bubbles-ready'),
+  sendBrowserBubblesAction: (action: BrowserBubblesOverlayAction): Promise<void> =>
+    ipcRenderer.invoke('edzet:browser-bubbles-action', action),
+  onBrowserBubblesState: (cb: (state: BrowserBubblesOverlayState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: BrowserBubblesOverlayState) => {
+      if (state && typeof state === 'object') {
+        cb(state);
+      }
+    };
+    ipcRenderer.on('edzet:browser-bubbles-state', handler);
+    return () => {
+      ipcRenderer.off('edzet:browser-bubbles-state', handler);
+    };
+  },
+  onBrowserBubblesAction: (cb: (action: BrowserBubblesOverlayAction) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: BrowserBubblesOverlayAction) => {
+      if (action && typeof action === 'object') {
+        cb(action);
+      }
+    };
+    ipcRenderer.on('edzet:browser-bubbles-action', handler);
+    return () => {
+      ipcRenderer.off('edzet:browser-bubbles-action', handler);
     };
   },
 };

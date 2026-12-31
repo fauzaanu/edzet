@@ -302,6 +302,18 @@ export interface BrowserExtensionSummary {
   hasOptions: boolean;
 }
 
+export interface ExtensionPopupState {
+  open: boolean;
+  extensionId?: string;
+  name?: string;
+  iconDataUrl?: string;
+  url?: string;
+}
+
+export interface TriggerBrowserExtensionOptions {
+  openInTab?: boolean;
+}
+
 export interface TriggerBrowserExtensionResult {
   ok: boolean;
   id: string;
@@ -309,6 +321,7 @@ export interface TriggerBrowserExtensionResult {
   action: 'opened_popup' | 'opened_options' | 'triggered';
   url?: string;
   tabId?: string;
+  popup?: ExtensionPopupState;
 }
 
 export interface RemoveBrowserExtensionResult {
@@ -320,4 +333,44 @@ export interface OpenBrowserExtensionOptionsResult {
   ok: boolean;
   url?: string;
   tabId?: string;
+}
+
+export interface BrowserBubblesOverlayNode {
+  id: string;
+  parentId?: string | null;
+  depth: number;
+  title: string;
+  url: string;
+  faviconUrl?: string;
+  childCount: number;
+  collapsed: boolean;
+  active: boolean;
+}
+
+export interface BrowserBubblesOverlayState {
+  visible: boolean;
+  compact: boolean;
+  viewportRect: ViewportRect;
+  activeNodeId: string | null;
+  activeTabId: string | null;
+  canSavePage: boolean;
+  visibleItems: BrowserBubblesOverlayNode[];
+  flatItems: BrowserBubblesOverlayNode[];
+  theme: string;
+  accentLight: string;
+  accentDark: string;
+  accentFill: string;
+  uiFont: string;
+}
+
+export interface BrowserBubblesOverlayAction {
+  type:
+    | 'switch'
+    | 'toggleCollapse'
+    | 'expandAncestors'
+    | 'addBranch'
+    | 'closeNode'
+    | 'extractNode'
+    | 'togglePanel';
+  nodeId?: string;
 }

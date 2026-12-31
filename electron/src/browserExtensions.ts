@@ -7,6 +7,7 @@ import {
   BrowserExtensionRecord,
   BrowserExtensionSource,
   BrowserExtensionSummary,
+  ExtensionPopupState,
   OpenBrowserExtensionOptionsResult,
   RemoveBrowserExtensionResult,
   TriggerBrowserExtensionResult,
@@ -16,6 +17,7 @@ export type {
   BrowserExtensionRecord,
   BrowserExtensionSource,
   BrowserExtensionSummary,
+  ExtensionPopupState,
   OpenBrowserExtensionOptionsResult,
   RemoveBrowserExtensionResult,
   TriggerBrowserExtensionResult,
@@ -57,6 +59,7 @@ export interface ParsedCrx {
   version: 2 | 3;
   zipBuffer: Buffer;
   crxId?: string;
+  publicKeyBase64?: string;
 }
 
 export interface ParsedExtensionManifest {
@@ -73,6 +76,7 @@ export interface BrowserExtensionManagerOptions {
   chromiumVersion?: string;
   onChanged?: (items: BrowserExtensionRecord[]) => void;
   onAllowedRuntimeIdsChanged?: (runtimeIds: Set<string>) => void;
+  onExtensionDeactivated?: (extensionId: string) => void;
   /** Optional hook for deterministic offline unit tests. */
   downloadCrx?: (id: string, chromiumVersion: string) => Promise<Buffer>;
   now?: () => string;
@@ -80,6 +84,8 @@ export interface BrowserExtensionManagerOptions {
 
 export interface TriggerExtensionOptions {
   fromAi?: boolean;
+  openInTab?: boolean;
+  openPopup?: (record: BrowserExtensionRecord, url: string) => Promise<ExtensionPopupState | void>;
   openTabUrl?: (url: string) => Promise<string | void>;
 }
 
@@ -409,8 +415,71 @@ export function extractCrx3HeaderExtensionId(headerBuf: Buffer): string | undefi
 }
 
 /**
+ * Extracts matching DER SubjectPublicKeyInfo bytes from a CRX3 `CrxFileHeader`
+ * (`field 2: sha256_with_rsa` / `field 3: sha256_with_ecdsa`, each containing
+ * `field 1: public_key`). When `targetCrxId` is provided, prefers the proof key
+ * whose SHA-256 digest derives `targetCrxId`.
+ */
+export function extractCrx3HeaderPublicKey(
+  headerBuf: Buffer,
+  targetCrxId?: string,
+): Buffer | undefined {
+  const candidates: Buffer[] = [];
+  let pos = 0;
+  while (pos < headerBuf.length) {
+    const tag = readProtobufVarint(headerBuf, pos);
+    if (!tag) break;
+    pos = tag.next;
+    const fieldNumber = Math.floor(tag.value / 8);
+    const wireType = tag.value & 0x07;
+
+    if ((fieldNumber === 2 || fieldNumber === 3) && wireType === 2) {
+      const len = readProtobufVarint(headerBuf, pos);
+      if (!len || len.next + len.value > headerBuf.length) break;
+      const proof = headerBuf.subarray(len.next, len.next + len.value);
+      let pPos = 0;
+      while (pPos < proof.length) {
+        const pTag = readProtobufVarint(proof, pPos);
+        if (!pTag) break;
+        pPos = pTag.next;
+        const pField = Math.floor(pTag.value / 8);
+        const pWire = pTag.value & 0x07;
+        if (pField === 1 && pWire === 2) {
+          const keyLen = readProtobufVarint(proof, pPos);
+          if (!keyLen || keyLen.next + keyLen.value > proof.length) break;
+          if (keyLen.value > 0) {
+            candidates.push(proof.subarray(keyLen.next, keyLen.next + keyLen.value));
+          }
+          pPos = keyLen.next + keyLen.value;
+        } else {
+          const next = skipProtobufField(proof, pPos, pWire);
+          if (next === null) break;
+          pPos = next;
+        }
+      }
+      pos = len.next + len.value;
+    } else {
+      const next = skipProtobufField(headerBuf, pos, wireType);
+      if (next === null) break;
+      pos = next;
+    }
+  }
+
+  if (candidates.length === 0) return undefined;
+  const normalizedTarget = targetCrxId?.trim().toLowerCase();
+  if (normalizedTarget) {
+    for (const keyBuf of candidates) {
+      if (deriveExtensionIdFromBytes(keyBuf) === normalizedTarget) {
+        return keyBuf;
+      }
+    }
+  }
+  return candidates[0];
+}
+
+/**
  * Parses a CRX2 or CRX3 buffer, returning its version, embedded ZIP payload,
- * and derived Chrome extension ID when present in the header.
+ * derived Chrome extension ID, and base64-encoded DER public key when present.
  */
 export function parseCrxBuffer(buf: Buffer): ParsedCrx {
   if (!Buffer.isBuffer(buf) || buf.length < 12) {
@@ -429,12 +498,20 @@ export function parseCrxBuffer(buf: Buffer): ParsedCrx {
       throw new Error('Invalid CRX3 archive: header length exceeds archive size');
     }
     const headerBuf = buf.subarray(12, zipOffset);
-    const crxId = extractCrx3HeaderExtensionId(headerBuf);
+    const headerCrxId = extractCrx3HeaderExtensionId(headerBuf);
+    const pubKey = extractCrx3HeaderPublicKey(headerBuf, headerCrxId);
+    const crxId = headerCrxId ?? (pubKey ? deriveExtensionIdFromBytes(pubKey) : undefined);
+    const publicKeyBase64 = pubKey ? pubKey.toString('base64') : undefined;
     const zipBuffer = buf.subarray(zipOffset);
     if (zipBuffer.length < 22) {
       throw new Error('Invalid CRX3 archive: ZIP payload is truncated');
     }
-    return { version: 3, zipBuffer, ...(crxId ? { crxId } : {}) };
+    return {
+      version: 3,
+      zipBuffer,
+      ...(crxId ? { crxId } : {}),
+      ...(publicKeyBase64 ? { publicKeyBase64 } : {}),
+    };
   }
 
   if (version === 2) {
@@ -449,14 +526,61 @@ export function parseCrxBuffer(buf: Buffer): ParsedCrx {
     }
     const pubKey = buf.subarray(16, 16 + pubKeyLen);
     const crxId = pubKeyLen > 0 ? deriveExtensionIdFromBytes(pubKey) : undefined;
+    const publicKeyBase64 = pubKeyLen > 0 ? pubKey.toString('base64') : undefined;
     const zipBuffer = buf.subarray(zipOffset);
     if (zipBuffer.length < 22) {
       throw new Error('Invalid CRX2 archive: ZIP payload is truncated');
     }
-    return { version: 2, zipBuffer, ...(crxId ? { crxId } : {}) };
+    return {
+      version: 2,
+      zipBuffer,
+      ...(crxId ? { crxId } : {}),
+      ...(publicKeyBase64 ? { publicKeyBase64 } : {}),
+    };
   }
 
   throw new Error(`Unsupported CRX version: ${version}`);
+}
+
+/**
+ * Injects the CRX public key into an unpacked extension's `manifest.json`
+ * `"key"` field when not already present and when the key derives `expectedId`,
+ * ensuring Chromium/Electron assigns the extension's stable Chrome Web Store ID.
+ */
+export function injectManifestPublicKeyIfMissing(
+  extDir: string,
+  publicKeyBase64: string | undefined,
+  expectedId: string,
+): boolean {
+  const key = String(publicKeyBase64 ?? '').trim();
+  if (!key) return false;
+  let keyBytes: Buffer;
+  try {
+    keyBytes = Buffer.from(key, 'base64');
+  } catch {
+    return false;
+  }
+  if (keyBytes.length === 0) return false;
+  if (deriveExtensionIdFromBytes(keyBytes) !== expectedId.toLowerCase()) {
+    return false;
+  }
+
+  const manifestPath = path.join(extDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) return false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return false;
+    }
+    if (typeof raw.key === 'string' && raw.key.trim().length > 0) {
+      return false;
+    }
+    raw.key = key;
+    fs.writeFileSync(manifestPath, JSON.stringify(raw, null, 2) + '\n', 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,6 +1180,8 @@ export class BrowserExtensionManager {
   private readonly chromiumVersion: string;
   private readonly onChanged?: (items: BrowserExtensionRecord[]) => void;
   private readonly onAllowedRuntimeIdsChanged?: (runtimeIds: Set<string>) => void;
+  private readonly onExtensionDeactivated?: (extensionId: string) => void;
+  private readonly extraDeactivatedListeners = new Set<(extensionId: string) => void>();
   private readonly downloadCrx: (id: string, chromiumVersion: string) => Promise<Buffer>;
   private readonly now: () => string;
 
@@ -1071,6 +1197,7 @@ export class BrowserExtensionManager {
     this.chromiumVersion = (options.chromiumVersion ?? process.versions.chrome ?? '130.0.0.0').trim() || '130.0.0.0';
     this.onChanged = options.onChanged;
     this.onAllowedRuntimeIdsChanged = options.onAllowedRuntimeIdsChanged;
+    this.onExtensionDeactivated = options.onExtensionDeactivated;
     this.downloadCrx =
       options.downloadCrx ??
       ((id, chromeVer) =>
@@ -1183,7 +1310,73 @@ export class BrowserExtensionManager {
   getExtension(id: string): BrowserExtensionRecord | undefined {
     const trimmed = String(id ?? '').trim();
     const rec = this.records.get(trimmed) ?? this.records.get(trimmed.toLowerCase());
-    return rec ? { ...rec } : undefined;
+    if (rec) return { ...rec };
+    // Also allow lookup by runtimeId (used by chrome.sidePanel / chrome.commands IPCs).
+    const lower = trimmed.toLowerCase();
+    for (const candidate of this.records.values()) {
+      if (candidate.runtimeId && candidate.runtimeId.toLowerCase() === lower) {
+        return { ...candidate };
+      }
+    }
+    return undefined;
+  }
+
+  onDeactivated(listener: (extensionId: string) => void): () => void {
+    this.extraDeactivatedListeners.add(listener);
+    return () => {
+      this.extraDeactivatedListeners.delete(listener);
+    };
+  }
+
+  getExtensionCommands(
+    idOrRuntimeId: string,
+  ): Array<{ name: string; description: string; shortcut: string }> {
+    const record = this.getExtension(idOrRuntimeId);
+    if (!record) return [];
+    try {
+      const manifestPath = path.join(record.path, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) return [];
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      const cmds = manifest.commands as Record<string, Record<string, unknown>> | undefined;
+      if (!cmds || typeof cmds !== 'object') return [];
+      const defaultLocale =
+        typeof manifest.default_locale === 'string' ? manifest.default_locale.trim() : undefined;
+      const messages = loadLocaleMessages(record.path, defaultLocale);
+      const out: Array<{ name: string; description: string; shortcut: string }> = [];
+      for (const [name, spec] of Object.entries(cmds)) {
+        if (!spec || typeof spec !== 'object') continue;
+        const suggested = spec.suggested_key as Record<string, unknown> | undefined;
+        const shortcut =
+          (process.platform === 'darwin' && typeof suggested?.mac === 'string'
+            ? suggested.mac
+            : undefined) ??
+          (typeof suggested?.default === 'string' ? suggested.default : '') ??
+          '';
+        out.push({
+          name,
+          description: resolveI18nText(spec.description, messages),
+          shortcut,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  resolvePopupTarget(id: string): { record: BrowserExtensionRecord; url: string } {
+    const record = this.requireRecord(id);
+    if (!record.enabled) {
+      throw new Error(`Extension "${record.name}" is disabled. Enable it in Browser Extensions first.`);
+    }
+    if (!record.defaultPopup) {
+      throw new Error(`Extension "${record.name}" does not define a popup.`);
+    }
+    const effectiveRuntimeId = this.resolveRuntimeId(record);
+    return {
+      record: { ...record },
+      url: `chrome-extension://${effectiveRuntimeId}/${record.defaultPopup}`,
+    };
   }
 
   async installFromWebStore(idOrUrl: string): Promise<BrowserExtensionRecord> {
@@ -1286,6 +1479,7 @@ export class BrowserExtensionManager {
       await this.loadRecordIntoAllSessions(record);
     } else {
       this.unloadRecordFromAllSessions(record);
+      this.notifyExtensionDeactivated(record.id);
     }
 
     this.saveRegistryToDisk();
@@ -1310,6 +1504,7 @@ export class BrowserExtensionManager {
     const record = this.requireRecord(id);
     this.unloadRecordFromAllSessions(record);
     this.records.delete(record.id);
+    this.notifyExtensionDeactivated(record.id);
 
     // Delete managed extracted directory ONLY — NEVER delete a user's external unpacked folder!
     if (record.source !== 'unpacked' && this.isManagedExtensionPath(record.path)) {
@@ -1345,6 +1540,17 @@ export class BrowserExtensionManager {
 
     if (record.defaultPopup) {
       const url = `chrome-extension://${effectiveRuntimeId}/${record.defaultPopup}`;
+      if (opts?.openPopup && !opts.openInTab) {
+        const popup = (await opts.openPopup({ ...record }, url)) || undefined;
+        return {
+          ok: true,
+          id: record.id,
+          name: record.name,
+          action: 'opened_popup',
+          url,
+          ...(popup ? { popup } : {}),
+        };
+      }
       const tabId = opts?.openTabUrl ? (await opts.openTabUrl(url)) || undefined : undefined;
       return {
         ok: true,
@@ -1425,6 +1631,9 @@ export class BrowserExtensionManager {
 
     try {
       extractZipSafely(parsed.zipBuffer, stagingDir, MAX_ZIP_UNCOMPRESSED_BYTES);
+      // Preserve the extension's exact Chrome Web Store ID by injecting the CRX
+      // public key into manifest.json when not already present.
+      injectManifestPublicKeyIfMissing(stagingDir, parsed.publicKeyBase64, extId);
       const manifest = readExtensionManifest(stagingDir);
 
       const existing = this.records.get(extId);
@@ -1472,6 +1681,21 @@ export class BrowserExtensionManager {
         // ignore staging cleanup failure
       }
       throw err;
+    }
+  }
+
+  private notifyExtensionDeactivated(extensionId: string): void {
+    try {
+      this.onExtensionDeactivated?.(extensionId);
+    } catch {
+      // ignore listener errors
+    }
+    for (const listener of this.extraDeactivatedListeners) {
+      try {
+        listener(extensionId);
+      } catch {
+        // ignore listener errors
+      }
     }
   }
 

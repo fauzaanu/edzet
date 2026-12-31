@@ -3,9 +3,40 @@
   import { Globe, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
+  import {
+    hasNativeBrowserBubblesOverlay,
+    type BrowserBubblesOverlayAction,
+    type BrowserBubblesOverlayNode,
+    type BrowserBubblesOverlayState,
+    type DetachedElectronBridge,
+  } from '../core/detachedBridge'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+  import { settings } from '../stores/settings.svelte'
+  import BrowserBubbles from './BrowserBubbles.svelte'
 
-  let { store = browserStore }: { store?: BrowserStore } = $props()
+  let {
+    store = browserStore,
+    compact = false,
+  }: {
+    store?: BrowserStore
+    compact?: boolean
+  } = $props()
+
+  function getElectronBridge(): DetachedElectronBridge | undefined {
+    if (typeof globalThis === 'undefined') return undefined
+    return (globalThis as unknown as { __edzetElectron?: DetachedElectronBridge }).__edzetElectron
+  }
+
+  const nativeBubblesOverlay = hasNativeBrowserBubblesOverlay()
+  const bubblesExpanded = $derived(
+    Boolean(store.activeFile && (compact ? store.sidePaneTrailOpen : store.workspaceTrailOpen)),
+  )
+  let measuredViewportRect = $state.raw<{ x: number; y: number; width: number; height: number }>({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  })
 
   const PRESET_METRICS: Partial<Record<BrowserViewportPreset, { label: string; width: number; height: number }>> = {
     mobile: { label: 'Mobile', width: 390, height: 844 },
@@ -180,7 +211,85 @@
 
   function pushBounds() {
     const rect = measure()
-    if (rect) void store.syncBounds(rect)
+    if (rect) {
+      if (
+        measuredViewportRect.x !== rect.x ||
+        measuredViewportRect.y !== rect.y ||
+        measuredViewportRect.width !== rect.width ||
+        measuredViewportRect.height !== rect.height
+      ) {
+        measuredViewportRect = {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+        }
+      }
+      void store.syncBounds(rect)
+    }
+  }
+
+  function buildBubblesOverlayState(): BrowserBubblesOverlayState {
+    const activeNodeId = store.activeTrailNode?.id ?? null
+    const mapItem = (item: (typeof store.visibleTrailItems)[number]): BrowserBubblesOverlayNode => ({
+      id: item.node.id,
+      parentId: item.node.parentId ?? null,
+      depth: item.depth,
+      title: item.node.title || '',
+      url: item.node.url || '',
+      faviconUrl: store.trailNodeFavicon(item.node) || undefined,
+      childCount: item.children.length,
+      collapsed: store.isTrailNodeCollapsed(item.node.id),
+      active: item.node.id === activeNodeId,
+    })
+    const visible = Boolean(
+      bubblesExpanded &&
+      store.viewportVisible &&
+      !store.overlaySuppressed &&
+      measuredViewportRect.width > 0 &&
+      measuredViewportRect.height > 0,
+    )
+    return {
+      visible,
+      compact,
+      viewportRect: measuredViewportRect,
+      activeNodeId,
+      activeTabId: store.activeTab?.id ?? null,
+      canSavePage: Boolean(store.activeFile),
+      visibleItems: visible ? store.visibleTrailItems.map(mapItem) : [],
+      flatItems: visible ? store.flatTrailItems.map(mapItem) : [],
+      theme: settings.appearance.theme,
+      accentLight: settings.accent.light,
+      accentDark: settings.accent.dark,
+      accentFill: settings.accent.fill,
+      uiFont: settings.uiFontStack,
+    }
+  }
+
+  function handleNativeBubblesAction(action: BrowserBubblesOverlayAction) {
+    switch (action.type) {
+      case 'switch':
+        if (action.nodeId) void store.switchTrailNode(action.nodeId)
+        break
+      case 'toggleCollapse':
+        if (action.nodeId) store.toggleTrailNodeCollapsed(action.nodeId)
+        break
+      case 'expandAncestors':
+        if (action.nodeId) store.expandAncestorsOf(action.nodeId)
+        break
+      case 'addBranch':
+        void store.addNewTrailBranch()
+        break
+      case 'closeNode':
+        if (action.nodeId) void store.closeTrailNode(action.nodeId)
+        break
+      case 'extractNode':
+        if (action.nodeId) void store.extractTrailNode(action.nodeId)
+        break
+      case 'togglePanel':
+        store.toggleTrailPanel(compact ? 'side-pane' : 'workspace')
+        break
+    }
   }
 
   function runFrameMeasure() {
@@ -348,7 +457,31 @@
     window.visualViewport?.addEventListener('resize', scheduleResizeSettle)
     window.visualViewport?.addEventListener('scroll', schedulePushBounds)
 
+    const bridge = getElectronBridge()
+    const unsubBubblesAction =
+      nativeBubblesOverlay && typeof bridge?.onBrowserBubblesAction === 'function'
+        ? bridge.onBrowserBubblesAction(handleNativeBubblesAction)
+        : () => {}
+
     return () => {
+      unsubBubblesAction()
+      if (nativeBubblesOverlay && typeof bridge?.updateBrowserBubblesOverlay === 'function') {
+        void bridge.updateBrowserBubblesOverlay({
+          visible: false,
+          compact,
+          viewportRect: { x: 0, y: 0, width: 0, height: 0 },
+          activeNodeId: null,
+          activeTabId: null,
+          canSavePage: false,
+          visibleItems: [],
+          flatItems: [],
+          theme: settings.appearance.theme,
+          accentLight: settings.accent.light,
+          accentDark: settings.accent.dark,
+          accentFill: settings.accent.fill,
+          uiFont: settings.uiFontStack,
+        })
+      }
       if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
         cancelAnimationFrame(rafId)
         rafId = null
@@ -393,6 +526,15 @@
       store.extensionsPanelOpen, store.activeToolbarBar, store.viewportVisible, store.activeTabId,
       store.viewportPreset, activePreset, store.boundsSyncTick, nativeAnchor]
     schedulePushBounds()
+  })
+
+  // Synchronize the transparent Electron bubblesOverlayView above the active webpage tab.
+  $effect(() => {
+    if (!nativeBubblesOverlay) return
+    const bridge = getElectronBridge()
+    if (typeof bridge?.updateBrowserBubblesOverlay !== 'function') return
+    const snapshot = buildBubblesOverlayState()
+    void bridge.updateBrowserBubblesOverlay(snapshot)
   })
 </script>
 
@@ -477,6 +619,11 @@
         <img class="viewport-backdrop" src={backdropUrl} alt="" aria-hidden="true" />
       {/if}
     </div>
+  {/if}
+  {#if !nativeBubblesOverlay && bubblesExpanded}
+    {#key store.activeFile?.id}
+      <BrowserBubbles {store} {compact} onchange={schedulePushBounds} />
+    {/key}
   {/if}
 </div>
 

@@ -13,12 +13,13 @@
   import type { CenterSplitOrientation } from '../stores/layout.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
+  import BrowserExtensionPopupPane from './BrowserExtensionPopupPane.svelte'
   import BrowserExtensionsPanel from './BrowserExtensionsPanel.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
-  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
+  import { browserExtensions } from '../stores/browserExtensions.svelte'
 
   let {
     store = browserStore,
@@ -57,7 +58,12 @@
   let paneEl: HTMLElement | undefined
   let width = $state(0)
   const stacked = $derived(width > 0 && width < 440)
+  const extensionPopupOpen = $derived(browserExtensions.popupState.open)
   let toolbar = $state<{ focusAddressBar?: () => void }>()
+  $effect(() => {
+    void extensionPopupOpen
+    untrack(() => store.requestBoundsSync())
+  })
   let dragging = $state(false)
   let activeDrag: {
     pointerId: number
@@ -320,12 +326,10 @@
         </section>
       {/if}
       <div class="browser-stage" class:stacked>
-        {#if store.sidePaneTrailOpen}
-          {#key store.activeFile.id}
-            <BrowserSidebar {store} {stacked} compact />
-          {/key}
+        <BrowserViewport {store} compact />
+        {#if extensionPopupOpen}
+          <BrowserExtensionPopupPane browser={store} compact />
         {/if}
-        <BrowserViewport {store} />
       </div>
     {/if}
   </div>

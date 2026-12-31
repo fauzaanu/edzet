@@ -25,6 +25,18 @@ export interface BrowserExtensionRecord {
   installedAt: string
 }
 
+export interface ExtensionPopupState {
+  open: boolean
+  extensionId?: string
+  name?: string
+  iconDataUrl?: string
+  url?: string
+}
+
+export interface TriggerBrowserExtensionOptions {
+  openInTab?: boolean
+}
+
 export interface TriggerBrowserExtensionResult {
   ok: boolean
   id: string
@@ -32,6 +44,47 @@ export interface TriggerBrowserExtensionResult {
   action: 'opened_popup' | 'opened_options' | 'triggered'
   url?: string
   tabId?: string
+  popup?: ExtensionPopupState
+}
+
+export interface BrowserBubblesOverlayNode {
+  id: string
+  parentId?: string | null
+  depth: number
+  title: string
+  url: string
+  faviconUrl?: string
+  childCount: number
+  collapsed: boolean
+  active: boolean
+}
+
+export interface BrowserBubblesOverlayState {
+  visible: boolean
+  compact: boolean
+  viewportRect: { x: number; y: number; width: number; height: number }
+  activeNodeId: string | null
+  activeTabId: string | null
+  canSavePage: boolean
+  visibleItems: BrowserBubblesOverlayNode[]
+  flatItems: BrowserBubblesOverlayNode[]
+  theme: string
+  accentLight: string
+  accentDark: string
+  accentFill: string
+  uiFont: string
+}
+
+export interface BrowserBubblesOverlayAction {
+  type:
+    | 'switch'
+    | 'toggleCollapse'
+    | 'expandAncestors'
+    | 'addBranch'
+    | 'closeNode'
+    | 'extractNode'
+    | 'togglePanel'
+  nodeId?: string
 }
 
 export interface RemoveBrowserExtensionResult {
@@ -64,9 +117,33 @@ export interface DetachedElectronBridge {
   setBrowserExtensionEnabled?: (id: string, enabled: boolean) => Promise<BrowserExtensionRecord>
   setBrowserExtensionAllowAiChat?: (id: string, allow: boolean) => Promise<BrowserExtensionRecord>
   removeBrowserExtension?: (id: string) => Promise<RemoveBrowserExtensionResult>
-  triggerBrowserExtension?: (id: string) => Promise<TriggerBrowserExtensionResult>
+  triggerBrowserExtension?: (
+    id: string,
+    options?: TriggerBrowserExtensionOptions,
+  ) => Promise<TriggerBrowserExtensionResult>
   openBrowserExtensionOptions?: (id: string) => Promise<OpenBrowserExtensionOptionsResult>
   onBrowserExtensionsChanged?: (cb: (items: BrowserExtensionRecord[]) => void) => () => void
+  openBrowserExtensionPopup?: (extensionId: string) => Promise<ExtensionPopupState>
+  setBrowserExtensionPopupBounds?: (rect: {
+    x: number
+    y: number
+    width: number
+    height: number
+  }) => Promise<void>
+  closeBrowserExtensionPopup?: () => Promise<{ ok: boolean }>
+  getBrowserExtensionPopupState?: () => Promise<ExtensionPopupState>
+  onBrowserExtensionPopupChanged?: (cb: (state: ExtensionPopupState) => void) => () => void
+  updateBrowserBubblesOverlay?: (state: BrowserBubblesOverlayState) => Promise<void>
+  setBrowserBubblesOverlayBounds?: (rect: {
+    x: number
+    y: number
+    width: number
+    height: number
+  }) => Promise<void>
+  browserBubblesOverlayReady?: () => Promise<void>
+  sendBrowserBubblesAction?: (action: BrowserBubblesOverlayAction) => Promise<void>
+  onBrowserBubblesState?: (cb: (state: BrowserBubblesOverlayState) => void) => () => void
+  onBrowserBubblesAction?: (cb: (action: BrowserBubblesOverlayAction) => void) => () => void
 }
 
 const CHANNEL_NAME = 'edzet:detached-panels'
@@ -87,6 +164,20 @@ export function isMacPlatform(): boolean {
 
 export function hasDetachedWindowBridge(): boolean {
   return typeof getBridge()?.openDetachedPanel === 'function'
+}
+
+export function hasNativeBrowserBubblesOverlay(): boolean {
+  return typeof getBridge()?.updateBrowserBubblesOverlay === 'function'
+}
+
+export function getBrowserBubblesOverlayParam(
+  search = typeof location !== 'undefined' ? location.search : '',
+): boolean {
+  try {
+    return new URLSearchParams(search).get('browserBubblesOverlay') === '1'
+  } catch {
+    return false
+  }
 }
 
 /** Parses and strictly validates `?detachedPanel=<panelId>` from location.search. */
