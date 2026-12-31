@@ -1,4 +1,4 @@
-// Reuse the platform list so the main download always points to a listed installer.
+// Link to a listed installer or the Linux build instructions.
 const ua = navigator.userAgent
 const platform = /Android|iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   ? null : /Mac/.test(ua) ? 'macos' : /Win/.test(ua) ? 'windows' : /Linux/.test(ua) ? 'linux' : null
@@ -7,6 +7,12 @@ if (!platform) {
   download.href = '#download'
   download.removeAttribute('title')
   download.textContent = 'Download Edzet'
+} else if (platform === 'linux') {
+  document.querySelector('[data-os="linux"]').classList.add('is-you')
+  for (const link of [download, document.querySelector('.nav-cta')]) {
+    link.href = '#download'
+    link.textContent = 'Build for Linux'
+  }
 } else {
   const group = document.querySelector(`[data-os="${platform}"]`)
   group.classList.add('is-you')
@@ -22,6 +28,25 @@ if (!platform) {
       if (architecture === 'arm') chooseInstaller(1)
     }).catch(() => {}) // The default installer is also available in the platform list.
   }
+}
+
+const copyLinux = document.querySelector('[data-copy-linux]')
+if (copyLinux) {
+  const command = document.getElementById('linux-command')
+  const label = copyLinux.querySelector('span')
+  let reset
+  copyLinux.hidden = false
+  copyLinux.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(command.textContent)
+      label.textContent = 'Copied'
+    } catch {
+      window.getSelection().selectAllChildren(command)
+      label.textContent = 'Selected'
+    }
+    clearTimeout(reset)
+    reset = setTimeout(() => { label.textContent = 'Copy' }, 1800)
+  })
 }
 
 // Measure the stationary wrapper so the tilt never feeds back into scroll progress.
@@ -116,8 +141,6 @@ if (pair) {
   const back = pair.querySelector('[data-back]')
   const forward = pair.querySelector('[data-forward]')
   const nodes = pair.querySelectorAll('[data-node]')
-  const active = pair.querySelector('[data-active-node]')
-  const marker = pair.querySelector('.tok-active')
   const address = pair.querySelector('.trail-address span')
   const visits = Array.from(nodes, node => node.dataset.node)
   const pages = pair.querySelector('.trail-pages')
@@ -129,7 +152,7 @@ if (pair) {
   const menu = pair.querySelector('#trail-tools')
   const pin = pair.querySelector('[data-pin]')
   const note = pair.querySelector('#trail-note')
-  let position = visits.indexOf(active.textContent)
+  let position = visits.indexOf(pair.querySelector('[data-node][aria-current]').dataset.node)
 
   function filterPages() {
     const term = filter.value.trim().toLowerCase()
@@ -160,15 +183,13 @@ if (pair) {
     openPanel()
     position = index
     const id = visits[index]
-    const line = pair.querySelector(`[data-line="${id}"]`)
-    const url = line.querySelector('.tok-url').textContent.slice(1, -1)
+    const url = pair.querySelector(`[data-node="${id}"]`).dataset.url
     address.textContent = url.replace(/^https:\/\/www\./, '')
     pair.querySelector('[aria-current]').removeAttribute('aria-current')
     pair.querySelector(`[data-node="${id}"]`).setAttribute('aria-current', 'page')
     pair.querySelector('[data-page]:not([hidden])').hidden = true
     pair.querySelector(`[data-page="${id}"]`).hidden = false
-    active.textContent = id
-    line.append(marker)
+    pair.dispatchEvent(new Event('trailchange'))
     back.disabled = index === 0
     forward.disabled = index === visits.length - 1
     showNote(true)
@@ -239,7 +260,7 @@ if (pair) {
     }
   })
   function constrainPages() {
-    if (pages.hidden) return
+    if (pages.hidden || !pages.offsetWidth) return
     const surface = pages.parentElement
     pages.style.left = Math.max(8, Math.min(pages.offsetLeft, surface.clientWidth - pages.offsetWidth - 8)) + 'px'
     pages.style.top = Math.max(8, Math.min(pages.offsetTop, surface.clientHeight - pages.offsetHeight - 8)) + 'px'
