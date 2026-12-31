@@ -9,7 +9,7 @@
   import { defaultRate, exportRequest, fileSize, formats, modes, savings, type Quality } from './export'
   import type { CanvasSpec, ExportEstimate, ExportFormat, ExportRequest, TakeMeta } from './types'
 
-  let { meta, aspect, onclose }: { meta: TakeMeta; aspect: CanvasSpec['aspectRatio']; onclose: () => void } = $props()
+  let { meta, aspect, onclose, outroMs = 0 }: { meta: TakeMeta; outroMs?:number; aspect: CanvasSpec['aspectRatio']; onclose: () => void } = $props()
   const caps = $derived(store.capabilities)
   const ffmpeg = $derived(!!caps?.ffmpegAvailable)
   let format = $state<ExportFormat>('mp4')
@@ -113,7 +113,7 @@
           </div>
           <div class="stats">
             <span><Monitor size={14}/>{estimate.outWidth}×{estimate.outHeight} · {estimate.fps} fps</span>
-            <span><Timer size={14}/>{clock(estimate.durationMs)} trimmed</span>
+            <span><Timer size={14}/>{clock(estimate.durationMs)} {outroMs ? 'incl. '+(outroMs/1000).toFixed(1)+'s outro' : 'trimmed'}</span>
             <span>{(estimate.videoKbps + estimate.audioKbps).toLocaleString()} kbps</span>
           </div>
         {:else}

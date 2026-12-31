@@ -23,12 +23,19 @@ export function evaluateCamera(frames: CameraKeyframe[], time: number): CameraKe
     return [left, top, clamp(w, .05, 1 - left), clamp(h, .05, 1 - top)]
   }
   const split = previous.splitTopRect && previous.splitBottomRect
+  // Metal eases into and out of a manual crop against the full source when
+  // the adjacent keyframe has no crop (including landscape and Fit).
+  const full: Rect = [0,0,1,1]
+  const entering = current.pane === 'custom'
+  const leaving = previous.pane === 'custom' && !current.cropRect && !current.splitTopRect && u < 1
   return {
-    srcTimeMs: time, easeMs: 0, pane: current.pane,
+    srcTimeMs: time, easeMs: 0, pane: leaving ? 'custom' : current.pane,
     zoom: mix(clamp(previous.zoom, 1, 4), clamp(current.zoom, 1, 4)),
     cx: mix(clamp(previous.cx, 0, 1), clamp(current.cx, 0, 1)),
     cy: mix(clamp(previous.cy, 0, 1), clamp(current.cy, 0, 1)),
-    cropRect: rect(previous.cropRect, current.cropRect),
+    focusKind:current.focusKind,
+    focusRect:rect(previous.focusRect, current.focusRect),
+    cropRect: rect(previous.cropRect ?? (entering ? full : undefined), leaving ? full : current.cropRect),
     splitTopRect: rect(split && previous.splitTopRect, current.splitTopRect),
     splitBottomRect: rect(split && previous.splitBottomRect, current.splitBottomRect),
   }
@@ -44,11 +51,11 @@ export interface Card {
 
 // Core Image uses bottom-left origins. Round in output pixels before converting
 // back to DOM coordinates, including the bottom anchor on the lower card.
-export function cameraCards(canvas: CanvasSpec, frame: CameraKeyframe, srcW: number, srcH: number, outW: number, outH: number): Card[] {
+export function cameraCards(canvas: CanvasSpec, frame: CameraKeyframe, srcW: number, srcH: number, outW: number, outH: number, customCropRect?: Rect): Card[] {
   const vertical = canvas.aspectRatio === '9:16' && canvas.verticalFraming !== 'fit'
   const padX = outW * canvas.paddingPct, padY = outH * canvas.paddingPct
   const w = Math.max(16, outW - 2 * padX), h = Math.max(16, outH - 2 * padY)
-  if (vertical && frame.splitTopRect && frame.splitBottomRect) {
+  if (!customCropRect && vertical && frame.splitTopRect && frame.splitBottomRect) {
     const gap = Math.max(12, Math.round(outH * .018))
     const ratio = canvas.splitRatio && canvas.splitRatio >= .3 && canvas.splitRatio <= .75 ? canvas.splitRatio : .58
     const top = Math.round((h - gap) * ratio), bottom = Math.max(16, h - gap - top)
@@ -79,7 +86,8 @@ export function cameraCards(canvas: CanvasSpec, frame: CameraKeyframe, srcW: num
     return [topCard, bottomCard]
   }
   let source: Rect = [0, 0, 1, 1]
-  if (vertical && frame.cropRect) source = frame.cropRect
+  if (customCropRect) source = customCropRect
+  else if ((vertical || frame.pane === 'custom') && frame.cropRect) source = frame.cropRect
   else if (vertical && (canvas.verticalFraming ?? 'auto-follow') === 'auto-follow') {
     const sw = Math.min(1, srcH * w / h / srcW) / frame.zoom
     const sh = Math.min(1, srcW * h / w / srcH) / frame.zoom

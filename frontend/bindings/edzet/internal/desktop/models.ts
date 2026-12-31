@@ -168,6 +168,7 @@ export interface BrowserSettings {
     "defaultZoom": number;
     "defaultAppearance": string;
     "defaultViewportPreset": string;
+    "defaultAgentViewport": string;
     "aiAccessEnabled": boolean;
     "hideAnnotationPins": boolean;
 }
@@ -181,6 +182,7 @@ export interface BrowserSettingsPatch {
     "defaultZoom"?: number | null;
     "defaultAppearance"?: string | null;
     "defaultViewportPreset"?: string | null;
+    "defaultAgentViewport"?: string | null;
     "aiAccessEnabled"?: boolean | null;
     "hideAnnotationPins"?: boolean | null;
 }

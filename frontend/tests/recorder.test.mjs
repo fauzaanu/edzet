@@ -427,3 +427,83 @@ test('Recorder v2 routes estimates and scans through the same typed recorder tra
     else globalThis.window = prevWindow
   }
 })
+
+test('floatable clamps, snaps, avoids native views and restores its pinned location', async () => {
+  const { placeDock, readPosition, savePosition } = await server.ssrLoadModule('/src/lib/components/floatable.ts')
+  const view = { width:1000, height:600 }, dock = { width:360, height:40 }
+  assert.deepEqual(placeDock(view,dock,[],{ x:-10,y:702 }), { x:0,y:560 })
+  assert.deepEqual(placeDock(view,dock,[],{ x:332,y:545 },true), { x:320,y:548 })
+  assert.deepEqual(placeDock(view,dock,[],{ x:635,y:3 },true), { x:628,y:12 })
+  const native = { left:0,right:1000,top:44,bottom:600 }
+  assert.ok(placeDock(view,dock,[native],{ x:255,y:150 }).y + dock.height <= native.top)
+  const map = new Map()
+  const storage = { getItem:k=>map.get(k), setItem:(k,v)=>map.set(k,v), removeItem:k=>map.delete(k) }
+  const point = { x:124, y:99 }
+  savePosition(storage,point)
+  assert.deepEqual(readPosition(storage),point)
+  savePosition(storage)
+  assert.equal(readPosition(storage),undefined)
+  map.set('edzet.floatables.pos.v1','{"x":null,"y":2}')
+  assert.equal(readPosition(storage),undefined)
+})
+
+test('manual crops supersede every camera mode and preserve source coordinates', async () => {
+  const { cameraCards, evaluateCamera } = await server.ssrLoadModule('/src/lib/recorder/camera.ts')
+  const custom = [.22,.13,.41,.55]
+  const frame = { splitTopRect:[0,0,.5,1], splitBottomRect:[.5,0,.5,1], cropRect:[.3,0,.4,1] }
+  for (const aspectRatio of ['16:9','9:16','1:1','4:3']) {
+    const [w,h] = aspectRatio.split(':').map(n => Number(n)*120)
+    for (const verticalFraming of ['fit','auto-follow','pane-director','split-stack']) {
+      const cards = cameraCards({ aspectRatio,verticalFraming,paddingPct:.05 },frame,1920,1080,w,h,custom)
+      assert.equal(cards.length,1)
+      assert.deepEqual(cards[0].source,custom)
+      assert.ok(cards[0].height <= h*.9 && cards[0].width <= w*.9)
+    }
+  }
+  const base = { srcTimeMs:0, zoom:1, cx:.5, cy:.5, easeMs:200, focusRect:[.1,.2,.4,.5] }
+  const manual = { ...base, srcTimeMs:1000, pane:'custom', cropRect:[.2,.2,.6,.6] }
+  for (const time of [1100,2100]) {
+    const transition = evaluateCamera([base,manual,{ ...base, srcTimeMs:2000 }],time)
+    const [card] = cameraCards({ aspectRatio:'16:9', paddingPct:0 },transition,1920,1080,1920,1080)
+    assert.deepEqual(card.source,[.1,.1,.8,.8])
+  }
+  const mid = evaluateCamera([base,{ ...base, srcTimeMs:1000, focusKind:'composer', focusRect:[.3,.2,.4,.5] }],1100)
+  assert.equal(mid.focusKind,'composer')
+  assert.deepEqual(mid.focusRect,[.2,.2,.4,.5])
+})
+
+test('all crop handles stay inside the source and respect the output aspect lock', async () => {
+  const { handles,resizeCrop } = await server.ssrLoadModule('/src/lib/recorder/crop.ts')
+  assert.equal(handles.length,8)
+  for (const handle of [...handles,'move']) {
+    for (const offset of [-1,-.1,.1,1]) {
+      const [x,y,w,h] = resizeCrop([.3,.2,.3,.6],handle,offset,-offset,.5)
+      assert.ok(x >= 0 && y >= 0 && x+w <= 1 && y+h <= 1)
+      assert.ok(w >= .12 && h >= .12)
+      assert.ok(Math.abs(w/h-.5) < .00001)
+    }
+  }
+})
+
+test('end cards normalize defaults, honor hidden subtitles and append unscaled time after cuts', async () => {
+  const { normalizeOutro,outroDuration,outputTime,dissolve } = await server.ssrLoadModule('/src/lib/recorder/outro.ts')
+  assert.equal(outroDuration(null),0)
+  assert.equal(outroDuration({ enabled:false,durationMs:3000 }),0)
+  assert.deepEqual(normalizeOutro({ enabled:true }),{
+    enabled:true, variant:'emerald-bloom', durationMs:2400, title:'Made with Edzet', subtitle:'edzet.com', theme:'backdrop',
+  })
+  assert.equal(normalizeOutro({ enabled:true,subtitle:'' }).subtitle,'')
+  assert.equal(outroDuration({ enabled:true,durationMs:999 }),1500)
+  assert.equal(outroDuration({ enabled:true,durationMs:7000 }),4000)
+  const segments = [
+    { action:'keep',srcStartMs:0,srcEndMs:1200 },
+    { action:'speed',speed:4,srcStartMs:1200,srcEndMs:5200 },
+    { action:'cut',srcStartMs:5200,srcEndMs:6000 },
+  ]
+  assert.equal(outputTime(segments,6000,6000,2400),2200)
+  assert.equal(outputTime(segments,6000,6450,2400),2650)
+  assert.equal(outputTime(segments,6000,8500,2400),4600)
+  assert.equal(dissolve(0),0)
+  assert.equal(dissolve(140),.875)
+  assert.equal(dissolve(280),1)
+})

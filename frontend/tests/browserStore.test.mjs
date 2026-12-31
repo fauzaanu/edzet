@@ -2407,3 +2407,21 @@ test('syncBounds snaps sub-pixel DOMRect inward, start() hides viewport eagerly,
   while (visResolvers.length) visResolvers.shift()()
   stop()
 })
+
+test('agent viewport hydrates, persists independently of current tabs, and follows browser:settings', async () => {
+  const bridge = createFakeBridge({ settings:{ defaultAgentViewport:'tablet' }, tabs:[makeTab('existing')] })
+  const store = new BrowserStore(bridge)
+  assert.equal(store.defaultAgentViewport, 'desktop')
+  const stop = store.start()
+  try {
+    await store.refreshSettings()
+    assert.equal(store.defaultAgentViewport, 'tablet')
+    await store.setDefaultAgentViewport('mobile')
+    assert.deepEqual(bridge.calls.find(([name]) => name === 'updateSettings'), ['updateSettings', { defaultAgentViewport:'mobile' }])
+    assert.equal(store.defaultAgentViewport, 'mobile')
+    for (const fn of bridge.listeners.settings) fn({ ...store.settings, defaultAgentViewport:'desktop' })
+    assert.equal(store.defaultAgentViewport, 'desktop')
+    assert.equal(store.activeTab.viewportPreset, 'responsive')
+    assert.equal(store.settings.defaultViewportPreset, 'responsive')
+  } finally { stop() }
+})

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton } from '../ui'
+  import { Button, IconButton, Select } from '../ui'
   import {
     Maximize2,
     Monitor,
@@ -16,6 +16,7 @@
     MAX_BROWSER_ZOOM,
     MIN_BROWSER_ZOOM,
     type BrowserAppearance,
+    type BrowserSettings,
     type BrowserViewportPreset,
   } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
@@ -145,6 +146,15 @@
         {/each}
       </div>
     </div>
+    <div class="bar-group">
+      <span class="group-label">Agent default</span>
+      <Select label="Agent browser default" size="sm" value={store.defaultAgentViewport}
+        onchange={event => void store.setDefaultAgentViewport(event.currentTarget.value as BrowserSettings['defaultAgentViewport'])}>
+        <option value="desktop">Desktop</option>
+        <option value="tablet">Tablet 768px</option>
+        <option value="mobile">Mobile 390px</option>
+      </Select>
+    </div>
   </div>
 
   <div class="bar-tail">
@@ -257,6 +267,8 @@
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
+
+  .bar-group :global(.ui-select) { inline-size:122px; min-block-size:26px; font-size:var(--fs-11) }
 
   .bar-tail {
     flex: none;

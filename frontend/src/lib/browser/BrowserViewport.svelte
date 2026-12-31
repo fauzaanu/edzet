@@ -224,6 +224,7 @@
           width: rect.width,
           height: rect.height,
         }
+        window.dispatchEvent(new Event('edzet:browser-bounds'))
       }
       void store.syncBounds(rect)
     }

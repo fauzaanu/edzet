@@ -5,10 +5,12 @@
   import { Download, Mic, Monitor, ScreenShare, Trash2, PanelRightOpen } from '@lucide/svelte'
   import PreviewStage, { paint, clock } from './PreviewStage.svelte'
   import ExportStudio from './ExportStudio.svelte'
+  import EndCard from './EndCard.svelte'
+  import { outroDuration } from './outro'
   import VerticalFraming from './VerticalFraming.svelte'
   import TimelineTrack from './TimelineTrack.svelte'
   import { recorderStore as store } from './store.svelte'
-  import { BACKGROUND_PRESETS, type AutoTrimOptions, type CutSegment, type CutsSpec, type CanvasSpec } from './types'
+  import { BACKGROUND_PRESETS, type AutoTrimOptions, type CutSegment, type CutsSpec, type CanvasSpec, type Rect } from './types'
 
   // Shared lazy host-tab contract. Only Browser uses the docking callback.
   let { onopensidebar }: { onswitchtosidepane?: () => void; onopensidebar?: () => void } = $props()
@@ -20,6 +22,15 @@
   let preview = $state<PreviewStage>()
   let time = $state(0)
   let draft = $state<CutsSpec>()
+  let cropping = $state(false)
+  let showFocus = $state(false)
+  const selected = $derived(draft?.segments.find(s => time >= s.srcStartMs && time < s.srcEndMs) ??
+    (time === take?.meta.durationMediaMs && !outroDuration(draft?.canvas.outro) ? draft?.segments.at(-1) : undefined))
+  function editCrop() { void preview?.editCrop() }
+  function applyCrop(customCropRect?:Rect) {
+    if (!draft || !selected) return
+    edit(draft.segments.map(s => s === selected ? { ...s, customCropRect } : s))
+  }
   let confirmDelete = $state(false)
   let locked = $state(false)
   let exporting = $state(false)
@@ -45,11 +56,15 @@
     untrack(() => {
       void flush()
       time = 0
+      cropping = false
       exporting = false
       queuedTrim = undefined
       confirmDelete = false
       const unsaved = current && store.draftFor(current.meta.takeId)
       draft = current ? $state.snapshot(unsaved?.snapshot ?? current.cuts) : undefined
+      // Go omits a cleared subtitle from an otherwise normalized saved spec.
+      const outro = draft?.canvas.outro
+      if (outro?.variant && outro.theme && outro.durationMs && outro.subtitle === undefined) outro.subtitle = ''
       failed = false
       trackSave(unsaved?.saved ?? Promise.resolve(true))
     })
@@ -102,9 +117,11 @@
   }
 
   function camera() {
+    if (!draft) return
+    const aspect = draft.canvas.aspectRatio
     const mode = draft?.canvas.verticalFraming ?? 'auto-follow'
     void afterSave(async id => {
-      const frames = await store.generateCamera(id, '9:16', mode)
+      const frames = await store.generateCamera(id, aspect, mode)
       if (frames && draft?.takeId === id) draft.camera = frames
     })
   }
@@ -113,7 +130,7 @@
     if (!draft) return
     Object.assign(draft.canvas, patch)
     changed()
-    if (rebuild && draft.canvas.aspectRatio === '9:16') camera()
+    if (rebuild && (draft.canvas.aspectRatio === '9:16' || patch.aspectRatio)) camera()
   }
 
   function framing(aspectRatio: CanvasSpec['aspectRatio']) {
@@ -123,10 +140,11 @@
   function edit(segments: CutSegment[]) {
     if (!draft) return
     const previous = draft.segments
-    const rebuild = previous.some(s => s.paneOverride) || segments.some(s => s.paneOverride)
+    const overrides = (s:CutSegment) => s.customCropRect || (draft?.canvas.aspectRatio === '9:16' && s.paneOverride)
+    const rebuild = previous.some(overrides) || segments.some(overrides)
     draft.segments = segments
     changed()
-    if (rebuild && draft.canvas.aspectRatio === '9:16') {
+    if (rebuild) {
       if (draft.canvas.verticalFraming === 'fit' && segments.some((s, i) => s.paneOverride && s.paneOverride !== previous[i]?.paneOverride)) {
         draft.canvas.verticalFraming = 'pane-director'
       }
@@ -199,11 +217,7 @@
     </div>
   {/if}
   {#if store.state.warning}<div class="notice" role="status">{store.state.warning}</div>{/if}
-  {#if phase === 'recording' || phase === 'paused'}
-    <div class="notice" role="status">
-      <span>{store.stopping ? 'Stopping recording…' : 'Recording in progress — use the Screen Recorder sidebar to stop.'}</span>
-    </div>
-  {:else if phase === 'finalizing' || store.starting || store.stopping}
+  {#if phase === 'finalizing' || store.starting || store.stopping}
     <div class="notice" role="status">{store.starting ? 'Starting…' : store.stopping ? 'Stopping…' : 'Saving recording…'}</div>
   {/if}
   {#if take && draft && draft.takeId === take.meta.takeId}
@@ -213,7 +227,7 @@
     {@const audio = draft.audio}
     {@const gradient = bg.kind === 'gradient'}
     <PanelFrame/>
-    <header class="ui-header" inert={locked}>
+    <header class="ui-header" inert={locked || cropping}>
       <div class="picker">
         <Select aria-label="Take" dir="auto" value={meta.takeId}
           onchange={e => { const id = e.currentTarget.value; e.currentTarget.value = meta.takeId; void afterSave(() => store.selectTake(id)) }}>
@@ -237,13 +251,13 @@
       </Button>
     </header>
     {#if exporting}
-      <ExportStudio {meta} aspect={canvas.aspectRatio} onclose={() => exporting = false}/>
+      <ExportStudio {meta} aspect={canvas.aspectRatio} outroMs={outroDuration(canvas.outro)} onclose={() => exporting = false}/>
     {/if}
     <div class="body">
       <div class="editor" inert={locked && !applying}>
         {#key meta.takeId}
-          <PreviewStage bind:this={preview} {take} cuts={draft} bind:time />
-          <TimelineTrack segments={draft.segments} markers={take.markers} duration={meta.durationMediaMs} {time}
+          <PreviewStage bind:this={preview} {take} cuts={draft} bind:time {selected} {showFocus} bind:cropping oncrop={applyCrop}/>
+          <TimelineTrack outroMs={outroDuration(canvas.outro)} {cropping} {editCrop} segments={draft.segments} markers={take.markers} duration={meta.durationMediaMs} {time}
             takeId={draft.takeId} portrait={canvas.aspectRatio === '9:16'} available={!!store.capabilities?.ffmpegAvailable}
             fit={canvas.verticalFraming === 'fit'} seek={ms => preview?.seek(ms)} {applying} {edit} {trim}/>
         {/key}
@@ -261,14 +275,15 @@
             {:else if job.status === 'failed'}{job.error || 'Export failed.'}{/if}
           </section>
         {/if}
-        <div inert={locked}>
+        <div inert={locked || cropping}>
           <section>
             <strong>Frame &amp; Aspect</strong>
             <SegmentedControl label="Aspect ratio" value={canvas.aspectRatio} onchange={framing}
               options={(['16:9','9:16','1:1','4:3'] as const).map(id => ({ id, label:id }))}/>
-            <Disclosure open={canvas.aspectRatio === '9:16'} gap="12px">
-              <VerticalFraming {canvas} frames={draft.camera} {time} update={updateCanvas} regenerate={camera}/>
-            </Disclosure>
+            <VerticalFraming {canvas} frames={draft.camera} {time} {selected} {editCrop} bind:showFocus update={updateCanvas} regenerate={camera}/>
+          </section>
+          <section>
+            <EndCard {canvas} update={outro => updateCanvas({ outro },false)} preview={() => preview?.previewOutro()}/>
           </section>
           <section>
             <strong>Background</strong>

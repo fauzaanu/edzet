@@ -3315,7 +3315,6 @@
                   {@const isBrowserHostTab = hostWorkspaceTab.key === BROWSER_TAB_KEY || hostWorkspaceTab.key === BROWSER_TAB_MODE}
                   {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} layoutOptions={isBrowserHostTab ? browserWorkspaceLayoutOptions() : undefined} onlayoutaction={isBrowserHostTab ? runBrowserWorkspaceLayoutAction : undefined} onclose={isBrowserHostTab ? () => void closeMainDocument() : undefined} /></div>{/if}
                 {/if}
-                {#if studioView || pluginTab}{@render agentActivity()}{/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div
                   class="canvas-workspace"
@@ -3360,7 +3359,6 @@
                           </div>
                         </header>
                       {/if}
-                      {@render agentActivity()}
                     {/if}
                     {#if fileEditors.active}
                       {#key fileEditors.active}
@@ -3829,12 +3827,10 @@
     </nav>
   {/snippet}
 
-  {#snippet agentActivity()}
-    <WorkingAgentIndicator projectId={studio.projectId}
-      projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
-      documentName={id => studio.documents.find(doc => doc.id === id)?.title}
-      onfocusagent={focusAgent} />
-  {/snippet}
+  <WorkingAgentIndicator projectId={studio.projectId}
+    projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
+    documentName={id => studio.documents.find(doc => doc.id === id)?.title}
+    onfocusagent={focusAgent} />
 
   {#snippet projectFiles()}
     <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => {
@@ -4371,7 +4367,6 @@
   .safe-mode { position: absolute; z-index: var(--z-rail); inset-block-start: 12px; inset-inline: 12px; margin-inline: auto; inline-size: fit-content;
     display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px)); padding-block: 5px; padding-inline: 10px 6px;
     border-radius: var(--ui-popup-radius); background: var(--surface); box-shadow: var(--raise-1); font-size: var(--fs-13); }
-  .canvas-stage:has(.canvas-primary :global(.agent-space)) .safe-mode { inset-block-start: calc(var(--h-workspace-header) + 62px); }
   .safe-mode :global(svg) { flex: none; }
   .safe-mode-label { flex: none; font-weight: 600; }
   .safe-mode-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

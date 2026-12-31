@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input, Select, Switch } from '../ui'
+  import { Button, Input, SegmentedControl, Select, Switch } from '../ui'
   import { onMount } from 'svelte'
   import {
     Bot,
@@ -283,6 +283,14 @@
         onchange={aiAccessEnabled => void store.updateSettings({ aiAccessEnabled })} />
     </div>
 
+    <div class="agent-viewport">
+      <span class="toggle-title">Agent browser default</span>
+      <p class="helper tight">Viewport size used when AI opens a new browser tab. Mobile 390px fits 9:16 vertical recordings.</p>
+      <SegmentedControl label="Agent browser default" value={store.defaultAgentViewport}
+        options={[{ id:'desktop', label:'Desktop' }, { id:'tablet', label:'Tablet 768px' }, { id:'mobile', label:'Mobile 390px' }]}
+        onchange={value => void store.setDefaultAgentViewport(value)}/>
+    </div>
+
     <div class="security-note">
       <p>
         <strong>Shared browsing:</strong> You and AI share the browser seamlessly with no tab locking. Turn off <strong>Allow AI browser access</strong> above anytime to disable all AI browser actions.
@@ -295,6 +303,11 @@
 </div>
 
 <style>
+  .agent-viewport { display:grid; justify-items:start; gap:calc(var(--ui-row-gap) + 3px); min-inline-size:0; container-type:inline-size }
+  .agent-viewport :global(.ui-choices) { max-inline-size:100% }
+  @container (max-width:360px) {
+    .agent-viewport :global(.ui-choices button) { padding-inline:5px; font-size:var(--fs-11) }
+  }
   .browser-settings {
     display: grid;
     gap: 22px;

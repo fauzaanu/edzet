@@ -1,13 +1,14 @@
 <script lang="ts">
   import { Button, Select, Slider } from '../ui'
   import Disclosure from '../ui/Disclosure.svelte'
-  import { Flag, Scissors, WandSparkles, RotateCcw, SlidersHorizontal } from '@lucide/svelte'
+  import { Crop, Flag, Scissors, WandSparkles, RotateCcw, SlidersHorizontal } from '@lucide/svelte'
   import TrimRulesPanel from './TrimRulesPanel.svelte'
   import { presets, presetRules, segmentLabel, speeds, trimOptions, type TrimRules } from './trim'
   import { clock } from './PreviewStage.svelte'
   import type { AutoTrimOptions, CutSegment, Marker, TrimPreset } from './types'
 
-  let { segments, markers, duration, time, seek, edit, trim, takeId, portrait, fit, available, applying }: {
+  let { segments, markers, duration, time, seek, edit, trim, takeId, portrait, fit, available, applying, cropping, editCrop, outroMs }: {
+    cropping:boolean; editCrop:()=>void; outroMs:number
     takeId: string; portrait: boolean; fit: boolean; available: boolean; applying: boolean
     segments: CutSegment[]; markers: Marker[]; duration: number; time: number
     seek: (ms: number) => void; edit: (segments: CutSegment[]) => void; trim: (options: AutoTrimOptions) => void
@@ -35,10 +36,11 @@
       customized = false
     }
   }
+  const endTime = $derived(duration + outroMs)
   const index = $derived.by(() => {
     const i = segments.findIndex(s => time >= s.srcStartMs && time < s.srcEndMs)
     if (i >= 0) return i
-    return segments.length > 0 && time >= duration ? segments.length - 1 : -1
+    return segments.length > 0 && !outroMs && time >= duration ? segments.length - 1 : -1
   })
   const selected = $derived(segments[index])
   const splitMs = $derived(Math.round(time))
@@ -46,7 +48,7 @@
   const actions = [1, 0, ...speeds]
   const action = (s: CutSegment) => s.action === 'cut' ? 0 : s.action === 'keep' ? 1 : s.speed
   const label = (speed: number) => speed === 1 ? 'Keep' : speed === 0 ? 'Cut' : speed + '×'
-  const percent = (ms: number) => Math.max(0, Math.min(100, ms / Math.max(1, duration) * 100)) + '%'
+  const percent = (ms: number) => Math.max(0, Math.min(100, ms / Math.max(1, endTime) * 100)) + '%'
 
   function setAction(value: number) {
     if (!selected) return
@@ -94,12 +96,12 @@
   let rail: HTMLDivElement
   function scrub(e: PointerEvent) {
     const rect = rail.getBoundingClientRect()
-    seek((e.clientX - rect.left) / rect.width * duration)
+    seek((e.clientX - rect.left) / rect.width * endTime)
   }
 </script>
 
 <svelte:window onkeydown={shortcut} />
-<div class="timeline" dir="ltr">
+<div class="timeline" dir="ltr" inert={cropping}>
   <Disclosure open={expanded}>
     <TrimRulesPanel {takeId} {available} {rules} {change} {apply}/>
   </Disclosure>
@@ -121,20 +123,21 @@
       onchange={e => setAction(Number(e.currentTarget.value))}>
       {#each actions as speed}<option value={speed}>{label(speed)}</option>{/each}
     </Select>
-    {#if portrait}
-      <label>Frame
-        <Select size="sm" label="Frame" title={fit ? 'Choosing a pane switches Fit to Smart Pane.' : undefined}
-          disabled={applying || !selected || selected.action === 'cut'}
-          value={selected?.paneOverride ?? ''} onchange={e => {
-            const paneOverride = e.currentTarget.value as CutSegment['paneOverride']
-            edit(segments.map((s, i) => i === index ? { ...s, paneOverride } : s))
-          }}>
-          <option value="">Auto</option><option value="chat">Chat</option><option value="workspace">Workspace</option>
-          <option value="extension">Extension</option><option value="projects">Projects</option>
-          <option value="split-stack">Split Stack</option><option value="full">Full</option>
-        </Select>
-      </label>
-    {/if}
+    <label>Frame
+      <Select size="sm" label="Frame" title={!portrait ? 'Pane framing is available in 9:16.' : fit ? 'Choosing a pane switches Fit to Smart Pane.' : undefined}
+        disabled={!portrait || applying || !selected || selected.action === 'cut' || !!selected.customCropRect}
+        value={portrait ? selected?.paneOverride ?? '' : ''} onchange={e => {
+          const paneOverride = e.currentTarget.value as CutSegment['paneOverride']
+          edit(segments.map((s, i) => i === index ? { ...s, paneOverride } : s))
+        }}>
+        <option value="">Auto</option><option value="chat">Chat</option><option value="workspace">Workspace</option>
+        <option value="extension">Extension</option><option value="projects">Projects</option>
+        <option value="split-stack">Split Stack</option><option value="full">Full</option>
+      </Select>
+    </label>
+    <Button size="sm" class="crop-button" disabled={applying || !selected || selected.action === 'cut'} onclick={editCrop}>
+      <Crop size={14}/>{selected?.customCropRect ? 'Edit crop' : 'Custom crop'}
+    </Button>
     <span role="status">{applying ? 'Trimming…' : selected && selected.action !== 'keep' ? segmentLabel(selected) : ''}</span>
   </div>
   <div class="rail" bind:this={rail} role="group" tabindex="-1" aria-label="Recording timeline"
@@ -146,7 +149,7 @@
     }}
     onpointermove={e => { if (rail.hasPointerCapture(e.pointerId)) scrub(e) }}>
     <div class="ruler">
-      {#each [0,1,2,3,4] as n}<span>{clock(duration * n / 4)}</span>{/each}
+      {#each [0,1,2,3,4] as n}<span>{clock(endTime * n / 4)}</span>{/each}
     </div>
     <div class="markers">
       {#each events as {marker, end}}
@@ -158,7 +161,14 @@
         </Button>
       {/each}
     </div>
+    {#if outroMs}
+      <span class="outro-label">Outro · {(outroMs/1000).toFixed(1)}s</span>
+    {/if}
     <div class="clips">
+      {#if outroMs}
+        <Button variant="plain" class="outro" aria-label="Seek to outro" aria-current={time >= duration}
+          style="inset-inline-start:{percent(duration)}; width:{percent(outroMs)}" onclick={e => { if (!e.detail) seek(duration) }}/>
+      {/if}
       {#each segments as segment, i}
         {@const name = segmentLabel(segment)}
         <Button variant="plain" class={[segment.action, { current: index === i }]} aria-current={index === i ? 'true' : undefined}
@@ -172,16 +182,19 @@
     </div>
     <div class="head" style:inset-inline-start={percent(time)}></div>
   </div>
-  <Slider aria-label="Playhead" aria-valuetext={clock(time) + ' of ' + clock(duration)}
+  <Slider aria-label="Playhead" aria-valuetext={clock(time) + ' of ' + clock(endTime)}
     onkeydown={e => {
       const direction = ['ArrowRight', 'ArrowUp'].includes(e.key) ? 1 : ['ArrowLeft', 'ArrowDown'].includes(e.key) ? -1 : 0
       if (!direction || e.isComposing) return
       e.preventDefault()
       seek(time + direction * (e.shiftKey ? 5000 : 1000))
-    }} min="0" max={duration} value={time} oninput={e => seek(e.currentTarget.valueAsNumber)}/>
+    }} min="0" max={endTime} value={time} oninput={e => seek(e.currentTarget.valueAsNumber)}/>
 </div>
 
 <style>
+  .outro-label { position:absolute; inset-inline-end:0; inset-block-start:19px; z-index:var(--z-sticky); border-radius:var(--r-full); color:var(--accent); background:color-mix(in srgb,var(--accent-solid) 12%,var(--surface)); padding:2px 6px; font-size:var(--fs-11); pointer-events:none }
+  .clips :global(button.outro) { background:var(--selection) }
+  .tools :global(.crop-button) { inline-size:110px }
   .timeline { flex:none; border-top:1px solid var(--line); padding:12px 16px; background:var(--surface); container-type:inline-size }
   .tools, .ruler { display:flex; align-items:center }
   .tools { gap:5px; flex-wrap:wrap; margin-bottom:14px }

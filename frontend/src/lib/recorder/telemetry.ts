@@ -1,4 +1,4 @@
-import { observeLayout, paneFor } from './layout'
+import { observeLayout, paneFor, normalizedRect } from './layout'
 import type { MarkerInput } from './types'
 
 let current: ((marker: MarkerInput) => void) | undefined
@@ -37,7 +37,7 @@ function point(event: MouseEvent) {
   }
 }
 
-function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone' | 'rect' | 'pane'> {
+function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone' | 'rect' | 'pane' | 'targetRect' | 'focusKind'> {
   const el = typeof Element !== 'undefined' && target instanceof Element
     ? target
     : (typeof document !== 'undefined' ? document.activeElement : null)
@@ -49,7 +49,14 @@ function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone'
   const right = clamp((box?.right ?? w) / w)
   const bottom = clamp((box?.bottom ?? h) / h)
   const zone = zoneFor(el, x ?? (left + right) / 2)
-  return { zone, pane: paneFor(el, zone), rect: [left, top, right - left, bottom - top] }
+  const container = el?.closest('.composer, form, dialog, [role="dialog"], video, figure, article')
+  const rect = container && normalizedRect(container.getBoundingClientRect(), w, h)
+  const targetRect = normalizedRect({ left, top, right, bottom }, 1, 1)
+  const pane = paneFor(el, zone)
+  if (!rect || !container) return { zone, pane, rect:targetRect }
+  const focusKind = container.matches('.composer') ? 'composer' : container.matches('form') ? 'form'
+    : container.matches('dialog, [role="dialog"]') ? 'dialog' : container.matches('article') ? 'card' : 'media'
+  return { zone, pane, rect, targetRect, focusKind }
 }
 
 const maxPendingMarkers = 2000
@@ -131,6 +138,7 @@ export function startTelemetry(
   function click(event: MouseEvent) {
     const { x, y } = point(event)
     const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('[data-recorder-hud]')) return
     const button = target?.closest('[data-recorder-label], button, [role="tab"]')
     let label: string | undefined
     if (button && !target?.closest(userContent) && !button.querySelector(userContent)) {

@@ -2448,6 +2448,14 @@ export class BrowserStore {
 
   // ---- Settings ----
 
+  get defaultAgentViewport() {
+    return this.settings.defaultAgentViewport
+  }
+
+  async setDefaultAgentViewport(defaultAgentViewport: BrowserSettings['defaultAgentViewport']) {
+    if (defaultAgentViewport !== this.defaultAgentViewport) await this.updateSettings({ defaultAgentViewport })
+  }
+
   async refreshSettings(): Promise<void> {
     try {
       const next = await this.api.getSettings()

@@ -109,6 +109,7 @@ export interface TakeDetail {
 
 export type Rect = [number, number, number, number]
 export type Pane = 'chat' | 'workspace' | 'extension' | 'projects'
+export type FocusKind = 'composer' | 'form' | 'dialog' | 'media' | 'card' | 'page'
 export type LayoutRects = Record<string, Rect>
 
 export interface Marker {
@@ -120,6 +121,8 @@ export interface Marker {
   rect?: number[]
   pane?: string
   layoutRects?: LayoutRects
+  targetRect?: Rect
+  focusKind?: FocusKind
   x?: number
   y?: number
   runId?: string
@@ -136,6 +139,8 @@ export interface MarkerInput {
   rect?: number[]
   pane?: string
   layoutRects?: LayoutRects
+  targetRect?: Rect
+  focusKind?: FocusKind
   x?: number
   y?: number
   runId?: string
@@ -163,7 +168,19 @@ export interface BackgroundPreset {
   angleDeg?: number
 }
 
+export interface OutroSpec {
+  enabled: boolean
+  variant?: 'emerald-bloom' | 'minimal-stamp' | 'split-reveal' | 'spotlight-glow' | 'glass-pill'
+  durationMs?: number
+  theme?: 'backdrop' | 'light' | 'dark'
+  title?: string
+  subtitle?: string
+}
+
 export interface CanvasSpec {
+  smartHtmlFocus?: boolean
+  excludeRecordingHud?: boolean
+  outro?: OutroSpec | null
   aspectRatio: '16:9' | '9:16' | '1:1' | '4:3'
   verticalFraming?: 'auto-follow' | 'fit' | 'pane-director' | 'split-stack'
   splitTopPane?: Pane
@@ -189,6 +206,7 @@ export interface CutSegment {
   action: 'keep' | 'cut' | 'speed'
   speed: number
   reason?: string
+  customCropRect?: Rect
   paneOverride?: '' | Pane | 'full' | 'split-stack'
 }
 
@@ -198,6 +216,8 @@ export interface CameraKeyframe {
   cx: number
   cy: number
   easeMs: number
+  focusRect?: Rect
+  focusKind?: string
   cropRect?: Rect
   pane?: string
   splitTopRect?: Rect
@@ -250,6 +270,7 @@ export type ExportCodec = 'h264' | 'hevc' | 'vp9' | 'gif' | 'webp'
 export type Encoder = 'ffmpeg' | 'videotoolbox'
 
 export interface ExportEstimate {
+  outroDurationMs?: number
   estimatedBytes: number
   estimatedMinBytes: number
   estimatedMaxBytes: number

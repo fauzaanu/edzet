@@ -3,6 +3,7 @@ import type { LayoutRects, Pane, Rect } from './types'
 // A dock can contain multiple stacked panels. Measure each visible leaf, not
 // the enclosing sidebar (which can remain mounted behind another panel).
 const panes = {
+  hud: '[data-recorder-hud]',
   projects: '.document-tree, [data-dock="files"], [data-right-pane="files"], [data-edge-panel="files"]',
   workspace: '[data-recorder-zone="workspace"]',
   extension: '.extension-popup-pane',
@@ -68,6 +69,7 @@ export function observeLayout(report: (rects: LayoutRects) => void) {
   }
   const mutation = new MutationObserver(schedule)
   mutation.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert'] })
+  window.addEventListener('edzet:floatable-move', schedule)
   window.addEventListener('resize', schedule)
   window.addEventListener('scroll', schedule, true)
   measure()
@@ -75,6 +77,7 @@ export function observeLayout(report: (rects: LayoutRects) => void) {
     clearTimeout(timer)
     resize.disconnect()
     mutation.disconnect()
+    window.removeEventListener('edzet:floatable-move', schedule)
     window.removeEventListener('resize', schedule)
     window.removeEventListener('scroll', schedule, true)
   }

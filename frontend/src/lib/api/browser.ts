@@ -128,6 +128,7 @@ export interface BrowserSettings {
   defaultZoom: number
   defaultAppearance: BrowserAppearance
   defaultViewportPreset: BrowserViewportPreset
+  defaultAgentViewport: 'desktop' | 'tablet' | 'mobile'
   aiAccessEnabled: boolean
   hideAnnotationPins: boolean
 }
@@ -336,6 +337,7 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   defaultZoom: 1,
   defaultAppearance: 'system',
   defaultViewportPreset: 'responsive',
+  defaultAgentViewport: 'desktop',
   aiAccessEnabled: true,
   hideAnnotationPins: false,
 }
@@ -480,6 +482,7 @@ function fromWireSettings(raw?: WireBrowserSettings | null): BrowserSettings {
       customSearchUrl: raw.customSearchUrl ?? '',
       defaultZoom: raw.defaultZoom > 0 ? raw.defaultZoom : DEFAULT_BROWSER_SETTINGS.defaultZoom,
       defaultAppearance: (raw.defaultAppearance || DEFAULT_BROWSER_SETTINGS.defaultAppearance) as BrowserAppearance,
+      defaultAgentViewport: raw.defaultAgentViewport === 'tablet' || raw.defaultAgentViewport === 'mobile' ? raw.defaultAgentViewport : 'desktop',
       defaultViewportPreset: (raw.defaultViewportPreset || DEFAULT_BROWSER_SETTINGS.defaultViewportPreset) as BrowserViewportPreset,
       aiAccessEnabled: Boolean(raw.aiAccessEnabled),
       hideAnnotationPins: Boolean(raw.hideAnnotationPins),
