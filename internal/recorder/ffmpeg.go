@@ -1046,8 +1046,14 @@ func ProbeVideoDurationMs(ctx context.Context, videoPath string) (int64, error) 
 	return 0, fmt.Errorf("could not determine video duration for %s", filepath.Base(videoPath))
 }
 
+const (
+	extractFrameEndOffsetMs         int64 = 80
+	extractFrameEndFallbackOffsetMs int64 = 250
+)
+
 // ExtractFramePNG extracts a single crisp lossless PNG frame from videoPath into
-// outputPath at atMs (or at last-0.25s when fromEnd is true) using ffmpeg.
+// outputPath at atMs (or at last-0.08s with a -0.25s fallback when fromEnd is
+// true) using ffmpeg.
 func ExtractFramePNG(ctx context.Context, videoPath, outputPath string, atMs int64, fromEnd bool) (FrameExtractResult, error) {
 	ff := ProbeFFmpeg()
 	if !ff.Available {
@@ -1060,8 +1066,8 @@ func ExtractFramePNG(ctx context.Context, videoPath, outputPath string, atMs int
 	durMs, _ := ProbeVideoDurationMs(ctx, videoPath)
 	targetMs := atMs
 	if fromEnd {
-		if durMs > 250 {
-			targetMs = durMs - 250
+		if durMs > 0 {
+			targetMs = clampInt64(durMs-extractFrameEndOffsetMs, 0, durMs)
 		} else {
 			targetMs = 0
 		}
@@ -1105,29 +1111,45 @@ func ExtractFramePNG(ctx context.Context, videoPath, outputPath string, atMs int
 		return nil
 	}
 
-	secStr := fmt.Sprintf("%.3f", float64(targetMs)/1000.0)
-	primaryArgs := []string{
-		"-y", "-hide_banner", "-loglevel", "error",
-		"-ss", secStr,
-		"-i", videoPath,
-		"-frames:v", "1",
-		"-c:v", "png",
-		"-compression_level", "3",
-		outputPath,
-	}
-	err := runExtract(primaryArgs)
-	if err != nil && runCtx.Err() == nil {
-		// Fallback for very short clips or EOF keyframe alignment: seek from EOF or grab first frame.
-		fallbackArgs := []string{
+	buildSeekArgs := func(flag, val string) []string {
+		return []string{
 			"-y", "-hide_banner", "-loglevel", "error",
-			"-sseof", "-0.25",
+			flag, val,
 			"-i", videoPath,
 			"-frames:v", "1",
 			"-c:v", "png",
 			"-compression_level", "3",
 			outputPath,
 		}
-		if fbErr := runExtract(fallbackArgs); fbErr != nil {
+	}
+
+	var primaryArgs []string
+	if fromEnd && durMs <= 0 {
+		primaryArgs = buildSeekArgs("-sseof", fmt.Sprintf("-%.3f", float64(extractFrameEndOffsetMs)/1000.0))
+	} else {
+		primaryArgs = buildSeekArgs("-ss", fmt.Sprintf("%.3f", float64(targetMs)/1000.0))
+	}
+
+	err := runExtract(primaryArgs)
+	if err != nil && runCtx.Err() == nil {
+		// Retry at -250ms when trailing frame seek produces no output (or short/EOF alignment).
+		var fbErr error
+		if fromEnd && durMs > 0 {
+			fbMs := clampInt64(durMs-extractFrameEndFallbackOffsetMs, 0, durMs)
+			fbErr = runExtract(buildSeekArgs("-ss", fmt.Sprintf("%.3f", float64(fbMs)/1000.0)))
+			if fbErr == nil {
+				targetMs = fbMs
+			}
+		} else {
+			fbErr = runExtract(buildSeekArgs("-sseof", fmt.Sprintf("-%.3f", float64(extractFrameEndFallbackOffsetMs)/1000.0)))
+		}
+		if fbErr != nil && fromEnd && durMs > 0 {
+			fbErr = runExtract(buildSeekArgs("-sseof", fmt.Sprintf("-%.3f", float64(extractFrameEndFallbackOffsetMs)/1000.0)))
+			if fbErr == nil {
+				targetMs = clampInt64(durMs-extractFrameEndFallbackOffsetMs, 0, durMs)
+			}
+		}
+		if fbErr != nil {
 			firstFrameArgs := []string{
 				"-y", "-hide_banner", "-loglevel", "error",
 				"-i", videoPath,
@@ -1140,6 +1162,7 @@ func ExtractFramePNG(ctx context.Context, videoPath, outputPath string, atMs int
 				_ = os.Remove(outputPath)
 				return FrameExtractResult{}, err
 			}
+			targetMs = 0
 		}
 	} else if err != nil {
 		_ = os.Remove(outputPath)

@@ -357,10 +357,10 @@ func TestRecorderMCPv2ParityTools(t *testing.T) {
 		}
 	}
 
-	// 2. edzet_recorder_analyze returns categories and recommendedDefaults.
+	// 2. edzet_recorder_analyze returns categories and recommendedDefaults (including preset: "demo").
 	anRes, err := session.CallTool(ctx, &sdk.CallToolParams{
 		Name:      "edzet_recorder_analyze",
-		Arguments: map[string]any{"takeId": started.TakeID, "staticMinMs": 1000},
+		Arguments: map[string]any{"takeId": started.TakeID, "staticMinMs": 1000, "preset": "demo"},
 	})
 	if err != nil || anRes.IsError {
 		t.Fatalf("edzet_recorder_analyze: %+v, %v", anRes, err)
@@ -371,9 +371,15 @@ func TestRecorderMCPv2ParityTools(t *testing.T) {
 	if anOut.TakeID != started.TakeID || len(anOut.Categories) == 0 || len(anOut.RecommendedDefaults) == 0 {
 		t.Fatalf("unexpected edzet_recorder_analyze result: %+v", anOut)
 	}
+	if r := anOut.RecommendedDefaults[recorder.CategoryTyping]; r.Action != recorder.ActionSpeed || r.Speed != 3.0 {
+		t.Fatalf("analyze(preset=demo) typing default = %+v, want speed 3.0", r)
+	}
+	if r := anOut.RecommendedDefaults[recorder.CategoryAIThinking]; r.Action != recorder.ActionSpeed || r.Speed != 6.0 {
+		t.Fatalf("analyze(preset=demo) ai_thinking default = %+v, want speed 6.0", r)
+	}
 
-	// 3. edzet_recorder_set_cuts supports all 6 presets, autoTrimOptions, and frameless source canvas.
-	for _, preset := range []string{"punchy", "balanced", "tutorial", "tight", "gentle", "raw"} {
+	// 3. edzet_recorder_set_cuts supports all 7 presets (including demo), autoTrimOptions, and frameless source canvas.
+	for _, preset := range []string{"demo", "punchy", "balanced", "tutorial", "tight", "gentle", "raw"} {
 		res, err := session.CallTool(ctx, &sdk.CallToolParams{
 			Name: "edzet_recorder_set_cuts",
 			Arguments: map[string]any{
@@ -511,7 +517,7 @@ func TestRecorderMCPv2ParityTools(t *testing.T) {
 		realMP4 := filepath.Join(exportsDir, "real_clip.mp4")
 		cmd := exec.CommandContext(ctx, ff.Path,
 			"-y", "-hide_banner", "-loglevel", "error",
-			"-f", "lavfi", "-i", "color=c=0x10b981:s=320x200:d=1:r=10",
+			"-f", "lavfi", "-i", "color=c=0x10b981:s=320x200:d=1:r=30",
 			"-c:v", "libx264", "-pix_fmt", "yuv420p",
 			realMP4,
 		)
@@ -532,7 +538,7 @@ func TestRecorderMCPv2ParityTools(t *testing.T) {
 		var fr recorder.FrameExtractResult
 		rawFR, _ := json.Marshal(frameRes.StructuredContent)
 		_ = json.Unmarshal(rawFR, &fr)
-		if fr.Width != 320 || fr.Height != 200 || fr.Bytes <= 0 || !strings.HasSuffix(fr.OutputPath, "clean_end.png") {
+		if fr.Width != 320 || fr.Height != 200 || fr.Bytes <= 0 || !strings.HasSuffix(fr.OutputPath, "clean_end.png") || fr.AtMs < 850 {
 			t.Fatalf("unexpected FrameExtractResult: %+v", fr)
 		}
 	}

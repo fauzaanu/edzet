@@ -668,6 +668,13 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
         const { recorderStore } = await import('/src/lib/recorder/store.svelte.ts')
         recorderStore.state = { ...recorderStore.state, state, hideFloatingHud }
         const active = state === 'recording'
+        const key = 'plugin:recorder:controls'
+        layout.register(key, 'right')
+        plugins.panels = [{
+          key, dockId: key, pluginId: 'recorder', title: 'Screen Recorder', active,
+          icon: active ? 'CircleDot' : state === 'paused' ? 'Pause' : 'Video',
+          tone: active ? 'danger' : state === 'paused' ? 'accent' : 'default',
+        }]
         plugins.activityIndicators = state === 'idle' ? [] : [{
           key: 'recorder:activity:live', pluginId: 'recorder', visible: true, active,
           icon: active ? 'CircleDot' : 'Pause', tone: active ? 'danger' : 'accent',
@@ -678,6 +685,13 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
           ],
         }]
       }, { state, hideFloatingHud })
+      const recorderRail = () => el('.right-rail [aria-label="Screen Recorder"]').evaluate(button => ({
+        icon: button.querySelector('svg').innerHTML,
+        active: button.classList.contains('indicator-active'),
+        tone: button.dataset.tone,
+      }))
+      await capture('idle')
+      const idleRail = await recorderRail()
       const idle = await boxes(shell)
       assert.equal(idle.length, 6)
       for (const [, y, , height] of idle.slice(0, -1)) assert.ok(y + height <= idle.at(-1)[1])
@@ -687,20 +701,30 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
         presence.recordBrowserTarget(studio.projectId, 'trail', 'Island field guide', 'atlas')
       }))
       await stable(shell + ', .agents > button', () => capture('recording'))
+      const liveRail = await recorderRail()
+      assert.equal(liveRail.tone, 'danger')
+      assert.equal(liveRail.active, true)
+      assert.notEqual(liveRail.icon, idleRail.icon)
       await shot('dedicated-bottom-bar')
       await stable(controls, () => click('.agents > .agent-follow'))
       await stable(controls, () => click('.agents > .agent-follow'))
       await el('.recorder .activity-action').focus()
       await stable(shell + ', ' + controls + ', .phase-icon, .phase', () => capture('paused'))
       assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Resume')
+      assert.equal((await recorderRail()).tone, 'accent')
       await capture('paused', true)
+      assert.deepEqual(await recorderRail(), idleRail)
       assert.equal(await page.locator('[data-recorder-hud]').count(), 0)
       await capture('recording', true)
+      assert.deepEqual(await recorderRail(), idleRail)
       assert.equal(await page.locator('[data-recorder-hud]').count(), 0)
       assert.equal((await el('.workspace-region').boundingBox()).height, idle[0][3] + 28)
       await capture('idle', true)
       await page.evaluate(async () => {
         const { presence } = await import('/src/lib/stores/presence.svelte.ts')
+        const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
+        layout.unregister('plugin:recorder:controls')
+        plugins.panels = []
         delete presence.runs.survey
       })
       assert.deepEqual(await boxes(shell), idle)

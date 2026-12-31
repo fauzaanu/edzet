@@ -1087,3 +1087,53 @@ func TestRecorderServiceExtractFrameConfinement(t *testing.T) {
 		t.Fatalf("ExtractFrame(unexported sourcePath) = %v, want ErrValidation", err)
 	}
 }
+
+func TestRecorderServiceAutoTrimDemoPreset(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+	mgr := recorder.NewManager(dir, &stubRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+
+	summary, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Demo Preset"})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if _, err := svc.StopRecording(ctx); err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+	t0, t1, t2, t3 := int64(200), int64(1400), int64(1500), int64(2700)
+	if err := svc.IngestMarkers(ctx, summary.TakeID, []recorder.MarkerInput{
+		{TMs: &t0, Type: "typing_start", Zone: "chat"},
+		{TMs: &t1, Type: "typing_end", Zone: "chat"},
+		{TMs: &t2, Type: "ai_thinking_start", Zone: "chat", RunID: "r1"},
+		{TMs: &t3, Type: "ai_done", Zone: "chat", RunID: "r1"},
+	}); err != nil {
+		t.Fatalf("IngestMarkers: %v", err)
+	}
+
+	cuts, err := svc.AutoTrim(ctx, summary.TakeID, recorder.AutoTrimOptions{Preset: recorder.AutoTrimPresetDemo})
+	if err != nil {
+		t.Fatalf("AutoTrim(demo): %v", err)
+	}
+	var sawTyping, sawThinking bool
+	for _, seg := range cuts.Segments {
+		if seg.Reason == recorder.CategoryTyping && seg.Action == recorder.ActionSpeed && seg.Speed == 3.0 {
+			sawTyping = true
+		}
+		if seg.Reason == recorder.CategoryAIThinking && seg.Action == recorder.ActionSpeed && seg.Speed == 6.0 {
+			sawThinking = true
+		}
+	}
+	if !sawTyping || !sawThinking {
+		t.Fatalf("expected demo preset typing 3.0x & ai_thinking 6.0x, got %+v", cuts.Segments)
+	}
+}

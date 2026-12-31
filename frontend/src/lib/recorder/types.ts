@@ -271,7 +271,7 @@ export interface AutoTrimRule {
   scope?: 'all' | 'chat' | 'workspace'
 }
 
-export type TrimPreset = 'punchy' | 'balanced' | 'tutorial' | 'tight' | 'gentle' | 'raw'
+export type TrimPreset = 'punchy' | 'balanced' | 'demo' | 'tutorial' | 'tight' | 'gentle' | 'raw'
 
 export interface AutoTrimOptions {
   preset?: TrimPreset

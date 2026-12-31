@@ -545,3 +545,89 @@ func TestAsyncRecorderMarkerQueueNonBlockingAndDeduplicatesThinking(t *testing.T
 	q.Enqueue(recorder.MarkerInput{Src: "go", Type: "view_switch", Zone: "workspace", Label: "after-close"})
 	q.EnqueueAIRunEvent(ai.Event{RunID: "run-after", Kind: "start"})
 }
+
+func TestDesktopAIEventStreamRecordsRecorderMarkers(t *testing.T) {
+	gate, err := desktop.NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := rpc.NewEventHub(gate)
+	t.Cleanup(func() { _ = hub.Close() })
+	hub.SetStreamClassifier(isStreamAIEvent)
+
+	var hubCount atomic.Int32
+	unsub := hub.On(ai.RunEvent, func(_ rpc.Event) {
+		hubCount.Add(1)
+	})
+	t.Cleanup(unsub)
+
+	mgr := recorder.NewManager(t.TempDir(), fakeRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	var mgrRef atomic.Pointer[recorder.Manager]
+	mgrRef.Store(mgr)
+	q := newRecorderMarkerQueue(&mgrRef)
+	t.Cleanup(q.Close)
+
+	emitAI := makeDesktopAIEventHandler(nil, q, hub)
+
+	if _, err := mgr.StartRecording(t.Context(), recorder.StartOptions{Title: "Live AI Markers"}); err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+
+	// Emit a realistic live AI chat run through the desktop event handler:
+	// status:running -> streaming thinking chunks -> tool call -> second thinking
+	// burst -> empty commentary reset -> streaming response tokens -> status:done.
+	stream := []ai.Event{
+		{RunID: "live_1", Kind: "status", Status: "running"},
+		{RunID: "live_1", Kind: "status", Status: "running"}, // deduplicated
+		{RunID: "live_1", Kind: "thinking", Text: "Planning"},
+		{RunID: "live_1", Kind: "thinking", Text: "Planning step 2"}, // deduplicated
+		{RunID: "live_1", Kind: "thinking", Text: "Planning step 3"}, // deduplicated
+		{RunID: "live_1", Kind: "mcp", ToolName: "edzet_update_appearance", Status: "Running"},
+		{RunID: "live_1", Kind: "thinking", Text: "Summarizing"},
+		{RunID: "live_1", Kind: "response", Text: ""},                // commentary reset, ignored
+		{RunID: "live_1", Kind: "response", Text: "Switched"},        // first visible token
+		{RunID: "live_1", Kind: "response", Text: "Switched to dark"}, // deduplicated
+		{RunID: "live_1", Kind: "response", Text: "Switched to dark mode."},
+		{RunID: "live_1", Kind: "status", Status: "done"},
+	}
+	for _, ev := range stream {
+		emitAI(ev)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if mgr.State().MarkerCount >= 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for live AI markers, count=%d", mgr.State().MarkerCount)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	detail, err := mgr.StopRecording()
+	if err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+
+	want := []string{
+		"ai_start",
+		"ai_thinking_start",
+		"ai_thinking_end",
+		"ai_thinking_start",
+		"ai_response",
+		"ai_done",
+	}
+	got := make([]string, 0, len(detail.Markers))
+	for _, m := range detail.Markers {
+		got = append(got, m.Type)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("recorded live AI markers = %v, want %v", got, want)
+	}
+	if hubCount.Load() == 0 {
+		t.Fatal("expected EventHub to receive ai:run events alongside recorder tap")
+	}
+}

@@ -842,6 +842,13 @@ func (m *Manager) AnalyzeTakeActivity(ctx context.Context, takeID string) (TakeA
 // static-screen detection using staticMinMs (or default when <= 0) and computes
 // per-take detected activity categories.
 func (m *Manager) AnalyzeTakeActivityWithMinMs(ctx context.Context, takeID string, staticMinMs int64) (TakeActivityAnalysis, error) {
+	return m.AnalyzeTakeActivityWithOptions(ctx, takeID, staticMinMs, AutoTrimOptions{})
+}
+
+// AnalyzeTakeActivityWithOptions runs (or returns cached) visual zero-activity /
+// static-screen detection using staticMinMs (or default when <= 0) and computes
+// per-take detected activity categories and preset defaults using opts.
+func (m *Manager) AnalyzeTakeActivityWithOptions(ctx context.Context, takeID string, staticMinMs int64, opts AutoTrimOptions) (TakeActivityAnalysis, error) {
 	meta, err := m.store.LoadMeta(takeID)
 	if err != nil {
 		return TakeActivityAnalysis{}, err
@@ -851,7 +858,7 @@ func (m *Manager) AnalyzeTakeActivityWithMinMs(ctx context.Context, takeID strin
 	}
 	analysis, detectErr := DetectStaticSpans(ctx, m.store, takeID, meta.DurationMediaMs, staticMinMs)
 	if markers, mErr := m.store.LoadMarkers(takeID); mErr == nil {
-		analysis.Categories = AnalyzeCategories(meta, markers, analysis.StaticSpans, AutoTrimOptions{})
+		analysis.Categories = AnalyzeCategories(meta, markers, analysis.StaticSpans, opts)
 	}
 	return analysis, detectErr
 }

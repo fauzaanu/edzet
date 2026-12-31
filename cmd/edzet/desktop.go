@@ -203,18 +203,14 @@ type recorderMarkerQueue struct {
 	stopCh chan struct{}
 	done   chan struct{}
 	once   sync.Once
-
-	thinkMu      sync.Mutex
-	thinkingRuns map[string]bool
 }
 
 func newRecorderMarkerQueue(mgrRef *atomic.Pointer[recorder.Manager]) *recorderMarkerQueue {
 	q := &recorderMarkerQueue{
-		mgrRef:       mgrRef,
-		ch:           make(chan recorder.MarkerInput, recorderMarkerQueueSize),
-		stopCh:       make(chan struct{}),
-		done:         make(chan struct{}),
-		thinkingRuns: make(map[string]bool),
+		mgrRef: mgrRef,
+		ch:     make(chan recorder.MarkerInput, recorderMarkerQueueSize),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 	go q.run()
 	return q
@@ -265,61 +261,21 @@ func (q *recorderMarkerQueue) EnqueueAIRunEvent(event ai.Event) {
 	if mgr == nil || !mgr.IsRecording() {
 		return
 	}
-	switch event.Kind {
-	case "start", "run_start":
-		q.thinkMu.Lock()
-		delete(q.thinkingRuns, event.RunID)
-		q.thinkMu.Unlock()
-		q.Enqueue(recorder.MarkerInput{
-			Src:   "go",
-			Type:  "ai_start",
-			Zone:  "chat",
-			RunID: event.RunID,
-		})
-	case "thinking", "reasoning":
-		if event.Status == "Done" || event.Status == "done" {
-			q.thinkMu.Lock()
-			delete(q.thinkingRuns, event.RunID)
-			q.thinkMu.Unlock()
-			q.Enqueue(recorder.MarkerInput{
-				Src:   "go",
-				Type:  "ai_thinking_end",
-				Zone:  "chat",
-				RunID: event.RunID,
-			})
-			return
+	desktop.TapRecorderAIRunMarkerWithSink(mgr, event, q.Enqueue)
+}
+
+func makeDesktopAIEventHandler(phoneRef *atomic.Pointer[remote.Manager], markerQueue *recorderMarkerQueue, events *rpc.EventHub) func(ai.Event) {
+	return func(event ai.Event) {
+		if phoneRef != nil {
+			if p := phoneRef.Load(); p != nil {
+				p.NotifyRunEvent(event)
+			}
 		}
-		// Deduplicate repeated streaming thinking chunks per run so a thinking
-		// burst emits one ai_thinking_start marker instead of hundreds of disk appends.
-		q.thinkMu.Lock()
-		alreadyThinking := q.thinkingRuns[event.RunID]
-		if !alreadyThinking {
-			q.thinkingRuns[event.RunID] = true
+		if markerQueue != nil {
+			markerQueue.EnqueueAIRunEvent(event)
 		}
-		q.thinkMu.Unlock()
-		if !alreadyThinking {
-			q.Enqueue(recorder.MarkerInput{
-				Src:   "go",
-				Type:  "ai_thinking_start",
-				Zone:  "chat",
-				RunID: event.RunID,
-			})
-		}
-	case "done", "error", "cancelled":
-		q.thinkMu.Lock()
-		delete(q.thinkingRuns, event.RunID)
-		q.thinkMu.Unlock()
-		q.Enqueue(recorder.MarkerInput{
-			Src:   "go",
-			Type:  "ai_end",
-			Zone:  "chat",
-			RunID: event.RunID,
-		})
-	case "status":
-		if !rpc.IsNonTerminalAIStream(event.Kind, event.Status) {
-			q.thinkMu.Lock()
-			delete(q.thinkingRuns, event.RunID)
-			q.thinkMu.Unlock()
+		if events != nil {
+			events.Emit(ai.RunEvent, event)
 		}
 	}
 }
@@ -503,6 +459,14 @@ func runDesktop() error {
 		if p := phoneRef.Load(); p != nil {
 			p.NotifyFollow(event)
 		}
+		if event.RunID != "" {
+			markerQueue.EnqueueAIRunEvent(ai.Event{
+				Kind:     "tool",
+				RunID:    event.RunID,
+				ToolName: event.ToolName,
+				Status:   event.Status,
+			})
+		}
 		markerType := "tool_start"
 		if event.Status == "Done" || event.Status == "Failed" {
 			markerType = "tool_end"
@@ -519,13 +483,7 @@ func runDesktop() error {
 	// A plugin's outbound requests can never reach Edzet's own MCP server.
 	pluginManager.Net().BlockLoopbackURL(loopback.URL)
 
-	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) {
-		if p := phoneRef.Load(); p != nil {
-			p.NotifyRunEvent(event)
-		}
-		markerQueue.EnqueueAIRunEvent(event)
-		events.Emit(ai.RunEvent, event)
-	}, workspace)
+	runner := ai.NewRunner(dir, loopback.Grant, makeDesktopAIEventHandler(&phoneRef, markerQueue, events), workspace)
 	// Plugin AI providers run in the renderer. Go keeps the run, its tool grant
 	// and the redaction of the plugin's secrets.
 	pluginManager.SetProviderDispatcher(func(call plugins.ProviderCallEvent) {

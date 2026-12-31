@@ -69,6 +69,7 @@ type recorderGetMarkersResult struct {
 type recorderAnalyzeInput struct {
 	TakeID      string `json:"takeId" jsonschema:"Take ID to analyze for visual static spans and activity categories"`
 	StaticMinMs int64  `json:"staticMinMs,omitempty" jsonschema:"Minimum visually static duration in milliseconds (default 1200)"`
+	Preset      string `json:"preset,omitempty" jsonschema:"Optional auto-trim preset (demo, punchy, balanced, tutorial, tight, gentle, raw) to evaluate recommended defaults"`
 }
 
 type recorderAnalyzeResult struct {
@@ -169,7 +170,7 @@ type recorderSetCutsInput struct {
 	TakeID           string                    `json:"takeId" jsonschema:"Take ID to update"`
 	Segments         []recorder.CutSegment     `json:"segments,omitempty" jsonschema:"Optional replacement cut/speed segments"`
 	Canvas           *recorderCanvasInput      `json:"canvas,omitempty" jsonschema:"Optional canvas styling, aspectRatio (including source), frameless padding/cornerRadius/shadow, excludeHud, and endCard"`
-	AutoTrimPreset   string                    `json:"autoTrimPreset,omitempty" jsonschema:"Optional auto-trim preset (punchy, balanced, tutorial, tight, gentle, raw) to run before saving"`
+	AutoTrimPreset   string                    `json:"autoTrimPreset,omitempty" jsonschema:"Optional auto-trim preset (demo, punchy, balanced, tutorial, tight, gentle, raw) to run before saving"`
 	AutoTrimOptions  *recorder.AutoTrimOptions `json:"autoTrimOptions,omitempty" jsonschema:"Optional granular Recorder v2 auto-trim options (categories, useVisualStatic, staticMinMs, typing, aiThinking, idle, unfocused)"`
 	RegenerateCamera bool                      `json:"regenerateCamera,omitempty" jsonschema:"Regenerate auto-follow/director camera keyframes from markers"`
 }
@@ -199,18 +200,25 @@ type recorderExportStatusInput struct {
 type recorderExtractFrameInput struct {
 	TakeID     string `json:"takeId,omitempty" jsonschema:"Take ID whose raw.mov to extract a frame from (optional when sourcePath is provided)"`
 	SourcePath string `json:"sourcePath,omitempty" jsonschema:"Optional exported video path strictly inside recorder exports or active vault exports"`
-	AtMs       any    `json:"atMs,omitempty" jsonschema:"Timestamp in milliseconds (integer) or \"end\" for last-0.25s clean frame (default \"end\")"`
+	AtMs       any    `json:"atMs,omitempty" jsonschema:"Timestamp in milliseconds (integer) or \"end\" for settled final frame (~80ms before EOF, default \"end\")"`
 	OutputPath string `json:"outputPath,omitempty" jsonschema:"Optional destination .png path inside the recorder exports or active vault exports directory"`
 }
 
 func validateAutoTrimPreset(preset string) error {
 	switch strings.ToLower(strings.TrimSpace(preset)) {
-	case "", "punchy", "balanced", "tutorial", "tight", "gentle", "raw":
+	case "",
+		recorder.AutoTrimPresetDemo,
+		recorder.AutoTrimPresetPunchy,
+		recorder.AutoTrimPresetBalanced,
+		recorder.AutoTrimPresetTutorial,
+		recorder.AutoTrimPresetTight,
+		recorder.AutoTrimPresetGentle,
+		recorder.AutoTrimPresetRaw:
 		return nil
 	default:
 		return &model.Error{
 			Code:    model.ErrValidation,
-			Message: fmt.Sprintf("unsupported autoTrimPreset %q (expected punchy, balanced, tutorial, tight, gentle, or raw)", preset),
+			Message: fmt.Sprintf("unsupported autoTrimPreset %q (expected demo, punchy, balanced, tutorial, tight, gentle, or raw)", preset),
 		}
 	}
 }
@@ -318,7 +326,12 @@ func registerRecorderTools(cat *toolCatalog, rec *recorder.Manager) {
 			if takeID == "" {
 				return recorderAnalyzeResult{}, &model.Error{Code: model.ErrValidation, Message: "takeId is required"}
 			}
-			analysis, err := rec.AnalyzeTakeActivityWithMinMs(ctx, takeID, in.StaticMinMs)
+			if err := validateAutoTrimPreset(in.Preset); err != nil {
+				return recorderAnalyzeResult{}, err
+			}
+			analysis, err := rec.AnalyzeTakeActivityWithOptions(ctx, takeID, in.StaticMinMs, recorder.AutoTrimOptions{
+				Preset: strings.ToLower(strings.TrimSpace(in.Preset)),
+			})
 			if err != nil && analysis.TakeID == "" {
 				return recorderAnalyzeResult{}, err
 			}
@@ -464,7 +477,7 @@ func registerRecorderTools(cat *toolCatalog, rec *recorder.Manager) {
 		})
 
 	tool(cat, "recorder", "recorder_extract_frame",
-		"Extract a crisp lossless PNG frame from a take's raw.mov or a confined exported video at atMs (integer ms or \"end\" for last-0.25s clean frame).",
+		"Extract a crisp lossless PNG frame from a take's raw.mov or a confined exported video at atMs (integer ms or \"end\" for settled final frame ~80ms before EOF).",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in recorderExtractFrameInput) (recorder.FrameExtractResult, error) {
 			srcPath, baseName, err := resolveRecorderExtractSource(cat, rec, in.TakeID, in.SourcePath)
 			if err != nil {

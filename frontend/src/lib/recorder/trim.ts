@@ -1,6 +1,6 @@
 import type { AutoTrimCategoryId, AutoTrimOptions, AutoTrimRule, CutSegment, DetectedCategory, TrimPreset } from './types'
 
-export const presets = ['punchy', 'balanced', 'tutorial', 'tight', 'gentle', 'raw'] as const
+export const presets = ['punchy', 'balanced', 'demo', 'tutorial', 'tight', 'gentle', 'raw'] as const
 export const speeds = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
 export type TrimRules = Record<AutoTrimCategoryId, AutoTrimRule> & { useVisualStatic: boolean }
 
@@ -22,9 +22,9 @@ export function formatDuration(ms: number) {
 // Mirror resolveAutoTrimRules. Go inherits the remaining thresholds and buffers
 // from the base preset, even after a custom edit.
 export function presetRules(preset: TrimPreset, visual = true): TrimRules {
-  const [typing, thinking, agent, pause] = {
-    punchy: [0, 0, 3, 1500], balanced: [3, 5, 2.5, 2000], tutorial: [2, 4, 2, 2500],
-    tight: [6, 8, 4, 1200], gentle: [2.5, 4, 1.5, 4000], raw: [1, 1, 1, 2000],
+  const [typing, thinking, agent, pause, tools = agent] = {
+    punchy: [0, 0, 3, 1500], balanced: [3, 5, 2.5, 2000], demo: [3, 6, 3, 1500, 2],
+    tutorial: [2, 4, 2, 2500], tight: [6, 8, 4, 1200], gentle: [2.5, 4, 1.5, 4000], raw: [1, 1, 1, 2000],
   }[preset]
   const rate = (speed: number, fallback: number): AutoTrimRule => ({
     action: speed === 1 ? 'keep' : speed ? 'speed' : 'cut',
@@ -35,7 +35,7 @@ export function presetRules(preset: TrimPreset, visual = true): TrimRules {
     typing: { ...rate(typing, 3), scope: 'all', endBufferMs: 250 },
     ai_thinking: { ...rate(thinking, 5), endBufferMs: preset === 'punchy' ? 200 : 0 },
     agent_browsing: rate(agent, 2.5),
-    agent_tools: rate(agent, 2.5),
+    agent_tools: rate(tools, 2.5),
     idle: { action, speed: 4, minMs: pause },
     unfocused: { action, speed: 6 },
     browsing: { action: 'keep', speed: 2 },

@@ -491,17 +491,21 @@ test('Static analysis updates the active take only and ignores a stale response'
   }
 })
 
-test('All six presets send exactly the detected categories including agent and manual activity', async () => {
-  const { presetRules, trimOptions } = await server.ssrLoadModule('/src/lib/recorder/trim.ts')
+test('All presets send exactly the detected categories including agent and manual activity', async () => {
+  const { presets, presetRules, trimOptions } = await server.ssrLoadModule('/src/lib/recorder/trim.ts')
   const all = detected(Object.keys(categoryLabels))
-  for (const [preset, typing, thinking, agent, pause] of [
-    ['punchy', 0, 0, 3, 1500], ['balanced', 3, 5, 2.5, 2000], ['tutorial', 2, 4, 2, 2500],
-    ['tight', 6, 8, 4, 1200], ['gentle', 2.5, 4, 1.5, 4000], ['raw', 1, 1, 1, 2000],
-  ]) {
+  const cases = [
+    ['punchy', 0, 0, 3, 1500], ['balanced', 3, 5, 2.5, 2000], ['demo', 3, 6, 3, 1500, 2],
+    ['tutorial', 2, 4, 2, 2500], ['tight', 6, 8, 4, 1200], ['gentle', 2.5, 4, 1.5, 4000], ['raw', 1, 1, 1, 2000],
+  ]
+  assert.deepEqual(presets, cases.map(([preset]) => preset))
+  for (const [preset, typing, thinking, agent, pause, tools = agent] of cases) {
     const rules = presetRules(preset)
-    const { categories } = trimOptions(preset, rules, all)
+    const options = trimOptions(preset, rules, all)
+    assert.equal(options.preset, preset)
+    const { categories } = options
     assert.deepEqual(Object.keys(categories), all.map(cat => cat.id))
-    for (const [id, rate] of Object.entries({ typing, ai_thinking: thinking, agent_browsing: agent, agent_tools: agent })) {
+    for (const [id, rate] of Object.entries({ typing, ai_thinking: thinking, agent_browsing: agent, agent_tools: tools })) {
       assert.equal(categories[id].action, rate === 1 ? 'keep' : rate ? 'speed' : 'cut')
       assert.equal(categories[id].speed, rate > 1 ? rate : undefined)
     }

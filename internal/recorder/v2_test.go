@@ -2,6 +2,7 @@ package recorder
 
 import (
 	"context"
+	"image/png"
 	"math"
 	"os"
 	"os/exec"
@@ -1612,8 +1613,10 @@ func TestAutoTrimRealisticFullChatTurnTimeline(t *testing.T) {
 	if catTotal[CategoryTyping] != 2500 {
 		t.Fatalf("expected typing=2500ms, got %dms (cats=%+v)", catTotal[CategoryTyping], cats)
 	}
-	if catTotal[CategoryIdle] < 5000 {
-		t.Fatalf("expected idle tail >= 5000ms, got %dms (cats=%+v)", catTotal[CategoryIdle], cats)
+	// Tail after ai_done (13500..20000 = 6500ms) preserves 750ms post-ai_done dwell
+	// plus 1200ms end-of-take hold beat, leaving 4550ms as idle.
+	if catTotal[CategoryIdle] < 4000 {
+		t.Fatalf("expected idle tail >= 4000ms, got %dms (cats=%+v)", catTotal[CategoryIdle], cats)
 	}
 
 	trimmed := AutoTrim(meta, markers, DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs), AutoTrimOptions{Preset: "balanced"})
@@ -1661,5 +1664,307 @@ func TestAutoTrimRealisticFullChatTurnTimeline(t *testing.T) {
 	}
 	if leakThinkingMs != 4000 {
 		t.Fatalf("expected ai_thinking=4000ms (closed by tool_call and done without leaking), got %dms (%+v)", leakThinkingMs, leakCats)
+	}
+}
+
+func TestAutoTrimPostTransitionDwellAndEndOfTakeHoldBeat(t *testing.T) {
+	t.Parallel()
+	// Reproduce the Wave 3A appearance.mp4 pattern: a fast tool call, view_switch,
+	// and ai_done followed by long idle/static spans through EOF.
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_dwell",
+		DurationMediaMs: 24000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "tool_start", Zone: "workspace", RunID: "r1", Tool: "edzet_update_appearance"},
+		{Seq: 2, TMs: 1020, Type: "tool_end", Zone: "workspace", RunID: "r1", Tool: "edzet_update_appearance"},
+		// 5s idle gap after tool_end
+		{Seq: 3, TMs: 6000, Type: "view_switch", Zone: "workspace", Label: "open_document"},
+		// 5s idle gap after view_switch
+		{Seq: 4, TMs: 11000, Type: "ai_response", Zone: "chat", RunID: "r1"},
+		{Seq: 5, TMs: 14000, Type: "ai_done", Zone: "chat", RunID: "r1"},
+		// 10s idle tail after ai_done -> EOF at 24000ms
+	}
+	// Even if visual static spans cover the entire clip, dwell and end-of-take hold must be preserved.
+	staticSpans := []StaticSpan{{StartMs: 0, EndMs: 24000}}
+
+	trimmed := AutoTrimWithStaticSpans(meta, markers, DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs), AutoTrimOptions{
+		Preset:          AutoTrimPresetPunchy,
+		UseVisualStatic: boolPtr(true),
+	}, staticSpans)
+
+	assertKeptWindow := func(label string, startMs, endMs int64) {
+		t.Helper()
+		for _, seg := range trimmed.Segments {
+			if seg.SrcEndMs <= startMs || seg.SrcStartMs >= endMs {
+				continue
+			}
+			if seg.Action == ActionCut {
+				t.Fatalf("%s [%d..%d] was cut by segment %+v (all=%+v)", label, startMs, endMs, seg, trimmed.Segments)
+			}
+		}
+	}
+
+	// Post-tool dwell: [1020..1770] (750ms)
+	assertKeptWindow("post-tool_end dwell", 1020, 1020+postTransitionDwellMs)
+	// Post-view_switch dwell: [6000..6750] (750ms)
+	assertKeptWindow("post-view_switch dwell", 6000, 6000+postTransitionDwellMs)
+	// Post-ai_response dwell: [11000..11750] (750ms)
+	assertKeptWindow("post-ai_response dwell", 11000, 11000+postTransitionDwellMs)
+	// Post-ai_done dwell: [14000..14750] (750ms)
+	assertKeptWindow("post-ai_done dwell", 14000, 14000+postTransitionDwellMs)
+	// End-of-take hold beat: [22800..24000] (1200ms)
+	assertKeptWindow("end-of-take hold beat", meta.DurationMediaMs-endOfTakeHoldMs, meta.DurationMediaMs)
+
+	// Verify the final segment itself is kept at 1x and spans at least 1200ms.
+	last := trimmed.Segments[len(trimmed.Segments)-1]
+	if last.Action != ActionKeep || last.SrcEndMs != meta.DurationMediaMs || last.SrcEndMs-last.SrcStartMs < endOfTakeHoldMs {
+		t.Fatalf("expected final keep hold >= %dms, got %+v", endOfTakeHoldMs, last)
+	}
+
+	// Verify dead idle middle between ai_done+dwell and end-of-take hold IS still cut.
+	hasTailIdleCut := false
+	for _, seg := range trimmed.Segments {
+		if seg.Action == ActionCut && seg.Reason == CategoryIdle && seg.SrcStartMs >= 14000+postTransitionDwellMs && seg.SrcEndMs <= meta.DurationMediaMs-endOfTakeHoldMs {
+			hasTailIdleCut = true
+		}
+	}
+	if !hasTailIdleCut {
+		t.Fatalf("expected dead idle between ai_done dwell and end-of-take hold to be cut, got %+v", trimmed.Segments)
+	}
+
+	// Short take (< 1200ms) clamps end-of-take hold cleanly without panic or cuts.
+	shortMeta := TakeMeta{TakeID: "rec_short_hold", DurationMediaMs: 900}
+	shortTrimmed := AutoTrim(shortMeta, nil, DefaultCutsSpec(shortMeta.TakeID, shortMeta.DurationMediaMs), AutoTrimOptions{Preset: AutoTrimPresetDemo})
+	if len(shortTrimmed.Segments) != 1 || shortTrimmed.Segments[0].Action != ActionKeep || shortTrimmed.Segments[0].SrcEndMs != 900 {
+		t.Fatalf("expected short 900ms take fully kept, got %+v", shortTrimmed.Segments)
+	}
+}
+
+func TestAutoTrimDemoPreset(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_demo",
+		DurationMediaMs: 32000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 500, Type: "typing_start", Zone: "chat"},
+		{Seq: 2, TMs: 3500, Type: "typing_end", Zone: "chat"},
+		{Seq: 3, TMs: 3600, Type: "ai_start", Zone: "chat", RunID: "r1"},
+		{Seq: 4, TMs: 3700, Type: "ai_thinking_start", Zone: "chat", RunID: "r1"},
+		{Seq: 5, TMs: 7700, Type: "tool_start", Zone: "workspace", RunID: "r1", Tool: "edzet_browser_navigate"},
+		{Seq: 6, TMs: 9700, Type: "tool_end", Zone: "workspace", RunID: "r1", Tool: "edzet_browser_navigate"},
+		{Seq: 7, TMs: 11000, Type: "tool_start", Zone: "workspace", RunID: "r1", Tool: "edzet_edit_document"},
+		{Seq: 8, TMs: 13000, Type: "tool_end", Zone: "workspace", RunID: "r1", Tool: "edzet_edit_document"},
+		{Seq: 9, TMs: 14000, Type: "ai_response", Zone: "chat", RunID: "r1"},
+		{Seq: 10, TMs: 15500, Type: "ai_done", Zone: "chat", RunID: "r1"},
+		{Seq: 11, TMs: 19000, Type: "app_blur"},
+		{Seq: 12, TMs: 23000, Type: "app_focus"},
+		// Idle tail 23000..32000
+	}
+
+	cats := AnalyzeCategories(meta, markers, nil, AutoTrimOptions{Preset: AutoTrimPresetDemo})
+	catByID := map[string]DetectedCategory{}
+	for _, c := range cats {
+		catByID[c.ID] = c
+	}
+	if catByID[CategoryTyping].DefaultAction != ActionSpeed || catByID[CategoryTyping].DefaultSpeed != 3.0 {
+		t.Fatalf("demo typing defaults = %+v, want speed 3.0x", catByID[CategoryTyping])
+	}
+	if catByID[CategoryAIThinking].DefaultAction != ActionSpeed || catByID[CategoryAIThinking].DefaultSpeed != 6.0 {
+		t.Fatalf("demo ai_thinking defaults = %+v, want speed 6.0x", catByID[CategoryAIThinking])
+	}
+	if catByID[CategoryAgentBrowsing].DefaultAction != ActionSpeed || catByID[CategoryAgentBrowsing].DefaultSpeed != 3.0 {
+		t.Fatalf("demo agent_browsing defaults = %+v, want speed 3.0x", catByID[CategoryAgentBrowsing])
+	}
+	if catByID[CategoryAgentTools].DefaultAction != ActionSpeed || catByID[CategoryAgentTools].DefaultSpeed != 2.0 {
+		t.Fatalf("demo agent_tools defaults = %+v, want speed 2.0x", catByID[CategoryAgentTools])
+	}
+	if catByID[CategoryIdle].DefaultAction != ActionCut || catByID[CategoryUnfocused].DefaultAction != ActionCut {
+		t.Fatalf("demo idle/unfocused defaults = %+v / %+v, want cut", catByID[CategoryIdle], catByID[CategoryUnfocused])
+	}
+
+	trimmed := AutoTrim(meta, markers, DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs), AutoTrimOptions{Preset: AutoTrimPresetDemo})
+	var sawTyping, sawThinking, sawBrowsing, sawTools, sawIdleCut, sawUnfocusedCut bool
+	for _, seg := range trimmed.Segments {
+		switch seg.Reason {
+		case CategoryTyping:
+			if seg.Action == ActionSpeed && seg.Speed == 3.0 {
+				sawTyping = true
+			}
+		case CategoryAIThinking:
+			if seg.Action == ActionSpeed && seg.Speed == 6.0 {
+				sawThinking = true
+			}
+		case CategoryAgentBrowsing:
+			if seg.Action == ActionSpeed && seg.Speed == 3.0 {
+				sawBrowsing = true
+			}
+		case CategoryAgentTools:
+			if seg.Action == ActionSpeed && seg.Speed == 2.0 {
+				sawTools = true
+			}
+		case CategoryIdle:
+			if seg.Action == ActionCut {
+				sawIdleCut = true
+			}
+		case CategoryUnfocused:
+			if seg.Action == ActionCut {
+				sawUnfocusedCut = true
+			}
+		}
+	}
+	if !sawTyping || !sawThinking || !sawBrowsing || !sawTools || !sawIdleCut || !sawUnfocusedCut {
+		t.Fatalf("demo preset missing expected segments (typing=%v think=%v browse=%v tools=%v idle=%v unfocus=%v): %+v",
+			sawTyping, sawThinking, sawBrowsing, sawTools, sawIdleCut, sawUnfocusedCut, trimmed.Segments)
+	}
+	last := trimmed.Segments[len(trimmed.Segments)-1]
+	if last.Action != ActionKeep || last.SrcEndMs-last.SrcStartMs < endOfTakeHoldMs {
+		t.Fatalf("demo preset did not preserve %dms end-of-take hold beat: %+v", endOfTakeHoldMs, last)
+	}
+}
+
+func TestExtractFramePNGEndOffsetAccuracy(t *testing.T) {
+	t.Parallel()
+	ff := ProbeFFmpeg()
+	if !ff.Available {
+		t.Skip("ffmpeg not available")
+	}
+
+	tmpDir := t.TempDir()
+	videoPath := filepath.Join(tmpDir, "settle.mp4")
+	outPNG := filepath.Join(tmpDir, "end.png")
+
+	// Synthesize a 2.0s clip: pure red [0..1.80s] followed by pure emerald green [1.80s..2.00s].
+	// With the old -250ms offset (1.75s) this landed on RED; with -80ms (1.92s) it lands on GREEN.
+	cmd := exec.Command(ff.Path,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=c=0xff0000:s=320x200:r=30:d=1.80",
+		"-f", "lavfi", "-i", "color=c=0x10b981:s=320x200:r=30:d=0.20",
+		"-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+		"-map", "[v]",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		videoPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("synthesize settle clip: %v (%s)", err, string(out))
+	}
+
+	res, err := ExtractFramePNG(context.Background(), videoPath, outPNG, 0, true)
+	if err != nil {
+		t.Fatalf("ExtractFramePNG(fromEnd=true): %v", err)
+	}
+	if res.Width != 320 || res.Height != 200 || res.Bytes <= 0 {
+		t.Fatalf("unexpected frame result: %+v", res)
+	}
+	if res.AtMs < 1850 || res.AtMs > 1980 {
+		t.Fatalf("expected fromEnd AtMs near 1920ms (-80ms), got %dms", res.AtMs)
+	}
+
+	f, err := os.Open(outPNG)
+	if err != nil {
+		t.Fatalf("open extracted png: %v", err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatalf("decode png: %v", err)
+	}
+	r, g, b, _ := img.At(160, 100).RGBA()
+	// Emerald green (0x10b981) has green >> red, whereas red (0xff0000) has red >> green.
+	if g <= r {
+		t.Fatalf("expected settled final emerald frame (G > R), got RGBA=(%d,%d,%d)", r>>8, g>>8, b>>8)
+	}
+
+	// Verify -250ms fallback triggers cleanly when a low-fps clip's final frame PTS
+	// precedes durMs-80ms (e.g. 10fps 1.0s clip whose last frame starts at 900ms).
+	lowFPSPath := filepath.Join(tmpDir, "lowfps.mp4")
+	lowFPSPNG := filepath.Join(tmpDir, "lowfps_end.png")
+	lowCmd := exec.Command(ff.Path,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=c=0x10b981:s=320x200:r=10:d=1.0",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		lowFPSPath,
+	)
+	if out, err := lowCmd.CombinedOutput(); err != nil {
+		t.Fatalf("synthesize low-fps clip: %v (%s)", err, string(out))
+	}
+	fbRes, err := ExtractFramePNG(context.Background(), lowFPSPath, lowFPSPNG, 0, true)
+	if err != nil {
+		t.Fatalf("ExtractFramePNG(low-fps fallback): %v", err)
+	}
+	if fbRes.Width != 320 || fbRes.Height != 200 || fbRes.Bytes <= 0 || fbRes.AtMs != 750 {
+		t.Fatalf("expected -250ms fallback (AtMs=750) on 10fps 1s clip, got %+v", fbRes)
+	}
+}
+
+func TestDetectStaticSpansLocalizedUIUpdateCalibration(t *testing.T) {
+	t.Parallel()
+	ff := ProbeFFmpeg()
+	if !ff.Available {
+		t.Skip("ffmpeg not available")
+	}
+
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir)
+	takeID := "rec_20261231_000000_calib"
+	if _, err := store.CreateTake(takeID, TakeMeta{
+		TakeID:          takeID,
+		DurationMediaMs: 5500,
+		Status:          TakeStatusReady,
+	}); err != nil {
+		t.Fatalf("CreateTake: %v", err)
+	}
+	rawPath, _ := store.RawMovPath(takeID)
+
+	// Synthesize a realistic 1280x880 Edzet-sized clip:
+	// - [0..2.5s]: dark backdrop with a small localized 220x44 animated typing/cell block (~0.85% of screen area)
+	// - [2.5..5.5s]: 3.0s completely static screen (true idle)
+	cmd := exec.Command(ff.Path,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=c=0x0f172a:s=1280x880:r=15:d=2.5",
+		"-f", "lavfi", "-i", "color=c=0xf8fafc:s=220x44:r=15:d=2.5",
+		"-f", "lavfi", "-i", "color=c=0x0f172a:s=1280x880:r=15:d=3.0",
+		"-filter_complex", "[0:v][1:v]overlay=x='900+mod(n*22,120)':y=780[active];[active][2:v]concat=n=2:v=1:a=0[v]",
+		"-map", "[v]",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		rawPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("synthesize localized UI clip: %v (%s)", err, string(out))
+	}
+
+	// Seed a stale legacy cache (no version, old noise=0.003 flagging 100% static) and ensure it is invalidated!
+	info, err := os.Stat(rawPath)
+	if err != nil {
+		t.Fatalf("stat raw: %v", err)
+	}
+	if err := store.SaveStaticSpansCache(takeID, staticSpansCache{
+		RawSize:       info.Size(),
+		RawModTimeNs:  info.ModTime().UnixNano(),
+		MinDurationMs: 1200,
+		Noise:         0.003,
+		Spans:         []StaticSpan{{StartMs: 0, EndMs: 5500}},
+	}); err != nil {
+		t.Fatalf("SaveStaticSpansCache: %v", err)
+	}
+
+	analysis, err := DetectStaticSpans(context.Background(), store, takeID, 5500, 1200)
+	if err != nil {
+		t.Fatalf("DetectStaticSpans: %v", err)
+	}
+	if analysis.Cached {
+		t.Fatal("expected legacy n=0.003 cache to be invalidated and recomputed")
+	}
+	if len(analysis.StaticSpans) == 0 {
+		t.Fatalf("expected true idle tail [2500..5500] to be detected as static, got %+v", analysis)
+	}
+	for _, sp := range analysis.StaticSpans {
+		if sp.StartMs < 2000 {
+			t.Fatalf("localized desktop UI update [0..2500] was falsely flagged as static: %+v", analysis.StaticSpans)
+		}
+	}
+	if analysis.TotalStaticMs < 2000 {
+		t.Fatalf("expected >= 2000ms static idle tail detected, got %dms (%+v)", analysis.TotalStaticMs, analysis.StaticSpans)
 	}
 }

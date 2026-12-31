@@ -7,6 +7,8 @@ import (
 
 const (
 	autoTrimBufferMs              int64 = 250
+	postTransitionDwellMs         int64 = 750
+	endOfTakeHoldMs               int64 = 1200
 	manualMarkerProtectMs         int64 = 500
 	minIdleCutMs                  int64 = 400
 	typingCutLeadInMs             int64 = 100
@@ -129,12 +131,12 @@ func AnalyzeCategories(meta TakeMeta, markers []Marker, staticSpans []StaticSpan
 	}
 
 	spans := partitionTimeline(dur, sorted, normStatic, rules)
-	return summarizeDetectedCategories(spans)
+	return summarizeDetectedCategories(spans, rules)
 }
 
 // AutoTrim computes non-destructive cut/speed segments from markers.jsonl using
-// granular per-category rules or presets ("punchy", "balanced", "tutorial",
-// "tight", "gentle", "raw").
+// granular per-category rules or presets ("demo", "punchy", "balanced",
+// "tutorial", "tight", "gentle", "raw").
 func AutoTrim(meta TakeMeta, markers []Marker, current CutsSpec, opts AutoTrimOptions) CutsSpec {
 	return AutoTrimWithStaticSpans(meta, markers, current, opts, nil)
 }
@@ -162,7 +164,7 @@ func AutoTrimWithStaticSpans(meta TakeMeta, markers []Marker, current CutsSpec, 
 	}
 
 	// Raw preset with no non-keep overrides keeps the full recording as one clean segment.
-	if opts.Preset == "raw" && rules.allKeep() {
+	if strings.EqualFold(strings.TrimSpace(opts.Preset), AutoTrimPresetRaw) && rules.allKeep() {
 		out.Segments = []CutSegment{{
 			ID:         "s1",
 			SrcStartMs: 0,
@@ -471,7 +473,7 @@ func partitionTimeline(dur int64, sorted []Marker, normStatic []StaticSpan, rule
 	return coalesced
 }
 
-func summarizeDetectedCategories(spans []classifiedSpan) []DetectedCategory {
+func summarizeDetectedCategories(spans []classifiedSpan, rules resolvedAutoTrimRules) []DetectedCategory {
 	type stats struct {
 		spanCount    int
 		totalMs      int64
@@ -511,13 +513,22 @@ func summarizeDetectedCategories(spans []classifiedSpan) []DetectedCategory {
 		if st == nil || st.spanCount == 0 || st.totalMs <= 0 {
 			continue
 		}
+		rule := rules.forCategory(def.id)
+		defaultAction := rule.Action
+		if defaultAction == "" {
+			defaultAction = def.defaultAction
+		}
+		defaultSpeed := rule.Speed
+		if defaultSpeed <= 0 {
+			defaultSpeed = def.defaultSpeed
+		}
 		dc := DetectedCategory{
 			ID:            def.id,
 			Label:         def.label,
 			SpanCount:     st.spanCount,
 			TotalMs:       st.totalMs,
-			DefaultAction: def.defaultAction,
-			DefaultSpeed:  def.defaultSpeed,
+			DefaultAction: defaultAction,
+			DefaultSpeed:  defaultSpeed,
 		}
 		if def.id == CategoryTyping {
 			dc.HasChatScope = st.hasChatScope
@@ -572,6 +583,18 @@ func isToolPointMarker(typ string) bool {
 func isToolEndMarker(typ string) bool {
 	switch typ {
 	case "tool_end", "ai_tool_end", "tool_call_end", "tool_result":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPostTransitionDwellMarker(typ string) bool {
+	if isToolEndMarker(typ) {
+		return true
+	}
+	switch typ {
+	case "view_switch", "ai_done", "ai_end", "done", "ai_response":
 		return true
 	default:
 		return false
@@ -1074,6 +1097,29 @@ func extractIdleRanges(
 
 	var rawIdle [][2]int64
 
+	// Protect post-transition visual dwell windows (after tool_end, view_switch,
+	// ai_response, ai_done) and a clean end-of-take settle hold beat so live edits,
+	// charts, theme switches, and final assistant replies remain readable instead
+	// of collapsing to a couple of frames before an idle cut or EOF.
+	dwellProtect := make([][2]int64, 0, len(sorted)+1)
+	if dur > 0 {
+		holdStart := clampInt64(dur-endOfTakeHoldMs, 0, dur)
+		if dur > holdStart {
+			dwellProtect = append(dwellProtect, [2]int64{holdStart, dur})
+		}
+	}
+	for _, m := range sorted {
+		if !isPostTransitionDwellMarker(m.Type) {
+			continue
+		}
+		t := clampInt64(m.TMs, 0, dur)
+		dwellEnd := minInt64(dur, t+postTransitionDwellMs)
+		if dwellEnd > t {
+			dwellProtect = append(dwellProtect, [2]int64{t, dwellEnd})
+		}
+	}
+	dwellProtect = mergeOverlappingRanges(dwellProtect)
+
 	// 1. Marker-based idle gaps between consecutive anchors.
 	for i := 1; i < len(anchors); i++ {
 		a0, a1 := anchors[i-1], anchors[i]
@@ -1090,14 +1136,20 @@ func extractIdleRanges(
 			if cutEnd-cutStart < minIdleCutMs {
 				continue
 			}
-			rawIdle = append(rawIdle, [2]int64{cutStart, cutEnd})
+			for _, trimmed := range subtractRanges([2]int64{cutStart, cutEnd}, dwellProtect) {
+				if trimmed[1]-trimmed[0] < minIdleCutMs {
+					continue
+				}
+				rawIdle = append(rawIdle, trimmed)
+			}
 		}
 	}
 
 	// 2. Visual static spans from ffmpeg freezedetect.
 	if len(normStatic) > 0 {
-		markerProtect := make([][2]int64, 0, len(activeProtected)+len(sorted))
+		markerProtect := make([][2]int64, 0, len(activeProtected)+len(sorted)+len(dwellProtect))
 		markerProtect = append(markerProtect, activeProtected...)
+		markerProtect = append(markerProtect, dwellProtect...)
 		for _, m := range sorted {
 			if isPassiveMarkerType(m.Type) || m.Type == "app_blur" || m.Type == "app_focus" {
 				continue
@@ -1439,8 +1491,20 @@ func normalizeCategoryID(raw string) string {
 
 func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 	var r resolvedAutoTrimRules
-	switch opts.Preset {
-	case "punchy":
+	preset := strings.ToLower(strings.TrimSpace(opts.Preset))
+	switch preset {
+	case AutoTrimPresetDemo:
+		r = resolvedAutoTrimRules{
+			typing:        AutoTrimRule{Action: ActionSpeed, Speed: 3.0, MinMs: 600, Scope: "all"},
+			aiThinking:    AutoTrimRule{Action: ActionSpeed, Speed: 6.0, MinMs: 600},
+			agentBrowsing: AutoTrimRule{Action: ActionSpeed, Speed: 3.0},
+			agentTools:    AutoTrimRule{Action: ActionSpeed, Speed: 2.0},
+			idle:          AutoTrimRule{Action: ActionCut, Speed: 4.0, MinMs: 1500, BufferMs: 250},
+			unfocused:     AutoTrimRule{Action: ActionCut, Speed: 6.0, MinMs: 1000, BufferMs: 200},
+			browsing:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
+			activity:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
+		}
+	case AutoTrimPresetPunchy:
 		r = resolvedAutoTrimRules{
 			typing:        AutoTrimRule{Action: ActionCut, Speed: 3.0, MinMs: 800, EndBufferMs: 250, Scope: "all"},
 			aiThinking:    AutoTrimRule{Action: ActionCut, Speed: 5.0, MinMs: 800, EndBufferMs: 200},
@@ -1451,7 +1515,7 @@ func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 			browsing:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 			activity:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 		}
-	case "tutorial":
+	case AutoTrimPresetTutorial:
 		r = resolvedAutoTrimRules{
 			typing:        AutoTrimRule{Action: ActionSpeed, Speed: 2.0, MinMs: 1000, Scope: "all"},
 			aiThinking:    AutoTrimRule{Action: ActionSpeed, Speed: 4.0, MinMs: 800},
@@ -1462,7 +1526,7 @@ func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 			browsing:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 			activity:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 		}
-	case "tight":
+	case AutoTrimPresetTight:
 		r = resolvedAutoTrimRules{
 			typing:        AutoTrimRule{Action: ActionSpeed, Speed: 6.0, MinMs: 600, Scope: "all"},
 			aiThinking:    AutoTrimRule{Action: ActionSpeed, Speed: 8.0, MinMs: 600},
@@ -1473,7 +1537,7 @@ func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 			browsing:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 			activity:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 		}
-	case "gentle":
+	case AutoTrimPresetGentle:
 		r = resolvedAutoTrimRules{
 			typing:        AutoTrimRule{Action: ActionSpeed, Speed: 2.5, MinMs: 1000, Scope: "all"},
 			aiThinking:    AutoTrimRule{Action: ActionSpeed, Speed: 4.0, MinMs: 1000},
@@ -1484,7 +1548,7 @@ func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 			browsing:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 			activity:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 		}
-	case "raw":
+	case AutoTrimPresetRaw:
 		r = resolvedAutoTrimRules{
 			typing:        AutoTrimRule{Action: ActionKeep, Speed: 3.0, MinMs: 800, Scope: "all"},
 			aiThinking:    AutoTrimRule{Action: ActionKeep, Speed: 5.0, MinMs: 800},
@@ -1495,7 +1559,7 @@ func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 			browsing:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 			activity:      AutoTrimRule{Action: ActionKeep, Speed: 2.0},
 		}
-	default: // "balanced"
+	default: // AutoTrimPresetBalanced
 		r = resolvedAutoTrimRules{
 			typing:        AutoTrimRule{Action: ActionSpeed, Speed: 3.0, MinMs: 800, Scope: "all"},
 			aiThinking:    AutoTrimRule{Action: ActionSpeed, Speed: 5.0, MinMs: 800},
@@ -1511,7 +1575,7 @@ func resolveAutoTrimRules(opts AutoTrimOptions) resolvedAutoTrimRules {
 	// Legacy flat override fields (backwards compatibility).
 	if opts.CutIdleMs > 0 && opts.Idle == nil {
 		r.idle.MinMs = opts.CutIdleMs
-		if r.idle.Action == "" || (r.idle.Action == ActionKeep && opts.Preset != "raw") {
+		if r.idle.Action == "" || (r.idle.Action == ActionKeep && preset != AutoTrimPresetRaw) {
 			r.idle.Action = ActionCut
 		}
 		if r.idle.BufferMs == 0 {

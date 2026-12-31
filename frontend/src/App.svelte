@@ -42,7 +42,7 @@
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import WinTitleBar from './lib/components/WinTitleBar.svelte'
-  import { winTitleBarHeight } from './lib/core/winChrome'
+  import { syncNativeTheme, winTitleBarHeight } from './lib/core/winChrome'
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
@@ -114,6 +114,12 @@
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
   import { connectAppearance, connectSchedules, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
+  // Electron's native theme is app-wide. Only the main window sets it, once preferences are ready.
+  const theme = $derived(settings.appearance.theme)
+  $effect(() => {
+    if (settings.loaded) syncNativeTheme(theme)
+  })
+
   /** The rail and sidebar header label for a right-side panel. */
   function filePanelDocument(id: FilePanelId) {
     const docId = filePanelDocId(id)
@@ -130,6 +136,13 @@
   function railPanel(id: PanelId) {
     return plugins.panels.find(panel => panel.dockId === id)
   }
+  function railIndicator(id: PanelId) {
+    const panel = railPanel(id)
+    if (panel && isRecorderPanelKey(panel.key) && hideActivityBar) {
+      return { title: panel.title, icon: 'Video', tone: 'default', active: false, badgeText: '', tooltip: '' }
+    }
+    return panel
+  }
   function railLabel(id: PanelId) {
     if (isFilePanelId(id)) return filePanelDocument(id)?.title || 'Document'
     if (id === 'files') return 'Projects'
@@ -144,7 +157,7 @@
     if (id === 'citations') return 'Citations & Academic Integrity'
     if (id === 'usage') return 'AI Provider Usage & Quotas'
     if (id === 'controls') return 'Workspace Controls & Panels'
-    const pluginPanel = railPanel(id)
+    const pluginPanel = railIndicator(id)
     if (pluginPanel) {
       if (pluginPanel.tooltip) return pluginPanel.tooltip
       return pluginPanel.badgeText ? `${pluginPanel.title} — ${pluginPanel.badgeText}` : pluginPanel.title
@@ -163,7 +176,7 @@
     if (id === 'controls') return SlidersHorizontal
     if (id === 'outline') return ListTree
     if (id === 'citations') return BookMarked
-    return resolvePluginIcon(railPanel(id)?.icon, 'PanelRight')
+    return resolvePluginIcon(railIndicator(id)?.icon, 'PanelRight')
   }
   function edgePanelLabel(id: EdgeHostPanelId) {
     if (id === 'chat') return 'Chat'
@@ -3160,7 +3173,7 @@
 }} />
 
 <BitsTooltip.Provider delayDuration={350}>
-<div class="app" lang="en" dir="ltr" data-theme={settings.appearance.theme}
+<div class="app" lang="en" dir="ltr" data-theme={theme}
   style:--accent-light={settings.accent.light}
   style:--accent-dark={settings.accent.dark}
   style:--accent-fill={settings.accent.fill}
@@ -3232,7 +3245,7 @@
       </div>
       {#each leftRailItems as id (id)}
         {@const Icon = edgePanelIcon(id)}
-        {@const pluginPanel = isPanelId(id) ? railPanel(id) : undefined}
+        {@const pluginPanel = isPanelId(id) ? railIndicator(id) : undefined}
         {@const detached = layout.isDetached(id)}
         {@const active = isPanelId(id) ? layout.visible(id) : layout.leftSlotVisible(id)}
         {@const name = isPanelId(id) ? railAriaLabel(id) : edgePanelLabel(id)}
@@ -3824,7 +3837,7 @@
       {/if}
       {#each railPanels as item (item.id)}
         {@const Icon = railIcon(item.id)}
-        {@const pluginPanel = railPanel(item.id)}
+        {@const pluginPanel = railIndicator(item.id)}
         {@const detached = layout.isDetached(item.id)}
         <Button variant="plain" class={['rail-button', { active: !detached && layout.rightOpen && visibleRightOrder.includes(item.id), detached, 'indicator-active': Boolean(pluginPanel?.active) }]}
           data-tone={pluginPanel?.tone}

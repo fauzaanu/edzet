@@ -25,15 +25,16 @@ export function colorToHex(color: string): string | undefined {
   }).join('')
 }
 
+export function syncNativeTheme(theme: string, host = bridge) {
+  const source = theme === 'light' || theme === 'dark' ? theme : 'system'
+  void host?.setThemeSource?.(source).catch(() => {})
+}
+
 export function syncWinChrome(
-  theme: string,
   style: Pick<CSSStyleDeclaration, 'backgroundColor' | 'color'>,
   host = bridge,
 ) {
-  // The browser preview must never change another platform's native theme.
   if (host?.platform !== 'win32') return
-  const source = theme === 'light' || theme === 'dark' ? theme : 'system'
-  void host.setThemeSource?.(source).catch(() => {})
   const color = colorToHex(style.backgroundColor)
   const symbolColor = colorToHex(style.color)
   if (color && symbolColor) {

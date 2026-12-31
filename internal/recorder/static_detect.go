@@ -17,11 +17,15 @@ import (
 
 const (
 	defaultStaticDetectMinMs int64   = 1200
-	defaultStaticDetectNoise float64 = 0.003
+	defaultStaticDetectNoise float64 = 0.0006
+	defaultStaticDetectFPS   int     = 4
+	defaultStaticDetectWidth int     = 640
+	staticDetectCacheVersion int     = 2
 	staticDetectTimeout              = 25 * time.Second
 )
 
 type staticSpansCache struct {
+	Version       int          `json:"version,omitempty"`
 	RawSize       int64        `json:"rawSize"`
 	RawModTimeNs  int64        `json:"rawModTimeNs"`
 	MinDurationMs int64        `json:"minDurationMs"`
@@ -126,8 +130,9 @@ func normalizeStaticSpans(spans []StaticSpan, durationMs int64, minDurationMs in
 	return out
 }
 
-// DetectStaticSpansFromFile runs a fast downscaled ffmpeg freezedetect pass
-// (2 fps, 320px wide) to locate visually static/frozen intervals in rawPath.
+// DetectStaticSpansFromFile runs a calibrated ffmpeg freezedetect pass
+// (4 fps, 640px wide, noise=0.0006) to locate genuinely static/frozen intervals
+// in rawPath without washing out localized desktop UI typing or cell updates.
 func DetectStaticSpansFromFile(ctx context.Context, rawPath string, durationMs int64, minDurationMs int64) ([]StaticSpan, error) {
 	ff := ProbeFFmpeg()
 	if !ff.Available {
@@ -137,7 +142,8 @@ func DetectStaticSpansFromFile(ctx context.Context, rawPath string, durationMs i
 		minDurationMs = defaultStaticDetectMinMs
 	}
 	detectSec := clampFloat(float64(minDurationMs)/1000.0, 0.5, 1.2)
-	filter := fmt.Sprintf("fps=2,scale=320:-2,freezedetect=n=%.4f:d=%.2f", defaultStaticDetectNoise, detectSec)
+	filter := fmt.Sprintf("fps=%d,scale=%d:-2,freezedetect=n=%.4f:d=%.2f",
+		defaultStaticDetectFPS, defaultStaticDetectWidth, defaultStaticDetectNoise, detectSec)
 
 	runCtx := ctx
 	var cancel context.CancelFunc
@@ -199,6 +205,8 @@ func DetectStaticSpans(ctx context.Context, store *Store, takeID string, duratio
 	if rawCache, cErr := store.LoadStaticSpansCache(takeID); cErr == nil {
 		var cached staticSpansCache
 		if json.Unmarshal(rawCache, &cached) == nil &&
+			cached.Version == staticDetectCacheVersion &&
+			math.Abs(cached.Noise-defaultStaticDetectNoise) < 1e-9 &&
 			cached.RawSize == rawSize &&
 			cached.RawModTimeNs == rawModNs &&
 			cached.MinDurationMs > 0 &&
@@ -225,6 +233,7 @@ func DetectStaticSpans(ctx context.Context, store *Store, takeID string, duratio
 	}
 
 	_ = store.SaveStaticSpansCache(takeID, staticSpansCache{
+		Version:       staticDetectCacheVersion,
 		RawSize:       rawSize,
 		RawModTimeNs:  rawModNs,
 		MinDurationMs: detectMinMs,
@@ -262,6 +271,8 @@ func LoadCachedStaticSpans(store *Store, takeID string, durationMs int64, minDur
 	}
 	var cached staticSpansCache
 	if json.Unmarshal(rawCache, &cached) != nil ||
+		cached.Version != staticDetectCacheVersion ||
+		math.Abs(cached.Noise-defaultStaticDetectNoise) >= 1e-9 ||
 		cached.RawSize != info.Size() ||
 		cached.RawModTimeNs != info.ModTime().UnixNano() ||
 		cached.MinDurationMs <= 0 ||

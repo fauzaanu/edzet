@@ -243,6 +243,20 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 	if mgr == nil || !mgr.IsRecording() {
 		return
 	}
+	TapRecorderAIRunMarkerWithSink(mgr, event, mgr.RecordGoMarker)
+}
+
+// TapRecorderAIRunMarkerWithSink applies the same deduplicated AI run lifecycle
+// state machine as TapRecorderAIRunMarker, delivering each emitted marker to
+// emit (or mgr.RecordGoMarker when emit is nil) so callers such as desktop's
+// async recorderMarkerQueue can decouple disk appends from hot AI callbacks.
+func TapRecorderAIRunMarkerWithSink(mgr *recorder.Manager, event ai.Event, emit func(recorder.MarkerInput)) {
+	if mgr == nil || !mgr.IsRecording() {
+		return
+	}
+	if emit == nil {
+		emit = mgr.RecordGoMarker
+	}
 	key := aiRunTapKey{mgr: mgr, runID: event.RunID}
 
 	switch event.Kind {
@@ -253,7 +267,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 		}
 		aiRunTapStates[key] = aiRunTapState{started: true}
 		aiRunTapMu.Unlock()
-		mgr.RecordGoMarker(recorder.MarkerInput{
+		emit(recorder.MarkerInput{
 			Src:   "go",
 			Type:  "ai_start",
 			Zone:  "chat",
@@ -273,7 +287,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 			aiRunTapStates[key] = cur
 			aiRunTapMu.Unlock()
 			if emitStart {
-				mgr.RecordGoMarker(recorder.MarkerInput{
+				emit(recorder.MarkerInput{
 					Src:   "go",
 					Type:  "ai_start",
 					Zone:  "chat",
@@ -291,7 +305,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 			case "cancelled":
 				markerType = "ai_cancelled"
 			}
-			mgr.RecordGoMarker(recorder.MarkerInput{
+			emit(recorder.MarkerInput{
 				Src:   "go",
 				Type:  markerType,
 				Zone:  "chat",
@@ -305,7 +319,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 			cur.thinking = false
 			aiRunTapStates[key] = cur
 			aiRunTapMu.Unlock()
-			mgr.RecordGoMarker(recorder.MarkerInput{
+			emit(recorder.MarkerInput{
 				Src:   "go",
 				Type:  "ai_thinking_end",
 				Zone:  "chat",
@@ -324,7 +338,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 		aiRunTapStates[key] = cur
 		aiRunTapMu.Unlock()
 		if emitStart {
-			mgr.RecordGoMarker(recorder.MarkerInput{
+			emit(recorder.MarkerInput{
 				Src:   "go",
 				Type:  "ai_thinking_start",
 				Zone:  "chat",
@@ -347,7 +361,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 		aiRunTapStates[key] = cur
 		aiRunTapMu.Unlock()
 		if emitResponse {
-			mgr.RecordGoMarker(recorder.MarkerInput{
+			emit(recorder.MarkerInput{
 				Src:   "go",
 				Type:  "ai_response",
 				Zone:  "chat",
@@ -366,7 +380,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 		aiRunTapStates[key] = cur
 		aiRunTapMu.Unlock()
 		if wasThinking {
-			mgr.RecordGoMarker(recorder.MarkerInput{
+			emit(recorder.MarkerInput{
 				Src:   "go",
 				Type:  "ai_thinking_end",
 				Zone:  "chat",
@@ -384,7 +398,7 @@ func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 		case "cancelled":
 			markerType = "ai_cancelled"
 		}
-		mgr.RecordGoMarker(recorder.MarkerInput{
+		emit(recorder.MarkerInput{
 			Src:   "go",
 			Type:  markerType,
 			Zone:  "chat",

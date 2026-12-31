@@ -43,6 +43,15 @@ const (
 	CategoryBrowsing      = "browsing"
 	CategoryActivity      = "activity"
 
+	// Canonical Auto-Trim preset IDs.
+	AutoTrimPresetDemo     = "demo"
+	AutoTrimPresetPunchy   = "punchy"
+	AutoTrimPresetBalanced = "balanced"
+	AutoTrimPresetTutorial = "tutorial"
+	AutoTrimPresetTight    = "tight"
+	AutoTrimPresetGentle   = "gentle"
+	AutoTrimPresetRaw      = "raw"
+
 	// AspectRatio values.
 	Aspect16x9   = "16:9"
 	Aspect9x16   = "9:16"
@@ -510,7 +519,7 @@ type AutoTrimRule struct {
 
 // AutoTrimOptions controls 1-click Auto-Trim heuristics over markers.jsonl and visual static spans.
 type AutoTrimOptions struct {
-	Preset           string                  `json:"preset,omitempty"` // "punchy" | "balanced" | "tutorial" | "tight" | "gentle" | "raw"
+	Preset           string                  `json:"preset,omitempty"` // "demo" | "punchy" | "balanced" | "tutorial" | "tight" | "gentle" | "raw"
 	CutIdleMs        int64                   `json:"cutIdleMs,omitempty"`
 	SpeedTyping      float64                 `json:"speedTyping,omitempty"`
 	SpeedAIThinking  float64                 `json:"speedAiThinking,omitempty"`

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import postcss from 'postcss'
-import { colorToHex, syncWinChrome, titleBarHeight } from '../src/lib/core/winChrome.ts'
+import { colorToHex, syncNativeTheme, syncWinChrome, titleBarHeight } from '../src/lib/core/winChrome.ts'
 import { overlayBounds } from '../src/lib/ui/overlayBounds.ts'
 import { placeDock } from '../src/lib/components/floatable.ts'
 
@@ -29,7 +29,18 @@ test('resolved CSS colors become opaque, padded sRGB hex for the native overlay'
   assert.equal(colorToHex('rgb(0, 0)'), undefined)
 })
 
-test('caption colors follow the resolved palette while nativeTheme retains the chosen mode', () => {
+test('native theme follows the preference on every desktop platform and tolerates browser preview', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const calls = []
+    const host = { platform, setThemeSource: async source => calls.push(source) }
+    for (const theme of ['light', 'dark', 'system']) syncNativeTheme(theme, host)
+    assert.deepEqual(calls, ['light', 'dark', 'system'], platform)
+  }
+  syncNativeTheme('dark')
+  syncNativeTheme('light', { platform: 'darwin' })
+})
+
+test('only Windows receives the resolved caption colors, independent of native theme sync', () => {
   const calls = []
   const bridge = {
     platform: 'win32',
@@ -38,15 +49,13 @@ test('caption colors follow the resolved palette while nativeTheme retains the c
   }
   const light = { backgroundColor: 'rgb(247, 248, 250)', color: 'rgb(27, 29, 33)' }
   const dark = { backgroundColor: 'rgb(25, 27, 31)', color: 'rgb(239, 241, 245)' }
-  syncWinChrome('light', light, bridge)
-  syncWinChrome('dark', dark, bridge)
-  syncWinChrome('system', light, bridge)
-  syncWinChrome('system', dark, bridge)
-  syncWinChrome('dark', dark, { ...bridge, platform: 'darwin' })
-  syncWinChrome('light', light, { platform: 'win32' })
+  syncWinChrome(light, bridge)
+  syncWinChrome(dark, bridge)
+  for (const platform of ['darwin', 'linux']) syncWinChrome(dark, { ...bridge, platform })
+  syncWinChrome(light, { platform: 'win32' })
   const lightOverlay = { color: '#f7f8fa', symbolColor: '#1b1d21', height: 32 }
   const darkOverlay = { color: '#191b1f', symbolColor: '#eff1f5', height: 32 }
-  assert.deepEqual(calls, ['light', lightOverlay, 'dark', darkOverlay, 'system', lightOverlay, 'system', darkOverlay])
+  assert.deepEqual(calls, [lightOverlay, darkOverlay])
 })
 
 test('drag, snap and native-view avoidance respect the caption inset', () => {

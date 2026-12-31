@@ -8,11 +8,9 @@
   const theme = $derived(settings.appearance.theme)
 
   $effect(() => {
-    // A newly detached window must not reset the app-wide nativeTheme to
-    // the initial light default while its saved preferences are loading.
     if (!settings.loaded) return
     const source = theme
-    const sync = () => syncWinChrome(source, getComputedStyle(bar))
+    const sync = () => syncWinChrome(getComputedStyle(bar))
     sync()
     if (source !== 'system') return
     const scheme = matchMedia('(prefers-color-scheme: dark)')

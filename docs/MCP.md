@@ -84,7 +84,7 @@ Direct in Search Mode (subject to run permissions) alongside masking, Canvas, me
 
 Gated behind the opt-in `recorder` plugin (macOS 15+):
 - **Capture:** `edzet_recorder_status`, `edzet_recorder_start` (`title`, `fps`, `desktopAudio`, `desktopAudioScope`, `microphone`, `hideFloatingHud`), `edzet_recorder_stop`, `edzet_recorder_list_takes`, `edzet_recorder_get_markers`.
-- **Analyze & edit:** `edzet_recorder_analyze` (`takeId`, `staticMinMs` -> static spans, detected categories, recommended defaults), `edzet_recorder_set_cuts` (all 6 `autoTrimPreset` values, granular `autoTrimOptions`, `canvas` including frameless `aspectRatio: "source"` with `padding: 0`, `cornerRadius: 0`, `shadow: "none"`, `excludeHud`, and `endCard`).
+- **Analyze & edit:** `edzet_recorder_analyze` (`takeId`, `staticMinMs`, optional `preset` -> static spans, detected categories, recommended defaults), `edzet_recorder_set_cuts` (all 7 `autoTrimPreset` values: `demo`, `punchy`, `balanced`, `tutorial`, `tight`, `gentle`, `raw`; granular `autoTrimOptions`; `canvas` including frameless `aspectRatio: "source"` with `padding: 0`, `cornerRadius: 0`, `shadow: "none"`, `excludeHud`, and `endCard`).
 - **Export & snapshots:** `edzet_recorder_export` (`exportProfile`, `format`, `codec`, `fps`, `resolution` incl. `"source"`, `crf`, `endCard`, `includeAudio`, `wait`), `edzet_recorder_export_status` (`jobId`), `edzet_recorder_extract_frame` (`takeId` or confined `sourcePath`, `atMs` integer or `"end"` -> lossless `.png`). All output paths are strictly confined to the recorder or active vault `exports/` directory.
 
 ## Desktop appearance & UI screenshots
