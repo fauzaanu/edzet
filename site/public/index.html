@@ -399,83 +399,324 @@
     </section>
 
     <section id="workspace" class="wrap" aria-labelledby="workspace-title">
-      <h2 id="workspace-title">Everything in a project <em>lives together.</em></h2>
-      <div class="gallery">
-        <article id="documents">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/docs.png" width="3300" height="2020" loading="lazy"
-                   alt="A bilingual report on summit access and costs with the Export menu open to Markdown, DOCX, HTML, PDF and Save as Skill">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-doc"/></svg>Documents</h3>
-          <p>Write a bilingual brief in English and Dhivehi with automatic left-to-right and right-to-left text, native Thaana typography and HTML Design. Merge spreadsheet data into personalized letters.</p>
-        </article>
-        <article id="sheets">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/sheets.png" width="2408" height="2000" loading="lazy"
-                   alt="Quarterly revenue, operating costs and margins with a Python forecast formula and charts for the summit team">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-sheet"/></svg>Spreadsheets</h3>
-          <p>Model costs with 217 functions and Go, Python or R script formulas. Explore 26 chart types, including Sankey diagrams, and build interactive dashboards.</p>
-          <a id="sankey" class="detail" href="/img/ui/sankey.png">Sankey chart</a> <a class="detail" href="/img/ui/runtimes.png">Script runtimes</a>
-        </article>
-        <article id="slides">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/slides.png" width="2680" height="1690" loading="lazy"
-                   alt="Q4 Stakeholder Review with a bilingual cover, five slide thumbnails and speaker notes about the final 80 seats">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-slides"/></svg>Presentations</h3>
-          <p>Ask your AI to turn the brief and revenue figures into a bilingual deck. Edit slide text and speaker notes, then share a PPTX or PDF.</p>
-        </article>
-        <article id="design">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/design.png" width="2980" height="1944" loading="lazy"
-                   alt="A 1080 × 1080 Annual Summit poster with the Layers panel, duotone swatches and color grading controls">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-design"/></svg>Design &amp; Social Graphics</h3>
-          <p>Build a poster on an artboard with masks, duotone and color grading. Use Split Layers with a supported AI model to separate a subject from its background.</p>
-          <a class="detail" href="/img/ui/split.png">See Split Layers</a>
-        </article>
-        <article id="canvas">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/canvas.png" width="2560" height="1780" loading="lazy"
-                   alt="Q4 Launch &amp; Operations board connecting the brief, revenue chart and poster to access checks, registration and the summit schedule">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-board"/></svg>Canvas</h3>
-          <p>Connect the brief, live charts and poster on an infinite board. Add notes and arrows to show what depends on each decision, then export to PDF, PNG or JPEG.</p>
-        </article>
-        <article id="browser">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/reading-trail.png" width="1760" height="1226" loading="lazy"
-                   alt="A Reading Trail beside an accessibility checklist, with a note pinned to the highlighted guidance about event access">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-web"/></svg>Browser</h3>
-          <p>Open live pages in your project’s Chromium browser. Switch between desktop, tablet and mobile viewports. Pin notes to page elements and save your Reading Trail and annotations as open Markdown.</p>
-          <p>Run Chrome extensions in popups or docked side panels. AI access is off by default. You choose exactly which extensions your agent can use.</p>
-        </article>
-        <article id="ai-chat">
-          <div class="mat">
-            <div class="shot">
-              <img src="/img/ui/ai-chat.png" width="1760" height="1226" loading="lazy"
-                   alt="Fable runs three sub-agents in Q4 Launch Review. Browser Researcher checks the W3C checklist and notes, Brief Editor updates Brief.edzet, and Slide Designer drafts Launch.edzet.">
-            </div>
-          </div>
-          <h3><svg aria-hidden="true"><use href="#i-chat"/></svg>AI Chat</h3>
-          <p>ModelPicker finds models from your local CLI harnesses and AI provider plugins. Ask your agent to research in live browser tabs and edit your project’s documents, spreadsheets, canvases, slides and HTML designs.</p>
-          <p>Dictate requests, reuse Skills, run <span class="nb">Sub-agents</span> in parallel and find tools with MCP Tool Search. Review permissions before enabling a plugin. Native CLI tools run without approval prompts.</p>
-        </article>
-      </div>
+      <h2 id="workspace-title">Inside the <em>workspace.</em></h2>
+      <nav class="workspace-nav" aria-label="Workspace categories">
+        <a href="#group-documents">Documents</a>
+        <a href="#group-spreadsheets">Spreadsheets</a>
+        <a href="#group-presentations">Presentations</a>
+        <a href="#group-design">Design &amp; Canvas</a>
+        <a href="#group-browser">Browser</a>
+        <a href="#group-ai">AI Chat &amp; Agents</a>
+        <a href="#group-workspace">Workspace &amp; Tools</a>
+      </nav>
+
+      <section class="feature-group" id="group-documents" aria-labelledby="group-documents-title">
+        <h3 id="group-documents-title"><svg aria-hidden="true"><use href="#i-doc"/></svg>Document tools</h3>
+        <div class="gallery">
+          <article id="documents">
+            <a class="example" href="/img/ui/hero-studio.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/hero-studio.png" width="2840" height="1680" loading="lazy"
+                       alt="An operations brief with a revenue forecast, project files and an active chat about the budget">
+                </div>
+              </div>
+            </a>
+            <h4>Rich Documents &amp; Export</h4>
+            <p>Write a brief with headings, tables and footnotes, then export it as DOCX, PDF or HTML while keeping the original in Markdown.</p>
+          </article>
+          <article id="citations">
+            <a class="example" href="/img/ui/citations-audit.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/citations-audit.png" width="1948" height="1358" loading="lazy"
+                       alt="The citation audit identifies a verified quotation and an uncited passage in a report on venue access">
+                </div>
+              </div>
+            </a>
+            <h4>Citations &amp; Source Audit</h4>
+            <p>Format references in seven citation styles and run an offline audit to find passages that match local sources but lack a citation.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feature-group" id="group-spreadsheets" aria-labelledby="group-spreadsheets-title">
+        <h3 id="group-spreadsheets-title"><svg aria-hidden="true"><use href="#i-sheet"/></svg>Spreadsheet tools</h3>
+        <div class="gallery gallery-three">
+          <article id="sheets">
+            <a class="example" href="/img/ui/sheets.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/sheets.png" width="2408" height="2000" loading="lazy"
+                       alt="A revenue and costs workbook with a forecast formula and two charts">
+                </div>
+              </div>
+            </a>
+            <h4>Formulas &amp; Dynamic Arrays</h4>
+            <p>Edzet has 221 functions, including 217 standard functions and 4 script formulas. Dynamic arrays let one formula fill several rows and columns.</p>
+          </article>
+          <article id="sankey">
+            <a class="example" href="/img/ui/sankey.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/sankey.png" width="1680" height="1132" loading="lazy"
+                       alt="A Sankey diagram traces ticket sales and other revenue through to costs and profit">
+                </div>
+              </div>
+            </a>
+            <h4>Charts, Sankey &amp; Analysis</h4>
+            <p>Trace spending with a Sankey diagram, one of 26 chart types. The workbook also offers 11 statistical analysis methods, including regression and forecasting.</p>
+          </article>
+          <article id="runtimes">
+            <a class="example" href="/img/ui/runtimes.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/runtimes.png" width="2900" height="2076" loading="lazy"
+                       alt="Runtime settings show the installed languages and the data libraries available to each one">
+                </div>
+              </div>
+            </a>
+            <h4>Go, Python &amp; R Runtimes</h4>
+            <p>Once you trust a workbook, you can pass cell ranges to Go, Python or R scripts and return the results directly to the sheet.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feature-group" id="group-presentations" aria-labelledby="group-presentations-title">
+        <h3 id="group-presentations-title"><svg aria-hidden="true"><use href="#i-slides"/></svg>Slide presentations</h3>
+        <div class="gallery">
+          <article id="slides">
+            <a class="example" href="/img/ui/slides.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/slides.png" width="2680" height="1690" loading="lazy"
+                       alt="A bilingual cover slide for the quarterly review with slide thumbnails and speaker notes">
+                </div>
+              </div>
+            </a>
+            <h4>Themed Slide Decks</h4>
+            <p>Choose from 14 built-in layouts and seven themes for your slides, then export the deck as PPTX or PDF. Layouts mirror automatically for right-to-left text.</p>
+          </article>
+          <article id="presenter">
+            <a class="example" href="/img/ui/slides-presenter.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/slides-presenter.png" width="1760" height="1226" loading="lazy"
+                       alt="Presenter view shows a revenue chart, the next slide about venue access, a timer and speaker notes">
+                </div>
+              </div>
+            </a>
+            <h4>Presenter View &amp; Checks</h4>
+            <p>Before you present, check slides for low contrast and overflowing text. During the talk, your notes, timer and next slide stay on your screen.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feature-group" id="group-design" aria-labelledby="group-design-title">
+        <h3 id="group-design-title"><svg aria-hidden="true"><use href="#i-design"/></svg>Design &amp; Canvas</h3>
+        <div class="gallery">
+          <article id="html-design">
+            <a class="example" href="/img/ui/docs.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/docs.png" width="3300" height="2020" loading="lazy"
+                       alt="The HTML design for a summit report with the export menu open to print and PDF options">
+                </div>
+              </div>
+            </a>
+            <h4>HTML Design &amp; Print</h4>
+            <p>Preview a Markdown report as you style it with CSS or describe the layout to AI, then print it or export it as HTML or PDF.</p>
+          </article>
+          <article id="design">
+            <a class="example" href="/img/ui/design.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/design.png" width="2980" height="1944" loading="lazy"
+                       alt="The Annual Summit poster with its layers, duotone swatches and color grading controls">
+                </div>
+              </div>
+            </a>
+            <h4>Artboards, Masks &amp; Color</h4>
+            <p>Arrange text and images on a poster, mask part of a layer and adjust the shadows, midtones and highlights independently.</p>
+          </article>
+          <article id="split-layers">
+            <a class="example" href="/img/ui/split.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/split.png" width="2980" height="1984" loading="lazy"
+                       alt="Split Layers previews separate cutouts for the sky and the pavilion arches on a poster">
+                </div>
+              </div>
+            </a>
+            <h4>AI Split Layers</h4>
+            <p>A supported AI model can separate a flat image into two to four editable layers so you can place a headline behind the subject.</p>
+          </article>
+          <article id="canvas">
+            <a class="example" href="/img/ui/canvas.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/canvas.png" width="2560" height="1780" loading="lazy"
+                       alt="A launch board connects the operations brief, revenue chart and summit poster to tasks and dates">
+                </div>
+              </div>
+            </a>
+            <h4>Infinite Project Canvas</h4>
+            <p>Arrange a brief, a live spreadsheet chart and a poster on one board, then connect them with arrows and notes to show how they relate.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feature-group" id="group-browser" aria-labelledby="group-browser-title">
+        <h3 id="group-browser-title"><svg aria-hidden="true"><use href="#i-web"/></svg>Project browser</h3>
+        <div class="gallery gallery-three">
+          <article id="browser">
+            <a class="example" href="/img/ui/browser.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/browser.png" width="2780" height="1740" loading="lazy"
+                       alt="A live accessibility checklist alongside a chat about the venue’s captioning requirements">
+                </div>
+              </div>
+            </a>
+            <h4>Project Browser &amp; Viewports</h4>
+            <p>Open a page beside your project, compare its mobile, tablet and desktop layouts, and save a screenshot to your canvas.</p>
+          </article>
+          <article id="reading-trail">
+            <a class="example" href="/img/ui/reading-trail.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/reading-trail.png" width="1760" height="1226" loading="lazy"
+                       alt="A branching reading trail beside an accessibility checklist with a note pinned to highlighted text">
+                </div>
+              </div>
+            </a>
+            <h4>Reading Trail &amp; Annotations</h4>
+            <p>As you follow links, Edzet saves your reading path in Markdown. Highlight a passage and pin a note to it for later reference.</p>
+          </article>
+          <article id="browser-extensions">
+            <a class="example" href="/img/ui/browser-extensions.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/browser-extensions.png" width="1956" height="1362" loading="lazy"
+                       alt="The extensions panel shows AI access enabled for a citation tool and disabled for two other extensions">
+                </div>
+              </div>
+            </a>
+            <h4>Browser Extensions &amp; Safety</h4>
+            <p>Open extensions in popups or docked side panels. AI access is off by default, and you choose which extensions your agent can use.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feature-group" id="group-ai" aria-labelledby="group-ai-title">
+        <h3 id="group-ai-title"><svg aria-hidden="true"><use href="#i-chat"/></svg>AI Chat &amp; Agents</h3>
+        <div class="gallery">
+          <article id="ai-chat">
+            <a class="example" href="/img/ui/ai-chat.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/ai-chat.png" width="1760" height="1226" loading="lazy"
+                       alt="Three sub-agents check sources, edit a brief and draft slides in the same project chat">
+                </div>
+              </div>
+            </a>
+            <h4>Models, Sub-agents &amp; Schedules</h4>
+            <p>Choose a model for your project and assign up to three sub-agents to work in parallel. You can schedule follow-up tasks for later.</p>
+          </article>
+          <article id="skills">
+            <a class="example" href="/img/ui/writer.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/writer.png" width="2680" height="1680" loading="lazy"
+                       alt="Skill Writer shows instructions for reviewing a draft beside a live bilingual preview">
+                </div>
+              </div>
+            </a>
+            <h4>Skills &amp; Skill Writer</h4>
+            <p>Turn a Markdown guide into a reusable skill, preview the instructions as you edit and choose which file types use it by default.</p>
+            <a class="detail" href="/img/ui/skills.png">Browse the skill library</a>
+          </article>
+          <article id="mcp">
+            <a class="example" href="/img/ui/mcp-connect.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/mcp-connect.png" width="1760" height="1226" loading="lazy"
+                       alt="The MCP connection dialog shows a connected project, search mode and manual setup instructions">
+                </div>
+              </div>
+            </a>
+            <h4>MCP Tool Search &amp; Server</h4>
+            <p>Connect an AI client to a local project through Edzet’s MCP server. Tool Search lets the client find specialized tools as it needs them.</p>
+          </article>
+          <article id="voice-usage">
+            <a class="example" href="/img/ui/voice-usage.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/voice-usage.png" width="2400" height="1850" loading="lazy"
+                       alt="A voice recording in chat beside an open brief and the Usage panel">
+                </div>
+              </div>
+            </a>
+            <h4>Voice Input &amp; Usage</h4>
+            <p>Dictate messages offline or through a cloud transcription provider, including multilingual and right-to-left speech. The Usage panel shows the limits, reset times and balances your providers report.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feature-group" id="group-workspace" aria-labelledby="group-workspace-title">
+        <h3 id="group-workspace-title"><svg aria-hidden="true"><use href="#i-board"/></svg>Workspace &amp; Tools</h3>
+        <div class="gallery">
+          <article id="screen-recorder">
+            <a class="example" href="/img/ui/screen-recorder.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/screen-recorder.png" width="2516" height="1752" loading="lazy"
+                       alt="A vertical recording preview with automatic trim rules, a timeline and end card options">
+                </div>
+              </div>
+            </a>
+            <h4>Screen Recorder</h4>
+            <p>On macOS, record a walkthrough at up to 60 fps, then use activity markers to trim pauses or speed up typing before exporting an MP4.</p>
+          </article>
+          <article id="panels">
+            <a class="example" href="/img/ui/panels-floatables.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/panels-floatables.png" width="2240" height="1560" loading="lazy"
+                       alt="A brief beside a spreadsheet and outline, with the panel menu open to docking and window options">
+                </div>
+              </div>
+            </a>
+            <h4>Docking, Panels &amp; Floatables</h4>
+            <p>Dock panels along any edge, stack them or move one to a second screen. Drag Edzet Floatables to keep status controls within reach.</p>
+          </article>
+          <article id="plugins">
+            <a class="example" href="/img/ui/plugins.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/plugins.png" width="2280" height="1260" loading="lazy"
+                       alt="The plugins panel lists installed tools, their requested permissions and options to review each one">
+                </div>
+              </div>
+            </a>
+            <h4>Plugins 3.0 &amp; Trust</h4>
+            <p>Edzet comes with 20 plugins. Third-party and AI-built plugins start disabled so you can review their files and permissions before enabling them.</p>
+            <a class="detail" href="/img/ui/trust.png">See the permission review</a>
+          </article>
+          <article id="appearance">
+            <a class="example" href="/img/ui/appearance-themes.png">
+              <div class="mat">
+                <div class="shot">
+                  <img src="/img/ui/appearance-themes.png" width="2120" height="1476" loading="lazy"
+                       alt="Appearance settings with four icon styles, accent colors and font controls">
+                </div>
+              </div>
+            </a>
+            <h4>Appearance &amp; Solar Icons</h4>
+            <p>Choose a theme, an accent color and one of four Solar icon styles. You can also customize fonts, spacing and text scale across the interface and your documents.</p>
+          </article>
+        </div>
+      </section>
     </section>
 
     <section class="ai-first" id="ai-first" aria-labelledby="ai-first-title">
@@ -483,20 +724,17 @@
       <div class="wrap">
         <h2 id="ai-first-title">AI <em>first.</em></h2>
         <div class="ai-first-copy">
-          <p>Run agents and sub-agents in parallel across multiple project folders at once — and keep automated pipelines moving while you sleep with scheduled tasks.</p>
-          <p>Ask your agent to check the venue’s accessibility guidelines, save the source through an extension and update the brief.</p>
-          <p>Turn on <strong class="nb">Allow AI Chat</strong> to let your agent open, inspect and use an extension alongside live pages. Other extensions stay isolated. Your own browsing stays debugger-free.</p>
+          <p>While one agent checks the venue’s accessibility guidelines, another can update the budget in a separate project.</p>
+          <p>You can also schedule a task to compare the latest figures with last quarter’s budget overnight.</p>
         </div>
       </div>
     </section>
 
     <section class="custom-format" aria-labelledby="custom-format-title">
       <div class="wrap">
-        <h2 id="custom-format-title">Don’t see the format <em>you’re looking for?</em></h2>
+        <h2 id="custom-format-title">Custom <em>file formats.</em></h2>
         <div class="format-copy">
-          <p><strong>Build it yourself.</strong> Vibe-code a plugin right inside Edzet.</p>
-          <p>Run Python, Go and R scripts or add WebAssembly tools. Each plugin can have its own isolated SQLite database and working folder.</p>
-          <p>If someone else could use it, publish your plugin.</p>
+          <p>Describe how a new file type should work and ask AI to build a plugin for it inside Edzet.</p>
           <div class="format-links">
             <a href="/plugins.html">Plugin guide <span aria-hidden="true">→</span></a>
             <a href="/plugins.html#permissions">Security &amp; trust</a>
@@ -506,47 +744,12 @@
     </section>
 
     <section class="extras" id="features" aria-labelledby="extra-title">
-      <div class="wrap">
-        <h2 id="extra-title">Also <em>built in.</em></h2>
-        <div class="gallery">
-          <article id="browser-extensions">
-            <h3>Browser Extensions</h3>
-            <p>Install Manifest V3 browser extensions in isolated sessions. Choose “Add to Edzet” for one-click installation from the Web Store, or load a .crx package or an unpacked local folder. AI access is off by default for each extension.</p>
-          </article>
-          <article id="panels">
-            <h3>Panels &amp; Floatables</h3>
-            <p>Dock a document, browser, canvas, spreadsheet or presentation on any of four edges. Stack panels vertically, pop one out to a second monitor or drag live, frosted-glass Edzet Floatables anywhere in the workspace.</p>
-          </article>
-          <article id="citations">
-            <h3>Citations &amp; Sources</h3>
-            <p>Import BibTeX or RIS and cite in six styles. Verify references against your reading trail, then run an offline overlap audit to find passages that match your sources.</p>
-          </article>
-          <article id="screen-recorder">
-            <h3>Screen Recorder Studio</h3>
-            <p>Record your workspace at up to 60 fps. Set automatic trim rules for each video by activity, including Typing, AI Thinking, Agent Browsing and Static Screen.</p>
-            <p>For 9:16 video, follow the active pane with Smart Pane or show two with Split Stack. DOM-aware Smart HTML Focus keeps the active field in frame.</p>
-            <p>Add an animated “Made with Edzet” end card. Compare live file-size estimates before exporting a compact MP4 (H.264 or HEVC), WebM, GIF or WebP.</p>
-          </article>
-          <article id="voice-usage">
-            <h3>Voice Input &amp; Usage</h3>
-            <p>Dictate offline or use a voice provider for Dhivehi. Track provider limits and credits in the sidebar.</p>
-          </article>
-          <article id="skills">
-            <h3>Skills</h3>
-            <p>Turn any document into a reusable skill, or install work-ready instructions from a collection.</p>
-            <a class="detail" href="/img/ui/writer.png">See Skill Writer</a>
-          </article>
-          <article id="plugins">
-            <h3>Plugins 3.0</h3>
-            <p id="mcp">Add custom formats, SQLite databases, and Python, Go, or R scripts behind explicit permission review.</p>
-            <a href="/plugins.html">Plugin guide</a> <a href="/plugins.html#permissions">Security &amp; trust</a>
-          </article>
-        </div>
+      <div class="wrap" id="extra">
         <article id="remote">
           <div>
             <span>Experimental</span>
-            <h2>Edzet Remote <em>for Android.</em></h2>
-            <p>Scan a QR code to pair your phone over Wi-Fi or a tunnel. Read the brief, inspect slides, boards and live charts, or continue your AI chat while the files stay on your computer. Revoke access anytime.</p>
+            <h2 id="extra-title">Edzet Remote <em>for Android.</em></h2>
+            <p>Pair your phone with a QR code to read a brief, check live charts or continue a chat while your files stay on your computer.</p>
           </div>
           <div class="shot remote-phone">
             <img src="/img/ui/remote-android.png" width="780" height="1688" loading="lazy"
@@ -671,8 +874,8 @@ cd edzet &amp;&amp; make electron package-linux</code>
           <p class="faq-src"><a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE" rel="noopener">LICENSE</a></p>
         </details>
         <details>
-          <summary>Can I write in both Dhivehi and English?</summary>
-          <p>Yes. Edzet detects text direction as you write. You can also set it manually and choose your own installed fonts for Thaana and English.</p>
+          <summary>Does Edzet support right-to-left scripts and multiple languages?</summary>
+          <p>Yes. Edzet detects paragraph direction automatically as you write, with built-in support for right-to-left scripts including Dhivehi (Thaana) alongside English, and lets you choose your own installed fonts.</p>
         </details>
         <details>
           <summary>Do I need an AI subscription?</summary>
