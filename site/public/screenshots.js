@@ -23,9 +23,10 @@ if (typeof HTMLDialogElement !== 'undefined') {
     }
   }
   zoom.addEventListener('click', () => setZoom(!viewer.classList.contains('expanded')))
+  image.addEventListener('click', () => setZoom(!viewer.classList.contains('expanded')))
   viewer.querySelector('.close').addEventListener('click', () => viewer.close())
   viewer.addEventListener('click', event => {
-    if (event.target === viewer) viewer.close()
+    if (event.target === viewer || event.target === viewport) viewer.close()
   })
   for (const link of document.querySelectorAll('a.shot, a.detail, a.example')) {
     link.setAttribute('aria-haspopup', 'dialog')
