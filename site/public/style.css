@@ -1610,36 +1610,6 @@ footer .credit a {
   .file-pair .format-play { visibility: hidden; }
 }
 
-.inspiration {
-  padding-bottom: var(--space);
-  text-align: center;
-}
-.inspiration figure { margin: 0 auto; max-width: 900px; }
-.inspiration figure::before {
-  content: "";
-  display: block;
-  width: 64px;
-  height: 1px;
-  background: var(--accent);
-  margin: 0 auto clamp(24px, 3vw, 40px);
-}
-.inspiration blockquote {
-  margin: 0;
-  font: italic var(--display-weight) clamp(1.75rem, 3.6vw, 3.125rem)/1.14 var(--display);
-  letter-spacing: -.018em;
-  text-wrap: balance;
-}
-.inspiration figcaption { margin-top: 24px; font-weight: 540; }
-.inspiration cite { white-space: nowrap; font-style: normal; }
-.inspiration a span { display: inline-block; margin-left: .2em; font-size: .88em; }
-.inspiration p {
-  max-width: 68ch;
-  margin: 28px auto 0;
-  color: var(--muted);
-  font-size: clamp(1rem, 1.3vw, 1.1rem);
-  text-wrap: balance;
-}
-
 /* Open files and their shareable copies */
 .handoff {
   display: grid;
