@@ -1842,6 +1842,16 @@ footer .credit a {
   .gallery-three h4 { font-size: clamp(1.125rem, 1.78vw, 1.35rem); }
   .gallery-three p { font-size: 1rem; line-height: 1.55; }
 }
+.gallery-wide { grid-template-columns: 1fr; }
+@media (min-width: 681px) {
+  .gallery-wide article {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    align-items: center;
+    gap: 5%;
+  }
+  .gallery-wide .wide-copy h4 { margin-top: 0; }
+}
 @media (min-width: 681px) and (max-width: 959px) {
   .gallery-three article:last-child {
     grid-column: 1 / -1;
