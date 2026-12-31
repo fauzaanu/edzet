@@ -870,3 +870,134 @@ func TestElectronBackendExtensionsAndOpenExtensionTab(t *testing.T) {
 		t.Fatalf("expected browser.openExtensionTab to reject non-extension URL with error (empty result), got %s", string(rawBad))
 	}
 }
+
+func TestBackendExtensionPopupCDPAndClose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	shell := newMockElectronShell(t)
+	backend := electron.NewBackend(shell.bridge)
+	dir := t.TempDir()
+
+	extID := "abcdefghijklmnopabcdefghijklmnop"
+	popupTabID := browser.BuildExtensionPopupTabID(extID)
+	var stateMu sync.Mutex
+	popupOpen := true
+	allowAIChat := true
+	var attachedTab, detachedTab, closedTab string
+	shell.onCall("browser.init", func(json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"chromiumVersion": "140.0.0.0"}, nil
+	})
+	shell.onCall("browser.shutdown", func(json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.getAiExtensionPopup", func(json.RawMessage) (any, *rpc.ShellRPCError) {
+		stateMu.Lock()
+		open := popupOpen && allowAIChat
+		stateMu.Unlock()
+		if !open {
+			return map[string]any{"open": false}, nil
+		}
+		return map[string]any{
+			"open":        true,
+			"tabId":       popupTabID,
+			"extensionId": extID,
+			"name":        "Allowed Ext",
+			"title":       "Allowed Popup",
+			"url":         "chrome-extension://" + extID + "/popup.html",
+			"allowAiChat": true,
+		}, nil
+	})
+	shell.onCall("browser.cdpAttach", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var req struct {
+			TabID string `json:"tabId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		stateMu.Lock()
+		allowed := allowAIChat
+		if allowed {
+			attachedTab = req.TabID
+		}
+		stateMu.Unlock()
+		if !allowed {
+			return nil, &rpc.ShellRPCError{Message: "extension_ai_disabled: not allowed"}
+		}
+		return map[string]any{"ok": true, "tabId": req.TabID}, nil
+	})
+	shell.onCall("browser.cdpDetach", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var req struct {
+			TabID string `json:"tabId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		stateMu.Lock()
+		detachedTab = req.TabID
+		stateMu.Unlock()
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.cdpSendCommand", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var req struct {
+			TabID  string `json:"tabId"`
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(params, &req)
+		if req.Method == "Runtime.evaluate" {
+			return map[string]any{"result": map[string]any{"type": "string", "value": "hello-from-popup"}}, nil
+		}
+		return map[string]any{}, nil
+	})
+	shell.onCall("browser.closeTab", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var req struct {
+			TabID string `json:"tabId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		stateMu.Lock()
+		closedTab = req.TabID
+		popupOpen = false
+		stateMu.Unlock()
+		return map[string]any{"ok": true}, nil
+	})
+
+	if err := backend.Init(ctx, browser.BackendConfig{ProfilesRoot: dir}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer func() { _ = backend.Shutdown(ctx) }()
+
+	info, err := backend.GetAIExtensionPopup(ctx)
+	if err != nil || !info.Open || info.TabID != popupTabID || !info.AllowAIChat {
+		t.Fatalf("GetAIExtensionPopup = (%+v, %v)", info, err)
+	}
+
+	ep, err := backend.DevToolsEndpoint(ctx, popupTabID)
+	if err != nil || ep != electron.ElectronTabEndpoint(popupTabID) {
+		t.Fatalf("DevToolsEndpoint(%q) = (%q, %v)", popupTabID, ep, err)
+	}
+
+	evalRes, err := backend.Evaluate(ctx, popupTabID, browser.EvalRequest{
+		Expression:    "'hello-from-popup'",
+		ReturnByValue: true,
+	})
+	if err != nil || evalRes.Value != "hello-from-popup" {
+		t.Fatalf("Evaluate popup = (%+v, %v)", evalRes, err)
+	}
+	stateMu.Lock()
+	gotAttached := attachedTab
+	stateMu.Unlock()
+	if gotAttached != popupTabID {
+		t.Fatalf("expected cdpAttach for %q, got %q", popupTabID, gotAttached)
+	}
+
+	if err := backend.CloseTab(ctx, popupTabID); err != nil {
+		t.Fatalf("CloseTab popup: %v", err)
+	}
+	stateMu.Lock()
+	gotClosed := closedTab
+	_ = detachedTab
+	stateMu.Unlock()
+	if gotClosed != popupTabID {
+		t.Fatalf("expected browser.closeTab for %q, got %q", popupTabID, gotClosed)
+	}
+
+	afterInfo, err := backend.GetAIExtensionPopup(ctx)
+	if err != nil || afterInfo.Open {
+		t.Fatalf("expected popup closed after CloseTab, got (%+v, %v)", afterInfo, err)
+	}
+}

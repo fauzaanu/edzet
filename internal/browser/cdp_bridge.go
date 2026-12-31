@@ -364,7 +364,7 @@ func (b *CDPBridge) Act(ctx context.Context, endpoint, tabID string, req ActionR
 		return ActionResult{}, mapCDPError(err)
 	}
 
-	if req.Submit && action == "type" {
+	if req.Submit && (action == "type" || action == "fill") {
 		if _, err := sess.Act(actCtx, cdp.ActionRequest{
 			Action: "press",
 			Key:    "Enter",
@@ -922,6 +922,8 @@ func mapCDPError(err error) error {
 	}
 	msg := RedactError(err)
 	switch {
+	case strings.Contains(strings.ToLower(msg), string(ErrExtensionAIDisabled)):
+		return NewError(ErrExtensionAIDisabled, msg)
 	case errors.Is(err, cdp.ErrHumanOnlyDialog):
 		return NewError(model.ErrUnauthorized, msg)
 	case errors.Is(err, cdp.ErrStaleRef):

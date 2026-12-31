@@ -24,10 +24,16 @@ import (
 )
 
 type mcpStubBrowserBackend struct {
-	tabs              map[string]browser.TabState
-	lastActReq        browser.ActionRequest
-	extensions        []browser.ExtensionSummary
-	openExtTab        func(ctx context.Context, extURL string) (string, error)
+	tabs          map[string]browser.TabState
+	lastActReq    browser.ActionRequest
+	lastActTabID  string
+	lastSnapTabID string
+	lastEvalTabID string
+	lastWaitTabID string
+	extensions    []browser.ExtensionSummary
+	openExtTab    func(ctx context.Context, extURL string) (string, error)
+	popup         browser.ExtensionPopupInfo
+	popupClosed   bool
 }
 
 func newMCPStubBrowserBackend() *mcpStubBrowserBackend {
@@ -67,6 +73,13 @@ func (b *mcpStubBrowserBackend) ListExtensions(_ context.Context) ([]browser.Ext
 	return out, nil
 }
 
+func (b *mcpStubBrowserBackend) GetAIExtensionPopup(_ context.Context) (browser.ExtensionPopupInfo, error) {
+	if !b.popup.Open || !b.popup.AllowAIChat {
+		return browser.ExtensionPopupInfo{Open: false}, nil
+	}
+	return b.popup, nil
+}
+
 func (b *mcpStubBrowserBackend) TriggerExtension(ctx context.Context, extensionID string) (browser.ExtensionTriggerResult, error) {
 	for _, ext := range b.extensions {
 		if ext.ID != extensionID {
@@ -79,21 +92,26 @@ func (b *mcpStubBrowserBackend) TriggerExtension(ctx context.Context, extensionI
 			return browser.ExtensionTriggerResult{}, browser.NewError(browser.ErrAIDisabled, fmt.Sprintf(`Extension %q is not enabled for AI Chat. Enable "Allow AI Chat" in Browser Extensions first.`, ext.Name))
 		}
 		popupURL := "chrome-extension://" + ext.ID + "/popup.html"
-		var tabID string
-		if b.openExtTab != nil {
-			var err error
-			tabID, err = b.openExtTab(ctx, popupURL)
-			if err != nil {
-				return browser.ExtensionTriggerResult{}, err
-			}
+		popupTabID := browser.BuildExtensionPopupTabID(ext.ID)
+		b.popup = browser.ExtensionPopupInfo{
+			Open:        true,
+			TabID:       popupTabID,
+			ExtensionID: ext.ID,
+			Name:        ext.Name,
+			Title:       ext.Name + " Popup",
+			URL:         popupURL,
+			AllowAIChat: true,
 		}
+		b.popupClosed = false
 		return browser.ExtensionTriggerResult{
-			OK:     true,
-			ID:     ext.ID,
-			Name:   ext.Name,
-			Action: "opened_popup",
-			URL:    popupURL,
-			TabID:  tabID,
+			OK:        true,
+			ID:        ext.ID,
+			Name:      ext.Name,
+			Action:    "opened_popup",
+			URL:       popupURL,
+			Title:     ext.Name + " Popup",
+			TabID:     popupTabID,
+			PopupOpen: true,
 		}, nil
 	}
 	return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrNotFound, "Chrome extension not found: "+extensionID)
@@ -116,6 +134,11 @@ func (b *mcpStubBrowserBackend) OpenTab(_ context.Context, req browser.OpenTabRe
 	return st, nil
 }
 func (b *mcpStubBrowserBackend) CloseTab(_ context.Context, tabID string) error {
+	if browser.IsExtensionPopupTabID(tabID) {
+		b.popup = browser.ExtensionPopupInfo{Open: false}
+		b.popupClosed = true
+		return nil
+	}
 	delete(b.tabs, tabID)
 	return nil
 }
@@ -1725,5 +1748,114 @@ func TestBrowserMCPExtensionsListAndTriggerGating(t *testing.T) {
 	roTrig := call(t, roSess, "call_tool", viaCallTool("edzet_browser_extension_trigger", `{"extension_id":"abcdefghijklmnopabcdefghijklmnop"}`))
 	if !roTrig.IsError || !strings.Contains(roTrig.Content[0].(*sdk.TextContent).Text, "read-only") {
 		t.Fatalf("expected read-only rejection for edzet_browser_extension_trigger, got %+v", roTrig)
+	}
+}
+
+func TestBrowserMCPExtensionPopupInspectionAndInteraction(t *testing.T) {
+	t.Parallel()
+	be := newMCPStubBrowserBackend()
+	loop, _, _ := setupBrowserMCPTest(t, be)
+	sess := overHTTP(t, loop.URL, loop.Token)
+
+	extID := "abcdefghijklmnopabcdefghijklmnop"
+	popupTabID := browser.BuildExtensionPopupTabID(extID)
+
+	// Open a regular webpage tab so we can prove default snapshot stays on webpage tab.
+	var webTab browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com/app","newFileTitle":"Extension Flow"}`)), &webTab); err != nil {
+		t.Fatal(err)
+	}
+
+	// edzet_browser_open MUST still reject arbitrary chrome-extension:// URLs.
+	blockedOpen := call(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"chrome-extension://`+extID+`/popup.html","documentId":"`+webTab.DocumentID+`"}`))
+	if code := browserErrorCode(t, blockedOpen); code != browser.ErrURLBlocked {
+		t.Fatalf("expected url_blocked for chrome-extension:// edzet_browser_open, got code=%q res=%+v", code, blockedOpen)
+	}
+
+	// Before triggering, edzet_browser_status has no extensionPopup.
+	var statusBefore browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusBefore); err != nil {
+		t.Fatal(err)
+	}
+	if statusBefore.ExtensionPopup != nil {
+		t.Fatalf("expected nil extensionPopup before trigger, got %+v", statusBefore.ExtensionPopup)
+	}
+
+	// Trigger opted-in extension -> returns ext-popup-* tabId, popupOpen=true, title, message.
+	var trig browser.ExtensionTriggerResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_extension_trigger", `{"extension_id":"`+extID+`"}`)), &trig); err != nil {
+		t.Fatal(err)
+	}
+	if !trig.OK || !trig.PopupOpen || trig.TabID != popupTabID || trig.Message == "" {
+		t.Fatalf("unexpected trigger result: %+v", trig)
+	}
+
+	// edzet_browser_status now exposes extensionPopup with its tabId.
+	var statusAfter browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusAfter); err != nil {
+		t.Fatal(err)
+	}
+	if statusAfter.ExtensionPopup == nil || !statusAfter.ExtensionPopup.Open || statusAfter.ExtensionPopup.TabID != popupTabID {
+		t.Fatalf("expected extensionPopup in status, got %+v", statusAfter.ExtensionPopup)
+	}
+
+	// Snapshot with NO tabId still defaults to the active webpage tab!
+	var defaultSnap browserSnapshotOutput
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_snapshot", `{}`)), &defaultSnap); err != nil {
+		t.Fatal(err)
+	}
+	if defaultSnap.TabID != webTab.ID {
+		t.Fatalf("default snapshot tabId = %q, want webpage tab %q", defaultSnap.TabID, webTab.ID)
+	}
+
+	// Snapshot with explicit tab_id (and tabId) targets the open extension popup!
+	var popupSnap browserSnapshotOutput
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_snapshot", `{"tab_id":"`+popupTabID+`"}`)), &popupSnap); err != nil {
+		t.Fatal(err)
+	}
+	if popupSnap.TabID != popupTabID || !strings.HasPrefix(popupSnap.URL, "chrome-extension://"+extID+"/") {
+		t.Fatalf("unexpected popup snapshot: %+v", popupSnap)
+	}
+
+	// Act (fill), Wait, Evaluate, and Close work cleanly on popupTabID.
+	var actOut browser.ActionResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_act", `{"tab_id":"`+popupTabID+`","action":"fill","selector":"#vault-input","text":"hello"}`)), &actOut); err != nil {
+		t.Fatal(err)
+	}
+	if !actOut.OK || be.lastActReq.Action != "fill" || be.lastActReq.Text != "hello" {
+		t.Fatalf("unexpected act result=%+v req=%+v", actOut, be.lastActReq)
+	}
+
+	var waitOut operationResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_wait_for", `{"tabId":"`+popupTabID+`","selector":"#ready"}`)), &waitOut); err != nil {
+		t.Fatal(err)
+	}
+	if !waitOut.OK {
+		t.Fatalf("expected wait_for OK")
+	}
+
+	var evalOut browser.EvalResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_evaluate", `{"tabId":"`+popupTabID+`","expression":"document.title"}`)), &evalOut); err != nil {
+		t.Fatal(err)
+	}
+
+	// Closing the extension popup closes ONLY the popup, leaving the webpage tab open.
+	var closeOut operationResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_close", `{"tab_id":"`+popupTabID+`"}`)), &closeOut); err != nil {
+		t.Fatal(err)
+	}
+	if !closeOut.OK || !be.popupClosed {
+		t.Fatalf("expected popup closed, closeOut=%+v popupClosed=%v", closeOut, be.popupClosed)
+	}
+
+	var statusClosed browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusClosed); err != nil {
+		t.Fatal(err)
+	}
+	if statusClosed.ExtensionPopup != nil {
+		t.Fatalf("expected extensionPopup omitted after close, got %+v", statusClosed.ExtensionPopup)
+	}
+	if len(statusClosed.Tabs) != 1 || statusClosed.Tabs[0].ID != webTab.ID {
+		t.Fatalf("expected webpage tab preserved after closing extension popup, got %+v", statusClosed.Tabs)
 	}
 }

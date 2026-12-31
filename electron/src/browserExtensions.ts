@@ -1182,6 +1182,9 @@ export class BrowserExtensionManager {
   private readonly onAllowedRuntimeIdsChanged?: (runtimeIds: Set<string>) => void;
   private readonly onExtensionDeactivated?: (extensionId: string) => void;
   private readonly extraDeactivatedListeners = new Set<(extensionId: string) => void>();
+  private readonly allowAiChatListeners = new Set<
+    (extensionId: string, allowAiChat: boolean) => void
+  >();
   private readonly downloadCrx: (id: string, chromiumVersion: string) => Promise<Buffer>;
   private readonly now: () => string;
 
@@ -1325,6 +1328,15 @@ export class BrowserExtensionManager {
     this.extraDeactivatedListeners.add(listener);
     return () => {
       this.extraDeactivatedListeners.delete(listener);
+    };
+  }
+
+  onAllowAiChatChanged(
+    listener: (extensionId: string, allowAiChat: boolean) => void,
+  ): () => void {
+    this.allowAiChatListeners.add(listener);
+    return () => {
+      this.allowAiChatListeners.delete(listener);
     };
   }
 
@@ -1496,6 +1508,7 @@ export class BrowserExtensionManager {
     }
     record.allowAiChat = nextAllow;
     this.saveRegistryToDisk();
+    this.notifyAllowAiChatChanged(record.id, nextAllow);
     this.emitChanged();
     return { ...record };
   }
@@ -1542,12 +1555,19 @@ export class BrowserExtensionManager {
       const url = `chrome-extension://${effectiveRuntimeId}/${record.defaultPopup}`;
       if (opts?.openPopup && !opts.openInTab) {
         const popup = (await opts.openPopup({ ...record }, url)) || undefined;
+        const popupTabId =
+          typeof popup?.tabId === 'string' && popup.tabId.trim() ? popup.tabId.trim() : undefined;
+        const popupTitle =
+          typeof popup?.title === 'string' && popup.title.trim() ? popup.title.trim() : undefined;
         return {
           ok: true,
           id: record.id,
           name: record.name,
           action: 'opened_popup',
-          url,
+          url: popup?.url || url,
+          ...(popupTitle ? { title: popupTitle } : {}),
+          ...(popupTabId ? { tabId: popupTabId } : {}),
+          popupOpen: Boolean(popup?.open),
           ...(popup ? { popup } : {}),
         };
       }
@@ -1693,6 +1713,16 @@ export class BrowserExtensionManager {
     for (const listener of this.extraDeactivatedListeners) {
       try {
         listener(extensionId);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  private notifyAllowAiChatChanged(extensionId: string, allowAiChat: boolean): void {
+    for (const listener of this.allowAiChatListeners) {
+      try {
+        listener(extensionId, allowAiChat);
       } catch {
         // ignore listener errors
       }

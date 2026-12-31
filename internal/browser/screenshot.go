@@ -159,12 +159,74 @@ func (m *Manager) CaptureScreenshot(ctx context.Context, tabID string, opts Scre
 	if targetID == "" {
 		return ScreenshotResult{}, NewError(model.ErrValidation, "tabId is required (no active browser tab)")
 	}
-	if err := m.checkTabFile(ctx, targetID); err != nil {
-		return ScreenshotResult{}, err
-	}
 
 	norm, targetKind, err := NormalizeScreenshotOptions(opts)
 	if err != nil {
+		return ScreenshotResult{}, err
+	}
+
+	if IsExtensionPopupTabID(targetID) {
+		popup, err := m.resolveAIExtensionPopup(ctx, targetID)
+		if err != nil {
+			return ScreenshotResult{}, err
+		}
+		if norm.Epoch != 0 && norm.Epoch != m.control.CurrentEpoch(targetID) {
+			return ScreenshotResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return ScreenshotResult{}, err
+		}
+		var res ScreenshotResult
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, targetID); cdp != nil && endpoint != "" {
+			csp, ok := cdp.(CDPScreenshotProvider)
+			if !ok {
+				return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s CDP provider does not support screenshots", EngineDisplayName(EngineChromium)))
+			}
+			release := m.beginAICDP(targetID)
+			defer release()
+			res, err = csp.CaptureScreenshot(ctx, endpoint, targetID, norm)
+		} else if sb, ok := be.(ScreenshotBackend); ok {
+			res, err = sb.CaptureScreenshot(ctx, targetID, norm)
+		} else {
+			return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s browser engine does not support screenshots", EngineDisplayName(EngineChromium)))
+		}
+		if err != nil {
+			return ScreenshotResult{}, err
+		}
+		w, h, fmtName, mimeType, decErr := DecodeScreenshotDimensions(res.Data, norm.Format)
+		if decErr != nil {
+			return ScreenshotResult{}, decErr
+		}
+		res.TabID = targetID
+		res.URL = RedactURL(firstNonEmpty(res.URL, popup.URL))
+		res.Title = firstNonEmpty(res.Title, firstNonEmpty(popup.Title, popup.Name))
+		if res.Engine == "" {
+			res.Engine = EngineChromium
+		}
+		res.Format = fmtName
+		res.MIMEType = mimeType
+		res.Width = w
+		res.Height = h
+		res.Bytes = len(res.Data)
+		res.TargetKind = targetKind
+		if res.Selector == "" {
+			res.Selector = norm.Selector
+		}
+		if res.Ref == "" {
+			res.Ref = norm.Ref
+		}
+		if res.Clip == nil && norm.Clip != nil {
+			cp := *norm.Clip
+			res.Clip = &cp
+		}
+		if res.CapturedAt == "" {
+			res.CapturedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		return res, nil
+	}
+
+	if err := m.checkTabFile(ctx, targetID); err != nil {
 		return ScreenshotResult{}, err
 	}
 	if norm.Epoch != 0 && norm.Epoch != m.control.CurrentEpoch(targetID) {
@@ -255,6 +317,15 @@ func (m *Manager) AgentCaptureScreenshot(ctx context.Context, tabID string, opts
 	norm, _, err := NormalizeScreenshotOptions(opts)
 	if err != nil {
 		return ScreenshotResult{}, err
+	}
+	if IsExtensionPopupTabID(targetID) {
+		if _, err := m.resolveAIExtensionPopup(ctx, targetID); err != nil {
+			return ScreenshotResult{}, err
+		}
+		if norm.Epoch != 0 && norm.Epoch != m.control.CurrentEpoch(targetID) {
+			return ScreenshotResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
+		}
+		return m.CaptureScreenshot(WithAgentProject(ctx, agentProjectID(ctx)), targetID, norm)
 	}
 	if norm.Epoch != 0 && norm.Epoch != m.control.CurrentEpoch(targetID) {
 		return ScreenshotResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")

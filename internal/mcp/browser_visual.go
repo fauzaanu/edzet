@@ -39,7 +39,8 @@ type browserScreenshotClipInput struct {
 }
 
 type browserScreenshotInput struct {
-	TabID              string                      `json:"tabId,omitempty" jsonschema:"Target browser tab ID; defaults to the active browser tab"`
+	TabID              string                      `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId from edzet_browser_extension_trigger or edzet_browser_status); defaults to the active browser tab"`
+	TabIDSnake         string                      `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
 	Selector           string                      `json:"selector,omitempty" jsonschema:"CSS selector of a specific DOM element to capture"`
 	Ref                string                      `json:"ref,omitempty" jsonschema:"aria-ref from edzet_browser_snapshot to capture"`
 	Clip               *browserScreenshotClipInput `json:"clip,omitempty" jsonschema:"Explicit CSS-pixel region {x, y, width, height} to capture"`
@@ -77,7 +78,8 @@ type browserScreenshotResult struct {
 }
 
 type browserInspectElementsInput struct {
-	TabID         string  `json:"tabId,omitempty" jsonschema:"Target browser tab ID; defaults to the active browser tab"`
+	TabID         string  `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId); defaults to the active browser tab"`
+	TabIDSnake    string  `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
 	Selector      string  `json:"selector,omitempty" jsonschema:"Optional CSS selector filter to narrow inspected elements"`
 	Kind          string  `json:"kind,omitempty" jsonschema:"Element category filter: all (default), images, headings, sections, cards, svgs, videos, or interactive"`
 	OnlyVisible   *bool   `json:"onlyVisible,omitempty" jsonschema:"Return only visible elements with non-zero bounding boxes (default true)"`
@@ -193,11 +195,11 @@ type browserClipToCanvasResult struct {
 func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.Workspace) {
 	const category = "browser"
 
-	toolRaw(cat, category, "browser_screenshot", "Capture a visual screenshot of a browser tab's viewport, full page (Chromium), specific DOM element (selector or aria-ref), or CSS-pixel clip region. Returns both structured JSON metadata and an inline image for direct visual inspection, and optionally saves the full-resolution image to the open vault's assets/ folder (default true when writable).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserScreenshotInput) (*sdk.CallToolResult, browserScreenshotResult, error) {
+	toolRaw(cat, category, "browser_screenshot", "Capture a visual screenshot of a browser tab's (or an open AI-authorized Chrome extension popup's, when its tabId is passed) viewport, full page (Chromium), specific DOM element (selector or aria-ref), or CSS-pixel clip region. Returns both structured JSON metadata and an inline image for direct visual inspection, and optionally saves the full-resolution image to the open vault's assets/ folder (default true when writable).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserScreenshotInput) (*sdk.CallToolResult, browserScreenshotResult, error) {
 		if err := mgr.EnsureAIAccess(); err != nil {
 			return nil, browserScreenshotResult{}, err
 		}
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return nil, browserScreenshotResult{}, err
 		}
@@ -270,7 +272,10 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 			markdownEmbed = formatScreenshotMarkdown(alt, vaultPath)
 		}
 
-		trailNodeID, faviconURL := lookupTabTrailMetadata(ctx, w, mgr, tabID)
+		var trailNodeID, faviconURL string
+		if !browser.IsExtensionPopupTabID(tabID) {
+			trailNodeID, faviconURL = lookupTabTrailMetadata(ctx, w, mgr, tabID)
+		}
 		out := browserScreenshotResult{
 			TabID:         shot.TabID,
 			DocumentID:    shot.DocumentID,
@@ -300,11 +305,11 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 		return res, out, nil
 	})
 
-	tool(cat, category, "browser_inspect_elements", "Inspect visible visual and structural elements on a browser tab (images, headings, sections, cards, SVGs, videos, interactive controls) with unique CSS selectors ready for edzet_browser_screenshot or edzet_browser_clip_to_canvas, bounding rects, viewport/scroll metrics, and optional computed styles. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserInspectElementsInput) (browserInspectElementsResult, error) {
+	tool(cat, category, "browser_inspect_elements", "Inspect visible visual and structural elements on a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed) (images, headings, sections, cards, SVGs, videos, interactive controls) with unique CSS selectors ready for edzet_browser_screenshot or edzet_browser_clip_to_canvas, bounding rects, viewport/scroll metrics, and optional computed styles. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserInspectElementsInput) (browserInspectElementsResult, error) {
 		if err := mgr.EnsureAIAccess(); err != nil {
 			return browserInspectElementsResult{}, err
 		}
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return browserInspectElementsResult{}, err
 		}
@@ -358,9 +363,24 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 			return browserInspectElementsResult{}, err
 		}
 
-		tab, err := mgr.GetTab(tabID)
-		if err != nil {
-			return browserInspectElementsResult{}, err
+		var tabURL, tabTitle string
+		tabEngine := browser.EngineChromium
+		if browser.IsExtensionPopupTabID(tabID) {
+			if popup, pErr := mgr.GetAIExtensionPopup(ctx); pErr == nil && popup.Open && popup.TabID == tabID {
+				tabURL = popup.URL
+				tabTitle = popup.Title
+				if tabTitle == "" {
+					tabTitle = popup.Name
+				}
+			}
+		} else {
+			tab, err := mgr.GetTab(tabID)
+			if err != nil {
+				return browserInspectElementsResult{}, err
+			}
+			tabURL = tab.URL
+			tabTitle = tab.Title
+			tabEngine = tab.Engine
 		}
 
 		var payload struct {
@@ -391,9 +411,9 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 		}
 		return browserInspectElementsResult{
 			TabID:          tabID,
-			URL:            browser.RedactURL(tab.URL),
-			Title:          tab.Title,
-			Engine:         tab.Engine,
+			URL:            browser.RedactURL(tabURL),
+			Title:          tabTitle,
+			Engine:         tabEngine,
 			ViewportWidth:  payload.ViewportWidth,
 			ViewportHeight: payload.ViewportHeight,
 			ScrollWidth:    payload.ScrollWidth,
@@ -560,7 +580,10 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 			}
 		}
 
-		trailNodeID, faviconURL := lookupTabTrailMetadata(ctx, w, mgr, tabID)
+		var trailNodeID, faviconURL string
+		if !browser.IsExtensionPopupTabID(tabID) {
+			trailNodeID, faviconURL = lookupTabTrailMetadata(ctx, w, mgr, tabID)
+		}
 		title := strings.TrimSpace(in.Title)
 		if title == "" {
 			title = strings.TrimSpace(shot.ElementLabel)

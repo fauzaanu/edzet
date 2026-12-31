@@ -225,3 +225,9 @@ type ExtensionBackend interface {
 	TriggerExtension(ctx context.Context, extensionID string) (ExtensionTriggerResult, error)
 	SetExtensionTabOpener(fn func(ctx context.Context, extURL string) (string, error))
 }
+
+// ExtensionPopupBackend is an optional capability interface for backends that
+// expose the currently open AI-authorized Chrome extension popup metadata.
+type ExtensionPopupBackend interface {
+	GetAIExtensionPopup(ctx context.Context) (ExtensionPopupInfo, error)
+}

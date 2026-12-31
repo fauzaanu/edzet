@@ -38,6 +38,7 @@ import {
   sanitizeRequestHeadersForBrowserTab,
 } from './userAgent';
 import {
+  AiExtensionPopupState,
   Appearance,
   BrowserBubblesOverlayAction,
   BrowserBubblesOverlayState,
@@ -57,6 +58,20 @@ import {
 } from './types';
 
 export type { BrowserViewportPreset } from './types';
+
+export const EXTENSION_POPUP_TAB_ID_PREFIX = 'ext-popup-';
+
+export function buildExtensionPopupTabId(extensionId: string): string {
+  return `${EXTENSION_POPUP_TAB_ID_PREFIX}${String(extensionId ?? '').trim()}`;
+}
+
+export function isExtensionPopupTabId(tabId: string): boolean {
+  return (
+    typeof tabId === 'string' &&
+    tabId.startsWith(EXTENSION_POPUP_TAB_ID_PREFIX) &&
+    tabId.length > EXTENSION_POPUP_TAB_ID_PREFIX.length
+  );
+}
 
 export function normalizeBrowserViewportPreset(raw: unknown): BrowserViewportPreset {
   const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -113,8 +128,10 @@ interface ManagedTab {
 }
 
 interface ManagedExtensionPopup {
+  tabId: string;
   extensionId: string;
   name: string;
+  title: string;
   iconDataUrl?: string;
   url: string;
   partition: string;
@@ -123,6 +140,17 @@ interface ManagedExtensionPopup {
   bounds?: ViewportRect;
   viewVisible: boolean;
   attachedToWindow: boolean;
+  fallbackEmulationActive: boolean;
+  loaded: boolean;
+  cdpMessageListener?: (
+    event: Electron.Event,
+    method: string,
+    params: unknown,
+    sessionId: string,
+  ) => void;
+  cdpDetachListener?: (event: Electron.Event, reason: string) => void;
+  cdpNewDocumentScriptIds: Set<string>;
+  cdpBindingNames: Set<string>;
   closed: boolean;
 }
 
@@ -159,6 +187,13 @@ export interface BrowserTabManagerOptions {
 const BEFORE_DOWNLOAD_TIMEOUT_MS = 4_000;
 const FIND_IN_PAGE_TIMEOUT_MS = 1_500;
 const CDP_SYNTHETIC_INPUT_COOLDOWN_MS = 80;
+const EXTENSION_POPUP_LOAD_WAIT_MS = 1_500;
+const DEFAULT_EXTENSION_POPUP_FALLBACK_BOUNDS: Electron.Rectangle = {
+  x: 0,
+  y: 0,
+  width: 380,
+  height: 600,
+};
 
 const USER_POINTER_FOCUS_EVENT_TYPES = new Set([
   'mouseDown',
@@ -222,6 +257,7 @@ export class BrowserTabManager {
   private bubblesOverlay: ManagedBubblesOverlay | null = null;
   private lastBubblesOverlayState: BrowserBubblesOverlayState | null = null;
   private unsubscribeExtensionDeactivated: (() => void) | null = null;
+  private unsubscribeAllowAiChatChanged: (() => void) | null = null;
 
   private profilesRoot = '';
   private detachWindowListeners: (() => void) | null = null;
@@ -288,6 +324,13 @@ export class BrowserTabManager {
           this.closeExtensionPopup();
         }
       });
+      this.unsubscribeAllowAiChatChanged = this.extensionManager.onAllowAiChatChanged(
+        (extId, allowAiChat) => {
+          if (!allowAiChat && this.extensionPopup && this.extensionPopup.extensionId === extId) {
+            this.detachPopupDebugger(this.extensionPopup, true, 'extension_ai_disabled');
+          }
+        },
+      );
     }
   }
 
@@ -320,6 +363,7 @@ export class BrowserTabManager {
     );
     this.bridge.handle('browser.listExtensions', () => this.handleListExtensions());
     this.bridge.handle('browser.triggerExtension', (params) => this.handleTriggerExtension(params));
+    this.bridge.handle('browser.getAiExtensionPopup', () => this.handleGetAiExtensionPopup());
   }
 
   /**
@@ -551,26 +595,30 @@ export class BrowserTabManager {
     }
 
     const sanitizedBounds = sanitizeBounds(bounds) ?? this.lastExtensionPopupBounds;
-    if (bounds && sanitizedBounds) {
+    if (bounds && sanitizedBounds && sanitizedBounds.width > 0 && sanitizedBounds.height > 0) {
       this.lastExtensionPopupBounds = sanitizedBounds;
     }
+
+    const canonicalExtId = record?.id ?? trimmedId;
+    const popupTabId = buildExtensionPopupTabId(canonicalExtId);
 
     // Reuse existing popup view if the exact same extension & session are already open.
     if (
       this.extensionPopup &&
       !this.extensionPopup.closed &&
       !this.extensionPopup.webContents.isDestroyed() &&
-      this.extensionPopup.extensionId === (record?.id ?? trimmedId) &&
+      this.extensionPopup.extensionId === canonicalExtId &&
       this.extensionPopup.partition === partition
     ) {
       const existing = this.extensionPopup;
       if (existing.url !== targetUrl) {
         existing.url = targetUrl;
+        existing.loaded = false;
         void existing.webContents.loadURL(targetUrl).catch(() => {
           // ignore aborted loads
         });
       }
-      if (sanitizedBounds) {
+      if (sanitizedBounds && sanitizedBounds.width > 0 && sanitizedBounds.height > 0) {
         existing.bounds = sanitizedBounds;
         this.applyExtensionPopupVisibility(existing, hostWindow, true);
       }
@@ -590,17 +638,27 @@ export class BrowserTabManager {
     const wc = view.webContents;
     this.extensionApiBridge.trackExtensionWebContents(wc);
 
+    const hasPositiveBounds = Boolean(
+      sanitizedBounds && sanitizedBounds.width > 0 && sanitizedBounds.height > 0,
+    );
+
     const popup: ManagedExtensionPopup = {
-      extensionId: record?.id ?? trimmedId,
+      tabId: popupTabId,
+      extensionId: canonicalExtId,
       name: record?.name ?? trimmedId,
+      title: record?.name ?? trimmedId,
       ...(record?.iconDataUrl ? { iconDataUrl: record.iconDataUrl } : {}),
       url: targetUrl,
       partition,
       view,
       webContents: wc,
-      ...(sanitizedBounds ? { bounds: sanitizedBounds } : {}),
+      ...(hasPositiveBounds && sanitizedBounds ? { bounds: sanitizedBounds } : {}),
       viewVisible: false,
       attachedToWindow: false,
+      fallbackEmulationActive: false,
+      loaded: false,
+      cdpNewDocumentScriptIds: new Set<string>(),
+      cdpBindingNames: new Set<string>(),
       closed: false,
     };
 
@@ -608,14 +666,16 @@ export class BrowserTabManager {
     this.wireExtensionPopupEvents(popup);
 
     // Hide before attaching so unpositioned popups never flash over the Studio UI.
+    // Still apply sensible fallback viewport dimensions (380x600) when hidden so
+    // layout, bounding boxes, and AI CDP commands work before the docked pane mounts.
     view.setVisible(false);
     hostWindow.contentView.addChildView(view);
     popup.attachedToWindow = true;
 
-    if (sanitizedBounds) {
+    if (hasPositiveBounds && sanitizedBounds) {
       this.applyExtensionPopupVisibility(popup, hostWindow, true);
     } else {
-      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      view.setBounds(DEFAULT_EXTENSION_POPUP_FALLBACK_BOUNDS);
     }
 
     void wc.loadURL(targetUrl).catch((err: unknown) => {
@@ -641,7 +701,9 @@ export class BrowserTabManager {
     if (!sanitized) {
       return;
     }
-    this.lastExtensionPopupBounds = sanitized;
+    if (sanitized.width > 0 && sanitized.height > 0) {
+      this.lastExtensionPopupBounds = sanitized;
+    }
     const popup = this.extensionPopup;
     if (!popup || popup.closed || popup.webContents.isDestroyed()) {
       return;
@@ -663,13 +725,107 @@ export class BrowserTabManager {
     if (!popup || popup.closed || popup.webContents.isDestroyed()) {
       return { open: false };
     }
+    const currentUrl = popup.webContents.getURL() || popup.url;
+    const currentTitle = popup.webContents.getTitle() || popup.title || popup.name;
     return {
       open: true,
+      tabId: popup.tabId,
       extensionId: popup.extensionId,
       name: popup.name,
+      title: currentTitle,
       ...(popup.iconDataUrl ? { iconDataUrl: popup.iconDataUrl } : {}),
-      url: popup.url,
+      url: currentUrl,
     };
+  }
+
+  /**
+   * Returns the open extension popup ONLY when its extension is currently
+   * enabled AND explicitly opted in to Allow AI Chat (`allowAiChat === true`).
+   */
+  private getAiAuthorizedExtensionPopup(tabId?: string): ManagedExtensionPopup | null {
+    const popup = this.extensionPopup;
+    if (!popup || popup.closed || popup.webContents.isDestroyed()) {
+      return null;
+    }
+    if (tabId !== undefined && popup.tabId !== tabId) {
+      return null;
+    }
+    if (!this.extensionManager) {
+      return null;
+    }
+    const record = this.extensionManager.getExtension(popup.extensionId);
+    if (!record || !record.enabled || record.allowAiChat !== true) {
+      return null;
+    }
+    return popup;
+  }
+
+  /**
+   * Live authorization guard for every AI/CDP call addressing an `ext-popup-*`
+   * target. Immediately detaches any attached debugger and throws
+   * `extension_ai_disabled` if Allow AI Chat was turned off or the extension
+   * was disabled.
+   */
+  private requireAiAuthorizedExtensionPopup(tabId: string): ManagedExtensionPopup {
+    const popup = this.extensionPopup;
+    if (popup && !popup.closed && !popup.webContents.isDestroyed() && popup.tabId === tabId) {
+      const record = this.extensionManager?.getExtension(popup.extensionId);
+      if (!record || !record.enabled || record.allowAiChat !== true) {
+        this.detachPopupDebugger(popup, true, 'extension_ai_disabled');
+        throw new Error(
+          `extension_ai_disabled: Extension "${record?.name ?? popup.name}" is not enabled for AI Chat.`,
+        );
+      }
+      return popup;
+    }
+    const requestedExtId = tabId.slice(EXTENSION_POPUP_TAB_ID_PREFIX.length).trim();
+    const requestedRecord = requestedExtId
+      ? this.extensionManager?.getExtension(requestedExtId)
+      : undefined;
+    if (requestedRecord && (!requestedRecord.enabled || requestedRecord.allowAiChat !== true)) {
+      throw new Error(
+        `extension_ai_disabled: Extension "${requestedRecord.name}" is not enabled for AI Chat.`,
+      );
+    }
+    throw new Error(`Extension popup is not open: ${tabId}`);
+  }
+
+  private waitForExtensionPopupReady(
+    popup: ManagedExtensionPopup,
+    timeoutMs = EXTENSION_POPUP_LOAD_WAIT_MS,
+  ): Promise<void> {
+    if (popup.closed || popup.webContents.isDestroyed() || popup.loaded) {
+      return Promise.resolve();
+    }
+    const wc = popup.webContents;
+    if (typeof wc.isLoading !== 'function') {
+      return Promise.resolve();
+    }
+    const currentUrl = wc.getURL() || '';
+    if (!wc.isLoading() && currentUrl.startsWith('chrome-extension://')) {
+      popup.loaded = true;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (!wc.isDestroyed()) {
+          wc.off('dom-ready', done);
+          wc.off('did-finish-load', done);
+          wc.off('did-fail-load', done);
+          wc.off('destroyed', done);
+        }
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      wc.once('dom-ready', done);
+      wc.once('did-finish-load', done);
+      wc.once('did-fail-load', done);
+      wc.once('destroyed', done);
+    });
   }
 
   private emitExtensionPopupChanged(state: ExtensionPopupState): void {
@@ -677,6 +833,52 @@ export class BrowserTabManager {
       this.onExtensionPopupChanged?.(state);
     } catch {
       // ignore listener errors
+    }
+  }
+
+  private async ensurePopupHiddenCdpViewport(popup: ManagedExtensionPopup): Promise<void> {
+    if (popup.closed || popup.webContents.isDestroyed() || popup.viewVisible) {
+      return;
+    }
+    if (popup.fallbackEmulationActive) {
+      return;
+    }
+    const dbg = popup.webContents.debugger;
+    if (!dbg.isAttached()) {
+      return;
+    }
+    const width =
+      this.lastExtensionPopupBounds && this.lastExtensionPopupBounds.width > 0
+        ? Math.round(this.lastExtensionPopupBounds.width)
+        : DEFAULT_EXTENSION_POPUP_FALLBACK_BOUNDS.width;
+    const height =
+      this.lastExtensionPopupBounds && this.lastExtensionPopupBounds.height > 0
+        ? Math.round(this.lastExtensionPopupBounds.height)
+        : DEFAULT_EXTENSION_POPUP_FALLBACK_BOUNDS.height;
+    popup.fallbackEmulationActive = true;
+    try {
+      await dbg.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+    } catch {
+      popup.fallbackEmulationActive = false;
+    }
+  }
+
+  private clearPopupHiddenCdpViewport(popup: ManagedExtensionPopup): void {
+    if (!popup.fallbackEmulationActive) return;
+    popup.fallbackEmulationActive = false;
+    if (!popup.webContents.isDestroyed() && popup.webContents.debugger.isAttached()) {
+      try {
+        void popup.webContents.debugger
+          .sendCommand('Emulation.clearDeviceMetricsOverride')
+          .catch(() => undefined);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -691,13 +893,14 @@ export class BrowserTabManager {
       const wasFocused = popup.webContents.isFocused();
       popup.view.setVisible(false);
       popup.viewVisible = false;
-      if (rect) {
-        popup.view.setBounds(rect);
+      if (!this.lastExtensionPopupBounds || this.lastExtensionPopupBounds.width <= 0 || this.lastExtensionPopupBounds.height <= 0) {
+        popup.view.setBounds(DEFAULT_EXTENSION_POPUP_FALLBACK_BOUNDS);
       }
       this.restoreMainWindowFocusIfNeeded(hostWindow, wasFocused);
       return;
     }
 
+    this.clearPopupHiddenCdpViewport(popup);
     if (!popup.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
       hostWindow.contentView.addChildView(popup.view);
       popup.attachedToWindow = true;
@@ -789,13 +992,54 @@ export class BrowserTabManager {
       Menu.buildFromTemplate(template).popup({ window: hostWindow });
     });
 
+    wc.on('dom-ready', () => {
+      if (!popup.closed) {
+        popup.loaded = true;
+      }
+    });
+
+    wc.on('did-finish-load', () => {
+      if (popup.closed || wc.isDestroyed()) return;
+      popup.loaded = true;
+      popup.url = wc.getURL() || popup.url;
+      popup.title = wc.getTitle() || popup.title;
+    });
+
+    wc.on('did-navigate', (_event, navUrl) => {
+      if (!popup.closed && navUrl) {
+        popup.url = navUrl;
+      }
+    });
+
+    wc.on('did-navigate-in-page', (_event, navUrl, isMainFrame) => {
+      if (!popup.closed && isMainFrame && navUrl) {
+        popup.url = navUrl;
+      }
+    });
+
+    wc.on('page-title-updated', (_event, title) => {
+      if (!popup.closed) {
+        popup.title = title;
+      }
+    });
+
     // If the extension itself calls window.close(), close the docked popup pane cleanly.
     wc.once('destroyed', () => {
+      const hadDebugger = Boolean(popup.cdpMessageListener || popup.cdpDetachListener);
+      this.removePopupDebuggerListeners(popup);
+      popup.cdpNewDocumentScriptIds.clear();
+      popup.cdpBindingNames.clear();
       if (this.extensionPopup === popup) {
         this.extensionPopup = null;
       }
       if (!popup.closed) {
         popup.closed = true;
+        if (hadDebugger) {
+          this.bridge.notify('browser.cdpDetached', {
+            tabId: popup.tabId,
+            reason: 'popup_destroyed',
+          });
+        }
         this.emitExtensionPopupChanged({ open: false });
       }
     });
@@ -811,7 +1055,18 @@ export class BrowserTabManager {
     }
 
     this.extensionPopup = null;
+    const wasAttached =
+      !popup.webContents.isDestroyed() &&
+      (popup.webContents.debugger.isAttached() ||
+        Boolean(popup.cdpMessageListener || popup.cdpDetachListener));
+    this.detachPopupDebugger(popup, false);
     popup.closed = true;
+    if (wasAttached) {
+      this.bridge.notify('browser.cdpDetached', {
+        tabId: popup.tabId,
+        reason: 'popup_closed',
+      });
+    }
 
     const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
     const wasFocused = !popup.webContents.isDestroyed() && popup.webContents.isFocused();
@@ -1233,6 +1488,25 @@ export class BrowserTabManager {
     };
   }
 
+  private handleGetAiExtensionPopup(): AiExtensionPopupState {
+    const popup = this.getAiAuthorizedExtensionPopup();
+    if (!popup) {
+      return { open: false };
+    }
+    const alive = !popup.webContents.isDestroyed();
+    const currentUrl = alive ? popup.webContents.getURL() || popup.url : popup.url;
+    const currentTitle = alive ? popup.webContents.getTitle() || popup.title : popup.title;
+    return {
+      open: true,
+      tabId: popup.tabId,
+      extensionId: popup.extensionId,
+      name: popup.name,
+      title: currentTitle || popup.name,
+      url: currentUrl,
+      allowAiChat: true,
+    };
+  }
+
   private async handleTriggerExtension(rawParams: unknown): Promise<TriggerBrowserExtensionResult> {
     if (!this.extensionManager) {
       throw new Error('Browser extensions are not initialized');
@@ -1252,6 +1526,26 @@ export class BrowserTabManager {
     });
     if (openInTab && this.extensionPopup?.extensionId === result.id) {
       this.closeExtensionPopup();
+    } else if (
+      !openInTab &&
+      result.action === 'opened_popup' &&
+      this.extensionPopup &&
+      !this.extensionPopup.closed &&
+      this.extensionPopup.extensionId === result.id
+    ) {
+      const popup = this.extensionPopup;
+      await this.waitForExtensionPopupReady(popup);
+      const state = this.getExtensionPopupState();
+      if (state.open && state.extensionId === result.id) {
+        return {
+          ...result,
+          tabId: state.tabId ?? popup.tabId,
+          popupOpen: true,
+          url: state.url || result.url,
+          title: state.title || popup.name,
+          popup: state,
+        };
+      }
     }
     return result;
   }
@@ -1621,6 +1915,10 @@ export class BrowserTabManager {
       this.unsubscribeExtensionDeactivated();
       this.unsubscribeExtensionDeactivated = null;
     }
+    if (this.unsubscribeAllowAiChatChanged) {
+      this.unsubscribeAllowAiChatChanged();
+      this.unsubscribeAllowAiChatChanged = null;
+    }
     this.closeExtensionPopupInternal(false);
     this.destroyBubblesOverlay();
     this.extensionApiBridge.shutdown();
@@ -1807,6 +2105,11 @@ export class BrowserTabManager {
 
   private handleCloseTab(rawParams: unknown): { ok: boolean } {
     const tabId = requireTabId(rawParams);
+    if (isExtensionPopupTabId(tabId)) {
+      this.requireAiAuthorizedExtensionPopup(tabId);
+      this.closeExtensionPopupInternal(true);
+      return { ok: true };
+    }
     this.destroyTab(tabId, true);
     return { ok: true };
   }
@@ -1847,7 +2150,17 @@ export class BrowserTabManager {
 
   private handleReload(rawParams: unknown): { ok: boolean } {
     const params = asRecord(rawParams);
-    const tab = this.requireTab(requireTabId(params));
+    const tabId = requireTabId(params);
+    if (isExtensionPopupTabId(tabId)) {
+      const popup = this.requireAiAuthorizedExtensionPopup(tabId);
+      if (params.ignoreCache) {
+        popup.webContents.reloadIgnoringCache();
+      } else {
+        popup.webContents.reload();
+      }
+      return { ok: true };
+    }
+    const tab = this.requireTab(tabId);
     tab.hadLoadError = false;
     if (params.ignoreCache) {
       tab.webContents.reloadIgnoringCache();
@@ -2266,11 +2579,14 @@ export class BrowserTabManager {
 
   private async handleDialog(rawParams: unknown): Promise<{ ok: boolean }> {
     const params = asRecord(rawParams);
-    const tab = this.requireTab(requireTabId(params));
+    const tabId = requireTabId(params);
+    const wc = isExtensionPopupTabId(tabId)
+      ? this.requireAiAuthorizedExtensionPopup(tabId).webContents
+      : this.requireTab(tabId).webContents;
     const accept = Boolean(params.accept);
     const promptText = typeof params.promptText === 'string' ? params.promptText : undefined;
 
-    const dbg = tab.webContents.debugger;
+    const dbg = wc.debugger;
     const wasAttached = dbg.isAttached();
     try {
       if (!wasAttached) {
@@ -2283,7 +2599,7 @@ export class BrowserTabManager {
     } catch {
       // No open JavaScript dialog or handled concurrently via external CDP.
     } finally {
-      if (!wasAttached && !tab.webContents.isDestroyed() && dbg.isAttached()) {
+      if (!wasAttached && !wc.isDestroyed() && dbg.isAttached()) {
         try {
           dbg.detach();
         } catch {
@@ -2317,14 +2633,27 @@ export class BrowserTabManager {
     return { ok: true };
   }
 
-  private handleCdpAttach(rawParams: unknown): { ok: boolean; tabId: string } {
-    const tab = this.requireTab(requireTabId(rawParams));
+  private async handleCdpAttach(rawParams: unknown): Promise<{ ok: boolean; tabId: string }> {
+    const tabId = requireTabId(rawParams);
+    if (isExtensionPopupTabId(tabId)) {
+      const popup = this.requireAiAuthorizedExtensionPopup(tabId);
+      this.attachPopupDebugger(popup);
+      await this.ensurePopupHiddenCdpViewport(popup);
+      return { ok: true, tabId: popup.tabId };
+    }
+    const tab = this.requireTab(tabId);
     this.attachTabDebugger(tab);
     return { ok: true, tabId: tab.tabId };
   }
 
   private async handleCdpDetach(rawParams: unknown): Promise<{ ok: boolean }> {
     const tabId = requireTabId(rawParams);
+    if (isExtensionPopupTabId(tabId)) {
+      if (this.extensionPopup && this.extensionPopup.tabId === tabId) {
+        await this.detachPopupDebuggerAsync(this.extensionPopup, false);
+      }
+      return { ok: true };
+    }
     const tab = this.tabs.get(tabId);
     if (tab) {
       await this.detachTabDebuggerAsync(tab, false);
@@ -2334,15 +2663,20 @@ export class BrowserTabManager {
 
   private async handleCaptureViewportPreview(rawParams: unknown): Promise<{ dataUrl: string }> {
     const tabId = requireTabId(rawParams);
-    const tab = this.tabs.get(tabId);
-    if (!tab || tab.closed || tab.webContents.isDestroyed()) {
+    const targetWc = isExtensionPopupTabId(tabId)
+      ? this.getAiAuthorizedExtensionPopup(tabId)?.webContents
+      : (() => {
+          const tab = this.tabs.get(tabId);
+          return tab && !tab.closed && !tab.webContents.isDestroyed() ? tab.webContents : undefined;
+        })();
+    if (!targetWc || targetWc.isDestroyed()) {
       return { dataUrl: '' };
     }
-    if (typeof tab.webContents.capturePage !== 'function') {
+    if (typeof targetWc.capturePage !== 'function') {
       return { dataUrl: '' };
     }
     try {
-      const img = await tab.webContents.capturePage();
+      const img = await targetWc.capturePage();
       if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) {
         return { dataUrl: '' };
       }
@@ -2358,13 +2692,11 @@ export class BrowserTabManager {
 
   private async handleCdpSendCommand(rawParams: unknown): Promise<unknown> {
     const params = asRecord(rawParams);
-    const tab = this.requireTab(requireTabId(params));
+    const tabId = requireTabId(params);
     const method = String(params.method ?? '').trim();
     if (!method) {
       throw new Error('browser.cdpSendCommand requires method');
     }
-
-    this.attachTabDebugger(tab);
 
     const cmdParams =
       params.params && typeof params.params === 'object' && !Array.isArray(params.params)
@@ -2374,6 +2706,27 @@ export class BrowserTabManager {
       typeof params.sessionId === 'string' && params.sessionId.trim()
         ? params.sessionId.trim()
         : undefined;
+
+    if (isExtensionPopupTabId(tabId)) {
+      const popup = this.requireAiAuthorizedExtensionPopup(tabId);
+      this.attachPopupDebugger(popup);
+      await this.ensurePopupHiddenCdpViewport(popup);
+      try {
+        const dbg = popup.webContents.debugger;
+        const result = sessionId
+          ? await dbg.sendCommand(method, cmdParams, sessionId)
+          : await dbg.sendCommand(method, cmdParams);
+        if (!sessionId) {
+          this.trackCdpSessionScriptState(popup, method, cmdParams, result);
+        }
+        return result === undefined ? {} : result;
+      } catch (err) {
+        return { cdpError: normalizeCdpCommandError(err) };
+      }
+    }
+
+    const tab = this.requireTab(tabId);
+    this.attachTabDebugger(tab);
 
     const isSyntheticInput = isCdpSyntheticInputMethod(method);
     if (isSyntheticInput) {
@@ -2408,7 +2761,7 @@ export class BrowserTabManager {
   }
 
   private trackCdpSessionScriptState(
-    tab: ManagedTab,
+    target: { cdpNewDocumentScriptIds: Set<string>; cdpBindingNames: Set<string> },
     method: string,
     cmdParams: unknown,
     result: unknown,
@@ -2416,23 +2769,202 @@ export class BrowserTabManager {
     if (method === 'Page.addScriptToEvaluateOnNewDocument') {
       const id = String(asRecord(result).identifier ?? '').trim();
       if (id) {
-        tab.cdpNewDocumentScriptIds.add(id);
+        target.cdpNewDocumentScriptIds.add(id);
       }
     } else if (method === 'Page.removeScriptToEvaluateOnNewDocument') {
       const id = String(asRecord(cmdParams).identifier ?? '').trim();
       if (id) {
-        tab.cdpNewDocumentScriptIds.delete(id);
+        target.cdpNewDocumentScriptIds.delete(id);
       }
     } else if (method === 'Runtime.addBinding') {
       const name = String(asRecord(cmdParams).name ?? '').trim();
       if (name) {
-        tab.cdpBindingNames.add(name);
+        target.cdpBindingNames.add(name);
       }
     } else if (method === 'Runtime.removeBinding') {
       const name = String(asRecord(cmdParams).name ?? '').trim();
       if (name) {
-        tab.cdpBindingNames.delete(name);
+        target.cdpBindingNames.delete(name);
       }
+    }
+  }
+
+  private attachPopupDebugger(popup: ManagedExtensionPopup): void {
+    const mainWin = this.getMainWindow();
+    if (mainWin && !mainWin.isDestroyed() && popup.webContents.id === mainWin.webContents.id) {
+      throw new Error('Refusing to attach CDP debugger to mainWindow');
+    }
+    const hostWin = this.hostWindowOverride;
+    if (hostWin && !hostWin.isDestroyed() && popup.webContents.id === hostWin.webContents.id) {
+      throw new Error('Refusing to attach CDP debugger to detached Edzet window');
+    }
+    if (popup.closed || popup.webContents.isDestroyed()) {
+      throw new Error(`Extension popup is closed: ${popup.tabId}`);
+    }
+
+    const dbg = popup.webContents.debugger;
+    if (!dbg.isAttached()) {
+      dbg.attach('1.3');
+    }
+
+    if (!popup.cdpMessageListener) {
+      const onMessage = (
+        _ev: Electron.Event,
+        method: string,
+        params: unknown,
+        sessionId: string,
+      ) => {
+        if (popup.closed) return;
+        this.bridge.notify('browser.cdpEvent', {
+          tabId: popup.tabId,
+          method,
+          ...(params !== undefined ? { params } : {}),
+          ...(sessionId ? { sessionId } : {}),
+        });
+      };
+      popup.cdpMessageListener = onMessage;
+      dbg.on('message', onMessage);
+    }
+
+    if (!popup.cdpDetachListener) {
+      const onDetach = (_ev: Electron.Event, reason: string) => {
+        popup.cdpNewDocumentScriptIds.clear();
+        popup.cdpBindingNames.clear();
+        this.removePopupDebuggerListeners(popup);
+        if (popup.closed) return;
+        this.bridge.notify('browser.cdpDetached', {
+          tabId: popup.tabId,
+          reason: String(reason ?? ''),
+        });
+      };
+      popup.cdpDetachListener = onDetach;
+      dbg.on('detach', onDetach);
+    }
+  }
+
+  private removePopupDebuggerListeners(popup: ManagedExtensionPopup): void {
+    const wc = popup.webContents;
+    const messageListener = popup.cdpMessageListener;
+    const detachListener = popup.cdpDetachListener;
+    popup.cdpMessageListener = undefined;
+    popup.cdpDetachListener = undefined;
+    if (wc.isDestroyed()) {
+      return;
+    }
+    const dbg = wc.debugger;
+    if (messageListener) {
+      try {
+        dbg.off('message', messageListener);
+      } catch {
+        // ignore listener cleanup errors during teardown
+      }
+    }
+    if (detachListener) {
+      try {
+        dbg.off('detach', detachListener);
+      } catch {
+        // ignore listener cleanup errors during teardown
+      }
+    }
+  }
+
+  private collectAndClearPopupCdpCleanupPromises(popup: ManagedExtensionPopup): Promise<unknown>[] {
+    const scriptIds = Array.from(popup.cdpNewDocumentScriptIds);
+    const bindingNames = Array.from(popup.cdpBindingNames);
+    popup.cdpNewDocumentScriptIds.clear();
+    popup.cdpBindingNames.clear();
+
+    if (popup.webContents.isDestroyed() || !popup.webContents.debugger.isAttached()) {
+      return [];
+    }
+    const dbg = popup.webContents.debugger;
+    const promises: Promise<unknown>[] = [];
+    for (const identifier of scriptIds) {
+      try {
+        const p = dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+        if (p && typeof p.catch === 'function') {
+          promises.push(p.catch(() => undefined));
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    for (const name of bindingNames) {
+      try {
+        const p = dbg.sendCommand('Runtime.removeBinding', { name });
+        if (p && typeof p.catch === 'function') {
+          promises.push(p.catch(() => undefined));
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    return promises;
+  }
+
+  private async detachPopupDebuggerAsync(
+    popup: ManagedExtensionPopup,
+    notifyGo = false,
+    reason = 'detached',
+  ): Promise<void> {
+    const wasAttached =
+      !popup.webContents.isDestroyed() && popup.webContents.debugger.isAttached();
+    popup.fallbackEmulationActive = false;
+    if (wasAttached) {
+      const cleanupPromises = this.collectAndClearPopupCdpCleanupPromises(popup);
+      if (cleanupPromises.length > 0) {
+        await Promise.race([
+          Promise.allSettled(cleanupPromises),
+          new Promise<void>((resolve) => setTimeout(resolve, 150)),
+        ]);
+      }
+    } else {
+      popup.cdpNewDocumentScriptIds.clear();
+      popup.cdpBindingNames.clear();
+    }
+    this.removePopupDebuggerListeners(popup);
+    if (!popup.webContents.isDestroyed() && popup.webContents.debugger.isAttached()) {
+      try {
+        popup.webContents.debugger.detach();
+      } catch {
+        // ignore detach errors during teardown
+      }
+    }
+    if (notifyGo && wasAttached && !popup.closed) {
+      this.bridge.notify('browser.cdpDetached', {
+        tabId: popup.tabId,
+        reason,
+      });
+    }
+  }
+
+  private detachPopupDebugger(
+    popup: ManagedExtensionPopup,
+    notifyGo = false,
+    reason = 'detached',
+  ): void {
+    const wasAttached =
+      !popup.webContents.isDestroyed() && popup.webContents.debugger.isAttached();
+    popup.fallbackEmulationActive = false;
+    if (wasAttached) {
+      void this.collectAndClearPopupCdpCleanupPromises(popup);
+    } else {
+      popup.cdpNewDocumentScriptIds.clear();
+      popup.cdpBindingNames.clear();
+    }
+    this.removePopupDebuggerListeners(popup);
+    if (!popup.webContents.isDestroyed() && popup.webContents.debugger.isAttached()) {
+      try {
+        popup.webContents.debugger.detach();
+      } catch {
+        // ignore detach errors during teardown
+      }
+    }
+    if (notifyGo && wasAttached && !popup.closed) {
+      this.bridge.notify('browser.cdpDetached', {
+        tabId: popup.tabId,
+        reason,
+      });
     }
   }
 

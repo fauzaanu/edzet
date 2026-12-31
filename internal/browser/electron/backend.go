@@ -25,6 +25,7 @@ var (
 	_ browser.Backend                = (*Backend)(nil)
 	_ browser.DiagnosticsBackend     = (*Backend)(nil)
 	_ browser.ExtensionBackend       = (*Backend)(nil)
+	_ browser.ExtensionPopupBackend  = (*Backend)(nil)
 	_ browser.ViewportPreviewBackend = (*Backend)(nil)
 )
 
@@ -149,15 +150,39 @@ func (b *Backend) TriggerExtension(ctx context.Context, extensionID string) (bro
 	var res browser.ExtensionTriggerResult
 	if err := b.bridge.Call(ctx, "browser.triggerExtension", map[string]any{"id": trimmed}, &res); err != nil {
 		msg := err.Error()
-		if strings.Contains(strings.ToLower(msg), "not enabled for ai chat") {
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, string(browser.ErrExtensionAIDisabled)) {
+			return browser.ExtensionTriggerResult{}, browser.NewError(browser.ErrExtensionAIDisabled, msg)
+		}
+		if strings.Contains(lower, "not enabled for ai chat") {
 			return browser.ExtensionTriggerResult{}, browser.NewError(browser.ErrAIDisabled, msg)
 		}
-		if strings.Contains(strings.ToLower(msg), "not found") {
+		if strings.Contains(lower, "not found") {
 			return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrNotFound, msg)
 		}
 		return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrValidation, msg)
 	}
 	return res, nil
+}
+
+// GetAIExtensionPopup implements browser.ExtensionPopupBackend by querying
+// Electron for the currently open extension popup, which Electron returns ONLY
+// when the extension is enabled and explicitly opted in via allowAiChat.
+func (b *Backend) GetAIExtensionPopup(ctx context.Context) (browser.ExtensionPopupInfo, error) {
+	if err := b.requireInitialized(); err != nil {
+		return browser.ExtensionPopupInfo{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var info browser.ExtensionPopupInfo
+	if err := b.bridge.Call(ctx, "browser.getAiExtensionPopup", nil, &info); err != nil {
+		return browser.ExtensionPopupInfo{}, err
+	}
+	if !info.Open || !info.AllowAIChat || !browser.IsExtensionPopupTabID(info.TabID) {
+		return browser.ExtensionPopupInfo{Open: false}, nil
+	}
+	return info, nil
 }
 
 // LastFindQuery returns the active in-page find query for tabID, if any.
@@ -351,6 +376,16 @@ func (b *Backend) CloseTab(ctx context.Context, tabID string) error {
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+
+	if browser.IsExtensionPopupTabID(tabID) {
+		if b.cdp != nil {
+			_ = b.cdp.CloseTab(tabID)
+		}
+		if err := b.bridge.Call(ctx, "browser.closeTab", map[string]any{"tabId": tabID}, nil); err != nil {
+			return mapExtensionPopupBridgeError(err)
+		}
+		return nil
 	}
 
 	b.mu.Lock()
@@ -618,8 +653,10 @@ func (b *Backend) DevToolsEndpoint(_ context.Context, tabID string) (string, err
 	if err := b.requireInitialized(); err != nil {
 		return "", err
 	}
-	if err := b.requireTab(tabID); err != nil {
-		return "", err
+	if !browser.IsExtensionPopupTabID(tabID) {
+		if err := b.requireTab(tabID); err != nil {
+			return "", err
+		}
 	}
 	return ElectronTabEndpoint(tabID), nil
 }
@@ -660,6 +697,16 @@ func (b *Backend) HandleDialog(ctx context.Context, tabID string, accept bool, p
 	if err := b.requireInitialized(); err != nil {
 		return err
 	}
+	if browser.IsExtensionPopupTabID(tabID) {
+		if err := b.bridge.Call(ctx, "browser.handleDialog", map[string]any{
+			"tabId":      tabID,
+			"accept":     accept,
+			"promptText": promptText,
+		}, nil); err != nil {
+			return mapExtensionPopupBridgeError(err)
+		}
+		return nil
+	}
 	b.mu.Lock()
 	tab, ok := b.tabs[tabID]
 	if !ok {
@@ -689,8 +736,10 @@ func (b *Backend) CaptureViewportPreview(ctx context.Context, tabID string) (str
 	if err := b.requireInitialized(); err != nil {
 		return "", err
 	}
-	if err := b.requireTab(tabID); err != nil {
-		return "", err
+	if !browser.IsExtensionPopupTabID(tabID) {
+		if err := b.requireTab(tabID); err != nil {
+			return "", err
+		}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -710,8 +759,10 @@ func (b *Backend) requireAutomationEndpoint(ctx context.Context, tabID string) (
 	if err := b.requireInitialized(); err != nil {
 		return "", err
 	}
-	if err := b.requireTab(tabID); err != nil {
-		return "", err
+	if !browser.IsExtensionPopupTabID(tabID) {
+		if err := b.requireTab(tabID); err != nil {
+			return "", err
+		}
 	}
 	if b.cdp == nil {
 		return "", browser.NewError(model.ErrUnavailable, "CDP automation provider is not attached")
@@ -724,6 +775,21 @@ func (b *Backend) requireAutomationEndpoint(ctx context.Context, tabID string) (
 		return "", browser.NewError(model.ErrUnavailable, fmt.Sprintf("DevTools endpoint is not ready for tab %q", tabID))
 	}
 	return endpoint, nil
+}
+
+func mapExtensionPopupBridgeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, string(browser.ErrExtensionAIDisabled)) {
+		return browser.NewError(browser.ErrExtensionAIDisabled, msg)
+	}
+	if strings.Contains(lower, "not open") || strings.Contains(lower, "not found") {
+		return browser.NewError(model.ErrNotFound, msg)
+	}
+	return err
 }
 
 func (b *Backend) registerShellHandlers() {

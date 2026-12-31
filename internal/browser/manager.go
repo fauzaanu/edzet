@@ -641,7 +641,21 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 }
 
 // CloseTab closes a tab and promotes another tab to active if necessary.
+// When tabID targets an AI-authorized Chrome extension popup (`ext-popup-*`),
+// it closes only the extension popup without disturbing any webpage tabs.
 func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
+	if IsExtensionPopupTabID(tabID) {
+		if _, err := m.resolveAIExtensionPopup(ctx, tabID); err != nil {
+			return err
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return err
+		}
+		m.cleanupExtensionPopupRuntime(tabID)
+		return be.CloseTab(ctx, tabID)
+	}
+
 	m.mu.Lock()
 	if _, ok := m.tabs[tabID]; !ok {
 		m.mu.Unlock()
@@ -1182,6 +1196,37 @@ func (m *Manager) AgentNavigate(ctx context.Context, tabID, rawURL string) (TabS
 }
 
 func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts SnapshotOptions) (SnapshotResult, error) {
+	if IsExtensionPopupTabID(tabID) {
+		popup, err := m.resolveAIExtensionPopup(ctx, tabID)
+		if err != nil {
+			return SnapshotResult{}, err
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return SnapshotResult{}, err
+		}
+		release := m.beginAICDP(tabID)
+		defer release()
+
+		var res SnapshotResult
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			res, err = cdp.Snapshot(ctx, endpoint, tabID, opts)
+		} else {
+			res, err = be.Snapshot(ctx, tabID, opts)
+		}
+		if err != nil {
+			return SnapshotResult{}, err
+		}
+		res.TabID = tabID
+		res.URL = firstNonEmpty(res.URL, popup.URL)
+		res.Title = firstNonEmpty(res.Title, firstNonEmpty(popup.Title, popup.Name))
+		res.Epoch = m.control.CurrentEpoch(tabID)
+		if res.CapturedAt == "" {
+			res.CapturedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		return res, nil
+	}
+
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return SnapshotResult{}, err
 	}
@@ -1221,6 +1266,35 @@ func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest)
 	if strings.EqualFold(strings.TrimSpace(req.Action), "upload") {
 		return ActionResult{}, NewError(model.ErrUnauthorized, "file uploads must be performed directly by the user in the browser")
 	}
+	if IsExtensionPopupTabID(tabID) {
+		popup, err := m.resolveAIExtensionPopup(ctx, tabID)
+		if err != nil {
+			return ActionResult{}, err
+		}
+		if req.Epoch != 0 && req.Epoch != m.control.CurrentEpoch(tabID) {
+			return ActionResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return ActionResult{}, err
+		}
+		release := m.beginAICDP(tabID)
+		defer release()
+
+		var res ActionResult
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			res, err = cdp.Act(ctx, endpoint, tabID, req)
+		} else {
+			res, err = be.Act(ctx, tabID, req)
+		}
+		if err != nil {
+			return ActionResult{}, err
+		}
+		res.URL = firstNonEmpty(res.URL, popup.URL)
+		res.Title = firstNonEmpty(res.Title, firstNonEmpty(popup.Title, popup.Name))
+		res.Epoch = m.control.CurrentEpoch(tabID)
+		return res, nil
+	}
 	if req.Epoch != 0 && req.Epoch != m.control.CurrentEpoch(tabID) {
 		return ActionResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
 	}
@@ -1252,6 +1326,21 @@ func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest)
 }
 
 func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitRequest) error {
+	if IsExtensionPopupTabID(tabID) {
+		if _, err := m.resolveAIExtensionPopup(ctx, tabID); err != nil {
+			return err
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return err
+		}
+		release := m.beginAICDP(tabID)
+		defer release()
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			return cdp.WaitFor(ctx, endpoint, tabID, req)
+		}
+		return be.WaitFor(ctx, tabID, req)
+	}
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return err
 	}
@@ -1271,6 +1360,21 @@ func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitReques
 }
 
 func (m *Manager) AgentEvaluate(ctx context.Context, tabID string, req EvalRequest) (EvalResult, error) {
+	if IsExtensionPopupTabID(tabID) {
+		if _, err := m.resolveAIExtensionPopup(ctx, tabID); err != nil {
+			return EvalResult{}, err
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return EvalResult{}, err
+		}
+		release := m.beginAICDP(tabID)
+		defer release()
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			return cdp.Evaluate(ctx, endpoint, tabID, req)
+		}
+		return be.Evaluate(ctx, tabID, req)
+	}
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return EvalResult{}, err
 	}
@@ -1323,6 +1427,21 @@ func (m *Manager) HandleDialog(ctx context.Context, tabID string, accept bool, p
 }
 
 func (m *Manager) AgentHandleDialog(ctx context.Context, tabID string, accept bool, promptText string) error {
+	if IsExtensionPopupTabID(tabID) {
+		if _, err := m.resolveAIExtensionPopup(ctx, tabID); err != nil {
+			return err
+		}
+		be, err := m.ensureBackendInitialized(ctx)
+		if err != nil {
+			return err
+		}
+		release := m.beginAICDP(tabID)
+		defer release()
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			return cdp.HandleDialog(ctx, endpoint, tabID, accept, promptText)
+		}
+		return be.HandleDialog(ctx, tabID, accept, promptText)
+	}
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return err
 	}
@@ -1643,13 +1762,17 @@ func (m *Manager) Close() error {
 func (m *Manager) teardownRuntime(ctx context.Context) error {
 	m.mu.Lock()
 	tabIDs := slices.Clone(m.tabOrder)
+	var popupMetaIDs []string
 	be := m.backend
 	cdp := m.cdp
 	wasReady := m.backendReady
 	m.backendReady = false
 	m.tabRevision++
-	for _, meta := range m.tabMeta {
+	for id, meta := range m.tabMeta {
 		meta.stopAIIdleTimer()
+		if IsExtensionPopupTabID(id) {
+			popupMetaIDs = append(popupMetaIDs, id)
+		}
 	}
 	m.tabs = make(map[string]*TabState)
 	m.tabMeta = make(map[string]*tabRuntime)
@@ -1658,6 +1781,12 @@ func (m *Manager) teardownRuntime(ctx context.Context) error {
 	m.mu.Unlock()
 
 	var firstErr error
+	for _, id := range popupMetaIDs {
+		m.control.RemoveTab(id)
+		if cdp != nil {
+			_ = cdp.CloseTab(id)
+		}
+	}
 	for _, id := range tabIDs {
 		m.control.RemoveTab(id)
 		if cdp != nil {
@@ -1887,7 +2016,12 @@ func (m *Manager) aiIdleTimeout() time.Duration {
 
 func (m *Manager) beginAICDP(tabID string) func() {
 	m.mu.Lock()
-	if meta := m.tabMeta[tabID]; meta != nil {
+	meta := m.tabMeta[tabID]
+	if meta == nil && IsExtensionPopupTabID(tabID) {
+		meta = newTabRuntime("")
+		m.tabMeta[tabID] = meta
+	}
+	if meta != nil {
 		meta.stopAIIdleTimer()
 		meta.aiCDPActive = true
 		meta.aiCDPInFlight++
@@ -2254,7 +2388,7 @@ func (m *Manager) resolveTabCDP(ctx context.Context, tabID string) (CDPProvider,
 	be := m.backend
 	cdp := m.cdp
 	m.mu.RUnlock()
-	if !exists || be == nil {
+	if (!exists && !IsExtensionPopupTabID(tabID)) || be == nil {
 		return nil, "", nil
 	}
 	if cdp == nil {
@@ -2355,9 +2489,97 @@ func (m *Manager) ListExtensions(ctx context.Context) ([]ExtensionSummary, error
 	return items, nil
 }
 
+// GetAIExtensionPopup returns metadata for the currently open Chrome extension
+// popup ONLY when the user has explicitly opted that extension in to Allow AI
+// Chat (and global AI browser access is enabled). When no popup is open or
+// Allow AI Chat is false, it returns ExtensionPopupInfo{Open: false}.
+func (m *Manager) GetAIExtensionPopup(ctx context.Context) (ExtensionPopupInfo, error) {
+	if err := m.requirePluginEnabled(); err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	if err := m.control.EnsureAIAccess(); err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	be, err := m.ensureBackendInitialized(ctx)
+	if err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	epb, ok := be.(ExtensionPopupBackend)
+	if !ok {
+		return ExtensionPopupInfo{Open: false}, nil
+	}
+	info, err := epb.GetAIExtensionPopup(ctx)
+	if err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	if !info.Open || !info.AllowAIChat || !IsExtensionPopupTabID(info.TabID) {
+		return ExtensionPopupInfo{Open: false}, nil
+	}
+	return info, nil
+}
+
+// resolveAIExtensionPopup performs a live authorization check for an
+// `ext-popup-*` target ID before any AI inspection, interaction, screenshot,
+// or close operation.
+func (m *Manager) resolveAIExtensionPopup(ctx context.Context, tabID string) (ExtensionPopupInfo, error) {
+	if err := m.EnsureAIAccess(); err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	be, err := m.ensureBackendInitialized(ctx)
+	if err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	epb, ok := be.(ExtensionPopupBackend)
+	if !ok {
+		return ExtensionPopupInfo{}, NewError(model.ErrNotFound, fmt.Sprintf("extension popup %q is not open", tabID))
+	}
+	info, err := epb.GetAIExtensionPopup(ctx)
+	if err != nil {
+		return ExtensionPopupInfo{}, err
+	}
+	if info.Open && info.AllowAIChat && info.TabID == tabID {
+		m.control.RegisterTab(tabID)
+		m.mu.Lock()
+		if _, exists := m.tabMeta[tabID]; !exists {
+			m.tabMeta[tabID] = newTabRuntime("")
+		}
+		m.mu.Unlock()
+		return info, nil
+	}
+	m.cleanupExtensionPopupRuntime(tabID)
+	extID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tabID), ExtensionPopupTabIDPrefix))
+	if extID != "" {
+		if eb, ok := be.(ExtensionBackend); ok {
+			if items, listErr := eb.ListExtensions(ctx); listErr == nil {
+				for _, item := range items {
+					if strings.EqualFold(item.ID, extID) && (!item.Enabled || !item.AllowAIChat) {
+						return ExtensionPopupInfo{}, NewError(ErrExtensionAIDisabled, fmt.Sprintf("extension %q is not enabled for AI Chat", item.Name))
+					}
+				}
+			}
+		}
+	}
+	return ExtensionPopupInfo{}, NewError(model.ErrNotFound, fmt.Sprintf("extension popup %q is not open", tabID))
+}
+
+func (m *Manager) cleanupExtensionPopupRuntime(tabID string) {
+	m.mu.Lock()
+	if meta := m.tabMeta[tabID]; meta != nil {
+		meta.stopAIIdleTimer()
+		delete(m.tabMeta, tabID)
+	}
+	cdp := m.cdp
+	m.mu.Unlock()
+
+	m.control.RemoveTab(tabID)
+	if cdp != nil {
+		_ = cdp.CloseTab(tabID)
+	}
+}
+
 // TriggerExtension triggers an installed Chrome extension (opening its popup or
-// options page in a managed browser tab when defined). Electron strictly
-// enforces that the user has opted this extension in via allowAiChat.
+// options page when defined). Electron strictly enforces that the user has
+// opted this extension in via allowAiChat.
 func (m *Manager) TriggerExtension(ctx context.Context, extensionID string) (ExtensionTriggerResult, error) {
 	if err := m.requirePluginEnabled(); err != nil {
 		return ExtensionTriggerResult{}, err
@@ -2377,7 +2599,32 @@ func (m *Manager) TriggerExtension(ctx context.Context, extensionID string) (Ext
 	if !ok {
 		return ExtensionTriggerResult{}, NewError(model.ErrUnavailable, "browser extensions are not supported by this backend")
 	}
-	return eb.TriggerExtension(ctx, trimmed)
+	res, err := eb.TriggerExtension(ctx, trimmed)
+	if err != nil {
+		return ExtensionTriggerResult{}, err
+	}
+	if res.OK && IsExtensionPopupTabID(res.TabID) {
+		m.control.RegisterTab(res.TabID)
+		m.mu.Lock()
+		if _, exists := m.tabMeta[res.TabID]; !exists {
+			m.tabMeta[res.TabID] = newTabRuntime("")
+		}
+		m.mu.Unlock()
+		if strings.TrimSpace(res.Message) == "" {
+			res.Message = fmt.Sprintf(
+				"Extension popup is open (tabId: %s). Pass tabId %q to edzet_browser_snapshot, edzet_browser_act, edzet_browser_screenshot, edzet_browser_wait_for, edzet_browser_evaluate, or edzet_browser_close to inspect and interact with the open extension popup.",
+				res.TabID,
+				res.TabID,
+			)
+		}
+	} else if res.OK && strings.TrimSpace(res.TabID) != "" && strings.TrimSpace(res.Message) == "" {
+		res.Message = fmt.Sprintf(
+			"Extension page opened in browser tab %q. Pass tabId %q to browser tools to inspect or interact with it.",
+			res.TabID,
+			res.TabID,
+		)
+	}
+	return res, nil
 }
 
 func (m *Manager) openExtensionTab(ctx context.Context, extURL string) (string, error) {

@@ -192,6 +192,13 @@ func (s *PageSession) Act(ctx context.Context, req ActionRequest) (ActionResult,
 		return s.actClick(ctx, req)
 	case "type":
 		return s.actType(ctx, req)
+	case "fill":
+		fillReq := req
+		fillReq.Clear = true
+		if fillReq.Text == "" && fillReq.Value != "" {
+			fillReq.Text = fillReq.Value
+		}
+		return s.actType(ctx, fillReq)
 	case "hover":
 		return s.actHover(ctx, req)
 	case "select":

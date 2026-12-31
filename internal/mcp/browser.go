@@ -77,11 +77,12 @@ type browserStatusInput struct {
 }
 
 type browserStatusResult struct {
-	Files         []browserFileInfo    `json:"files,omitempty"`
-	Engine        browser.EngineStatus `json:"engine"`
-	Tabs          []browser.TabState   `json:"tabs"`
-	ActiveTabID   string               `json:"activeTabId,omitempty"`
-	AllowAIAccess bool                 `json:"allowAIAccess"`
+	Files          []browserFileInfo           `json:"files,omitempty"`
+	Engine         browser.EngineStatus        `json:"engine"`
+	Tabs           []browser.TabState          `json:"tabs"`
+	ActiveTabID    string                      `json:"activeTabId,omitempty"`
+	AllowAIAccess  bool                        `json:"allowAIAccess"`
+	ExtensionPopup *browser.ExtensionPopupInfo `json:"extensionPopup,omitempty"`
 }
 
 type browserDiagnosticsInput struct {
@@ -110,7 +111,8 @@ type browserSnapshotOutput struct {
 }
 
 type browserSnapshotInput struct {
-	TabID           string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
+	TabID           string `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId from edzet_browser_extension_trigger or edzet_browser_status); omit to target the active webpage tab"`
+	TabIDSnake      string `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
 	InteractiveOnly bool   `json:"interactiveOnly,omitempty" jsonschema:"Return only interactive/referenceable accessibility nodes"`
 	MaxDepth        int    `json:"maxDepth,omitempty" jsonschema:"Maximum accessibility tree depth"`
 	MaxNodes        int    `json:"maxNodes,omitempty" jsonschema:"Maximum accessibility nodes to return"`
@@ -132,13 +134,14 @@ type browserNavigateInput struct {
 }
 
 type browserActInput struct {
-	TabID      string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
-	Action     string   `json:"action" jsonschema:"Action to perform: click, type, hover, select, drag, press, or scroll"`
+	TabID      string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId from edzet_browser_extension_trigger or edzet_browser_status)"`
+	TabIDSnake string   `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
+	Action     string   `json:"action" jsonschema:"Action to perform: click, fill, type, hover, select, drag, press, or scroll"`
 	Ref        string   `json:"ref,omitempty" jsonschema:"aria-ref identifier from edzet_browser_snapshot"`
 	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector target fallback"`
-	Text       string   `json:"text,omitempty" jsonschema:"Text to type when action is type"`
+	Text       string   `json:"text,omitempty" jsonschema:"Text to type or fill when action is type or fill"`
 	Key        string   `json:"key,omitempty" jsonschema:"Key name when action is press (e.g. Enter, Tab, Escape)"`
-	Value      string   `json:"value,omitempty" jsonschema:"Option value when action is select"`
+	Value      string   `json:"value,omitempty" jsonschema:"Option value when action is select (or text fallback when action is fill)"`
 	Values     []string `json:"values,omitempty" jsonschema:"Option values when action is select"`
 	X          *float64 `json:"x,omitempty" jsonschema:"Optional viewport X coordinate"`
 	Y          *float64 `json:"y,omitempty" jsonschema:"Optional viewport Y coordinate"`
@@ -156,7 +159,8 @@ type browserActInput struct {
 }
 
 type browserWaitForInput struct {
-	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId from edzet_browser_extension_trigger or edzet_browser_status)"`
+	TabIDSnake string `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
 	Condition  string `json:"condition,omitempty" jsonschema:"Wait condition kind (selector, text, ref, url, url_regex)"`
 	Selector   string `json:"selector,omitempty" jsonschema:"CSS selector to wait for"`
 	Ref        string `json:"ref,omitempty" jsonschema:"aria-ref to wait for"`
@@ -166,7 +170,8 @@ type browserWaitForInput struct {
 }
 
 type browserEvaluateInput struct {
-	TabID         string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
+	TabID         string `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId from edzet_browser_extension_trigger or edzet_browser_status)"`
+	TabIDSnake    string `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
 	Expression    string `json:"expression" jsonschema:"JavaScript expression to evaluate in the page context"`
 	AwaitPromise  bool   `json:"awaitPromise,omitempty" jsonschema:"Await a returned Promise"`
 	ReturnByValue *bool  `json:"returnByValue,omitempty" jsonschema:"Serialize the result as JSON (default true, capped at 64 KB)"`
@@ -194,7 +199,8 @@ type browserDialogInput struct {
 }
 
 type browserCloseInput struct {
-	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID to close; pass the returned id in parallel work"`
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID (or an open AI-authorized extension popup tabId) to close"`
+	TabIDSnake string `json:"tab_id,omitempty" jsonschema:"Alias for tabId"`
 }
 
 type browserDownloadInput struct {
@@ -268,8 +274,18 @@ type browserExtensionTriggerInput struct {
 	ExtensionIDCamel string `json:"extensionId,omitempty" jsonschema:"Alias for extension_id"`
 }
 
+func pickBrowserTabID(primary, fallback string) string {
+	if trimmed := strings.TrimSpace(primary); trimmed != "" {
+		return trimmed
+	}
+	return strings.TrimSpace(fallback)
+}
+
 func resolveBrowserTabID(ctx context.Context, mgr *browser.Manager, tabID string) (string, error) {
 	trimmed := strings.TrimSpace(tabID)
+	if browser.IsExtensionPopupTabID(trimmed) {
+		return trimmed, nil
+	}
 	if trimmed == "" {
 		if t := childTarget(ctx); t != nil {
 			t.mu.Lock()
@@ -394,7 +410,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	mgr := cat.browser
 	w := cat.workspace
 
-	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, allowAIAccess, files and tabs. Each Browser file supports multiple tabs and saves its own Trail. If unavailable, use permitted built-in web search immediately if available. Empty tabs are normal.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
+	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, allowAIAccess, files, tabs, and extensionPopup (present when an AI-authorized Chrome extension popup is currently open, carrying its tabId). Each Browser file supports multiple tabs and saves its own Trail. If unavailable, use permitted built-in web search immediately if available. Empty tabs are normal.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
 		settings := mgr.GetSettings()
 		allowAI := settings.AllowAIAccess
 		if !allowAI {
@@ -434,12 +450,19 @@ func registerBrowserTools(cat *toolCatalog) {
 			}
 			tabs = append(tabs, redactTabState(t))
 		}
+		var extPopup *browser.ExtensionPopupInfo
+		if popup, err := mgr.GetAIExtensionPopup(ctx); err == nil && popup.Open && popup.AllowAIChat && browser.IsExtensionPopupTabID(popup.TabID) {
+			popup.URL = browser.RedactURL(popup.URL)
+			pCopy := popup
+			extPopup = &pCopy
+		}
 		return browserStatusResult{
-			Engine:        mgr.EngineStatus(),
-			Tabs:          tabs,
-			Files:         files,
-			ActiveTabID:   activeID,
-			AllowAIAccess: true,
+			Engine:         mgr.EngineStatus(),
+			Tabs:           tabs,
+			Files:          files,
+			ActiveTabID:    activeID,
+			AllowAIAccess:  true,
+			ExtensionPopup: extPopup,
 		}, nil
 	})
 
@@ -477,8 +500,8 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Automatically extracts paginated text from open PDF tabs. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab (or an open AI-authorized Chrome extension popup when its tabId from edzet_browser_extension_trigger or edzet_browser_status is passed). Automatically extracts paginated text from open PDF tabs. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return browserSnapshotOutput{}, err
 		}
@@ -573,8 +596,8 @@ func registerBrowserTools(cat *toolCatalog) {
 		return mgr.AgentNavigate(ctx, tabID, in.URL)
 	})
 
-	tool(cat, category, "browser_act", "Perform an interactive action (click, type, hover, select, drag, press, scroll) on a browser tab using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+	tool(cat, category, "browser_act", "Perform an interactive action (click, fill, type, hover, select, drag, press, scroll) on a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed) using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return browser.ActionResult{}, err
 		}
@@ -602,8 +625,8 @@ func registerBrowserTools(cat *toolCatalog) {
 		})
 	})
 
-	tool(cat, category, "browser_wait_for", "Wait for a selector, aria-ref, visible text substring, or URL pattern on a browser tab until matched or timeout expires.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserWaitForInput) (operationResult, error) {
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+	tool(cat, category, "browser_wait_for", "Wait for a selector, aria-ref, visible text substring, or URL pattern on a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed) until matched or timeout expires.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserWaitForInput) (operationResult, error) {
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return operationResult{}, err
 		}
@@ -618,8 +641,8 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
-	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (return value serialized as JSON, capped at 64 KB).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed; return value serialized as JSON, capped at 64 KB).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return browser.EvalResult{}, err
 		}
@@ -684,8 +707,8 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
-	tool(cat, category, "browser_close", "Close an open browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserCloseInput) (operationResult, error) {
-		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+	tool(cat, category, "browser_close", "Close an open browser tab (or close an open AI-authorized Chrome extension popup by passing its tabId without touching webpage tabs).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserCloseInput) (operationResult, error) {
+		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return operationResult{}, err
 		}
@@ -835,7 +858,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		return browserExtensionsListResult{Extensions: out}, nil
 	})
 
-	tool(cat, category, "browser_extension_trigger", "Trigger an installed Chrome extension (opening its popup or options page in an Edzet Browser tab for inspection/interaction) by extension_id. Requires the user to have explicitly enabled Allow AI Chat for that extension in Browser Extensions.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserExtensionTriggerInput) (browser.ExtensionTriggerResult, error) {
+	tool(cat, category, "browser_extension_trigger", "Trigger an installed Chrome extension (opening its popup or options page for inspection/interaction) by extension_id. Requires the user to have explicitly enabled Allow AI Chat for that extension in Browser Extensions. Pass the returned tabId to edzet_browser_snapshot, edzet_browser_act, edzet_browser_screenshot, edzet_browser_wait_for, edzet_browser_evaluate, or edzet_browser_close to inspect and interact with the open extension popup.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserExtensionTriggerInput) (browser.ExtensionTriggerResult, error) {
 		extID := strings.TrimSpace(in.ExtensionID)
 		if extID == "" {
 			extID = strings.TrimSpace(in.ExtensionIDCamel)
@@ -843,7 +866,14 @@ func registerBrowserTools(cat *toolCatalog) {
 		if extID == "" {
 			return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrValidation, "extension_id is required")
 		}
-		return mgr.TriggerExtension(ctx, extID)
+		res, err := mgr.TriggerExtension(ctx, extID)
+		if err != nil {
+			return browser.ExtensionTriggerResult{}, err
+		}
+		if res.URL != "" {
+			res.URL = browser.RedactURL(res.URL)
+		}
+		return res, nil
 	})
 
 	registerBrowserVisualTools(cat, mgr, w)

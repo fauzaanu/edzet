@@ -1280,3 +1280,330 @@ test('ChromeExtensionApiBridge + main-world installer provide tabs, windows, con
   assert.equal(matchesChromeUrlPattern('<all_urls>', 'https://example.com/'), true);
   assert.equal(matchesChromeUrlPattern('https://github.com/*', 'https://gitlab.com/login'), false);
 });
+
+// ---------------------------------------------------------------------------
+// 9. AI-Authorized Extension Popup Target ID, Live Gating & CDP Routing
+// ---------------------------------------------------------------------------
+
+test('BrowserTabManager exposes allowAiChat-gated ext-popup-* target ID, CDP routing, fallback bounds, and live revocation', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-aipopup-'));
+  try {
+    const canonicalExtId = 'nngceckbapebfimnlniiiahkandclblb';
+    const runtimeExtId = 'dakpaodbbgabcdefghijklmnopabcdef';
+    const extDir = path.join(userDataDir, 'bitwarden-preexisting');
+    fs.mkdirSync(path.join(extDir, 'popup'), { recursive: true });
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Bitwarden Password Manager',
+        version: '2026.11.3',
+        action: { default_popup: 'popup/index.html' },
+      }),
+    );
+    fs.writeFileSync(path.join(extDir, 'popup/index.html'), '<title>Bitwarden Vault</title>');
+
+    // Simulate a pre-existing install where Electron assigns runtimeId !== canonical record.id
+    const browserSession = Object.assign(new EventEmitter(), {
+      setUserAgent: () => {},
+      webRequest: {
+        onBeforeSendHeaders: () => {},
+        onBeforeRequest: () => {},
+      },
+      clearStorageData: async () => {},
+      clearCache: async () => {},
+      extensions: {
+        loadExtension: async () => ({ id: runtimeExtId }),
+        removeExtension: () => {},
+        getAllExtensions: () => [],
+      },
+    });
+
+    const originPolicy = new OriginPolicy();
+    const extMgr = new BrowserExtensionManager({
+      userDataDir,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+
+    // Install with canonical ID via CRX3 helper so record.id !== record.runtimeId after load
+    const zipBuf = buildZip([
+      {
+        name: 'manifest.json',
+        data: JSON.stringify({
+          manifest_version: 3,
+          name: 'Bitwarden Password Manager',
+          version: '2026.11.3',
+          action: { default_popup: 'popup/index.html' },
+        }),
+      },
+      { name: 'popup/index.html', data: '<title>Bitwarden Vault</title>' },
+    ]);
+    const idBytes16 = Buffer.alloc(16, 0x01);
+    const crx3 = buildCrx3(zipBuf, idBytes16);
+    const extMgrCrx = new BrowserExtensionManager({
+      userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-aipopup-crx-')),
+      downloadCrx: async () => crx3,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+    const rec = await extMgrCrx.installFromWebStore(canonicalExtId);
+    assert.equal(rec.id, canonicalExtId);
+    assert.equal(rec.allowAiChat, false);
+
+    const handlers = new Map();
+    const notifications = [];
+    const fakeBridge = {
+      handle: (method, fn) => handlers.set(method, fn),
+      onNotification: () => {},
+      notify: (method, params) => notifications.push({ method, params }),
+      isConnected: () => true,
+      call: async () => ({}),
+    };
+
+    const mainWin = Object.assign(new EventEmitter(), {
+      id: 1,
+      webContents: Object.assign(new EventEmitter(), {
+        id: 100,
+        isDestroyed: () => false,
+        isFocused: () => true,
+        focus: () => {},
+      }),
+      contentView: {
+        addChildView: () => {},
+        removeChildView: () => {},
+      },
+      isDestroyed: () => false,
+      isFocused: () => true,
+      getContentSize: () => [1280, 800],
+      getBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+    });
+
+    let nextWcId = 500;
+    const createdViews = [];
+    const createWebContentsView = (opts) => {
+      const wcId = nextWcId++;
+      const wcEmitter = new EventEmitter();
+      const dbgEmitter = new EventEmitter();
+      let currentUrl = 'about:blank';
+      let currentTitle = '';
+      let destroyed = false;
+      let attached = false;
+      let attachCount = 0;
+      let detachCount = 0;
+      const sentCommands = [];
+
+      const wc = Object.assign(wcEmitter, {
+        id: wcId,
+        partition: opts?.webPreferences?.partition,
+        isDestroyed: () => destroyed,
+        isFocused: () => false,
+        focus: () => {},
+        getUserAgent: () => 'Chrome/140.0.0.0',
+        setUserAgent: () => {},
+        setZoomFactor: () => {},
+        setAudioMuted: () => {},
+        loadURL: async (u) => {
+          currentUrl = u;
+          currentTitle = u.startsWith('chrome-extension://') ? 'Bitwarden Vault' : 'Example Page';
+        },
+        getURL: () => currentUrl,
+        getTitle: () => currentTitle,
+        capturePage: async () => ({
+          isEmpty: () => false,
+          toJPEG: () => Buffer.from('popup-jpeg'),
+        }),
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+        setWindowOpenHandler: () => {},
+        executeJavaScript: async () => undefined,
+        close: () => {
+          destroyed = true;
+          wcEmitter.emit('destroyed');
+        },
+        debugger: Object.assign(dbgEmitter, {
+          isAttached: () => attached,
+          attach: () => {
+            attached = true;
+            attachCount += 1;
+          },
+          detach: () => {
+            attached = false;
+            detachCount += 1;
+          },
+          sendCommand: async (method, params) => {
+            sentCommands.push({ method, params });
+            if (method === 'Runtime.evaluate') {
+              return { result: { type: 'string', value: 'popup-dom-ok' } };
+            }
+            return {};
+          },
+        }),
+        stats: () => ({ attached, attachCount, detachCount, sentCommands: [...sentCommands] }),
+      });
+
+      const view = {
+        webContents: wc,
+        visible: false,
+        bounds: { x: 0, y: 0, width: 0, height: 0 },
+        setVisible: (v) => {
+          view.visible = Boolean(v);
+        },
+        setBounds: (b) => {
+          view.bounds = { ...b };
+        },
+      };
+      createdViews.push(view);
+      return view;
+    };
+
+    const tabMgr = new BrowserTabManager({
+      bridge: fakeBridge,
+      getMainWindow: () => mainWin,
+      originPolicy,
+      isHeadlessTest: true,
+      extensionManager: extMgrCrx,
+      createWebContentsView,
+      getSessionFromPartition: () => browserSession,
+    });
+    tabMgr.registerHandlers();
+    tabMgr.attachMainWindow(mainWin);
+
+    // Open a regular webpage tab first
+    await handlers.get('browser.openTab')({
+      tabId: 'tab-web-keep',
+      url: 'https://example.com/',
+      bounds: { x: 0, y: 40, width: 900, height: 760 },
+      visible: true,
+    });
+    const webView = createdViews[0];
+
+    // 1. Human opens popup while allowAiChat === false:
+    //    - NEVER attaches wc.debugger
+    //    - Fallback bounds (380x600) are applied while hidden
+    //    - browser.getAiExtensionPopup returns { open: false }
+    //    - CDP attach/send/close reject with extension_ai_disabled
+    const humanOpen = await tabMgr.openExtensionPopup(canonicalExtId);
+    assert.equal(humanOpen.open, true);
+    const expectedPopupTabId = `ext-popup-${canonicalExtId}`;
+    assert.equal(humanOpen.tabId, expectedPopupTabId);
+
+    const popupView = createdViews[1];
+    assert.ok(popupView);
+    assert.equal(popupView.webContents.stats().attachCount, 0);
+    assert.equal(popupView.webContents.debugger.isAttached(), false);
+    assert.equal(popupView.visible, false);
+    assert.deepEqual(popupView.bounds, { x: 0, y: 0, width: 380, height: 600 });
+
+    const hiddenStatus = await handlers.get('browser.getAiExtensionPopup')();
+    assert.deepEqual(hiddenStatus, { open: false });
+
+    await assert.rejects(
+      () => handlers.get('browser.cdpAttach')({ tabId: expectedPopupTabId }),
+      /extension_ai_disabled/i,
+    );
+    await assert.rejects(
+      () =>
+        handlers.get('browser.cdpSendCommand')({
+          tabId: expectedPopupTabId,
+          method: 'Runtime.evaluate',
+          params: { expression: '1+1' },
+        }),
+      /extension_ai_disabled/i,
+    );
+    assert.throws(
+      () => handlers.get('browser.closeTab')({ tabId: expectedPopupTabId }),
+      /extension_ai_disabled/i,
+    );
+    assert.equal(popupView.webContents.stats().attachCount, 0);
+
+    // 2. Enable allowAiChat === true (even with runtimeId !== id!):
+    //    - browser.getAiExtensionPopup immediately surfaces the already-open popup
+    //    - browser.triggerExtension returns tabId, popupOpen: true, url, title
+    extMgrCrx.setAllowAiChat(canonicalExtId, true);
+    const aiPopupInfo = await handlers.get('browser.getAiExtensionPopup')();
+    assert.equal(aiPopupInfo.open, true);
+    assert.equal(aiPopupInfo.tabId, expectedPopupTabId);
+    assert.equal(aiPopupInfo.extensionId, canonicalExtId);
+    assert.equal(aiPopupInfo.allowAiChat, true);
+    assert.equal(aiPopupInfo.url, `chrome-extension://${runtimeExtId}/popup/index.html`);
+
+    const trig = await handlers.get('browser.triggerExtension')({ id: canonicalExtId });
+    assert.equal(trig.ok, true);
+    assert.equal(trig.tabId, expectedPopupTabId);
+    assert.equal(trig.popupOpen, true);
+    assert.equal(trig.title, 'Bitwarden Vault');
+    assert.equal(trig.url, `chrome-extension://${runtimeExtId}/popup/index.html`);
+    // Triggering alone still does NOT eagerly attach wc.debugger
+    assert.equal(popupView.webContents.stats().attachCount, 0);
+
+    // 3. On-demand CDP attach + sendCommand + event forwarding on ext-popup-<id>
+    const attachRes = await handlers.get('browser.cdpAttach')({ tabId: expectedPopupTabId });
+    assert.deepEqual(attachRes, { ok: true, tabId: expectedPopupTabId });
+    assert.equal(popupView.webContents.debugger.isAttached(), true);
+
+    const evalRes = await handlers.get('browser.cdpSendCommand')({
+      tabId: expectedPopupTabId,
+      method: 'Runtime.evaluate',
+      params: { expression: '"popup-dom-ok"' },
+    });
+    assert.equal(evalRes.result.value, 'popup-dom-ok');
+
+    // Debugger message events forward with the popup's tabId
+    popupView.webContents.debugger.emit('message', {}, 'Runtime.consoleAPICalled', { type: 'log' }, '');
+    const cdpEv = notifications.find(
+      (n) => n.method === 'browser.cdpEvent' && n.params?.tabId === expectedPopupTabId,
+    );
+    assert.ok(cdpEv, 'expected browser.cdpEvent forwarded with popup tabId');
+    assert.equal(cdpEv.params.method, 'Runtime.consoleAPICalled');
+
+    // 4. Toggling allowAiChat OFF while popup is open immediately detaches debugger,
+    //    notifies Go with browser.cdpDetached (extension_ai_disabled), hides from getAiExtensionPopup,
+    //    and rejects subsequent CDP commands!
+    extMgrCrx.setAllowAiChat(canonicalExtId, false);
+    assert.equal(popupView.webContents.debugger.isAttached(), false);
+    assert.equal(popupView.webContents.stats().detachCount, 1);
+    const detachNotif = notifications.find(
+      (n) =>
+        n.method === 'browser.cdpDetached' &&
+        n.params?.tabId === expectedPopupTabId &&
+        n.params?.reason === 'extension_ai_disabled',
+    );
+    assert.ok(detachNotif, 'expected browser.cdpDetached on allowAiChat revocation');
+    assert.deepEqual(await handlers.get('browser.getAiExtensionPopup')(), { open: false });
+
+    await assert.rejects(
+      () =>
+        handlers.get('browser.cdpSendCommand')({
+          tabId: expectedPopupTabId,
+          method: 'Runtime.evaluate',
+          params: { expression: '1+1' },
+        }),
+      /extension_ai_disabled/i,
+    );
+
+    // 5. Re-enable allowAiChat -> browser.closeTab({ tabId: ext-popup-... }) closes ONLY popup,
+    //    leaving the active webpage tab untouched!
+    extMgrCrx.setAllowAiChat(canonicalExtId, true);
+    await handlers.get('browser.cdpAttach')({ tabId: expectedPopupTabId });
+    assert.equal(popupView.webContents.debugger.isAttached(), true);
+
+    const closeRes = await handlers.get('browser.closeTab')({ tabId: expectedPopupTabId });
+    assert.deepEqual(closeRes, { ok: true });
+    assert.equal(popupView.webContents.isDestroyed(), true);
+    assert.equal(tabMgr.getExtensionPopupState().open, false);
+    assert.equal(webView.webContents.isDestroyed(), false);
+    assert.equal(webView.visible, true);
+
+    // 6. Unauthorized chrome-extension:// URLs remain strictly blocked by OriginPolicy
+    assert.equal(
+      originPolicy.isBlockedRequest(
+        'chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/popup.html',
+        true,
+      ),
+      true,
+    );
+
+    tabMgr.shutdownAll();
+    void extMgr;
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});

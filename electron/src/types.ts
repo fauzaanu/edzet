@@ -304,10 +304,22 @@ export interface BrowserExtensionSummary {
 
 export interface ExtensionPopupState {
   open: boolean;
+  tabId?: string;
   extensionId?: string;
   name?: string;
+  title?: string;
   iconDataUrl?: string;
   url?: string;
+}
+
+export interface AiExtensionPopupState {
+  open: boolean;
+  tabId?: string;
+  extensionId?: string;
+  name?: string;
+  title?: string;
+  url?: string;
+  allowAiChat?: boolean;
 }
 
 export interface TriggerBrowserExtensionOptions {
@@ -320,7 +332,9 @@ export interface TriggerBrowserExtensionResult {
   name: string;
   action: 'opened_popup' | 'opened_options' | 'triggered';
   url?: string;
+  title?: string;
   tabId?: string;
+  popupOpen?: boolean;
   popup?: ExtensionPopupState;
 }
 

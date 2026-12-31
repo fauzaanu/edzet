@@ -5,6 +5,8 @@
 package browser
 
 import (
+	"strings"
+
 	"edzet/internal/browser/annotations"
 	"edzet/internal/model"
 )
@@ -21,12 +23,30 @@ const (
 // Browser-specific structured error codes built on model.ErrorCode so desktop
 // RPC and MCP adapters surface consistent machine-readable errors.
 const (
-	ErrAIDisabled         model.ErrorCode = "ai_disabled"
-	ErrEngineNotInstalled model.ErrorCode = "engine_not_installed"
-	ErrPluginDisabled     model.ErrorCode = "plugin_disabled"
-	ErrURLBlocked         model.ErrorCode = "url_blocked"
-	ErrEngineUnsupported  model.ErrorCode = "engine_unsupported"
+	ErrAIDisabled          model.ErrorCode = "ai_disabled"
+	ErrExtensionAIDisabled model.ErrorCode = "extension_ai_disabled"
+	ErrEngineNotInstalled  model.ErrorCode = "engine_not_installed"
+	ErrPluginDisabled      model.ErrorCode = "plugin_disabled"
+	ErrURLBlocked          model.ErrorCode = "url_blocked"
+	ErrEngineUnsupported   model.ErrorCode = "engine_unsupported"
 )
+
+// ExtensionPopupTabIDPrefix identifies a synthetic target ID addressing the
+// currently open dedicated Chrome extension popup view (`ext-popup-<id>`).
+const ExtensionPopupTabIDPrefix = "ext-popup-"
+
+// BuildExtensionPopupTabID constructs the canonical synthetic target ID for an
+// extension's open popup view.
+func BuildExtensionPopupTabID(extensionID string) string {
+	return ExtensionPopupTabIDPrefix + strings.TrimSpace(extensionID)
+}
+
+// IsExtensionPopupTabID reports whether tabID targets an open Chrome extension
+// popup rather than a regular webpage tab.
+func IsExtensionPopupTabID(tabID string) bool {
+	trimmed := strings.TrimSpace(tabID)
+	return strings.HasPrefix(trimmed, ExtensionPopupTabIDPrefix) && len(trimmed) > len(ExtensionPopupTabIDPrefix)
+}
 
 // NewError creates a structured Edzet error carrying a stable code.
 func NewError(code model.ErrorCode, message string) *model.Error {
@@ -406,13 +426,28 @@ type ExtensionSummary struct {
 	HasOptions  bool   `json:"hasOptions"`
 }
 
+// ExtensionPopupInfo describes the currently open Chrome extension popup when
+// its extension has been explicitly opted in to Allow AI Chat by the user.
+type ExtensionPopupInfo struct {
+	Open        bool   `json:"open"`
+	TabID       string `json:"tabId,omitempty"`
+	ExtensionID string `json:"extensionId,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Title       string `json:"title,omitempty"`
+	URL         string `json:"url,omitempty"`
+	AllowAIChat bool   `json:"allowAiChat,omitempty"`
+}
+
 // ExtensionTriggerResult describes the outcome of triggering an installed
-// Chrome extension (e.g. opening its popup or options page in a browser tab).
+// Chrome extension (e.g. opening its popup or options page).
 type ExtensionTriggerResult struct {
-	OK     bool   `json:"ok"`
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Action string `json:"action"`
-	URL    string `json:"url,omitempty"`
-	TabID  string `json:"tabId,omitempty"`
+	OK        bool   `json:"ok"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Action    string `json:"action"`
+	URL       string `json:"url,omitempty"`
+	Title     string `json:"title,omitempty"`
+	TabID     string `json:"tabId,omitempty"`
+	PopupOpen bool   `json:"popupOpen,omitempty"`
+	Message   string `json:"message,omitempty"`
 }
