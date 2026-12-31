@@ -861,6 +861,7 @@ let flushMainWindowState: (() => void) | null = null;
 let mainAllowedOrigin = '';
 let mainCoreUrl = '';
 let mainCoreCapability = '';
+let nativeElectronUserAgent = '';
 let coreProcess: ChildProcess | null = null;
 let shellBridge: ShellBridge | null = null;
 let browserExtensions: BrowserExtensionManager | null = null;
@@ -2052,6 +2053,7 @@ async function bootstrap(coreBoot: {
     getAppUrl: () => mainCoreUrl,
     originPolicy,
     isHeadlessTest: IS_HEADLESS_TEST,
+    nativeElectronUserAgent,
     extensionManager: browserExtensions,
     onExtensionPopupChanged: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -2120,6 +2122,11 @@ function startElectronApp(): void {
   // 1. App identity and userData setup (MUST run before app ready)
   // -------------------------------------------------------------------------
   app.setName(APP_DISPLAY_NAME);
+  // Preserve the unmodified native Electron User-Agent BEFORE overwriting
+  // app.userAgentFallback so https://accounts.google.com/* can receive the
+  // honest Electron UA (serving Google's lite sign-in flow instead of rejecting
+  // an embedded browser claiming a Chrome UA).
+  nativeElectronUserAgent = app.userAgentFallback;
   app.userAgentFallback = buildCleanBrowserUserAgent(process.versions.chrome);
 
   const userDataDir = (process.env.EDZET_USER_DATA ?? process.env.EDZET_ELECTRON_USER_DATA ?? '').trim()

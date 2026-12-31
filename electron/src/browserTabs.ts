@@ -8,7 +8,6 @@ import {
   Session,
   WebContents,
   WebContentsView,
-  app,
   clipboard,
   session,
 } from 'electron';
@@ -32,9 +31,9 @@ import {
   describeElectronWindow,
 } from './extensionApiBridge';
 import {
-  buildAcceptLanguages,
   buildCleanBrowserUserAgent,
   buildMobileBrowserUserAgent,
+  buildNativeElectronUserAgentFallback,
   buildTabletBrowserUserAgent,
   sanitizeRequestHeadersForBrowserTab,
 } from './userAgent';
@@ -94,7 +93,6 @@ interface ManagedTab {
   pendingFocusVerify?: NodeJS.Immediate;
   deviceEmulationEnabled: boolean;
   mobileUserAgentApplied: boolean;
-  defaultUserAgent?: string;
   cdpMessageListener?: (
     event: Electron.Event,
     method: string,
@@ -147,6 +145,8 @@ export interface BrowserTabManagerOptions {
   preloadPath?: string;
   originPolicy: OriginPolicy;
   isHeadlessTest: boolean;
+  /** Unmodified native Electron UA captured before setting app.userAgentFallback. */
+  nativeElectronUserAgent?: string;
   extensionManager?: BrowserExtensionManager;
   onExtensionPopupChanged?: (state: ExtensionPopupState) => void;
   onBubblesOverlayAction?: (action: BrowserBubblesOverlayAction) => void;
@@ -209,9 +209,11 @@ export class BrowserTabManager {
   private readonly getSessionFromPartition: (partition: string) => Session;
   private readonly now: () => number;
   private readonly cleanUserAgent: string;
+  private readonly nativeElectronUserAgent: string;
 
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly tabsByWebContentsId = new Map<number, ManagedTab>();
+  private readonly popupWebContentsIds = new Set<number>();
   private readonly configuredSessions = new WeakSet<Session>();
   private readonly managedSessions = new Map<string, Session>();
   private readonly busyExtensionIds = new Set<string>();
@@ -247,6 +249,10 @@ export class BrowserTabManager {
       options.getSessionFromPartition ?? ((partition) => session.fromPartition(partition));
     this.now = options.now ?? (() => Date.now());
     this.cleanUserAgent = buildCleanBrowserUserAgent(process.versions.chrome);
+    const rawNativeUA = String(options.nativeElectronUserAgent ?? '').trim();
+    this.nativeElectronUserAgent =
+      rawNativeUA ||
+      buildNativeElectronUserAgentFallback(process.versions.chrome, process.versions.electron);
     this.extensionApiBridge = new ChromeExtensionApiBridge({
       listManagedTabs: () => this.listChromeTabDescriptors(),
       getHostWindowDescriptor: () => describeElectronWindow(this.getHostWindow()),
@@ -1265,23 +1271,6 @@ export class BrowserTabManager {
     return this.viewportPreset;
   }
 
-  private captureDefaultUserAgent(tab: ManagedTab): string {
-    if (tab.defaultUserAgent) {
-      return tab.defaultUserAgent;
-    }
-    let current = '';
-    try {
-      if (typeof tab.webContents.getUserAgent === 'function') {
-        current = String(tab.webContents.getUserAgent() ?? '').trim();
-      }
-    } catch {
-      // ignore
-    }
-    tab.defaultUserAgent =
-      current && !/electron|edzet/i.test(current) ? current : this.cleanUserAgent;
-    return tab.defaultUserAgent;
-  }
-
   private resolveTabBoundsHeight(tab: ManagedTab): number {
     if (tab.bounds) {
       const clamped = this.toClampedElectronRect(tab.bounds, this.getHostWindow());
@@ -1300,26 +1289,29 @@ export class BrowserTabManager {
     const wc = tab.webContents;
     if (!wc || wc.isDestroyed()) return;
 
-    const defaultUA = this.captureDefaultUserAgent(tab);
     const preset = this.viewportPreset;
 
     if (preset === 'desktop') {
-      try {
-        if (typeof wc.disableDeviceEmulation === 'function') {
-          wc.disableDeviceEmulation();
+      if (tab.deviceEmulationEnabled) {
+        try {
+          if (typeof wc.disableDeviceEmulation === 'function') {
+            wc.disableDeviceEmulation();
+          }
+        } catch {
+          // ignore device emulation errors on closing or unsupported views
         }
-      } catch {
-        // ignore device emulation errors on closing or unsupported views
+        tab.deviceEmulationEnabled = false;
       }
-      tab.deviceEmulationEnabled = false;
-      try {
-        if (typeof wc.setUserAgent === 'function') {
-          wc.setUserAgent(defaultUA);
+      if (tab.mobileUserAgentApplied) {
+        try {
+          if (typeof wc.setUserAgent === 'function') {
+            wc.setUserAgent('');
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
+        tab.mobileUserAgentApplied = false;
       }
-      tab.mobileUserAgentApplied = false;
       return;
     }
 
@@ -1704,24 +1696,12 @@ export class BrowserTabManager {
     const visible = Boolean(params.visible);
     const wantsMobileUA = this.wantsDeviceEmulation(viewport) && Boolean(viewport.mobile);
 
-    // Apply a clean standard Chromium User-Agent before any navigation begins
-    // so Electron/Edzet tokens never leak on the initial request.
-    let initialDefaultUA = this.cleanUserAgent;
-    try {
-      if (typeof wc.getUserAgent === 'function') {
-        const existingUA = String(wc.getUserAgent() ?? '').trim();
-        if (existingUA && !/electron|edzet/i.test(existingUA)) {
-          initialDefaultUA = existingUA;
-        }
-      }
-    } catch {
-      // ignore
+    // Desktop tabs inherit app.userAgentFallback without calling wc.setUserAgent()
+    // so Chromium's native navigator.userAgentData and Sec-CH-UA metadata stay intact.
+    // Only override the UA when mobile viewport emulation is explicitly requested.
+    if (wantsMobileUA) {
+      wc.setUserAgent(buildMobileBrowserUserAgent(process.versions.chrome));
     }
-    wc.setUserAgent(
-      wantsMobileUA
-        ? buildMobileBrowserUserAgent(process.versions.chrome)
-        : initialDefaultUA,
-    );
 
     const tab: ManagedTab = {
       tabId,
@@ -1749,7 +1729,6 @@ export class BrowserTabManager {
       lastCdpInputEndedAt: 0,
       deviceEmulationEnabled: false,
       mobileUserAgentApplied: wantsMobileUA,
-      defaultUserAgent: initialDefaultUA,
       cdpNewDocumentScriptIds: new Set<string>(),
       cdpBindingNames: new Set<string>(),
       lastFindQuery: '',
@@ -2807,19 +2786,72 @@ export class BrowserTabManager {
     });
 
     wc.setWindowOpenHandler((details) => {
-      if (!tab.closed && details.url && !this.originPolicy.isBlockedRequest(details.url, true)) {
-        const popup: PopupRequest = {
-          parentTabId: tab.tabId,
-          engine: 'chromium',
-          instanceToken: tab.instanceToken || undefined,
-          url: details.url,
-          background: details.disposition === 'background-tab',
-          isOAuth: isLikelyOAuthUrl(details.url),
-          preserveOpener: false,
-        };
-        this.bridge.notify('browser.popupRequested', popup);
+      if (tab.closed || !details.url) {
+        return { action: 'deny' };
       }
+      const rawUrl = String(details.url).trim();
+      if (!rawUrl || rawUrl.toLowerCase() === 'about:blank' || rawUrl.toLowerCase().startsWith('about:')) {
+        return { action: 'deny' };
+      }
+      if (this.originPolicy.isBlockedRequest(rawUrl, true)) {
+        return { action: 'deny' };
+      }
+      let parsedProtocol = '';
+      try {
+        parsedProtocol = new URL(rawUrl).protocol.toLowerCase();
+      } catch {
+        return { action: 'deny' };
+      }
+      if (
+        details.disposition === 'new-window' &&
+        (parsedProtocol === 'http:' || parsedProtocol === 'https:')
+      ) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            ...(this.isHeadlessTest ? { show: false } : {}),
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
+      const popup: PopupRequest = {
+        parentTabId: tab.tabId,
+        engine: 'chromium',
+        instanceToken: tab.instanceToken || undefined,
+        url: rawUrl,
+        background: details.disposition === 'background-tab',
+        isOAuth: isLikelyOAuthUrl(rawUrl),
+        preserveOpener: false,
+      };
+      this.bridge.notify('browser.popupRequested', popup);
       return { action: 'deny' };
+    });
+
+    wc.on('did-create-window', (popupWin) => {
+      const popupWc = popupWin?.webContents;
+      if (!popupWc || popupWc.isDestroyed()) {
+        return;
+      }
+      const popupWcId = popupWc.id;
+      this.popupWebContentsIds.add(popupWcId);
+      popupWc.once('destroyed', () => {
+        this.popupWebContentsIds.delete(popupWcId);
+      });
+      popupWc.setWindowOpenHandler(() => ({ action: 'deny' }));
+      popupWc.on('will-navigate', (event, url) => {
+        if (this.originPolicy.isBlockedRequest(url, true)) {
+          event.preventDefault();
+        }
+      });
+      popupWc.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+        if (this.originPolicy.isBlockedRequest(url, isMainFrame)) {
+          event.preventDefault();
+        }
+      });
     });
 
     wc.on('context-menu', (_event, params) => {
@@ -3128,23 +3160,52 @@ export class BrowserTabManager {
     }
     this.configuredSessions.add(sess);
 
-    sess.setUserAgent(this.cleanUserAgent, buildAcceptLanguages(safeAppLocale()));
-
-    sess.webRequest.onBeforeSendHeaders((details, callback) => {
-      const requestHeaders = details.requestHeaders;
-      if (
-        requestHeaders &&
-        sanitizeRequestHeadersForBrowserTab(
-          requestHeaders,
-          this.cleanUserAgent,
-          process.versions.chrome,
-        )
-      ) {
-        callback({ requestHeaders });
-        return;
-      }
-      callback({});
-    });
+    // Do NOT call sess.setUserAgent(...) here: app.userAgentFallback already sets
+    // the clean default Chromium UA across every partition and its Web Workers
+    // without triggering Chromium's SetUserAgentOverride (preserving native
+    // navigator.userAgentData and Sec-CH-UA).
+    sess.webRequest.onBeforeSendHeaders(
+      { urls: ['http://*/*', 'https://*/*'] },
+      (details, callback) => {
+        const requestHeaders = details.requestHeaders;
+        if (!requestHeaders) {
+          callback({});
+          return;
+        }
+        const tab =
+          details.webContentsId !== undefined
+            ? this.tabsByWebContentsId.get(details.webContentsId)
+            : undefined;
+        const emulatedMobile = Boolean(
+          tab?.mobileUserAgentApplied &&
+            (this.viewportPreset === 'mobile' || Boolean(tab.viewport.mobile)),
+        );
+        const emulatedAndroid = Boolean(
+          tab?.mobileUserAgentApplied &&
+            (this.viewportPreset === 'mobile' ||
+              this.viewportPreset === 'tablet' ||
+              Boolean(tab.viewport.mobile)),
+        );
+        if (
+          sanitizeRequestHeadersForBrowserTab(
+            requestHeaders,
+            this.cleanUserAgent,
+            process.versions.chrome,
+            {
+              url: details.url,
+              resourceType: details.resourceType,
+              nativeElectronUserAgent: this.nativeElectronUserAgent,
+              platform: emulatedAndroid ? 'android' : process.platform,
+              mobile: emulatedMobile,
+            },
+          )
+        ) {
+          callback({ requestHeaders });
+          return;
+        }
+        callback({});
+      },
+    );
 
     sess.webRequest.onBeforeRequest((details, callback) => {
       const wcId = details.webContentsId;
@@ -3154,6 +3215,11 @@ export class BrowserTabManager {
         !this.extensionPopup.webContents.isDestroyed() &&
         wcId === this.extensionPopup.webContents.id
       ) {
+        const isMainFrame = details.resourceType === 'mainFrame';
+        callback({ cancel: this.originPolicy.isBlockedRequest(details.url, isMainFrame) });
+        return;
+      }
+      if (wcId !== undefined && this.popupWebContentsIds.has(wcId)) {
         const isMainFrame = details.resourceType === 'mainFrame';
         callback({ cancel: this.originPolicy.isBlockedRequest(details.url, isMainFrame) });
         return;
@@ -3319,7 +3385,7 @@ export class BrowserTabManager {
         wc.setUserAgent(buildMobileBrowserUserAgent(process.versions.chrome));
         tab.mobileUserAgentApplied = true;
       } else if (tab.mobileUserAgentApplied) {
-        wc.setUserAgent(this.cleanUserAgent);
+        wc.setUserAgent('');
         tab.mobileUserAgentApplied = false;
       }
       wc.enableDeviceEmulation({
@@ -3340,7 +3406,7 @@ export class BrowserTabManager {
         tab.deviceEmulationEnabled = false;
       }
       if (tab.mobileUserAgentApplied) {
-        wc.setUserAgent(this.cleanUserAgent);
+        wc.setUserAgent('');
         tab.mobileUserAgentApplied = false;
       }
     }
@@ -3469,14 +3535,6 @@ export function normalizeCdpCommandError(err: unknown): CdpCommandError {
     code,
     message: trimmed || 'CDP command failed',
   };
-}
-
-function safeAppLocale(): string {
-  try {
-    return typeof app?.getLocale === 'function' ? app.getLocale() : '';
-  } catch {
-    return '';
-  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

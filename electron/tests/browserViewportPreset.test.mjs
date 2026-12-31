@@ -35,8 +35,12 @@ class FakeBridge {
 
 function createFakeSession() {
   const emitter = new EventEmitter();
+  const setUserAgentCalls = [];
   return Object.assign(emitter, {
-    setUserAgent: () => {},
+    setUserAgent: (...args) => {
+      setUserAgentCalls.push(args);
+    },
+    getSetUserAgentCalls: () => [...setUserAgentCalls],
     webRequest: {
       onBeforeSendHeaders: () => {},
       onBeforeRequest: () => {},
@@ -97,7 +101,7 @@ function createEmulationTabFactory({
       focus: () => {},
       getUserAgent: () => currentUA,
       setUserAgent: (ua) => {
-        currentUA = ua;
+        currentUA = ua || initialUserAgent;
         uaHistory.push(ua);
       },
       setZoomFactor: () => {},
@@ -211,7 +215,9 @@ test('BrowserTabManager applies mobile/tablet emulation, updates height on setBo
   });
 
   const tab1View = factory.created[0];
+  assert.equal(fakeSession.getSetUserAgentCalls().length, 0);
   assert.equal(tab1View.getStats().enableCalls.length, 0);
+  assert.equal(tab1View.getStats().uaHistory.length, 0);
   assert.equal(tab1View.getStats().currentUA, initialUA);
 
   // Switch to mobile: enables 390px emulation with height >= 660 and mobile UA.
@@ -294,12 +300,19 @@ test('BrowserTabManager applies mobile/tablet emulation, updates height on setBo
     scale: 1,
   });
 
-  // Switch back to desktop: calls disableDeviceEmulation and restores original desktop UA on both tabs.
+  // Switch back to desktop: calls disableDeviceEmulation and clears UA override cleanly on both tabs.
   assert.equal(manager.setViewportPreset('desktop'), 'desktop');
   assert.equal(tab1View.getStats().disableCalls, 1);
+  assert.equal(tab1View.getStats().uaHistory.at(-1), '');
   assert.equal(tab1View.getStats().currentUA, initialUA);
   assert.equal(tab2View.getStats().disableCalls, 1);
+  assert.equal(tab2View.getStats().uaHistory.at(-1), '');
   assert.equal(tab2View.getStats().currentUA, initialUA);
+
+  // Calling setViewportPreset('desktop') again when already desktop does NOT touch wc.setUserAgent.
+  const uaCallsBeforeRedundantDesktop = tab1View.getStats().uaHistory.length;
+  assert.equal(manager.setViewportPreset('desktop'), 'desktop');
+  assert.equal(tab1View.getStats().uaHistory.length, uaCallsBeforeRedundantDesktop);
 
   // Subsequent setBounds in desktop mode does not re-enable emulation.
   const enableCountBefore = tab1View.getStats().enableCalls.length;
