@@ -24,7 +24,7 @@ async function checkSizes(page, icons, text, controlsOpen = false) {
       '#controls-toggle': 12, '.setting-row': 13.5, '.tool-header h2': 14, '.capsule': 13,
     }
     if (controlsOpen) Object.assign(fonts, { '#settings-toggle .row-label': 13, '.rail-title': 13, '.dock-title': 11 })
-    const regions = ['.masthead', '.right-rail', '.document-tree', '.dock-header', '.tool-header', '.document-header', '.capsule']
+    const regions = ['.masthead', '.left-rail', '.right-rail', '.document-tree', '.dock-header', '.tool-header', '.document-header', '.capsule']
     if (controlsOpen) regions.push('.controls-panel')
     else regions.push('.chat-header')
     const glyphs = regions.map(selector => {
@@ -187,7 +187,7 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
       assert.equal(await group.locator('svg[data-solar-icon]').count(), count)
     }
     const measureChrome = () => page.evaluate(() => {
-      const nodes = [...document.querySelectorAll('.masthead button, .right-rail button, .document-header, #workspace-tool .setting-row, #workspace-tool .ui-choices button')]
+      const nodes = [...document.querySelectorAll('.masthead button, .left-rail button, .right-rail button, .document-header, #workspace-tool .setting-row, #workspace-tool .ui-choices button')]
       return nodes.map(el => {
         const r = el.getBoundingClientRect()
         return { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }
@@ -248,7 +248,7 @@ test('Solar style switches without layout shift, icon and text sizes scale live,
       appearance.set('tools-width', 280)
     })
     await page.locator('.masthead .rail-toggle').click()
-    await page.locator('#controls-toggle').click()
+    await page.locator('.left-rail #controls-toggle').click()
     await page.locator('#settings-toggle').waitFor()
     await page.mouse.move(0, 0)
     for (const [icons, text] of [[12, 11], [16, 13.5], [22, 17], [22, 18]]) {

@@ -27,7 +27,8 @@ test('every studio view has a title and a toggle to return focus to', () => {
   const controls = read('../src/lib/components/ControlsPanel.svelte')
   assert.match(controls, /id="settings-toggle"[^]*?aria-pressed=\{studioView === 'settings'\}/)
   assert.match(controls, /id="plugins-toggle"[^]*?aria-pressed=\{studioView === 'plugins'\}/)
-  assert.match(read('../src/lib/components/Masthead.svelte'), /id="controls-toggle"/)
+  assert.match(read('../src/App.svelte'), /class="left-rail"[^]*?id="controls-toggle"/)
+  assert.doesNotMatch(read('../src/lib/components/Masthead.svelte'), /id="controls-toggle"/)
   assert.doesNotMatch(read('../src/lib/components/CommandPalette.svelte'), /core:benchmark|onopenbenchmark/)
 })
 

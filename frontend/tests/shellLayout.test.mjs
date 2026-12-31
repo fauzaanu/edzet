@@ -10,25 +10,26 @@ import { loadTab, saveTab, scrollEdges, tabStep } from '../src/lib/components/to
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
-test('Projects owns workspace tools and the canvas starts at the window top', () => {
+test('The contextual rail stays vertical and both edge rails remain available', () => {
   const app = read('../src/App.svelte')
   const css = read('../src/app.css')
   // One grid row for the whole window: no 44px row across the sidebars.
   assert.match(css, /\.app \{[^]*?grid-template-rows: minmax\(0, 1fr\);/)
   assert.doesNotMatch(css, /grid-template-rows: (?:44px|var\(--h-workspace-header\)) minmax\(0, 1fr\)/)
   assert.match(css, /--h-workspace-header: 44px;/)
-  assert.match(css, /\.masthead \{[^}]*block-size: var\(--h-workspace-header\);/)
-  // The fallback row appears only when Projects is hidden.
+  assert.match(css, /\.rail-header \{[^}]*block-size: var\(--h-workspace-header\);/)
+  // Collapsing Projects moves the vertical tools beside the canvas.
   assert.equal(app.match(/<Masthead /g).length, 1)
-  assert.match(app, /<\/DockPanel>\s*\{#if item.id === 'files'\}\{@render workspaceTools\(\)\}/)
-  assert.match(app, /\{#if rightPanel\?\.id === 'files'\}\{@render workspaceTools\(\)\}/)
+  assert.match(app, /<\/DockPanel>\s*\{#if contextualTools && item.id === 'files'\}\{@render workspaceTools\(\)\}/)
+  assert.match(app, /\{#if contextualTools && rightHasFiles\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /let toolsExpanded = \$state\(false\)/)
   assert.match(css, /\.docked \.masthead-actions \{[^}]*overflow-y: auto;/)
   assert.doesNotMatch(read('../src/lib/components/DocumentTree.svelte'), /\{@render footer\(\)\}/)
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
   // Studio views (Plugins, Settings) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
-  assert.match(app, /<div class="canvas-primary">[^]*?\{#if !layout.visible\('files'\)\}\s*\{@render workspaceTools\(\)\}[^]*?class="document-header"/)
+  assert.doesNotMatch(app.slice(app.indexOf('<div class="canvas-stage">'), app.indexOf('{:else if entry.column}')), /@render workspaceTools/)
+  assert.match(app, /contextualTools && !rightHasFiles && !leftColumns.some/)
   assert.match(app, /<div class="canvas-stage">[^]*?\{#if studioView\}\s*<div class="studio-stage">/)
   // Both dock headers align with the browser across the full workspace.
   assert.match(read('../src/lib/browser/BrowserToolbar.svelte'), /\.browser-toolbar-wrap:not\(\.compact\) \{[^}]*block-size: var\(--h-workspace-header\);/)
@@ -37,9 +38,13 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   // The Files toggle, its shortcut, Controls toggle and Chat toggle stay in place.
   const masthead = read('../src/lib/components/Masthead.svelte')
   const controls = read('../src/lib/components/ControlsPanel.svelte')
-  assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
+  const left = app.match(/<nav class="left-rail"[^]*?<\/nav>/)[0]
+  assert.match(left, /aria-label="Left sidebar">\s*<PanelFrame \/>\s*<div class="rail-header">/)
+  assert.match(left, /'files-toggle'.*'usage-rail-toggle'/)
+  assert.match(left, /selectLeftPanel\(id, event.shiftKey\)/)
+  assert.match(left, /id="controls-toggle"[^]*aria-pressed=\{controlsOpen\}/)
+  assert.doesNotMatch(masthead, /files-toggle|masthead-lead|controls-toggle|workspace-shortcuts/)
   assert.doesNotMatch(masthead, /chat-toggle|ontogglechat|<Popover\b/)
-  assert.match(masthead, /id="controls-toggle"/)
   assert.match(controls, /ontogglesettings\?\.\(\)/)
   assert.doesNotMatch(read('../src/lib/components/DocumentTree.svelte'), /<SidebarUsage/)
   assert.match(app, /id="chat-toggle"[^>]*aria-expanded=\{chatOpen\}/)
@@ -81,6 +86,7 @@ test('one keyboard-accessible filter above the tree follows the active project',
 test('docked rails light the active glyph or full labelled row and keep keyboard and high contrast cues', () => {
   const css = read('../src/app.css')
   const rails = css.slice(css.indexOf('.app :is(.masthead.docked .masthead-group > button'), css.indexOf('.masthead.docked .masthead-group > button > svg'))
+  assert.match(rails, /\.left-rail > \.rail-button/)
   assert.match(rails, /\.right-rail > \.rail-button/)
   assert.doesNotMatch(rails, /\.rail-toggle|background: var\(--rail-active-bg\)/)
   assert.match(rails, /:is\(\[aria-pressed="true"\], \[aria-expanded="true"\], \.active\) \{\s*background: transparent/)
@@ -96,12 +102,12 @@ test('chat opens by default beside the workspace on desktop widths', () => {
   const app = read('../src/App.svelte')
   assert.match(app, /layout\.rightOpen = !shouldCompactChat\(window\.innerWidth,/)
   // Startup chat visibility must include railWidth so it never disagrees with compact mode at 1080px.
-  assert.match(app, /layout\.rightOpen = !shouldCompactChat\(window\.innerWidth,[^;]*untrack\(\(\) => visibleToolWidth\) \+ untrack\(\(\) => railWidth\)\)\)/)
+  assert.match(app, /layout\.rightOpen = !shouldCompactChat\(window\.innerWidth,[^;]*untrack\(\(\) => toolWidth\) \+ untrack\(\(\) => railWidth\)\)\)/)
   // Files (244px) open with chat docked leaves a comfortable canvas on common desktop widths.
   for (const width of [1080, 1280, 1366, 1440, 1680]) assert.equal(shouldCompactChat(width, 244), false, `${width} opens chat`)
-  // With default left docks + vertical tools + right rail (244 + 44 + 40 = 328px), 1080px folds (starts closed) while 1280px+ docks.
-  assert.equal(shouldCompactChat(1080, 244 + 44 + 40), true, '1080px with full chrome starts with chat closed')
-  for (const width of [1280, 1366, 1440, 1680]) assert.equal(shouldCompactChat(width, 244 + 44 + 40), false, `${width} with full chrome docks chat`)
+  // With default left docks + vertical tools + right rail (244 + 40 + 80 = 364px), 1080px folds (starts closed) while 1280px+ docks.
+  assert.equal(shouldCompactChat(1080, 244 + 40 + 80), true, '1080px with full chrome starts with chat closed')
+  for (const width of [1280, 1366, 1440, 1680]) assert.equal(shouldCompactChat(width, 244 + 40 + 80), false, `${width} with full chrome docks chat`)
   // Narrow windows start with chat closed instead of covering the canvas.
   for (const width of [720, 900]) assert.equal(shouldCompactChat(width, 244), true, `${width} keeps chat closed`)
 })
@@ -114,7 +120,7 @@ test('shell layout aligns docked vertical tools, docked Browser and Chat, and pa
   const pane = read('../src/lib/components/FileListPane.svelte')
 
   // Compact panel budgeting uses preferred panel widths (no circular dependency on compact mode) and folds chat when resizing narrow.
-  assert.match(app, /const preferredFilesWidth = filesPanel\?\.visible \? filesPanel\.width : 0/)
+  assert.match(app, /const preferredFilesWidth = preferredLeft\.find\(column => column\.hasFiles\)/)
   assert.match(app, /\.workspace-scroll \{[^}]*overflow-x: auto; overflow-y: hidden;/)
 
   assert.doesNotMatch(app, /\.(?:chat-sidebar|browser-pane-slot)[^{]*\{[^}]*position:\s*absolute/)

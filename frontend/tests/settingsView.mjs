@@ -58,7 +58,8 @@ test('Plugins follows settings deep links and Settings dismisses one layer at a 
   await files.nth(1).click({ button: 'right' })
   await assertRowSpacing(page.locator('.context-menu > [role="menuitem"]'), 'Context menu')
   await page.keyboard.press('Escape')
-  await assertRowSpacing(page.locator('.masthead.docked .context-tools > button:visible'), 'Left rail')
+  await assertRowSpacing(page.locator('.masthead.docked .context-tools > button:visible'), 'Contextual tools')
+  await assertRowSpacing(page.locator('.left-rail > .rail-button:visible'), 'Left rail')
   await assertRowSpacing(page.locator('.right-rail > .rail-button:visible'), 'Right rail')
   await page.getByRole('button', { name: 'Files view' }).click()
   await assertRowSpacing(page.locator('.ft-menu-row[aria-pressed]'), 'Files view')
@@ -91,6 +92,10 @@ test('Plugins follows settings deep links and Settings dismisses one layer at a 
   await page.locator('[data-browser-settings]').waitFor()
   await detail.getByRole('button', { name: 'Back to Plugins' }).click()
   assert.equal(await page.locator('.plugins-view .row').count(), 4)
+  await page.locator('.left-rail .rail-toggle').click()
+  assert.equal((await page.locator('.plugins-view .studio-header').boundingBox()).y, 0)
+  assert.equal(await page.locator('.masthead, .masthead-lead, [data-dock="files"]').count(), 0)
+  await page.locator('.left-rail .rail-toggle').click()
   await page.getByRole('button', { name: 'recorder settings' }).click()
   await detail.getByText('Enable recorder to configure it.').waitFor()
   await page.evaluate(async () => {
@@ -105,7 +110,7 @@ test('Plugins follows settings deep links and Settings dismisses one layer at a 
   await page.getByRole('button', { name: 'research settings' }).click()
   await detail.locator('[data-plugin-settings="research"]').waitFor()
   assert.equal((await page.locator('.plugins-view .studio-header').boundingBox()).height, 44)
-  await page.locator('#controls-toggle').click()
+  await page.locator('.left-rail #controls-toggle').click()
   await page.locator('[data-controls-panel] button').filter({ hasText: 'Phone' }).click()
   await page.getByRole('tab', { name: 'Phone', selected: true }).waitFor()
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('edzet:browser-command', { detail: { action: 'open-settings' } })))
@@ -136,7 +141,7 @@ test('Plugins follows settings deep links and Settings dismisses one layer at a 
   assert.deepEqual(errors, [])
 
   // The compact composer opens the marketplace alongside the docked Chat panel.
-  await page.locator('#controls-toggle').click()
+  await page.locator('.left-rail #controls-toggle').click()
   await page.setViewportSize({ width: 640, height: 800 })
   await page.locator('.chat-sidebar').waitFor({ state: 'hidden' })
   await page.locator('#files-collapse').click()

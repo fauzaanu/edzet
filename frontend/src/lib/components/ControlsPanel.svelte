@@ -45,6 +45,7 @@
     canvasOpen = false,
     toolsOpen = false,
     onselect,
+    ontogglepanel = id => layout.toggle(id),
     onopenappearance,
     ontogglesettings,
     onphone,
@@ -60,6 +61,7 @@
     canvasOpen?: boolean
     toolsOpen?: boolean
     onselect?: (panel: ToolPanel | 'mcp') => void
+    ontogglepanel?: (id: 'files' | 'usage') => void
     onopenappearance?: () => void
     ontogglesettings?: () => void
     onphone?: () => void
@@ -78,7 +80,7 @@
   const chatVisible = $derived(
     !layout.isDetached('chat') && (
       layout.edgeZoneOf('chat') !== null ||
-      layout.leftExtras.includes('chat') ||
+      layout.leftSlotVisible('chat') ||
       (layout.rightOpen && layout.rightStack.includes('chat'))
     ),
   )
@@ -88,7 +90,7 @@
       browserStore.sidePaneOpen ||
       browserFeature.workspaceTabOpen ||
       layout.edgeZoneOf('browser') !== null ||
-      layout.leftExtras.includes('browser') ||
+      layout.leftSlotVisible('browser') ||
       (layout.rightOpen && layout.rightStack.includes('browser')) ||
       layout.isDetached('browser')
     ),
@@ -112,7 +114,8 @@
       return
     }
     if (layout.leftExtras.includes('chat')) {
-      layout.removeLeftExtra('chat')
+      if (layout.leftSlotVisible('chat')) layout.removeLeftExtra('chat')
+      else layout.selectLeft('chat')
       return
     }
     if (layout.isDetached('chat')) {
@@ -137,7 +140,8 @@
       return
     }
     if (layout.leftExtras.includes('browser')) {
-      layout.removeLeftExtra('browser')
+      if (layout.leftSlotVisible('browser')) layout.removeLeftExtra('browser')
+      else layout.selectLeft('browser')
       return
     }
     if (layout.rightOpen && layout.rightStack.includes('browser')) {
@@ -164,7 +168,7 @@
       <ListRow
         density="compact"
         aria-pressed={layout.visible('files')}
-        onclick={() => layout.toggle('files')}
+        onclick={() => ontogglepanel('files')}
       >
         <FolderOpen size={15} strokeWidth={1.75} />
         <span class="row-label">Projects</span>
@@ -174,7 +178,7 @@
         id="usage-toggle"
         density="compact"
         aria-pressed={layout.visible('usage')}
-        onclick={() => layout.toggle('usage')}
+        onclick={() => ontogglepanel('usage')}
       >
         <Activity size={15} strokeWidth={1.75} />
         <span class="row-label">{t('usageTitle')}</span>

@@ -524,37 +524,23 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   position: relative;
   z-index: var(--z-workspace);
   flex: none;
-  block-size: var(--h-workspace-header);
-  box-sizing: border-box;
-  /* The fallback toolbar appears only while Projects is hidden. */
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: calc(var(--ui-spacing) * 1.25);
   min-inline-size: 0;
   max-inline-size: 100%;
-  padding-inline: calc(var(--ui-spacing) * 1.25);
-  /* No overflow clip here: the export notice hangs below the row. */
-  container-type: inline-size;
-  container-name: masthead;
-  background: var(--chrome);
-  border-block-end: 1px solid var(--line);
 }
-.masthead :is(.masthead-group, .masthead-lead) > button {
+.masthead .masthead-group > button {
   min-block-size: var(--h-compact);
   padding: 2px 8px;
   border-radius: var(--r-chip);
   color: var(--muted);
   font-size: var(--fs-13);
 }
-.masthead :is(.masthead-group, .masthead-lead) > button.icon { inline-size: var(--tool-width, var(--h-compact)); padding: 0; }
+.masthead .masthead-group > button.icon { inline-size: var(--tool-width, var(--h-compact)); padding: 0; }
 .masthead-group > button.labelled { gap: 5px; padding-inline: 7px 9px; }
-.masthead :is(.masthead-group, .masthead-lead) > button:hover:enabled { color: var(--ink); }
+.masthead .masthead-group > button:hover:enabled { color: var(--ink); }
 .masthead .masthead-group > button:active:enabled { background: var(--pressed); }
 .masthead .masthead-group > button:disabled { color: var(--quiet); }
 .masthead-group { display: flex; align-items: center; flex: none; gap: 2px; }
 
-.masthead-lead { display: flex; align-items: center; gap: 4px; justify-self: start; }
 /* The open file's name sits in the middle column and truncates; it is never hidden. */
 .masthead-title {
   position: relative;
@@ -914,38 +900,11 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .text-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .separated { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 
-/* The masthead compacts on its own width; the media queries are the fallback
-   and carry the row's own padding and gap, which its query cannot reach. */
-/* Keep room for the title as labelled tools start to crowd it. */
-@container masthead (max-width: 1220px) {
-  .masthead-group:first-child > button:has(svg) .action-label { display: none; }
-  .masthead .masthead-group:first-child > button.labelled:has(svg) { min-inline-size: var(--tool-width, var(--h-compact)); padding-inline: 4px; }
-}
-@container masthead (max-width: 980px) {
-  .masthead-group > button:has(svg) .action-label { display: none; }
-  .masthead .masthead-group > button.labelled:has(svg) { min-inline-size: var(--tool-width, var(--h-compact)); padding-inline: 4px; }
-  .masthead-actions { gap: 6px; }
-}
-@media (max-width: 980px) {
-  .masthead-group > button:has(svg) .action-label { display: none; }
-  .masthead .masthead-group > button.labelled:has(svg) { min-inline-size: var(--tool-width, var(--h-compact)); padding-inline: 4px; }
-  .masthead-actions { gap: 6px; }
-}
-/* Narrow bars keep the file name (truncated) and reduce the save state to its icon. */
-@container masthead (max-width: 680px) {
-  .masthead-actions { --tool-width: 26px; gap: 4px; }
-  .masthead-title { gap: 6px; }
-  .masthead-title .save-text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .masthead .save-failed { padding-inline: 5px; }
-}
 @media (max-width: 680px) {
-  .masthead { padding-inline: 6px; gap: 6px; }
-  .masthead-actions { --tool-width: 26px; gap: 4px; }
   .masthead-title { gap: 6px; }
   .masthead-title .save-text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .masthead .save-failed { padding-inline: 5px; }
 }
-/* The Projects tool rail sits on the canvas-facing edge of the file browser. */
+/* Contextual tools stay vertical even when Projects is collapsed. */
 .masthead.docked {
   display: flex;
   gap: 0;
@@ -1017,12 +976,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   scroll-padding-block: 8px;
   scrollbar-width: none;
 }
-.docked .workspace-shortcuts {
-  margin-block-start: auto;
-  margin-inline: var(--rail-inset);
-  border-block-start: 1px solid var(--line);
-  padding-block: 6px;
-}
 .masthead.docked .masthead-group > button {
   flex: none;
   inline-size: 100%;
@@ -1035,7 +988,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   font-size: var(--fs-12);
 }
 /* Compact rails use a circular halo. Labelled buttons spread the light across the row. */
-.app :is(.masthead.docked .masthead-group > button, .right-rail > .rail-button) {
+.app :is(.masthead.docked .masthead-group > button, .left-rail > .rail-button, .right-rail > .rail-button) {
   position: relative;
 
   &:is([aria-pressed="true"], [aria-expanded="true"], .active) {
@@ -1087,9 +1040,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-@container masthead (max-width: 480px) {
-  .masthead:not(.docked) .masthead-actions { max-inline-size: 60cqi; overflow-x: auto; scrollbar-width: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   button, input, textarea, select, :is(button.switch, .switch)::after { transition: none; }

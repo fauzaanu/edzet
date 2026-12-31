@@ -103,9 +103,8 @@
     if (id === 'tools') return
     layout.show(id, false)
     await tick()
-    // Files reopens from its button in the top bar; the outline and plugin panels from the More menu.
-    const toggle = document.getElementById(`${id}-toggle`)
-      ?? document.querySelector<HTMLElement>('.masthead-actions > .masthead-group:last-of-type > button:last-of-type')
+    const toggle = document.querySelector<HTMLElement>('.left-rail [data-panel="' + CSS.escape(id) + '"]')
+      ?? document.getElementById('controls-toggle')
     toggle?.focus({ preventScroll: true })
   }
 

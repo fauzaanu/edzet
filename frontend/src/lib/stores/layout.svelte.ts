@@ -36,7 +36,7 @@ export type HorizontalHostZone = 'bottom' | 'top'
 export type HostZone = DockSide | HorizontalHostZone
 export type FilePanelTarget = HostZone | 'detached'
 export type LeftExtraId = 'chat' | 'browser'
-export type LeftSlotId = PanelId | 'tools' | 'browser'
+export type LeftSlotId = PanelId | 'tools' | LeftExtraId
 export type CenterSplitOrientation = 'horizontal' | 'vertical'
 export type StackPosition = 'top' | 'bottom'
 export type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
@@ -45,10 +45,12 @@ export type LeftSlot =
   | { kind: 'panel'; panel: Dock }
   | { kind: 'tool'; tool: WorkspaceTool }
   | { kind: 'browser' }
+  | { kind: 'chat' }
 export type LeftColumn = Readonly<{
   key: string
   primaryId: PanelId | 'tools'
   width: number
+  slotIds: readonly LeftSlotId[]
   slots: readonly LeftSlot[]
   ratios: readonly number[]
   hasFiles: boolean
@@ -138,7 +140,7 @@ function isLeftExtraId(id: unknown): id is LeftExtraId {
 }
 
 function isLeftSlotId(id: unknown): id is LeftSlotId {
-  return id === 'tools' || id === 'browser' || isPanelId(id)
+  return id === 'tools' || isLeftExtraId(id) || isPanelId(id)
 }
 
 export function clampEdgeHostHeight(
@@ -370,7 +372,7 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
     const active = [...baseActive, ...resolvedFileDocks.values()]
 
     const leftIds = new Set<LeftSlotId>(['tools'])
-    if (leftExtras.includes('browser') && !claimedEdge.has('browser')) leftIds.add('browser')
+    for (const id of leftExtras) leftIds.add(id)
     for (const panel of active) {
       if (panel.side === 'left' && !claimedEdge.has(panel.id)) leftIds.add(panel.id)
     }
@@ -437,7 +439,16 @@ class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
   private panels = $state.raw<readonly Dock[]>([])
   private drag = $state.raw<{ id: PanelId | 'tools'; width: number }>()
-  tool = $state<WorkspaceTool | null>(null)
+  private leftTool = $state<WorkspaceTool | null>(null)
+  private leftCollapsed = $state(false)
+  // Keep the host of a file, Chat or Browser intact when switching rail views.
+  private hiddenLeft = $state.raw<readonly (FilePanelId | LeftExtraId)[]>([])
+
+  get tool() { return this.leftCollapsed ? null : this.leftTool }
+  set tool(value: WorkspaceTool | null) {
+    if (value) this.leftCollapsed = false
+    this.leftTool = value
+  }
 
   private _leftGroups = $state.raw<readonly LeftStackGroup[]>([])
   private leftRatioDrag = $state.raw<{ anchor: LeftSlotId; ratios: readonly number[] } | undefined>(undefined)
@@ -553,28 +564,74 @@ class WorkspaceLayout {
     return dock?.side ?? null
   }
 
-  /** True when the active workspace tool is stacked inside a visible left column instead of occupying its own column. */
-  get toolStacked(): boolean {
-    if (!this.tool) return false
-    const group = this._leftGroups.find(item => item.items.includes('tools'))
-    if (!group) return false
-    return group.items.some(id =>
-      id === 'browser'
-        ? this._leftExtras.includes('browser') && !this.isDetached('browser') && this.edgeZoneOf('browser') === null
-        : id !== 'tools' && this.visible(id),
-    )
+  leftSlotVisible(id: LeftSlotId): boolean {
+    if (id === 'tools') return this.tool !== null
+    if (isLeftExtraId(id)) return !this.leftCollapsed && this._leftExtras.includes(id) && !this.hiddenLeft.includes(id)
+    return this.panelZone(id) === 'left' && this.visible(id)
   }
 
-  /** True when Browser is docked on the left and vertically stacked inside a visible left column. */
+  get toolStacked(): boolean {
+    return !!this.tool && this.isLeftStacked('tools')
+  }
+
   get browserLeftStacked(): boolean {
-    if (!this._leftExtras.includes('browser') || this.isDetached('browser') || this.edgeZoneOf('browser') !== null) {
-      return false
+    return this.leftSlotVisible('browser') && this.isLeftStacked('browser')
+  }
+
+  // Collapsing the whole dock leaves the placement, order and split ratios untouched.
+  setLeftOpen(open: boolean) {
+    if (!open) {
+      this.leftCollapsed = true
+      return
     }
-    const group = this._leftGroups.find(item => item.items.includes('browser'))
-    if (!group) return false
-    return group.items.some(id =>
-      id === 'tools' ? this.tool !== null : id !== 'browser' && this.visible(id),
-    )
+    this.leftCollapsed = false
+    if (this.leftSlots().length) return
+    const fallback = this.panels.find(panel => this.panelZone(panel.id) === 'left')
+    if (this.panelZone('files') === 'left') this.open('files')
+    else if (fallback) this.open(fallback.id)
+  }
+
+  /** Preferred width calculations must ignore the temporary compact Files override. */
+  leftRequested(panel: Dock) {
+    return panel.visible && !this.leftCollapsed && !(isFilePanelId(panel.id) && this.hiddenLeft.includes(panel.id))
+  }
+
+  private revealLeft(id: LeftSlotId) {
+    this.leftCollapsed = false
+    if (isLeftExtraId(id) || isFilePanelId(id)) this.hiddenLeft = this.hiddenLeft.filter(item => item !== id)
+  }
+
+  /** A plain click selects one view. Shift toggles one row in the current column. */
+  selectLeft(id: PanelId | LeftExtraId, stack = false, visible: readonly LeftSlotId[] = this.leftSlots()) {
+    if (this.panelZone(id) !== 'left') return
+    const others = visible.filter(item => item !== id)
+    if (visible.includes(id) && !others.length) {
+      this.leftCollapsed = true
+      return
+    }
+    if (stack && others.length) {
+      if (visible.includes(id)) {
+        if (isLeftExtraId(id) || isFilePanelId(id)) this.hiddenLeft = [...this.hiddenLeft, id]
+        else this.close(id)
+      } else {
+        this.stackLeft(id, others[others.length - 1])
+      }
+      return
+    }
+    this.leftCollapsed = false
+    this.tool = null
+    this.hiddenLeft = [...this._leftExtras, ...this.panels.map(panel => panel.id).filter(isFilePanelId)]
+      .filter(item => item !== id)
+    this.panels = this.panels.map(panel =>
+      this.panelZone(panel.id) === 'left' && !isFilePanelId(panel.id)
+        ? { ...panel, visible: panel.id === id } : panel)
+    if (this.compactFiles) this.revealedFiles = id === 'files'
+    this.persist()
+  }
+
+  private leftSlots(): LeftSlotId[] {
+    return [...this.panels.map(panel => panel.id), ...this._leftExtras, 'tools' as const]
+      .filter(item => this.leftSlotVisible(item))
   }
 
   get centerSplitRatio(): number {
@@ -923,6 +980,7 @@ class WorkspaceLayout {
     if (this.isDetached(id)) return false
     if (this.edgeZoneOf(id) !== null) return true
     if (this.isRight(id)) return this.rightOpen && this._rightStack.includes(id)
+    if (this.leftCollapsed || (isFilePanelId(id) && this.hiddenLeft.includes(id))) return false
     if (id === 'files' && this.compactFiles) return this.revealedFiles
     return this.panels.some(panel => panel.id === id && panel.visible)
   }
@@ -953,7 +1011,7 @@ class WorkspaceLayout {
     if ((view === 'chat' || view === 'browser') && (this.edgeZoneOf(view) !== null || this._leftExtras.includes(view))) {
       this.removeFromEdgeWithoutHiding(view)
       this._leftExtras = this._leftExtras.filter(item => item !== view)
-      if (view === 'browser') this.pruneLeftGroups('browser')
+      this.pruneLeftGroups(view)
     }
     if (this.rightOpen && this._rightStack.length === 1 && this._rightStack[0] === view) {
       this.rightOpen = false
@@ -982,9 +1040,11 @@ class WorkspaceLayout {
       if (!this.isRight(view)) this.dock(view, 'right')
     } else if (view !== 'design') {
       this.removeFromEdgeWithoutHiding(view)
-      if (isLeftExtraId(view)) this._leftExtras = this._leftExtras.filter(item => item !== view)
-      if (view === 'browser') this.pruneLeftGroups('browser')
-      if (isWorkspaceTool(view) && this.tool === view) this.tool = null
+      if (isLeftExtraId(view)) {
+        this._leftExtras = this._leftExtras.filter(item => item !== view)
+        this.pruneLeftGroups(view)
+      }
+      if (isWorkspaceTool(view) && this.leftTool === view) this.tool = null
     }
     if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
@@ -1167,102 +1227,47 @@ class WorkspaceLayout {
   isLeftStacked(id: LeftSlotId): boolean {
     const group = this.leftGroupOf(id)
     if (!group) return false
-    const activeCount = group.items.filter(item =>
-      item === 'tools'
-        ? this.tool !== null
-        : item === 'browser'
-          ? this._leftExtras.includes('browser') && !this.isDetached('browser') && this.edgeZoneOf('browser') === null
-          : this.visible(item),
-    ).length
-    return activeCount >= 2
+    return group.items.filter(item => this.leftSlotVisible(item)).length >= 2
   }
 
-  /** Groups visible left panels (and stacked workspace tool or Browser, if any) into 2D columns. */
-  leftColumns(visibleLeftPanels: readonly Dock[]): readonly LeftColumn[] {
-    const byId = new Map<PanelId, Dock>(visibleLeftPanels.map(panel => [panel.id, panel]))
-    const consumed = new Set<LeftSlotId>()
+  /** Group all visible left hosts, including columns containing only Chat and Browser. */
+  leftColumns(visibleLeftPanels: readonly Dock[], extras: readonly LeftExtraId[] = this._leftExtras): readonly LeftColumn[] {
+    const slots = new Map<LeftSlotId, LeftSlot>()
+    for (const panel of visibleLeftPanels) slots.set(panel.id, { kind: 'panel', panel })
+    for (const id of extras) if (this.leftSlotVisible(id)) slots.set(id, { kind: id })
+    // An unstacked tool has its own dedicated host beside the canvas.
+    if (this.tool && this.toolStacked) slots.set('tools', { kind: 'tool', tool: this.tool })
     const columns: LeftColumn[] = []
-
-    for (const panel of visibleLeftPanels) {
-      if (consumed.has(panel.id)) continue
-      const group = this.leftGroupOf(panel.id)
-      if (group) {
-        const activeEntries: { id: LeftSlotId; slot: LeftSlot; weight: number }[] = []
-        const groupRatios = this.leftRatioDrag?.anchor === group.items[0] ? this.leftRatioDrag.ratios : group.ratios
-        group.items.forEach((slotId, idx) => {
-          if (slotId === 'tools') {
-            if (this.tool) {
-              activeEntries.push({ id: 'tools', slot: { kind: 'tool', tool: this.tool }, weight: groupRatios[idx] ?? 1 })
-              consumed.add('tools')
-            }
-          } else if (slotId === 'browser') {
-            if (this._leftExtras.includes('browser') && !this.isDetached('browser') && this.edgeZoneOf('browser') === null) {
-              activeEntries.push({ id: 'browser', slot: { kind: 'browser' }, weight: groupRatios[idx] ?? 1 })
-              consumed.add('browser')
-            }
-          } else {
-            const match = byId.get(slotId)
-            if (match) {
-              activeEntries.push({ id: slotId, slot: { kind: 'panel', panel: match }, weight: groupRatios[idx] ?? 1 })
-              consumed.add(slotId)
-            }
-          }
-        })
-        if (activeEntries.length === 0) continue
-        const firstPanel = activeEntries.find(entry => entry.slot.kind === 'panel')?.slot
-        const primaryPanel = firstPanel?.kind === 'panel' ? firstPanel.panel : panel
-        const ratios = activeEntries.length === 1
-          ? [1]
-          : normalizeRatios(activeEntries.map(entry => entry.weight), activeEntries.length)
-        columns.push({
-          key: group.items[0],
-          primaryId: primaryPanel.id,
-          width: primaryPanel.width,
-          slots: activeEntries.map(entry => entry.slot),
-          ratios,
-          hasFiles: activeEntries.some(entry => entry.id === 'files'),
-          groupAnchor: group.items[0],
-        })
-      } else {
-        consumed.add(panel.id)
-        columns.push({
-          key: panel.id,
-          primaryId: panel.id,
-          width: panel.width,
-          slots: [{ kind: 'panel', panel }],
-          ratios: [1],
-          hasFiles: panel.id === 'files',
-        })
-      }
+    for (const id of slots.keys()) {
+      const group = this.leftGroupOf(id)
+      const anchor = group?.items[0]
+      const weights = anchor && this.leftRatioDrag?.anchor === anchor ? this.leftRatioDrag.ratios : group?.ratios
+      const items = group?.items ?? [id]
+      const active = items.filter(item => slots.has(item))
+      const entries = active.map(item => slots.get(item)!)
+      for (const item of active) slots.delete(item)
+      const primary = entries.find(slot => slot.kind === 'panel')?.panel
+      columns.push({
+        key: anchor ?? id,
+        primaryId: primary?.id ?? 'tools',
+        width: primary?.width ?? (active.includes('tools') ? this.toolWidth : 360),
+        slotIds: active,
+        slots: entries,
+        ratios: normalizeRatios(active.map(item => weights?.[items.indexOf(item)] ?? 1), active.length),
+        hasFiles: active.includes('files'),
+        groupAnchor: anchor,
+      })
     }
     return columns
   }
 
-  /** Stacks a panel, Browser, or workspace tool vertically above or below a target slot in a left column. */
+  /** Stack a panel, Chat, Browser, or a workspace tool above or below another left slot. */
   stackLeft(id: LeftSlotId, target: LeftSlotId, position: StackPosition = 'bottom') {
-    if (id === target) return
-    if (target !== 'tools' && target !== 'browser' && this.isRight(target)) return
-    if (target === 'browser' && !this._leftExtras.includes('browser')) return
-    if (id === 'browser') {
-      if (this._detachedPanels.includes('browser')) {
-        this._detachedPanels = this._detachedPanels.filter(item => item !== 'browser')
-        this.detachedReturnZone.delete('browser')
-      }
-      this.removeFromEdgeWithoutHiding('browser')
-      if (this._rightStack.includes('browser')) this.removeFromRightStack('browser', false)
-      if (!this._leftExtras.includes('browser')) {
-        this._leftExtras = [...this._leftExtras, 'browser']
-      }
-    } else if (id !== 'tools') {
-      if (isFilePanelId(id)) {
-        this.ensureFileDock(id, 'left')
-      }
-      if (this.isRight(id)) {
-        this.dock(id, 'left')
-      }
-      if (!this.visible(id)) {
-        this.show(id, true)
-      }
+    if (id === target || (target !== 'tools' && this.panelZone(target) !== 'left')) return
+    this.revealLeft(id)
+    if (id !== 'tools') {
+      if (this.panelZone(id) !== 'left') this.dockPanel(id, 'left')
+      else if (isPanelId(id) && !this.visible(id)) this.show(id, true)
     }
     this.pruneLeftGroups(id)
     const targetGroupIndex = this._leftGroups.findIndex(group => group.items.includes(target))
@@ -1392,15 +1397,12 @@ class WorkspaceLayout {
     if (isPanelId(id)) {
       if (isFilePanelId(id)) this.ensureFileDock(id, 'right')
       this.pruneLeftGroups(id)
-      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
       this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: true } : panel)
     } else if (isWorkspaceTool(id)) {
-      if (this.tool === id) this.tool = null
-      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+      if (this.leftTool === id) this.tool = null
     } else if (isLeftExtraId(id)) {
       this._leftExtras = this._leftExtras.filter(item => item !== id)
-      if (id === 'browser') this.pruneLeftGroups('browser')
-      if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
+      this.pruneLeftGroups(id)
     }
 
     const current = edge === 'bottom' ? [...this._bottomPanels] : [...this._topPanels]
@@ -1421,6 +1423,7 @@ class WorkspaceLayout {
       this._topRatios = equalRatios(current.length)
       this.topRatioDrag = undefined
     }
+    this.removeFromRightStack(id, false)
     this.persist()
   }
 
@@ -1549,7 +1552,7 @@ class WorkspaceLayout {
   removeLeftExtra(id: LeftExtraId) {
     if (!this._leftExtras.includes(id)) return
     this._leftExtras = this._leftExtras.filter(item => item !== id)
-    if (id === 'browser') this.pruneLeftGroups('browser')
+    this.pruneLeftGroups(id)
     if (id === 'chat' && this._rightStack.length === 0) {
       this._rightStack = ['chat']
       this._rightRatios = [1]
@@ -1592,10 +1595,11 @@ class WorkspaceLayout {
         return
       }
       if (isLeftExtraId(id)) {
-        if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
-        if (!this._leftExtras.includes(id)) {
-          this._leftExtras = [...this._leftExtras, id]
-        }
+        this.revealLeft(id)
+        this.pruneLeftGroups(id)
+        // Claim the new host before the right stack considers its fallback to Chat.
+        if (!this._leftExtras.includes(id)) this._leftExtras = [...this._leftExtras, id]
+        this.removeFromRightStack(id, false)
         this.persist()
         return
       }
@@ -1609,12 +1613,12 @@ class WorkspaceLayout {
       this.selectRight(id)
       return
     }
-    if (isWorkspaceTool(id) && this.tool === id) {
+    if (isWorkspaceTool(id) && this.leftTool === id) {
       this.tool = null
     }
     if (isLeftExtraId(id)) {
       this._leftExtras = this._leftExtras.filter(item => item !== id)
-      if (id === 'browser') this.pruneLeftGroups('browser')
+      this.pruneLeftGroups(id)
     }
     this.selectRight(id)
     this.persist()
@@ -1646,11 +1650,11 @@ class WorkspaceLayout {
       this.pruneLeftGroups(id)
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     } else if (isWorkspaceTool(id)) {
-      if (this.tool === id) this.tool = null
+      if (this.leftTool === id) this.tool = null
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     } else if (isLeftExtraId(id)) {
       this._leftExtras = this._leftExtras.filter(item => item !== id)
-      if (id === 'browser') this.pruneLeftGroups('browser')
+      this.pruneLeftGroups(id)
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     }
     this.persist()
@@ -1744,6 +1748,13 @@ class WorkspaceLayout {
       }
       this.persist()
       return
+    }
+    if (visible) {
+      if (this.leftCollapsed) {
+        this.selectLeft(id)
+        return
+      }
+      this.revealLeft(id)
     }
     if (id === 'files' && this.compactFiles) {
       this.revealedFiles = visible

@@ -180,7 +180,8 @@ test('files determine the editor without a global mode switch', () => {
   const masthead = read('../src/lib/components/Masthead.svelte')
   const css = read('../src/app.css')
   assert.doesNotMatch(masthead + read('../src/App.svelte'), /ModeSwitch|modeLead/)
-  assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
+  assert.doesNotMatch(masthead, /files-toggle|masthead-lead/)
+  assert.match(read('../src/App.svelte'), /class="left-rail"[^]*?'files-toggle'/)
   assert.match(css, /\.masthead\.docked \{[^}]*flex-direction: column;/)
   assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet \|\| canvas \|\| design\) && !studioOpen/)
   assert.match(masthead, /<bdi class="file-title" dir="auto" title=\{fileTitle\}>\{fileTitle\}<\/bdi>/)
@@ -217,7 +218,7 @@ test('each working file has a steady rim and announces its provider even with th
   const masthead = read('../src/lib/components/Masthead.svelte')
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.match(tree, /<AIIndicator run=\{working\} documentId=\{document.id\}/)
-  assert.match(masthead, /\{#if !docked\}[^]*<div class="masthead-title"[^]*<AIIndicator documentId=\{aiDocument\}/)
+  assert.match(masthead, /!layout\.visible\('files'\) && aiDocument[^]*<div class="masthead-title"[^]*<AIIndicator documentId=\{aiDocument\}/)
   for (const path of ['../src/App.svelte', '../src/lib/presentations/PresentationWorkspace.svelte', '../src/lib/spreadsheets/SpreadsheetView.svelte']) {
     assert.doesNotMatch(read(path), /ai-lock|AIWorkBanner|AIIndicator/, path + ' draws no indicator of its own')
   }

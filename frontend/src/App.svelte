@@ -6,7 +6,7 @@
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
-  import { Activity, ArrowLeft, FileDown, FileText, FolderOpen, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelRightClose, PanelRightOpen, PenTool, Presentation, Puzzle, Sheet, SlidersHorizontal, ShieldAlert, VectorSquare, X } from '@lucide/svelte'
+  import { Activity, ArrowLeft, FileDown, FileText, FolderTree, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenTool, Presentation, Puzzle, Sheet, SlidersHorizontal, ShieldAlert, VectorSquare, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -105,6 +105,7 @@
   import { phone } from './lib/stores/phone.svelte'
   import { workspace, type Document } from './lib/api/workspace'
   import { studio } from './lib/stores/workspace.svelte'
+  import UpdateButton from './lib/updater/UpdateButton.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
@@ -157,7 +158,7 @@
   }
   function railIcon(id: PanelId) {
     if (isFilePanelId(id)) return fileIconForKind(filePanelDocument(id)?.kind)
-    if (id === 'files') return FolderOpen
+    if (id === 'files') return FolderTree
     if (id === 'usage') return Activity
     if (id === 'controls') return SlidersHorizontal
     if (id === 'outline') return ListTree
@@ -189,7 +190,6 @@
     | { kind: 'left'; id: LeftSlotId }
     | { kind: 'right'; id: RightView }
     | { kind: 'edge'; id: EdgeHostPanelId; edge: HorizontalHostZone }
-    | { kind: 'left-extra'; id: LeftExtraId }
     | { kind: 'browser'; id: 'browser' }
   type DropRect = { x: number; y: number; w: number; h: number }
   type Drop2D =
@@ -202,12 +202,11 @@
     | { kind: 'top-edge'; index?: number; rect: DropRect; label: string }
   let toolsExpanded = $state(false)
   const toolWidth = $derived(toolsExpanded ? 164 : 40)
-  const visibleToolWidth = $derived(layout.visible('files') && !layout.isRight('files') && layout.edgeZoneOf('files') === null ? toolWidth : 0)
-  const railWidth = $derived(appearance.value('rail-width'))
+  const railWidth = $derived(2 * appearance.value('rail-width'))
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
   layout.rightOpen = !shouldCompactChat(window.innerWidth,
     layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline')
-      .reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth) + untrack(() => railWidth)))
+      .reduce((width, dock) => width + dock.width, untrack(() => toolWidth) + untrack(() => railWidth)))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is part of the visible stack.
   const chatOpen = $derived(layout.rightOpen && layout.rightStack.includes('chat') && !layout.isDetached('chat'))
   // One full-canvas utility view (Plugins, Settings) at a time, shown in the main content area.
@@ -279,26 +278,31 @@
       ? layout.topRatios
       : visibleTopPanels.map(() => 1 / Math.max(1, visibleTopPanels.length)),
   )
-  const visibleLeftExtras = $derived(
-    layout.leftExtras.filter(id =>
-      !layout.isDetached(id) &&
-      (id !== 'browser' || (browserFeature.enabled && !layout.browserLeftStacked)),
-    ),
-  )
+  const leftExtras = $derived(layout.leftExtras.filter(isEdgePanelAvailable))
+  const leftRailItems = $derived<(PanelId | LeftExtraId)[]>([
+    'files', 'usage',
+    ...leftPanels.map(item => item.id).filter(id => id !== 'files' && id !== 'usage' && id !== 'controls'),
+    ...leftExtras,
+  ])
+  const controlsOpen = $derived(layout.visible('controls'))
+  const controlsTitle = $derived.by(() => {
+    const parts = [t('controlsPanel')]
+    if (phone.state === 'connected') parts.push('Phone connected')
+    else if (phone.state === 'disconnected') parts.push('Phone offline')
+    if (updates.visible) parts.push('Update available')
+    return parts.join(' · ')
+  })
 
   const standaloneToolWidth = $derived(layout.tool && !layout.toolStacked ? layout.toolWidth : 0)
-  const otherLeftWidth = $derived(standaloneToolWidth + leftPanels.reduce((sum, panel) => {
-    if (!panel.visible || panel.id === 'files') return sum
-    // A panel stacked vertically with Projects shares its column width instead of adding a second column.
-    const group = layout.leftGroupOf(panel.id)
-    if (group && group.items.includes('files') && leftPanels.some(item => item.id === 'files' && item.visible)) return sum
-    return sum + panel.width
-  }, 0))
+  const preferredLeft = $derived(layout.leftColumns(leftPanels.filter(item => layout.leftRequested(item)), leftExtras))
+  const otherLeftWidth = $derived(preferredLeft.reduce((sum, column) =>
+    sum + (column.hasFiles ? 0 : column.width), standaloneToolWidth))
   const docks = $derived(leftPanels.filter(item => layout.visible(item.id)).map(item => {
-    if (!browserWorkspace || item.id !== 'files') return item
-    return { ...item, width: Math.min(item.width, Math.max(minPanelWidth, windowWidth - railWidth - toolWidth - otherLeftWidth - 320)) }
+    const available = windowWidth - railWidth
+    const limit = browserWorkspace && item.id === 'files' ? available - toolWidth - otherLeftWidth - 320 : available
+    return { ...item, width: Math.min(item.width, Math.max(minPanelWidth, limit)) }
   }))
-  const leftColumns = $derived(layout.leftColumns(docks))
+  const leftColumns = $derived(layout.leftColumns(docks, leftExtras))
   // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
   const visibleRightOrder = $derived.by(() => {
@@ -323,7 +327,7 @@
     if (browserWorkspace) return 'workspace'
     if (visibleTopPanels.includes('browser')) return 'top'
     if (visibleBottomPanels.includes('browser')) return 'bottom'
-    if (layout.leftExtras.includes('browser')) return 'left'
+    if (layout.leftSlotVisible('browser')) return 'left'
     if (layout.rightOpen && visibleRightOrder.includes('browser')) return 'right'
     if (browserStore.sidePaneOpen && !pluginTab && !studioView && !browserInHost) return 'center-split'
     return 'none'
@@ -336,36 +340,39 @@
   )
   const rightPanel = $derived(rightPanelView && isPanelId(rightPanelView) ? railPanels.find(item => item.id === rightPanelView) : undefined)
   const rightHasFiles = $derived(layout.rightOpen && visibleRightOrder.includes('files'))
-  const rightToolWidth = $derived(rightHasFiles ? toolWidth : 0)
-  const leftExtrasWidth = $derived(visibleLeftExtras.length * 360)
-  const dockWidth = $derived(leftColumns.reduce((width, col) => width + col.width, visibleToolWidth + standaloneToolWidth + leftExtrasWidth) + railWidth + rightToolWidth)
+  const contextualTools = $derived(!studioView && (browserWorkspace || (!pluginTab && !!editor.draft)))
+  const visibleToolWidth = $derived(contextualTools && !rightHasFiles ? toolWidth : 0)
+  const rightToolWidth = $derived(contextualTools && rightHasFiles ? toolWidth : 0)
+  const visibleLeftSlots = $derived<LeftSlotId[]>([
+    ...leftColumns.flatMap(column => column.slotIds),
+    ...(standaloneToolWidth ? ['tools' as const] : []),
+  ])
+  const leftOpen = $derived(visibleLeftSlots.length > 0)
+  const dockWidth = $derived(leftColumns.reduce((width, col) => width + col.width, visibleToolWidth + standaloneToolWidth) + railWidth + rightToolWidth)
   // Budget from preferred panels, independent of the temporary visibility overrides.
   $effect.pre(() => {
-    const filesPanel = leftPanels.find(panel => panel.id === 'files')
-    const preferredFilesWidth = filesPanel?.visible ? filesPanel.width : 0
-    const preferredToolsWidth = preferredFilesWidth ? toolWidth : 0
+    const preferredFilesWidth = preferredLeft.find(column => column.hasFiles)?.width ?? 0
+    const preferredToolsWidth = contextualTools ? toolWidth : 0
     const preferredLeftWidth = otherLeftWidth + preferredFilesWidth + preferredToolsWidth
     const preserveRight = isFocusInChat() || untrack(() => layout.rightOpen && layout.rightActive !== 'chat')
     if (!browserWorkspace) {
       const reserve = layout.centerSplitOrientation === 'vertical' ? 300 : showBrowserSidePane ? 600 : 300
-      const compactFiles = !!(layout.tool && !layout.toolStacked || (showBrowserSidePane && layout.centerSplitOrientation === 'horizontal')) && windowWidth - preferredLeftWidth - railWidth < reserve
-      const budget = (compactFiles ? otherLeftWidth : preferredLeftWidth) + railWidth
+      const needsRoom = (layout.tool && !layout.toolStacked) || (showBrowserSidePane && layout.centerSplitOrientation === 'horizontal')
+      const compactFiles = windowWidth <= 560 || (needsRoom && windowWidth - preferredLeftWidth - railWidth < reserve)
+      const budget = preferredLeftWidth - (compactFiles ? preferredFilesWidth : 0) + railWidth
       const browserHorizontalReserve = showBrowserSidePane && layout.centerSplitOrientation === 'horizontal' ? 320 : 0
       layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budget + browserHorizontalReserve), preserveRight)
       return
     }
     const remaining = windowWidth - railWidth - preferredLeftWidth - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
     const compactFiles = remaining < BROWSER_COMFORT_MIN
-    const budgetDocks = otherLeftWidth + (compactFiles ? 0 : preferredFilesWidth + preferredToolsWidth) + railWidth
+    const budgetDocks = preferredLeftWidth - (compactFiles ? preferredFilesWidth : 0) + railWidth
     layout.setCompactPanels(compactFiles, shouldCompactChat(windowWidth, budgetDocks), preserveRight)
   })
-  // Preserve 280px for the document and 320px for Browser when split horizontally before scrolling the workspace.
-  const canvasMinWidth = $derived(
-    layout.centerSplitOrientation === 'vertical'
-      ? Math.min(320, Math.max(240, windowWidth - dockWidth))
-      : showBrowserSidePane ? 600 : Math.min(320, Math.max(240, windowWidth - dockWidth)),
-  )
-  // The rail sits outside the scrolling workspace.
+  // Reserve both rails and the minimum open Chat width before sizing the canvas.
+  const remainingWidth = $derived(windowWidth - dockWidth - (layout.rightOpen && visibleRightOrder.length ? CHAT_MIN_WIDTH : 0))
+  const canvasMinWidth = $derived(showBrowserSidePane && layout.centerSplitOrientation === 'horizontal'
+    ? 600 : Math.min(320, Math.max(240, remainingWidth)))
   const workspaceMinWidth = $derived(dockWidth - railWidth - rightToolWidth + canvasMinWidth)
   const workspaceItems = $derived([
     ...leftColumns.map(column => ({ id: 'col:' + column.key, column })),
@@ -605,6 +612,7 @@
       return
     }
     if (layout.leftExtras.includes('browser')) {
+      if (!layout.leftSlotVisible('browser')) { layout.selectLeft('browser'); return }
       layout.removeLeftExtra('browser')
       browserStore.closeSidePane()
       return
@@ -1966,19 +1974,20 @@
     return false
   }
 
+  function leftStackOptions(source: LeftSlotId): Choice<string>[] {
+    return visibleLeftSlots.flatMap(target => target === source || target === 'tools' ? [] : [{
+      id: 'stack-below:' + target,
+      label: 'Stack below ' + edgePanelLabel(target),
+    }])
+  }
+
   function leftLayoutOptions(slotId: LeftSlotId): Choice<string>[] {
     if (slotId === 'browser') return browserPanelLayoutOptions('left')
     if (isFilePanelId(slotId)) return filePanelLayoutOptions('left', slotId)
     const options: Choice<string>[] = []
     const group = layout.leftGroupOf(slotId)
     const activeGroupItems = group
-      ? group.items.filter(item =>
-          item === 'tools'
-            ? layout.tool !== null
-            : item === 'browser'
-              ? layout.leftExtras.includes('browser') && !layout.isDetached('browser') && layout.edgeZoneOf('browser') === null
-              : layout.visible(item),
-        )
+      ? group.items.filter(item => layout.leftSlotVisible(item))
       : []
     const isStacked = activeGroupItems.length >= 2
 
@@ -1988,11 +1997,7 @@
       if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
       options.push({ id: 'unstack', label: 'Unstack to column' })
     } else {
-      for (const other of docks) {
-        if (other.id !== slotId) {
-          options.push({ id: 'stack-below:' + other.id, label: 'Stack below ' + railLabel(other.id) })
-        }
-      }
+      options.push(...leftStackOptions(slotId))
       if (slotId !== 'tools' && layout.tool && !layout.toolStacked) {
         options.push({ id: 'stack-tool-below', label: 'Stack ' + toolDisplayLabel(layout.tool) + ' below' })
       }
@@ -2037,7 +2042,7 @@
       if (layout.tool !== tool) layout.selectTool(tool)
       layout.stackLeft('tools', slotId, 'bottom')
     } else if (action.startsWith('stack-below:')) {
-      const target = action.slice('stack-below:'.length) as PanelId
+      const target = action.slice('stack-below:'.length) as LeftSlotId
       layout.stackLeft(slotId, target, 'bottom')
     } else if (action === 'stack-right' && slotId !== 'tools') {
       layout.stackRight(slotId, 'top')
@@ -2146,22 +2151,6 @@
     if (browserFeature.enabled) browserStore.requestBoundsSync()
   }
 
-  function leftExtraLayoutOptions(id: LeftExtraId): Choice<string>[] {
-    if (id === 'browser') return browserPanelLayoutOptions('left')
-    const options: Choice<string>[] = []
-    appendFourEdgeOptions(options, 'left', true)
-    return options
-  }
-
-  function runLeftExtraLayoutAction(id: LeftExtraId, action: string) {
-    if (id === 'browser') {
-      runBrowserPanelLayoutAction('left', action)
-      return
-    }
-    handleSharedDockAction(id, action)
-    if (browserFeature.enabled) browserStore.requestBoundsSync()
-  }
-
   function browserWorkspaceLayoutOptions(): Choice<string>[] {
     return [
       { id: 'stack-right-chat', label: 'Stack above Chat' },
@@ -2205,13 +2194,7 @@
     if (host === 'left') {
       const group = layout.leftGroupOf('browser')
       const activeGroupItems = group
-        ? group.items.filter(item =>
-            item === 'tools'
-              ? layout.tool !== null
-              : item === 'browser'
-                ? layout.leftExtras.includes('browser') && !layout.isDetached('browser') && layout.edgeZoneOf('browser') === null
-                : layout.visible(item),
-          )
+        ? group.items.filter(item => layout.leftSlotVisible(item))
         : []
       if (activeGroupItems.length >= 2) {
         const idx = activeGroupItems.indexOf('browser')
@@ -2219,9 +2202,7 @@
         if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
         options.push({ id: 'unstack', label: 'Unstack to column' })
       } else {
-        for (const other of docks) {
-          options.push({ id: 'stack-below:' + other.id, label: 'Stack below ' + railLabel(other.id) })
-        }
+        options.push(...leftStackOptions('browser'))
       }
     } else if (host === 'right') {
       const order = visibleRightOrder
@@ -2300,7 +2281,7 @@
       else if (action === 'move-down') layout.moveLeftInStack('browser', 1)
       else if (action === 'unstack') layout.unstackLeft('browser')
       else if (action.startsWith('stack-below:')) {
-        const target = action.slice('stack-below:'.length) as PanelId
+        const target = action.slice('stack-below:'.length) as LeftSlotId
         layout.stackLeft('browser', target, 'bottom')
       }
     } else if (host === 'right') {
@@ -2498,13 +2479,7 @@
     if (host === 'left') {
       const group = layout.leftGroupOf(id)
       const activeGroupItems = group
-        ? group.items.filter(item =>
-            item === 'tools'
-              ? layout.tool !== null
-              : item === 'browser'
-                ? layout.leftExtras.includes('browser') && !layout.isDetached('browser') && layout.edgeZoneOf('browser') === null
-                : layout.visible(item),
-          )
+        ? group.items.filter(item => layout.leftSlotVisible(item))
         : []
       if (activeGroupItems.length >= 2) {
         const idx = activeGroupItems.indexOf(id)
@@ -2512,13 +2487,7 @@
         if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
         options.push({ id: 'unstack', label: 'Unstack to column' })
       } else {
-        let firstStack = true
-        for (const other of docks) {
-          if (other.id !== id) {
-            options.push({ id: 'stack-below:' + other.id, label: 'Stack below ' + railLabel(other.id), ...(firstStack ? { separatorBefore: true } : {}) })
-            firstStack = false
-          }
-        }
+        options.push(...leftStackOptions(id).map((option, index) => ({ ...option, separatorBefore: index === 0 })))
       }
     } else if (host === 'right') {
       const order = visibleRightOrder
@@ -2582,7 +2551,7 @@
       else if (action === 'move-down') layout.moveLeftInStack(id, 1)
       else if (action === 'unstack') layout.unstackLeft(id)
       else if (action.startsWith('stack-below:')) {
-        const target = action.slice('stack-below:'.length) as PanelId
+        const target = action.slice('stack-below:'.length) as LeftSlotId
         layout.stackLeft(id, target, 'bottom')
       }
     } else if (host === 'right') {
@@ -2641,13 +2610,6 @@
     dragging = { kind: 'edge', id, edge }
   }
 
-  function startLeftExtraDrag(id: LeftExtraId, event: DragEvent) {
-    if (!event.dataTransfer) return
-    event.dataTransfer.setData('application/x-edzet-panel', id)
-    event.dataTransfer.effectAllowed = 'move'
-    dragging = { kind: 'left-extra', id }
-  }
-
   function startBrowserDrag(event: DragEvent) {
     if (!event.dataTransfer) return
     event.dataTransfer.setData('application/x-edzet-panel', 'browser')
@@ -2690,7 +2652,7 @@
     const isDesignDrag = dragging.kind === 'right' && draggedId === 'design'
     const isLeftStackable =
       dragging.kind === 'left' ||
-      resolvedPanel === 'browser' ||
+      resolvedPanel === 'browser' || resolvedPanel === 'chat' ||
       (resolvedPanel !== null && isPanelId(resolvedPanel))
 
     // 0. Hovering an existing Bottom or Top panel host cell (horizontal side-by-side docking).
@@ -2738,7 +2700,17 @@
       }
     }
 
-    // 2. Hovering the right icon rail.
+    // Dropping on an edge rail joins its stack, or starts a column if collapsed.
+    const leftRail = event.target.closest<HTMLElement>('.left-rail')
+    if (leftRail && resolvedPanel && isLeftStackable) {
+      const box = relativeRect(leftRail.getBoundingClientRect(), origin)
+      const rect = { x: box.x + box.w, y: box.y + 4, w: 40, h: Math.max(40, box.h - 8) }
+      const target = visibleLeftSlots.filter(id => id !== draggedId).at(-1)
+      return target
+        ? { kind: 'left-stack', target, position: 'bottom', rect, label: 'Stack left' }
+        : { kind: 'left-col', rect, label: 'Dock left' }
+    }
+
     const railEl = event.target.closest<HTMLElement>('.right-rail')
     if (railEl && (resolvedPanel !== null || isDesignDrag)) {
       const box = relativeRect(railEl.getBoundingClientRect(), origin)
@@ -2777,7 +2749,7 @@
           label: 'Stack below',
         }
       }
-      if (slotId !== 'tools' && slotId !== 'browser') {
+      if (isPanelId(slotId)) {
         const after = relX >= 0.5
         return {
           kind: 'left-col',
@@ -2891,7 +2863,7 @@
         } else if (resolvedPanel === 'browser') {
           layout.stackLeft('browser', destination.target, destination.position)
           browserStore.closeSidePane()
-        } else if (resolvedPanel && isPanelId(resolvedPanel)) {
+        } else if (resolvedPanel && (isPanelId(resolvedPanel) || resolvedPanel === 'chat')) {
           layout.stackLeft(resolvedPanel, destination.target, destination.position)
         }
       } else if (destination.kind === 'left-col') {
@@ -2954,11 +2926,39 @@
     await chat?.prime(t('pluginBuildPrompt'))
   }
 
+  function toggleUtilityPanel(id: 'files' | 'usage' | 'controls') {
+    if (layout.isDetached(id)) focusOrDockDetached(id)
+    else if (windowWidth <= 560 && !layout.visible(id) && layout.panelZone(id) === 'left') selectLeftPanel(id, false)
+    else layout.toggle(id)
+  }
+
+  function openFromControls(action: () => void) {
+    if (windowWidth <= 560 && layout.leftSlotVisible('controls')) layout.close('controls')
+    action()
+  }
+
+  function toggleLeftSidebar() {
+    if (!leftOpen && windowWidth <= 560) layout.rightOpen = false
+    layout.setLeftOpen(!leftOpen)
+  }
+
+  function selectLeftPanel(id: PanelId | LeftExtraId, stack: boolean) {
+    const zone = layout.panelZone(id)
+    if (zone === 'detached') {
+      focusOrDockDetached(id, stack)
+    } else if (zone === 'left') {
+      if (windowWidth <= 560) layout.rightOpen = false
+      layout.selectLeft(id, stack, visibleLeftSlots)
+    } else if (isPanelId(id)) {
+      layout.toggle(id)
+    }
+  }
+
   /** Collapses or reopens the Files sidebar and keeps keyboard focus on its toggle. */
   async function toggleFiles() {
     const closing = layout.visible('files')
     const inside = closing && !!document.activeElement?.closest('[data-dock="files"]')
-    layout.toggle('files')
+    toggleUtilityPanel('files')
     if (!inside) return
     await tick()
     document.getElementById('files-toggle')?.focus({ preventScroll: true })
@@ -3161,10 +3161,7 @@
       toolLayoutOptions={leftLayoutOptions('tools')}
       ontoollayout={action => runLeftLayoutAction('tools', action)}
       ontooldrag={startDrag}
-      ontooldragend={endDrag}
-      fileLayoutOptions={mainFileLayoutOptions()}
-      onfilelayout={action => void runMainFileLayoutAction(action)}
-      onclosemain={!studioView && canCloseMainContent ? () => void closeMainDocument() : undefined} />
+      ontooldragend={endDrag} />
     {#if drop}
       <div
         class="drop-preview"
@@ -3181,45 +3178,49 @@
   </div>
 
   {#snippet shell(workspaceTools: Snippet, toolDock: Snippet<[boolean?, (PanelId | 'tools')?]>, heading: Snippet)}
+    <nav class="left-rail" aria-label="Left sidebar">
+      <PanelFrame />
+      <div class="rail-header">
+        <IconButton class="rail-toggle"
+          label={leftOpen ? 'Hide left sidebar' : 'Show left sidebar'}
+          title={leftOpen ? 'Hide left sidebar' : 'Show left sidebar'}
+          aria-expanded={leftOpen}
+          onclick={toggleLeftSidebar}>
+          {#if leftOpen}<PanelLeft size={15} strokeWidth={1.75} />{:else}<PanelLeftOpen size={15} strokeWidth={1.75} />{/if}
+        </IconButton>
+      </div>
+      {#each leftRailItems as id (id)}
+        {@const Icon = edgePanelIcon(id)}
+        {@const pluginPanel = isPanelId(id) ? railPanel(id) : undefined}
+        {@const detached = layout.isDetached(id)}
+        {@const active = isPanelId(id) ? layout.visible(id) : layout.leftSlotVisible(id)}
+        {@const name = isPanelId(id) ? railAriaLabel(id) : edgePanelLabel(id)}
+        <Button variant="plain" class={['rail-button', { active, detached, 'indicator-active': Boolean(pluginPanel?.active) }]}
+          id={id === 'files' ? 'files-toggle' : id === 'usage' ? 'usage-rail-toggle' : undefined}
+          data-panel={id} data-tone={pluginPanel?.tone} data-detached={detached ? 'true' : undefined}
+          aria-label={name} aria-pressed={active}
+          title={detached ? name + ' (detached window) · Click to focus · Shift+Click to dock back'
+            : layout.panelZone(id) === 'left' ? name + ' · Click to open · Shift+click to stack' : name}
+          draggable={!detached} ondragstart={event => startDrag(id, event)} ondragend={endDrag}
+          onclick={event => selectLeftPanel(id, event.shiftKey)}>
+          <Icon size={17} strokeWidth={1.75} />
+        </Button>
+      {/each}
+      <UpdateButton {updates} />
+      <Button variant="plain" class="rail-button" id="controls-toggle"
+        title={controlsTitle} aria-label={t('controlsPanel')} aria-pressed={controlsOpen}
+        onclick={() => toggleUtilityPanel('controls')}>
+        <SlidersHorizontal size={17} strokeWidth={1.75} />
+      </Button>
+    </nav>
     <!-- Docks, the centre column and chat. Studio views show inside the centre column, never over the sidebars. -->
     <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface}>
         {#each workspaceItems as entry (entry.id)}
           {#if entry.id === 'canvas'}
-            {#each visibleLeftExtras as extraId (extraId)}
-              <div class="left-extra-slot" data-recorder-zone="sidebar" data-left-extra={extraId} data-left-slot={extraId === 'browser' ? 'browser' : undefined}>
-                <PanelFrame />
-                {#if extraId === 'chat'}
-                  <BottomChat
-                    open={true}
-                    sidebarOpen={true}
-                    embedded
-                    onclose={() => layout.removeLeftExtra('chat')}
-                    onsetup={openSetup}
-                    chatLayoutOptions={leftExtraLayoutOptions('chat')}
-                    onchatlayoutaction={action => runLeftExtraLayoutAction('chat', action)}
-                    ondragstart={(_view, event) => startLeftExtraDrag('chat', event)}
-                    ondragend={endDrag}
-                  />
-                {:else if extraId === 'browser' && activeBrowserSurface === 'left' && browserSidePaneView.component}
-                  <browserSidePaneView.component
-                    embedded
-                    layoutOptions={leftExtraLayoutOptions('browser')}
-                    onlayoutaction={action => runLeftExtraLayoutAction('browser', action)}
-                    ondragstart={event => startLeftExtraDrag('browser', event)}
-                    ondragend={endDrag}
-                    onpoptotab={() => {
-                      layout.removeLeftExtra('browser')
-                      openBrowserWorkspaceTab()
-                    }}
-                    onclose={() => {
-                      layout.removeLeftExtra('browser')
-                      browserStore.closeSidePane()
-                    }}
-                  />
-                {/if}
-              </div>
-            {/each}
+            {#if contextualTools && !rightHasFiles && !leftColumns.some(column => column.hasFiles)}
+              {@render workspaceTools()}
+            {/if}
             {@render toolDock()}
             <div class="canvas-column" data-recorder-zone="workspace">
               {#if visibleTopPanels.length > 0}
@@ -3258,9 +3259,7 @@
               <div class="canvas-stage">
                 {#if studioView || pluginTab}
                   <PanelFrame />
-                  {#if !layout.visible('files')}
-                    {@render workspaceTools()}
-                  {:else if !studioView && (!hostWorkspaceTab || isRecorderTabKey(hostWorkspaceTab.key))}
+                  {#if !studioView && (!hostWorkspaceTab || isRecorderTabKey(hostWorkspaceTab.key))}
                     <header class="document-header">
                       <span class="document-header-spacer" aria-hidden="true"></span>
                       <div class="document-header-center">{@render heading()}</div>
@@ -3319,9 +3318,7 @@
                   <div class="canvas-primary">
                     <PanelFrame />
                     {#if !studioView && !pluginTab}
-                      {#if !layout.visible('files')}
-                        {@render workspaceTools()}
-                      {:else}
+                      {#if canCloseMainContent}
                         <header class="document-header">
                           <span class="document-header-spacer" aria-hidden="true"></span>
                           <div class="document-header-center">{@render heading()}</div>
@@ -3631,27 +3628,34 @@
                   ondrag={startDrag} ondragend={endDrag}>
                   {@render leftPanelBody(item, pluginPanel)}
                 </DockPanel>
-                {#if item.id === 'files'}{@render workspaceTools()}{/if}
+                {#if contextualTools && item.id === 'files'}{@render workspaceTools()}{/if}
               </div>
             {:else}
-              {@const activeSlotIds = column.slots.map(slot => slot.kind === 'tool' ? 'tools' as const : slot.kind === 'browser' ? 'browser' as const : slot.panel.id)}
               <div class="dock-slot" data-recorder-zone="sidebar">
                 <div class="dock-column" style:inline-size={column.width + 'px'}>
-                  {#each column.slots as slot, slotIndex (slot.kind === 'tool' ? 'tools' : slot.kind === 'browser' ? 'browser' : slot.panel.id)}
+                  {#each column.slots as slot, slotIndex (column.slotIds[slotIndex])}
                     {#if slotIndex > 0 && column.groupAnchor}
                       <RowSplitter
                         label="Resize stacked left panels"
                         ratio={column.ratios[slotIndex - 1] ?? 0.5}
                         pairSum={(column.ratios[slotIndex - 1] ?? 0.5) + (column.ratios[slotIndex] ?? 0.5)}
-                        onresize={(nextFirst, persist) => layout.setLeftSplitRatio(column.groupAnchor!, activeSlotIds, slotIndex - 1, nextFirst, persist)}
+                        onresize={(nextFirst, persist) => layout.setLeftSplitRatio(column.groupAnchor!, column.slotIds, slotIndex - 1, nextFirst, persist)}
                         onreset={() => layout.resetLeftSplitRatio(column.groupAnchor!)}
                       />
                     {/if}
                     <div class="dock-cell" class:not-first={slotIndex > 0} style:flex={`${column.ratios[slotIndex] ?? 0.5} 1 0`}>
                       {#if slot.kind === 'tool'}
                         {@render toolDock(true, column.primaryId)}
+                      {:else if slot.kind === 'chat'}
+                        <div class="dock-extra-cell" data-left-slot="chat" data-left-extra="chat">
+                          <PanelFrame />
+                          <BottomChat open sidebarOpen embedded onclose={() => layout.removeLeftExtra('chat')}
+                            onsetup={openSetup} chatLayoutOptions={leftLayoutOptions('chat')}
+                            onchatlayoutaction={action => runLeftLayoutAction('chat', action)}
+                            ondragstart={(_view, event) => startDrag('chat', event)} ondragend={endDrag} />
+                        </div>
                       {:else if slot.kind === 'browser'}
-                        <div class="dock-browser-cell" data-left-slot="browser">
+                        <div class="dock-extra-cell" data-left-slot="browser" data-left-extra="browser">
                           <PanelFrame />
                           {#if activeBrowserSurface === 'left' && browserSidePaneView.component}
                             <browserSidePaneView.component
@@ -3687,7 +3691,7 @@
                     </div>
                   {/each}
                 </div>
-                {#if column.hasFiles}{@render workspaceTools()}{/if}
+                {#if contextualTools && column.hasFiles}{@render workspaceTools()}{/if}
               </div>
             {/if}
           {/if}
@@ -3698,7 +3702,7 @@
     <!-- One full-height right sidebar: Chat, a right-side panel, or 2+ stacked vertically at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
     <div class="chat-sidebar" data-recorder-zone="chat" class:open={layout.rightOpen && visibleRightOrder.length > 0}>
-      {#if rightPanel?.id === 'files'}{@render workspaceTools()}{:else if rightHasFiles}{@render workspaceTools()}{/if}
+      {#if contextualTools && rightHasFiles}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen && visibleRightOrder.length > 0}
         canvasWidth={browserWorkspace || showBrowserSidePane ? BROWSER_COMFORT_MIN : undefined} reservedWidth={dockWidth}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
@@ -3726,7 +3730,7 @@
           label={layout.rightOpen ? 'Hide right sidebar' : 'Show right sidebar'}
           title={layout.rightOpen ? 'Hide right sidebar' : 'Show right sidebar'}
           aria-expanded={layout.rightOpen}
-          onclick={() => { layout.rightOpen = !layout.rightOpen }}>
+          onclick={() => { if (!visibleRightOrder.length) toggleChat(); else layout.rightOpen = !layout.rightOpen }}>
           {#if layout.rightOpen}<PanelRightClose size={15} strokeWidth={1.75} />{:else}<PanelRightOpen size={15} strokeWidth={1.75} />{/if}
         </IconButton>
       </div>
@@ -3788,7 +3792,7 @@
           data-detached={detached ? 'true' : undefined}
           title={detached ? railTooltip(item.id) + ' (detached window) · Click to focus · Shift+Click to dock back' : railTooltip(item.id) + ' · Shift+Click to stack'}
           aria-label={railAriaLabel(item.id)}
-          aria-pressed={layout.rightOpen && layout.rightActive === item.id}
+          aria-pressed={layout.rightOpen && visibleRightOrder.includes(item.id)}
           onclick={event => {
             if (detached) {
               focusOrDockDetached(item.id, event.shiftKey)
@@ -3818,7 +3822,12 @@
   {/snippet}
 
   {#snippet projectFiles()}
-    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { markUserNavigation(); mainDocumentClosed = false; studioView = null }}
+    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => {
+        markUserNavigation()
+        mainDocumentClosed = false
+        studioView = null
+        if (windowWidth <= 560 && layout.leftSlotVisible('files')) layout.setLeftOpen(false)
+      }}
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
       onopeninpanel={(doc, target) => void openFileInPanel(doc, target)}
@@ -3837,10 +3846,11 @@
       canvasOpen={isCanvas && !pluginTab && !studioView}
       {toolsOpen}
       onselect={value => { panel = value }}
-      onopenappearance={showAppearance}
-      ontogglesettings={toggleSettings}
-      onphone={openPhone}
-      ontoggleplugins={() => toggleStudio('plugins')}
+      ontogglepanel={toggleUtilityPanel}
+      onopenappearance={() => openFromControls(showAppearance)}
+      ontogglesettings={() => openFromControls(toggleSettings)}
+      onphone={() => openFromControls(openPhone)}
+      ontoggleplugins={() => openFromControls(() => toggleStudio('plugins'))}
       ontogglebrowser={toggleBrowserSidePane}
       oncanvasundo={() => canvasWorkspace?.undo()}
       oncanvasredo={() => canvasWorkspace?.redo()}
@@ -4044,7 +4054,7 @@
   {#if paletteOpen && commandPalette.component}
     <commandPalette.component open={paletteOpen} onclose={() => { paletteOpen = false }}
       onopenappearance={showAppearance}
-      onopenusage={() => layout.toggle('usage')}
+      onopenusage={() => toggleUtilityPanel('usage')}
       onopencontrols={() => layout.toggle('controls')}
       onopenplugins={openPlugins}
       onopendictionary={() => layout.open('dictionary')}
@@ -4097,7 +4107,7 @@
   /* Full-height docks, canvas and chat. */
   .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; block-size: 100%; }
   .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; overflow-y: hidden; }
-  .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: calc(100% - var(--appearance-rail-width, 40px)); }
+  .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: calc(100% - 2 * var(--appearance-rail-width, 40px)); }
   .chat-sidebar:not(.open) { display: none; }
   .document-header {
     flex: none;
@@ -4137,7 +4147,7 @@
   }
   @media print { .document-header { display: none; } }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
-  .right-rail {
+  :is(.left-rail, .right-rail) {
     position: relative;
     flex: none;
     z-index: var(--z-rail);
@@ -4148,18 +4158,28 @@
     scrollbar-width: none;
     inline-size: var(--appearance-rail-width, 40px);
     block-size: 100%;
-    gap: 6px;
+    gap: max(6px, var(--ui-row-gap));
     padding-block: 0 6px;
     background: var(--chrome);
     border: 0;
   }
-  .right-rail > .rail-header {
+  .left-rail { border-inline-end: 1px solid var(--line); }
+  .right-rail { border-inline-start: 1px solid var(--line); }
+  .left-rail :global(#controls-toggle) {
+    margin-block-start: auto;
+    position: sticky;
+    inset-block-end: 0;
+    font-size: var(--fs-12);
+  }
+  .left-rail :global(.action-label) { display: none; }
+  .left-rail :global(.labelled) { inline-size: 100%; padding-inline: 0; }
+  :is(.left-rail, .right-rail) > .rail-header {
     position: sticky;
     inset-block-start: 0;
     z-index: var(--z-sticky);
     margin-block-end: 3px;
   }
-  .right-rail :global(.rail-button) {
+  :is(.left-rail, .right-rail) :global(.rail-button) {
     position: relative;
     flex: none;
     display: grid;
@@ -4173,23 +4193,23 @@
     background: transparent;
     color: var(--muted);
   }
-  .right-rail :global(.rail-button:hover) { background: var(--hover); color: var(--ink); }
-  .right-rail :global(.rail-button:active) { background: var(--pressed); }
-  .right-rail :global(.rail-button[data-tone='danger']:where([aria-pressed='false'])) {
+  :is(.left-rail, .right-rail) :global(.rail-button:hover) { background: var(--hover); color: var(--ink); }
+  :is(.left-rail, .right-rail) :global(.rail-button:active) { background: var(--pressed); }
+  :is(.left-rail, .right-rail) :global(.rail-button[data-tone='danger']:where([aria-pressed='false'])) {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
-  .right-rail :global(.rail-button[data-tone='danger']:where([aria-pressed='false']):hover) {
+  :is(.left-rail, .right-rail) :global(.rail-button[data-tone='danger']:where([aria-pressed='false']):hover) {
     background: color-mix(in srgb, var(--danger) 20%, transparent);
   }
-  .right-rail :global(.rail-button[data-tone='accent']:where([aria-pressed='false'])) {
+  :is(.left-rail, .right-rail) :global(.rail-button[data-tone='accent']:where([aria-pressed='false'])) {
     color: var(--accent);
     background: var(--selection);
   }
-  .right-rail :global(.rail-button[data-tone='accent']:where([aria-pressed='false']):hover) {
+  :is(.left-rail, .right-rail) :global(.rail-button[data-tone='accent']:where([aria-pressed='false']):hover) {
     background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
   }
-  .right-rail :global(.rail-button.indicator-active svg) {
+  :is(.left-rail, .right-rail) :global(.rail-button.indicator-active svg) {
     animation: rail-indicator-pulse 1.8s ease-in-out infinite;
   }
   @keyframes rail-indicator-pulse {
@@ -4197,9 +4217,9 @@
     50% { opacity: 0.45; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .right-rail :global(.rail-button.indicator-active svg) { animation: none; }
+    :is(.left-rail, .right-rail) :global(.rail-button.indicator-active svg) { animation: none; }
   }
-  @media print { .right-rail { display: none; } }
+  @media print { :is(.left-rail, .right-rail) { display: none; } }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
 
   /* The canvas column holds the desk and the status strip. */
@@ -4363,7 +4383,7 @@
     min-block-size: 120px;
   }
   .dock-cell.not-first { margin-block-start: -1px; }
-  .dock-browser-cell {
+  .dock-extra-cell {
     position: relative;
     flex: 1 1 auto;
     min-inline-size: 0;
@@ -4374,23 +4394,11 @@
     background: var(--chrome);
     overflow: hidden;
   }
-  .left-extra-slot {
-    position: relative;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    inline-size: 360px;
-    block-size: 100%;
-    min-inline-size: 280px;
-    min-block-size: 0;
-    background: var(--chrome);
-    overflow: hidden;
-  }
-  .right-rail :global(.rail-button.detached) {
+  :is(.left-rail, .right-rail) :global(.rail-button.detached) {
     color: var(--accent);
     background: var(--accent-tint);
   }
-  .right-rail :global(.rail-button.detached:hover) {
+  :is(.left-rail, .right-rail) :global(.rail-button.detached:hover) {
     background: var(--selection);
   }
 

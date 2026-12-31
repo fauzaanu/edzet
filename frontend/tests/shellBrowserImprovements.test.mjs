@@ -293,7 +293,7 @@ test('main content area close buttons close Recorder plugin tabs and open files 
   assert.match(toolbarHtml, /data-main-close="browser"/)
   assert.match(toolbarHtml, /aria-label="Close"/)
 
-  // 3. Collapsed-Projects Masthead renders trailing X close button when onclosemain is provided
+  // 3. Closing Projects leaves the main close button in the document header
   layout.show('files', false)
   const mastheadHtml = render(Masthead, {
     props: {
@@ -304,10 +304,9 @@ test('main content area close buttons close Recorder plugin tabs and open files 
       onopen: () => {},
       onreview: () => {},
       onexported: () => {},
-      onclosemain: () => {},
     },
   }).body
-  assert.match(mastheadHtml, /data-main-close="masthead"/)
+  assert.doesNotMatch(mastheadHtml, /data-main-close|files-toggle|masthead-lead/)
 
   // 4. App.svelte wires close buttons on plugin tabs, document headers, and Browser + sets mainDocumentClosed guard
   const appSrc = read('../src/App.svelte')

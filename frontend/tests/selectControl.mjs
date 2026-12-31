@@ -160,7 +160,7 @@ test('Edzet comboboxes in Documents, Citations, Plugins and Settings', async t =
     await menu.getByRole('option', { name: 'This vault' }).click()
     await scope.getByText('This vault').waitFor()
     assert.deepEqual(await scope.boundingBox(), scopeBox)
-    await page.locator('#controls-toggle').click()
+    await page.locator('.left-rail #controls-toggle').click()
     await page.locator('#settings-toggle').click()
     const category = page.locator('.settings-view').getByRole('combobox', { name: 'Appearance category' })
     await category.click()

@@ -25,8 +25,6 @@
     MousePointer2,
     Paintbrush,
     PanelLeft,
-    PanelLeftOpen,
-    PanelRightOpen,
     Pencil,
     Plus,
     Puzzle,
@@ -42,7 +40,6 @@
     Tablet,
     Type,
     Undo2,
-    X,
   } from '@lucide/svelte'
   import { captureActiveTabToCanvas } from '../browser/captureToCanvas'
   import { browserFeature } from '../browser/feature.svelte'
@@ -52,13 +49,11 @@
   import CanvasOptionsPanel from '../canvas/CanvasOptionsPanel.svelte'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
-  import { phone } from '../stores/phone.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout, type LeftSlotId, type PanelId, type WorkspaceTool } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
   import DockPanel from './DockPanel.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
-  import PanelLayoutMenu from './PanelLayoutMenu.svelte'
   import { presence } from '../stores/presence.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import { errorMessage } from '../api/errors'
@@ -72,8 +67,6 @@
   import type { DocumentInput } from '../api/skills'
   import Modal from './Modal.svelte'
   import type { StudioViewId } from '../studioView'
-  import UpdateButton from '../updater/UpdateButton.svelte'
-  import { updates } from '../updater/updates.svelte'
   import { lazy } from '../lazy.svelte'
   import type { ToolPanel } from './ControlsPanel.svelte'
 
@@ -101,9 +94,6 @@
     ontoollayout,
     ontooldrag,
     ontooldragend,
-    fileLayoutOptions,
-    onfilelayout,
-    onclosemain,
   }: {
     /** Keep one owner for dialogs and tool state while the shell moves the rail. */
     shell?: Snippet<[Snippet, Snippet<[boolean?, (PanelId | 'tools')?]>, Snippet]>
@@ -134,9 +124,6 @@
     ontoollayout?: (action: string) => void
     ontooldrag?: (id: LeftSlotId, event: DragEvent) => void
     ontooldragend?: () => void
-    fileLayoutOptions?: readonly Choice<string>[]
-    onfilelayout?: (action: string) => void
-    onclosemain?: () => void
   } = $props()
 
   // Document tools step aside while a studio view fills the canvas.
@@ -150,18 +137,17 @@
   const browserHosted = $derived(
     !layout.isDetached('browser') && (
       layout.edgeZoneOf('browser') !== null ||
-      layout.leftExtras.includes('browser') ||
+      layout.leftSlotVisible('browser') ||
       (layout.rightOpen && layout.rightStack.includes('browser'))
     ),
   )
   const browserSideActive = $derived(
     browserFeature.enabled && (browserStore.sidePaneOpen || browserHosted) && !browserActive && !studioOpen,
   )
-  const docked = $derived(layout.visible('files'))
-  const onRight = $derived(layout.isRight('files'))
+  const onRight = $derived(layout.isRight('files') && layout.visible('files'))
   const toggleLabel = $derived(toolsExpanded ? 'Collapse workspace tools' : 'Expand workspace tools')
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
-  const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
+  const working = $derived(!layout.visible('files') && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
   const aiLocked = $derived(titleShown && presence.locking(editor.draft?.document.id).length > 0)
   const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || aiLocked)
   const restoreDisabled = $derived(studio.switching || editor.locked || aiLocked)
@@ -184,22 +170,6 @@
     const url = (browserStore.activeTab?.url ?? browserStore.activeTrailNode?.url ?? '').trim()
     return Boolean(url && url !== 'about:blank')
   })
-
-  const controlsOpen = $derived(layout.visible('controls'))
-  const controlsTitle = $derived.by(() => {
-    const parts = [t('controlsPanel')]
-    if (phone.state === 'connected') parts.push('Phone connected')
-    else if (phone.state === 'disconnected') parts.push('Phone offline')
-    if (updates.visible) parts.push('Update available')
-    return parts.join(' · ')
-  })
-
-  /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
-  async function showFiles() {
-    layout.show('files', true)
-    await tick()
-    document.getElementById('files-collapse')?.focus({ preventScroll: true })
-  }
 
   let skillDocument = $state<DocumentInput>()
   function saveAsSkill(close: () => void) {
@@ -240,28 +210,15 @@
     const vh = window.innerHeight
     const w = noticeEl.offsetWidth || 0
     const h = noticeEl.offsetHeight || 0
-    let top = docked ? rect.top + 8 : rect.bottom + 6
-    top = Math.max(8, Math.min(top, Math.max(8, vh - h - 8)))
-    if (docked && !onRight) {
-      const left = Math.max(8, Math.min(rect.right + 6, Math.max(8, vw - w - 8)))
-      noticeEl.style.left = `${left}px`
-      noticeEl.style.right = 'auto'
-    } else if (docked && onRight) {
-      const left = Math.max(8, Math.min(rect.left - w - 6, Math.max(8, vw - w - 8)))
-      noticeEl.style.left = `${left}px`
-      noticeEl.style.right = 'auto'
-    } else {
-      const right = Math.max(8, Math.min(vw - rect.right + 8, Math.max(8, vw - w - 8)))
-      noticeEl.style.right = `${right}px`
-      noticeEl.style.left = 'auto'
-    }
-    noticeEl.style.top = `${top}px`
+    const left = onRight ? rect.left - w - 6 : rect.right + 6
+    noticeEl.style.left = Math.max(8, Math.min(left, vw - w - 8)) + 'px'
+    noticeEl.style.top = Math.max(8, Math.min(rect.top + 8, vh - h - 8)) + 'px'
   }
 
   $effect(() => {
     const message = notice
     const el = noticeEl
-    void [docked, onRight, toolWidth]
+    void [onRight, toolWidth]
     if (!el || typeof el.showPopover !== 'function') return
     if (!message) {
       try { if (el.matches(':popover-open')) el.hidePopover() } catch { /* Already closed. */ }
@@ -507,7 +464,7 @@
       aria-label={t('export')} title={t('exportFormats')} disabled={studio.switching} data-tool="export"
       aria-expanded={layout.tool === 'export'} aria-controls={layout.tool === 'export' ? 'workspace-tool' : undefined}
       onclick={event => void selectTool('export', event.currentTarget)}>
-      <FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}
+      <FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else}<span class="action-label">{t('export')}</span>{/if}
     </Button>
   {/if}
 {/snippet}
@@ -944,34 +901,19 @@
 <svelte:window onkeydown={event => { printShortcut(event); dismissTool(event) }} />
 
 {#snippet toolbar()}
-<header class="masthead" class:docked class:expanded={docked && toolsExpanded} class:onRight
+<header class="masthead docked" class:expanded={toolsExpanded} class:onRight
   data-rail-context={browserActive ? 'browser' : canvasRailActive ? 'canvas' : 'document'}
-  bind:this={headerEl} style:inline-size={docked ? toolWidth + 'px' : undefined}>
-  {#if !docked}
-    <div class="masthead-lead">
-      <IconButton id="files-toggle" label="Show files" title="Show files (⌘\ / Ctrl+\)"
-        aria-expanded="false" onclick={() => void showFiles()}>
-        {#if onRight}
-          <PanelRightOpen size={16} strokeWidth={1.75} />
-        {:else}
-          <PanelLeftOpen size={16} strokeWidth={1.75} />
-        {/if}
-      </IconButton>
-    </div>
-    {@render fileHeading()}
-  {/if}
-  {#if docked}
-    <PanelFrame />
-    <div class="rail-header">
-      <IconButton class="rail-toggle" label={toggleLabel} title={toggleLabel}
-        aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
-        {#if toolsExpanded !== onRight}<ChevronsLeft size={16} strokeWidth={1.75} />{:else}<ChevronsRight size={16} strokeWidth={1.75} />{/if}
-      </IconButton>
-      {#if toolsExpanded}
-        <span class="rail-title">{browserActive ? 'Browser' : canvasRailActive ? 'Canvas' : 'Document'} tools</span>
-      {/if}
-    </div>
-  {/if}
+  bind:this={headerEl} style:inline-size={toolWidth + 'px'}>
+  <PanelFrame />
+  <div class="rail-header">
+    <IconButton class="rail-toggle" label={toggleLabel} title={toggleLabel}
+      aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
+      {#if toolsExpanded !== onRight}<ChevronsLeft size={16} strokeWidth={1.75} />{:else}<ChevronsRight size={16} strokeWidth={1.75} />{/if}
+    </IconButton>
+    {#if toolsExpanded}
+      <span class="rail-title">{browserActive ? 'Browser' : canvasRailActive ? 'Canvas' : 'Document'} tools</span>
+    {/if}
+  </div>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group context-tools">
       {#if browserActive}
@@ -1005,7 +947,7 @@
           </Button>
         {/if}
         {#each visibleButtons as button (button.key)}
-          {@const ButtonIcon = button.icon || docked ? resolvePluginIcon(button.icon || 'Puzzle') : null}
+          {@const ButtonIcon = resolvePluginIcon(button.icon || 'Puzzle')}
           {#if button.popover}
             <Button
               variant="ghost"
@@ -1033,39 +975,12 @@
             <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
           </Button>
         {/if}
-        {#if !toolsOpen}{@render historyMenu(docked)}{/if}
+        {#if !toolsOpen}{@render historyMenu(true)}{/if}
         {#if browserSideActive}
           <hr class="rail-divider" aria-hidden="true" />
           {@render browserRailTools()}
         {/if}
       {/if}
-    </div>
-    <div class="masthead-group workspace-shortcuts">
-      {#if !docked && fileLayoutOptions?.length && onfilelayout}
-        <PanelLayoutMenu label="File layout" options={fileLayoutOptions} onselect={onfilelayout} />
-      {/if}
-      {#if !docked && onclosemain}
-        <IconButton
-          size="sm"
-          label="Close"
-          title="Close"
-          data-main-close="masthead"
-          onclick={onclosemain}
-        >
-          <X size={14} strokeWidth={1.75} />
-        </IconButton>
-      {/if}
-      <UpdateButton {updates} />
-      <IconButton
-        id="controls-toggle"
-        label={t('controlsPanel')}
-        title={controlsTitle}
-        aria-pressed={controlsOpen}
-        onclick={() => layout.toggle('controls')}
-      >
-        <SlidersHorizontal size={16} strokeWidth={1.75} />
-        {#if docked}<span class="action-label">{t('controlsPanel')}</span>{/if}
-      </IconButton>
     </div>
   </nav>
   <div class="export-notice" class:error={exportFailed} bind:this={noticeEl} data-browser-cutout={notice ? '8' : undefined} popover="manual" dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
@@ -1128,7 +1043,6 @@
 {/snippet}
 
 <style>
-  .masthead:not(.docked) .masthead-actions { min-inline-size: 0; }
   /* Keep every docked vertical rail button (including Browser, Canvas, and plugin triggers) identically aligned
      despite the horizontal masthead container query in app.css. */
   .masthead.docked .masthead-group > :global(button.labelled:has(svg)),
@@ -1171,11 +1085,6 @@
     margin: 2px 0;
     border: 0;
     background: var(--line);
-  }
-  .masthead:not(.docked) .rail-divider {
-    inline-size: 1px;
-    block-size: 18px;
-    margin: 0 2px;
   }
   .masthead :global(.plugin-button) { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
   .masthead :global(.plugin-button svg) { flex: none; }

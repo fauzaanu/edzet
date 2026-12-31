@@ -60,7 +60,7 @@ test('docked chat stays inside viewport and escape guards respect open popovers'
   const exportToast = readFileSync(new URL('lib/components/ExportToast.svelte', src), 'utf8')
   const followToast = readFileSync(new URL('lib/ai/FollowToast.svelte', src), 'utf8')
   const status = readFileSync(new URL('lib/components/Status.svelte', src), 'utf8')
-  assert.match(app, /\.chat-sidebar \{[^}]*max-inline-size: calc\(100% - var\(--appearance-rail-width, 40px\)\);/)
+  assert.match(app, /\.chat-sidebar \{[^}]*max-inline-size: calc\(100% - 2 \* var\(--appearance-rail-width, 40px\)\);/)
   assert.doesNotMatch(app, /\.chat-sidebar\.overlay|\.chat-sidebar \{[^}]*position: absolute/)
   assert.match(app, /event\.key === 'Escape' && voice\.active && !document\.querySelector\('dialog:modal, :popover-open'\)/)
   assert.match(exportToast, /dialog:modal, :popover-open/)

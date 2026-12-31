@@ -78,7 +78,7 @@ export const layoutControls: AppearanceControl[] = [
   length('tools-width', 'Workspace tools width', 320, minToolWidth, maxPanelWidth, 'Layout'),
   length('files-width', 'Projects sidebar width', 244, minPanelWidth, maxPanelWidth, 'Layout'),
   length('chat-width', 'Chat and right sidebar width', 400, CHAT_MIN_WIDTH, maxSidebarWidth, 'Layout'),
-  length('rail-width', 'Right icon rail width', 40, 32, 96, 'Layout'),
+  length('rail-width', 'Side icon rail width', 40, 32, 96, 'Layout'),
   length('browser-width', 'Browser side pane width', DEFAULT_SIDE_PANE_WIDTH, MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH, 'Layout'),
   length('notes-width', 'Browser notes width', DEFAULT_COMMENTS_PANEL_WIDTH, MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH, 'Layout'),
   length('document-width', 'Document width', 816, 320, 3840, 'Document'),

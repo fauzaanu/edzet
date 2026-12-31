@@ -98,7 +98,7 @@ test('Contextual Left Tool Rail switches cleanly across Document, Canvas, and Br
   const docHtml = render(Masthead, { props: baseProps }).body
   assert.match(docHtml, /data-rail-context="document"/)
   assert.match(docHtml, /data-tool="export"/)
-  assert.match(docHtml, /id="controls-toggle"/)
+  assert.doesNotMatch(docHtml, /controls-toggle|files-toggle|usage-rail-toggle/)
   assert.doesNotMatch(docHtml, /data-canvas-tool=/)
   assert.doesNotMatch(docHtml, /data-browser-tool=/)
 
@@ -143,7 +143,7 @@ test('Contextual Left Tool Rail switches cleanly across Document, Canvas, and Br
     }
     assert.match(canvasHtml, /data-tool="canvas-options"/)
     assert.match(canvasHtml, /aria-label="Canvas objects"/)
-    assert.match(canvasHtml, /id="controls-toggle"/)
+    assert.doesNotMatch(canvasHtml, /controls-toggle|files-toggle|usage-rail-toggle/)
   } finally {
     canvasRail.unmount(token)
   }
@@ -175,7 +175,7 @@ test('Contextual Left Tool Rail switches cleanly across Document, Canvas, and Br
       assert.match(browserHtml, new RegExp(`data-browser-tool="${tool}"`), `Browser rail includes ${tool}`)
     }
     assert.doesNotMatch(browserHtml, /data-browser-tool="adblock"/, 'Browser rail must not include removed native adblock button')
-    assert.match(browserHtml, /id="controls-toggle"/)
+    assert.doesNotMatch(browserHtml, /controls-toggle|files-toggle|usage-rail-toggle/)
   } finally {
     unregisterBrowserTab()
   }
