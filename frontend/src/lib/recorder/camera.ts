@@ -47,21 +47,36 @@ export interface Card {
 export function cameraCards(canvas: CanvasSpec, frame: CameraKeyframe, srcW: number, srcH: number, outW: number, outH: number): Card[] {
   const vertical = canvas.aspectRatio === '9:16' && canvas.verticalFraming !== 'fit'
   const padX = outW * canvas.paddingPct, padY = outH * canvas.paddingPct
-  const w = outW - 2 * padX, h = outH - 2 * padY
+  const w = Math.max(16, outW - 2 * padX), h = Math.max(16, outH - 2 * padY)
   if (vertical && frame.splitTopRect && frame.splitBottomRect) {
     const gap = Math.max(12, Math.round(outH * .018))
     const ratio = canvas.splitRatio && canvas.splitRatio >= .3 && canvas.splitRatio <= .75 ? canvas.splitRatio : .58
     const top = Math.round((h - gap) * ratio), bottom = Math.max(16, h - gap - top)
-    function fill([x, y, rw, rh]: Rect, slot: number, lower: boolean): Card {
-      const width = Math.round(w), height = Math.round(slot)
-      const scale = Math.max(width / (rw * srcW), height / (rh * srcH))
-      const sw = width / scale / srcW, sh = height / scale / srcH
-      return {
-        x: Math.round(padX), y: outH - Math.round(lower ? padY : padY + bottom + gap) - height,
-        width, height, source: [x + (rw - sw) / 2, y + (rh - sh) * (lower ? 1 : .5), sw, sh],
-      }
+    // Contain-fit the top card centered in topSlot (matches edzet_composite_rounded_card aspectFill=NO, anchorBottom=NO).
+    const topSrc = frame.splitTopRect
+    const topCropW = topSrc[2] * srcW, topCropH = topSrc[3] * srcH
+    const topFit = Math.min(w / topCropW, top / topCropH)
+    const topW = Math.round(topCropW * topFit), topH = Math.round(topCropH * topFit)
+    const topCard: Card = {
+      x: Math.round(padX + (w - topW) / 2),
+      y: outH - Math.round(padY + bottom + gap + (top - topH) / 2) - topH,
+      width: topW,
+      height: topH,
+      source: topSrc,
     }
-    return [fill(frame.splitTopRect, top, false), fill(frame.splitBottomRect, bottom, true)]
+    // Aspect-fill and bottom-anchor the bottom card (matches aspectFill=YES, anchorBottom=YES).
+    const [bx, by, brw, brh] = frame.splitBottomRect
+    const botW = Math.round(w), botH = Math.round(bottom)
+    const botScale = Math.max(botW / (brw * srcW), botH / (brh * srcH))
+    const bsw = botW / botScale / srcW, bsh = botH / botScale / srcH
+    const bottomCard: Card = {
+      x: Math.round(padX),
+      y: outH - Math.round(padY) - botH,
+      width: botW,
+      height: botH,
+      source: [bx + (brw - bsw) / 2, by + (brh - bsh), bsw, bsh],
+    }
+    return [topCard, bottomCard]
   }
   let source: Rect = [0, 0, 1, 1]
   if (vertical && frame.cropRect) source = frame.cropRect

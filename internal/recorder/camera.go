@@ -762,9 +762,14 @@ func rectSliceForPane(pane string, rects map[string][4]float64) []float64 {
 	return []float64{0, 0, 1, 1}
 }
 
-// computePaneCropRect calculates a clean normalized [x, y, w, h] crop rectangle
-// for framing a single pane in 9:16 portrait video without bleeding into neighbors.
-func computePaneCropRect(pane string, rects map[string][4]float64, focusX, focusY, srcW, srcH float64) []float64 {
+// computePaneCropRect returns the full normalized [x, y, w, h] bounds of the
+// target pane for 9:16 portrait video without bleeding into neighboring panes.
+// Wide/landscape panes (such as workspace/browser) keep their full width and
+// height so contain-fit rendering shows 100% of the browser UI and text boxes
+// with zero horizontal clipping and no cursor-driven horizontal jitter, while
+// naturally portrait panes (chat, extension, projects) morph tall to fill the
+// 9:16 card uncropped.
+func computePaneCropRect(pane string, rects map[string][4]float64, _, _, srcW, srcH float64) []float64 {
 	r := rectSliceForPane(pane, rects)
 	rx, ry, rw, rh := r[0], r[1], r[2], r[3]
 	if srcW <= 0 || srcH <= 0 {
@@ -777,37 +782,7 @@ func computePaneCropRect(pane string, rects map[string][4]float64, focusX, focus
 		return []float64{0, 0, 1, 1}
 	}
 
-	paneAR := panePxW / panePxH
-	targetAR := cameraTargetAR9x16
-
-	// Portrait/tall panes (chat, extension, projects) closely match 9:16:
-	// keep the full pane width and full height (or gently trim vertical if ultra-narrow).
-	if paneAR <= targetAR*1.15 {
-		cropW := rw
-		cropH := rh
-		cropX := rx
-		cropY := ry
-		if paneAR < targetAR*0.55 {
-			// Very narrow sidebar: crop vertically to ~targetAR*0.72 centered around focusY so text stays legible.
-			desiredH := clampFloat((cropW*srcW/(targetAR*0.72))/srcH, 0.35, rh)
-			cropH = desiredH
-			fy := clampFloat(focusY, ry, ry+rh)
-			cropY = clampFloat(fy-cropH*0.5, ry, ry+rh-cropH)
-		}
-		return normalizeCropSlice([]float64{cropX, cropY, cropW, cropH})
-	}
-
-	// Wide/landscape panes (e.g. workspace): frame a crisp 9:16 viewport inside the pane
-	// centered smoothly on the active interaction point without bleeding outside the pane.
-	cropH := rh
-	cropW := math.Min(rw, (cropH*srcH*targetAR)/srcW)
-	if cropW < 0.15 {
-		cropW = math.Min(rw, 0.15)
-	}
-	fx := clampFloat(focusX, rx, rx+rw)
-	cropX := clampFloat(fx-cropW*0.5, rx, rx+rw-cropW)
-	cropY := ry
-	return normalizeCropSlice([]float64{cropX, cropY, cropW, cropH})
+	return normalizeCropSlice([]float64{rx, ry, rw, rh})
 }
 
 func keyframeFromCropRect(tMs int64, crop []float64, pane string, easeMs int64, srcW, srcH float64) CameraKeyframe {

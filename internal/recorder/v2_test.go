@@ -343,6 +343,13 @@ func TestCameraPaneDirectorHysteresisOverridesAndSplitStack(t *testing.T) {
 	}
 	if st := EvalCameraState(kfs, 7500); st.Pane != "workspace" {
 		t.Fatalf("expected workspace pane at 7500ms, got %+v", st)
+	} else {
+		wantWS := layout["workspace"]
+		for i := range 4 {
+			if math.Abs(st.CropRect[i]-wantWS[i]) > 1e-4 {
+				t.Fatalf("expected full workspace CropRect %v, got %v", wantWS, st.CropRect)
+			}
+		}
 	}
 
 	// Segment PaneOverride forces "full" during [8000..10000].
@@ -766,4 +773,56 @@ func TestCompileEDLAndStartExportPaneOverrideUsesRecordedLayoutRects(t *testing.
 	if profBal.CRF != 23 || profStd.CRF != 23 {
 		t.Fatalf("expected balanced (%d) and standard (%d) to both resolve to CRF 23", profBal.CRF, profStd.CRF)
 	}
+}
+
+func TestCameraPaneDirectorFullWorkspaceAndPortraitPanes(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_fullws",
+		DurationMediaMs: 10000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	layout := map[string][4]float64{
+		"projects":  {0.00, 0.00, 0.14, 1.00},
+		"workspace": {0.14, 0.00, 0.60, 1.00},
+		"extension": {0.58, 0.00, 0.16, 1.00},
+		"chat":      {0.74, 0.00, 0.26, 1.00},
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 0, Type: "layout_rects", LayoutRects: layout},
+		{Seq: 2, TMs: 100, Type: "click", Pane: "workspace", X: ptrFloat(0.20), Y: ptrFloat(0.30)},
+		// Cursor traverses across the entire wide workspace: must stay rock-steady without horizontal panning.
+		{Seq: 3, TMs: 500, Type: "cursor", Pane: "workspace", X: ptrFloat(0.45), Y: ptrFloat(0.50)},
+		{Seq: 4, TMs: 900, Type: "cursor", Pane: "workspace", X: ptrFloat(0.70), Y: ptrFloat(0.70)},
+		// Explicit switch to chat -> full chat rect.
+		{Seq: 5, TMs: 2500, Type: "typing_start", Pane: "chat", X: ptrFloat(0.85), Y: ptrFloat(0.88)},
+		// Explicit switch to narrow extension -> full extension rect without vertical clipping.
+		{Seq: 6, TMs: 5500, Type: "click", Pane: "extension", X: ptrFloat(0.66), Y: ptrFloat(0.20)},
+	}
+	canvas := CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingPaneDirector,
+		DirectorHoldMs:  1500,
+	}
+
+	kfs := GenerateCameraWithCanvas(meta, markers, canvas, nil)
+	if len(kfs) != 3 {
+		t.Fatalf("expected exactly 3 rock-steady keyframes (workspace, chat, extension), got %d: %+v", len(kfs), kfs)
+	}
+
+	checkRect := func(name string, got []float64, want [4]float64) {
+		t.Helper()
+		if len(got) != 4 {
+			t.Fatalf("%s: expected 4-element CropRect, got %v", name, got)
+		}
+		for i := range 4 {
+			if math.Abs(got[i]-want[i]) > 1e-4 {
+				t.Fatalf("%s: expected full pane CropRect %v, got %v", name, want, got)
+			}
+		}
+	}
+
+	checkRect("workspace", EvalCameraState(kfs, 1000).CropRect, layout["workspace"])
+	checkRect("chat", EvalCameraState(kfs, 3200).CropRect, layout["chat"])
+	checkRect("extension", EvalCameraState(kfs, 6200).CropRect, layout["extension"])
 }

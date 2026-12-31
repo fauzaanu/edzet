@@ -326,19 +326,33 @@ test('Recorder v2 eases pane crops from the destination timestamp and switches c
   assert.deepEqual(split.splitBottomRect, [.703125, 0, .28125, 1])
 })
 
-test('Recorder v2 fits director crops, centers the upper split and anchors the lower split to the bottom', async () => {
+test('Recorder v2 contain-fits director crops and upper split full width while bottom-anchoring the lower split', async () => {
   const { cameraCards } = await server.ssrLoadModule('/src/lib/recorder/camera.ts')
   const canvas = { aspectRatio: '9:16', verticalFraming: 'pane-director', paddingPct: .05 }
-  const cropRect = [.75, 0, .25, 1]
-  const [single] = cameraCards(canvas, { cropRect }, 1920, 1080, 1080, 1920)
-  assert.deepEqual(single, { x: 156, y: 96, width: 768, height: 1728, source: cropRect })
-  const [top, bottom] = cameraCards(canvas, { splitTopRect: [0, 0, .75, 1], splitBottomRect: cropRect }, 1920, 1080, 1080, 1920)
-  assert.equal(top.height, Math.round((1728 - 35) * .58))
-  assert.equal(bottom.y - top.y - top.height, 35)
-  assert.equal(top.source[0] * 2 + top.source[2], .75)
+  const chatRect = [.75, 0, .25, 1]
+  const workspaceRect = [.15, 0, .60, 1]
+
+  // Portrait chat pane fills vertical height uncropped.
+  const [chatCard] = cameraCards(canvas, { cropRect: chatRect }, 1920, 1080, 1080, 1920)
+  assert.deepEqual(chatCard, { x: 156, y: 96, width: 768, height: 1728, source: chatRect })
+
+  // Wide browser/workspace pane contain-fits 100% of its width inside 9:16 with zero horizontal cropping.
+  const [wsCard] = cameraCards(canvas, { cropRect: workspaceRect }, 1920, 1080, 1080, 1920)
+  assert.deepEqual(wsCard, { x: 54, y: 504, width: 972, height: 911, source: workspaceRect })
+
+  // Split Stack: top card contain-fits full workspace width centered in topSlot (matching engine_darwin.m aspectFill=NO);
+  // bottom card aspect-fills and anchors to bottom composer edge (matching engine_darwin.m aspectFill=YES, anchorBottom=YES).
+  const splitTopRect = [0, 0, .75, 1]
+  const [top, bottom] = cameraCards(canvas, { splitTopRect, splitBottomRect: chatRect }, 1920, 1080, 1080, 1920)
+  assert.deepEqual(top, { x: 54, y: 222, width: 972, height: 729, source: splitTopRect })
+  assert.equal(bottom.x, 54)
+  assert.equal(bottom.width, 972)
+  assert.equal(bottom.height, 711)
+  assert.equal(bottom.y, 1113)
+  assert.ok(bottom.y - (top.y + top.height) >= 35, 'top card must sit cleanly above the split gap')
   assert.equal(bottom.source[1] + bottom.source[3], 1)
   assert.equal(bottom.source[0], .75)
-  assert.deepEqual(cameraCards({ ...canvas, verticalFraming: 'fit' }, { cropRect }, 1920, 1080, 1080, 1920)[0].source, [0, 0, 1, 1])
+  assert.deepEqual(cameraCards({ ...canvas, verticalFraming: 'fit' }, { cropRect: chatRect }, 1920, 1080, 1080, 1920)[0].source, [0, 0, 1, 1])
 })
 
 test('Recorder v2 rules preserve preset thresholds, hard cuts, scope and visual static preference', async () => {

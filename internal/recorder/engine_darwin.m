@@ -1935,7 +1935,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                             CGRect topSlot = CGRectMake(padX, padY + botH + gap, availW, topH);
                             composite = edzet_composite_rounded_card(
                                 srcImg, srcExt, splitTop, topSlot,
-                                YES, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                                NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
                             composite = edzet_composite_rounded_card(
                                 srcImg, srcExt, splitBot, botSlot,
                                 YES, YES, cornerRadius, shadowStyle, outW, outH, composite);
