@@ -1754,33 +1754,13 @@ footer .credit a {
   border-top: 1px solid var(--line);
   padding-block: var(--space);
 }
-#workspace-title, .workspace-nav { margin-inline: clamp(16px, 2.5vw, 48px); }
-.workspace-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 24px;
-}
-.workspace-nav button {
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  padding: 9px clamp(12px, 1.15vw, 18px);
-  font: 530 .875rem/1.3 var(--sans);
-  background: rgb(255 255 255 / .44);
-  transition: background-color .18s, color .18s, border-color .18s;
-}
-.workspace-nav button:is(:hover, :focus-visible) { background: #e3efe7; }
-.workspace-nav button[aria-pressed="true"] {
-  border-color: var(--btn-bg);
-  background: var(--btn-bg);
-  color: white;
-}
+#workspace-title { margin-inline: clamp(16px, 2.5vw, 48px); }
 .gallery {
   --columns: 1;
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   gap: 0;
-  margin-top: 26px;
+  margin-top: 28px;
   border-top: 1px solid var(--line);
   border-left: 1px solid var(--line);
   background:
@@ -1789,10 +1769,7 @@ footer .credit a {
     radial-gradient(ellipse 80% 42% at 63% 95%, #92dccd85, transparent), #edf4ee;
   box-shadow: 0 16px 44px -24px #16473935;
 }
-/* With a filter, let the remaining tiles share each row equally. */
-.gallery[data-filter] { display: flex; flex-wrap: wrap; }
 .gallery article {
-  flex: 1 0 calc(100% / var(--columns));
   min-width: 0;
   border-right: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -1835,15 +1812,8 @@ footer .credit a {
   border-top: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .85);
 }
-.tile-copy span {
-  display: block;
-  font: 620 .65rem/1.35 var(--sans);
-  color: #477062;
-  text-transform: uppercase;
-  letter-spacing: .105em;
-}
 .tile-copy h4 {
-  margin: 5px 0 7px;
+  margin: 0 0 7px;
   font: 600 clamp(1.15rem, 1.5vw, 1.32rem)/1.18 var(--sans);
   letter-spacing: -.035em;
 }
@@ -1863,32 +1833,20 @@ footer .credit a {
 
 @media (min-width: 580px) {
   .gallery { --columns: 2; }
-  .gallery:not([data-filter]) #canvas { grid-column: span 2; }
-  .gallery:not([data-filter]) #canvas img {
+  .gallery #canvas { grid-column: span 2; }
+  .gallery #canvas img {
     aspect-ratio: 32 / 11;
     object-position: center 38%;
   }
-  .gallery[data-filter="canvas"] #canvas {
-    display: grid;
-    grid-template-columns: 3fr 2fr;
-    align-items: center;
-  }
-  .gallery[data-filter="canvas"] .tile-copy { border: 0; box-shadow: none; padding: 8%; }
 }
 @media (min-width: 900px) {
   .gallery { --columns: 3; }
-  .gallery[data-filter="ai"] { --columns: 2; }
 }
 @media (min-width: 1240px) {
-  .gallery, .gallery[data-filter="ai"] { --columns: 4; }
-  .gallery[data-filter="workspace"] { --columns: 3; }
-}
-@media (max-width: 959px) {
-  .workspace-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
-  .workspace-nav button { font-size: clamp(.75rem, 3.4vw, .875rem); padding-inline: 2px; }
+  .gallery { --columns: 4; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace-nav button, .gallery article, .gallery .example::after { transition: none; }
+  .gallery article, .gallery .example::after { transition: none; }
 }
 .landing .ai-first {
   --field-mask: linear-gradient(90deg, #0002, #0003 43%, #000 60%);
