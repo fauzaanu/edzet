@@ -12,10 +12,10 @@ import {
 } from '../src/lib/editor/inlineActions.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const languages = [{ name: 'English', native: 'English' }, { name: 'Dhivehi', native: 'ދިވެހި' }, { name: 'French', native: 'Français' }]
+const languages = [{ id: 'en', name: 'English', native: 'English' }, { id: 'dv', name: 'Dhivehi', native: 'ދިވެހި' }, { id: 'fr', name: 'French', native: 'Français' }]
 const blocks = [{ token: 'h1', label: 'Heading 1' }, { token: 'table', label: 'Table' }, { token: 'word-count', label: 'Word count' }]
 const options = (overrides = {}) => actionOptions({
-  query: '', kind: 'paragraph', text: 'The ferry leaves at seven.', last: null, design: false, image: true, languages, blocks, ...overrides,
+  query: '', kind: 'paragraph', text: 'The ferry leaves at seven.', last: null, design: false, image: true, dhivehiEnabled: true, languages, blocks, ...overrides,
 })
 const ids = list => list.map(option => option.id)
 
@@ -56,6 +56,15 @@ test('the ask line filters actions and takes a free instruction', () => {
   assert.deepEqual(ids(free), ['ask', 'insert'])
   assert.equal(free[0].instruction, 'make it shorter')
   assert.equal(free[0].hint, '“make it shorter”')
+})
+
+test('without the Dhivehi plugin Translate offers a language choice and keeps explicit languages available', () => {
+  const translate = options({ dhivehiEnabled: false }).find(option => option.id === 'translate')
+  assert.equal(translate.language, '')
+  assert.equal(translate.hint, 'Choose a language')
+  assert.deepEqual(options({ dhivehiEnabled: false, query: 'to ' }).filter(item => item.language).map(item => item.language),
+    ['English', 'French'])
+  assert.equal(options({ dhivehiEnabled: false, query: 'to Dhivehi' }).find(item => item.language)?.language, 'Dhivehi')
 })
 
 test('translation defaults to the other language and accepts a named one', () => {

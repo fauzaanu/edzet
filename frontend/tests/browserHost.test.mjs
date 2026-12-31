@@ -619,8 +619,8 @@ test('DOC -> WEB -> same DOC -> same WEB round-trip exits and re-enters Browser 
 
 test('Settings deep links select the requested core section and render its controls inline', () => {
   for (const [section, expected] of [
-    ['appearance', /Search all controls[^]*Writing canvas/],
-    ['editor', /Dhivehi font[^]*English font[^]*lang="dv"/],
+    ['appearance', /Search all controls[^]*Writing canvas[^]*English font/],
+    ['editor', /English font[^]*The quick brown fox/],
     ['runtimes', /Refresh runtime status/],
     ['skills', /New Skill/],
     ['media', /Import media files/],
@@ -630,6 +630,7 @@ test('Settings deep links select the requested core section and render its contr
     const { body } = render(Settings, { props: { section, onclose() {} } })
     assert.match(body, new RegExp('-tab-' + section + '"[^>]+aria-selected="true"'))
     assert.match(body, expected, section)
+    if (section === 'appearance' || section === 'editor') assert.doesNotMatch(body, /Dhivehi font|lang="dv"/)
     assert.doesNotMatch(body, /<dialog\b|aria-modal="true"/)
   }
 })

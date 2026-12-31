@@ -1,3 +1,4 @@
+import { isDhivehiPanelKey } from '../dhivehi/panel'
 import { CHAT_MIN_WIDTH } from '../ai/chatLayout'
 import type { AppearanceControl } from './tokens'
 
@@ -28,6 +29,8 @@ function length(
 // a digest of the original dock ID so punctuation and word boundaries survive
 // slugging (e.g. "a-b:c" and "a:b-c" are independent panels).
 export function pluginWidthId(id: string) {
+  // Retain existing users' width override when the built-in dictionary becomes a plugin.
+  if (isDhivehiPanelKey(id)) return 'plugin-dock-dictionary-width'
   let hash = 2166136261
   for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619)
   const name = id.slice('plugin:'.length).replace(/[^a-z0-9-]/g, '-').slice(0, 129)
@@ -35,6 +38,7 @@ export function pluginWidthId(id: string) {
 }
 
 export function pluginWidthControl(id: string) {
+  if (isDhivehiPanelKey(id)) return length(pluginWidthId(id), 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth)
   const name = id.slice('plugin:'.length).replaceAll(':', ' · ').replace(/[-_]/g, ' ')
   return length(pluginWidthId(id), 'Left dock width · ' + name, 264, minPanelWidth, maxPanelWidth)
 }
@@ -50,7 +54,7 @@ export function fileWidthControl(id: string) {
   return length(fileWidthId(id), 'Left docked file width', 360, minPanelWidth, maxPanelWidth)
 }
 
-export type BuiltinDockWidthPanelId = 'outline' | 'dictionary' | 'citations' | 'usage' | 'controls'
+export type BuiltinDockWidthPanelId = 'outline' | 'citations' | 'usage' | 'controls'
 
 export function builtinDockWidthId(id: BuiltinDockWidthPanelId) {
   return `plugin-dock-${id}-width`
@@ -66,10 +70,7 @@ export function builtinDockWidthControl(id: BuiltinDockWidthPanelId) {
   if (id === 'usage') {
     return length(builtinDockWidthId('usage'), 'Left docked usage width', 280, minPanelWidth, maxPanelWidth)
   }
-  if (id === 'controls') {
-    return length(builtinDockWidthId('controls'), 'Left docked controls width', 268, minPanelWidth, maxPanelWidth)
-  }
-  return length(builtinDockWidthId('dictionary'), 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth)
+  return length(builtinDockWidthId('controls'), 'Left docked controls width', 268, minPanelWidth, maxPanelWidth)
 }
 
 // Store preferred sizes. A narrow workspace may temporarily fit them to the

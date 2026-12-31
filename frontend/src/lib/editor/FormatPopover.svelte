@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { overlayBounds } from '../ui/overlayBounds'
   import { winTitleBarHeight } from '../core/winChrome'
   import { Button, ColorInput, Input, Select, Switch } from '../ui'
@@ -387,15 +388,17 @@
 
       <section class="group" aria-label="Text">
         <div class="row">
-          <span class="row-label">Dhivehi font</span>
-          <FontPicker label="Dhivehi font" value={text('dvFont')} {fonts} loading={fontsLoading} filter="thaana" automaticLabel="Automatic"
-            {disabled} onopen={onOpenFonts} onchange={value => onApply({ dvFont: value || null })} />
-        </div>
-        <div class="row">
           <span class="row-label">English font</span>
           <FontPicker label="English font" value={text('enFont')} {fonts} loading={fontsLoading} filter="latin" automaticLabel="Automatic"
             {disabled} onopen={onOpenFonts} onchange={value => onApply({ enFont: value || null })} />
         </div>
+        {#if dhivehiFeature.enabled}
+          <div class="row">
+            <span class="row-label">Dhivehi font</span>
+            <FontPicker label="Dhivehi font" value={text('dvFont')} {fonts} loading={fontsLoading} filter="thaana" automaticLabel="Automatic"
+              {disabled} onopen={onOpenFonts} onchange={value => onApply({ dvFont: value || null })} />
+          </div>
+        {/if}
         <div class="row">
           <label class="row-label" for={id + '-size'}>Size</label>
           <div class="inline">

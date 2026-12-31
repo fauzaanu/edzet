@@ -20,7 +20,7 @@ export interface SheetStarter {
 
 export const SHEET_STARTERS: SheetStarter[] = [
   { id: 'blank', name: 'Blank sheet', hint: 'Create an empty spreadsheet', title: 'Untitled spreadsheet', blank: true },
-  { id: 'rtl', name: 'Right to left', hint: 'Create an empty sheet with column A on the right, for Dhivehi', title: 'Untitled spreadsheet', rtl: true, rows: [] },
+  { id: 'rtl', name: 'Right to left', hint: 'Create an empty sheet with column A on the right', title: 'Untitled spreadsheet', rtl: true, rows: [] },
   {
     id: 'budget', name: 'Budget', hint: 'Create a budget with planned and actual amounts and totals', title: 'Budget', sheetName: 'Budget',
     rows: [

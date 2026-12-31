@@ -6,7 +6,6 @@
   import {
     Activity,
     BookMarked,
-    BookOpen,
     Command,
     FileCog,
     FolderOpen,
@@ -26,6 +25,7 @@
   } from '@lucide/svelte'
   import { Badge, ListRow } from '../ui'
   import { browserFeature } from '../browser/feature.svelte'
+  import { dhivehiFeature, isDhivehiPanelKey } from '../dhivehi/feature.svelte'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import { t } from '../i18n.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
@@ -213,15 +213,6 @@
         <span class="row-label">{t('citationsPanel')}</span>
       </ListRow>
 
-      <ListRow
-        density="compact"
-        aria-pressed={layout.visible('dictionary')}
-        onclick={() => layout.toggle('dictionary')}
-      >
-        <BookOpen size={15} strokeWidth={1.75} />
-        <span class="row-label">{t('dhivehiDictionary')}</span>
-      </ListRow>
-
       {#if outline}
         <ListRow
           id="outline-toggle"
@@ -234,7 +225,7 @@
         </ListRow>
       {/if}
 
-      {#each plugins.panels as panel (panel.key)}
+      {#each plugins.panels.filter(panel => !isDhivehiPanelKey(panel.key) || dhivehiFeature.enabled) as panel (panel.key)}
         {@const Icon = resolvePluginIcon(panel.icon, 'PanelRight')}
         <ListRow
           density="compact"

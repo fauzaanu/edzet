@@ -1,6 +1,6 @@
 ---
 name: writing-styles
-description: Dhivehi registers (highest, formal, ordinary, literary) and writing tone.
+description: Writing tone, voice, and register guidance, including Dhivehi registers (highest, formal, ordinary, literary).
 ---
 
 Dhivehi registers:

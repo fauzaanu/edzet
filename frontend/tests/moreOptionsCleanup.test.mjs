@@ -43,6 +43,8 @@ after(() => server?.close())
 beforeEach(() => {
   for (const panel of layout.active.filter(panel => panel.id.startsWith('plugin:'))) layout.unregister(panel.id)
   plugins.panels = []
+  plugins.commands = []
+  plugins.list = []
   layout.setComfortable(false)
 })
 
@@ -60,9 +62,9 @@ test('ControlsPanel renders built-in Panels, Workspace & Devices, and omits Temp
   assert.match(body, /Usage/)
   assert.match(body, /Chat/)
   assert.match(body, /Citations/)
-  assert.match(body, /Dhivehi Dictionary/)
+  assert.doesNotMatch(body, /Dhivehi Dictionary/)
   assert.match(body, /Read Aloud/)
-  assert.match(body, /Notes Panel/)
+  assert.match(body, /Read Aloud[^]*Notes Panel/)
   assert.match(body, /Appearance/)
   assert.match(body, /Settings/)
   assert.match(body, /Phone/)
@@ -81,7 +83,8 @@ test('ControlsPanel toggles Outline row only when active document supports outli
 
   const withOutline = render(ControlsPanel, { props: { onselect: () => {}, outline: true } }).body
   assert.match(withOutline, /outline-toggle/)
-  assert.match(withOutline, /Outline/)
+  assert.match(withOutline, /Citations[^]*Outline/)
+  assert.doesNotMatch(withOutline, /Dhivehi Dictionary/)
 })
 
 test('layout.setComfortable and toggleComfortable persist preference and AppearanceBasics renders Content width', () => {
@@ -155,4 +158,64 @@ test('DocumentTree, Masthead, CommandPalette, and App wire Templates into the Do
   assert.match(app, /<EmptyCanvas mode=\{workspaceMode\.core\} oncreated=\{\(\) => void created\(\)\} ontemplates=\{\(\) => \{ panel = 'templates' \}\} \/>/)
   assert.match(app, /<DocumentTree [^]*?ontemplates=\{\(\) => \{ panel = 'templates' \}\}/)
   assert.match(app, /onopentemplates=\{studio\.project \? \(\) => \{ panel = 'templates' \} : undefined\}/)
+})
+
+test('Dhivehi chrome follows plugin registration, including disable during unload', async () => {
+  const { DHIVEHI_PLUGIN_ID, DHIVEHI_PANEL_KEY: key, dhivehiFeature, isDhivehiPanelKey } =
+    await server.ssrLoadModule('/src/lib/dhivehi/feature.svelte.ts')
+  const { default: CommandPalette } = await server.ssrLoadModule('/src/lib/components/CommandPalette.svelte')
+  const controls = () => render(ControlsPanel).body
+  const writing = () => render(AppearanceBasics, { props: { writing: true } }).body
+  const commands = () => render(CommandPalette, { props: { open: true, onclose() {} } }).body
+  assert.equal(DHIVEHI_PLUGIN_ID, 'dhivehi-thaana')
+  assert.equal(isDhivehiPanelKey('plugin:dhivehi-thaana:dictionary'), true)
+  assert.equal(isDhivehiPanelKey('dictionary'), false)
+  assert.equal(dhivehiFeature.enabled, false)
+  assert.doesNotMatch(controls() + commands() + writing(), /Dhivehi Dictionary|Dhivehi font/)
+  assert.equal(layout.railPanels.some(panel => panel.id === key), false)
+
+  const plugin = { id: DHIVEHI_PLUGIN_ID, enabled: true }
+  plugins.list = [{ ...plugin, error: 'Unavailable' }]
+  assert.equal(dhivehiFeature.enabled, false)
+  plugins.list = [plugin]
+  assert.equal(dhivehiFeature.enabled, true)
+  const panel = { key, dockId: key, pluginId: plugin.id, title: 'Dhivehi Dictionary', icon: 'BookOpen' }
+  plugins.panels = [panel]
+  plugins.commands = [{ key: plugin.id + ':cmd:open-dictionary', pluginId: plugin.id,
+    name: 'Open Dhivehi Dictionary', category: 'Dhivehi', description: 'Search Radheef' }]
+  layout.register(key, 'right', false)
+  assert.equal(dhivehiFeature.panel, panel)
+  assert.equal(controls().match(/Dhivehi Dictionary/g)?.length, 1)
+  assert.match(commands(), /Open Dhivehi Dictionary/)
+  assert.match(writing(), /English font[^]*Dhivehi font/)
+  assert.equal(layout.railPanels.some(item => item.id === key), true)
+  layout.open(key)
+  assert.equal(layout.visible(key), true)
+  const { default: DictionaryPanel } = await server.ssrLoadModule('/src/lib/components/DictionaryPanel.svelte')
+  assert.match(render(DictionaryPanel).body, /Dhivehi language tools/)
+  plugins.list = [{ ...plugin, enabled: false }]
+  assert.equal(dhivehiFeature.panel, undefined)
+  assert.doesNotMatch(controls() + commands() + writing(), /Dhivehi Dictionary|Dhivehi font/)
+  layout.unregister(key)
+  assert.equal(layout.railPanels.some(item => item.id === key), false)
+  assert.deepEqual(layout.rightStack, ['chat'])
+})
+
+test('disabled language tools skip automatic checks and download notifications', async () => {
+  const { createDhivehiStore } = await server.ssrLoadModule('/src/lib/stores/dhivehi.svelte.ts')
+  const { dhivehiFeature } = await server.ssrLoadModule('/src/lib/dhivehi/feature.svelte.ts')
+  let progress
+  let calls = 0
+  const store = createDhivehiStore({
+    onDhivehiProgress(listener) { progress = listener; return () => {} },
+    async getStatus() { calls++ },
+    async checkText() { calls++; return { issues: [] } },
+  }, () => dhivehiFeature.enabled)
+  await store.checkDocument('ދިވެހި')
+  progress({ stage: 'completed' })
+  assert.equal(calls, 0)
+  plugins.list = [{ id: 'dhivehi-thaana', enabled: true }]
+  await store.checkDocument('ދިވެހި')
+  assert.equal(calls, 1)
+  store.destroy()
 })

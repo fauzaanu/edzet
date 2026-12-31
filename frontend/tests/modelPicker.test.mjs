@@ -156,11 +156,11 @@ test('resolves the writer picks from dhivehiFit, ready providers and quota left'
   const all = new Set(['antigravity', 'codex', 'claude', 'openrouter'])
   const key = pick => pick.entry ? `${pick.id}=${pick.entry.harness}:${pick.entry.baseId}` : `${pick.id}?${pick.needs.join('|')}`
 
-  // Best Dhivehi is Gemini Hydrogen at Low; Cheapest good is Claude Haiku.
+  // Best overall is Gemini Hydrogen at Low; Cheapest good is Claude Haiku.
   const picks = picker.writerPicks(byHarness, { availableHarnesses: all })
   assert.deepEqual(picks.map(key), ['best=antigravity:gemini-4-hydrogen', 'cheapest=claude:haiku'])
   assert.equal(picks[0].level, 'low')
-  assert.equal(picks[0].title, 'Best Dhivehi')
+  assert.equal(picks[0].title, 'Best overall')
   assert.equal(picks[1].level, undefined)
 
   // A provider that is nearly out of quota hands the pick to the next one that offers it.
@@ -229,11 +229,14 @@ test('lays the picker out as picks, pinned and every provider, with every model 
   // A writer can search by what they want, not only by name.
   const dhivehi = picker.pickerSections(byHarness, { ...options, query: 'dhivehi' })
   assert.deepEqual(dhivehi.map(section => [section.id, ids(section)]), [
-    ['picks', ['best']],
+    ['picks', ['best', 'cheapest']],
     ['antigravity', ['gemini-4-neon', 'gemini-4-hydrogen']],
     ['claude', ['opus', 'sonnet', 'haiku']],
     ['openrouter', ['google/gemini-4-hydrogen', 'anthropic/claude-haiku-5-5']],
   ])
+  for (const query of ['thaana', 'ދިވެހި', 'ތާނަ']) {
+    assert.deepEqual(picker.pickerSections(byHarness, { ...options, query }), dhivehi)
+  }
   const cheap = picker.pickerSections(byHarness, { ...options, query: 'cheap' })
   assert.deepEqual(cheap.map(section => [section.id, ids(section)]), [
     ['picks', ['cheapest']],
@@ -251,7 +254,10 @@ test('filter chips narrow the list to a concept or one provider, and search stil
   const ids = section => section.rows.map(row => row.kind === 'model' ? row.entry.baseId : row.kind === 'pick' ? row.pick.id : `+${row.hidden}`)
   const lay = extra => picker.pickerSections(byHarness, { ...options, ...extra }).map(section => [section.id, ids(section)])
 
-  assert.deepEqual(picker.PICKER_CONCEPT_FILTERS.map(item => item.label), ['All', 'Picks', 'Dhivehi', 'Pinned'])
+  assert.deepEqual(picker.PICKER_CONCEPT_FILTERS.map(item => item.label), ['All', 'Picks', 'Pinned'])
+  assert.equal(picker.PICKER_CONCEPT_FILTERS.find(item => item.id === 'picks').title, 'Best overall, Cheapest good and Most quota left')
+  assert.deepEqual(lay({ filter: 'picks', query: 'THAANA' }), [['picks', ['best', 'cheapest']]])
+  assert.deepEqual(lay({ filter: 'pinned', query: 'dhivehi' }), [['pinned', ['opus']]])
   // All is the unfiltered sheet.
   assert.deepEqual(lay({ filter: 'all' }), lay({}))
   assert.deepEqual(lay({ filter: 'picks' }), [['picks', ['best', 'cheapest']]])
@@ -282,7 +288,7 @@ test('filter chips narrow the list to a concept or one provider, and search stil
 
 test('the picker sheet matches the chat sidebar and stays compact in the slip', () => {
   const source = readFileSync(new URL('../src/lib/components/ModelPicker.svelte', import.meta.url), 'utf8')
-  // Chips: the four concepts, then the four providers under their logos.
+  // Chips: three concepts, then the available provider chips.
   assert.match(source, /<div class="filters" role="toolbar" aria-label="Filter models">\s*\{#each PICKER_CONCEPT_FILTERS as item/)
   // The CLIs in fixed order, then every other provider from the live provider list; no provider is named.
   assert.match(source, /const cliOrder = \['claude', 'codex', 'antigravity'\]/)
@@ -473,12 +479,23 @@ test('resolves keyboard shortcuts (⌘1-⌘9, Arrow keys, Enter, Escape)', () =>
   )
 })
 
-test('ModelPicker SSR renders trigger pill with active model, effort tag, and zero disclosure chevrons', () => {
+test('ModelPicker SSR renders trigger pill with active model, effort tag, and zero disclosure chevrons', async () => {
   const { html } = renderSvelte(ModelPickerComponent, {
     props: { disabled: false, onsetup: () => {} },
   })
   assert.ok(html.includes('GPT-5.4'))
   assert.ok(html.includes('Extra'))
+  const { plugins } = await server.ssrLoadModule('/src/lib/plugins/runtime.svelte.ts')
+  const trigger = () => renderSvelte(ModelPickerComponent, {
+    props: { running: { harness: 'claude', model: 'haiku', effort: '' }, onsetup: () => {} },
+  })
+  assert.doesNotMatch(trigger().html, /Supports Dhivehi/)
+  const previous = plugins.list
+  plugins.list = [{ id: 'dhivehi-thaana', enabled: true }]
+  const supported = trigger().html
+  plugins.list = previous
+  assert.match(supported, /aria-label="Claude Code · Haiku\. Supports Dhivehi\. Change model/)
+  assert.doesNotMatch(html, /Supports Dhivehi/)
   // The inline action slip uses the same picker with a smaller trigger.
   const slip = renderSvelte(ModelPickerComponent, { props: { variant: 'slip', onsetup: () => {} } }).html
   assert.ok(slip.includes('picker-trigger') && slip.includes('slip'))

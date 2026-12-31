@@ -307,10 +307,11 @@ test('D1 #7: settings.save coalesces concurrent patches and setUIFont does not d
 // ---- Domain 1 #10: Dead Appearance sliders removed unless left-docked ----
 test('D1 #10: outline-width and dictionary-width only register in appearance when docked left', async () => {
   const { appearance } = await server.ssrLoadModule('/src/lib/appearance/index.svelte.ts')
-  const { builtinDockWidthId } = await server.ssrLoadModule('/src/lib/appearance/layout.ts')
+  const { builtinDockWidthId, pluginWidthId } = await server.ssrLoadModule('/src/lib/appearance/layout.ts')
   const { layout } = await server.ssrLoadModule('/src/lib/stores/layout.svelte.ts')
   const hasControl = id => appearance.controls.some(c => c.id === id)
-  const dictId = builtinDockWidthId('dictionary')
+  const dictionary = 'plugin:dhivehi-thaana:dictionary'
+  const dictId = pluginWidthId(dictionary)
   const outlineId = builtinDockWidthId('outline')
 
   assert.equal(hasControl('outline-width'), false, 'right-docked outline has no dead left-width slider')
@@ -318,17 +319,16 @@ test('D1 #10: outline-width and dictionary-width only register in appearance whe
   assert.equal(hasControl(outlineId), false, 'right-docked outline dynamic slider absent')
   assert.equal(hasControl(dictId), false, 'right-docked dictionary dynamic slider absent')
 
-  layout.move('dictionary', 'left')
+  layout.register(dictionary, 'right', false)
+  layout.move(dictionary, 'left')
   assert.equal(hasControl(dictId), true, 'moving dictionary left registers its width slider')
-  assert.equal(layout.active.find(p => p.id === 'dictionary').width, 296)
-  layout.resize('dictionary', 340)
-  assert.equal(layout.active.find(p => p.id === 'dictionary').width, 340)
-  layout.move('dictionary', 'right')
+  assert.equal(layout.active.find(p => p.id === dictionary).width, 296)
+  layout.resize(dictionary, 340)
+  assert.equal(layout.active.find(p => p.id === dictionary).width, 340)
+  layout.move(dictionary, 'right')
   assert.equal(hasControl(dictId), false, 'moving dictionary back right unregisters its width slider')
 
-  const appSrc = read('../src/App.svelte')
-  assert.match(appSrc, /rightPanel\?\.id === 'dictionary' \|\| docks\.some\(dock => dock\.id === 'dictionary'\)/)
-  assert.match(appSrc, /\{:else if item\.id === 'dictionary'\}\s*\{#if dictionaryPanel\.component\}<dictionaryPanel\.component \/>\{\/if\}/)
+  layout.unregister(dictionary)
 })
 
 // ---- Domain 3 #7a: studio.templates invalidates on plugins:changed & supports forced refresh ----

@@ -1,3 +1,4 @@
+import { restorePanelKey } from '../dhivehi/panel'
 import { isDetachablePanelId, type DetachablePanelId } from '../stores/layout.svelte'
 
 export type DetachedPanelChangeEvent = {
@@ -195,7 +196,7 @@ export function getBrowserBubblesOverlayParam(
 export function getDetachedPanelParam(search = typeof location !== 'undefined' ? location.search : ''): DetachablePanelId | null {
   try {
     const params = new URLSearchParams(search)
-    const raw = params.get('detachedPanel')
+    const raw = restorePanelKey(params.get('detachedPanel'))
     if (raw && isDetachablePanelId(raw)) return raw
   } catch {
     // ignore malformed query strings

@@ -55,6 +55,7 @@
 </script>
 
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import CopyLabel from '../components/CopyLabel.svelte'
   import { Button, Input, Modal, Select, Textarea } from '../ui'
   import { Download, FileUp } from '@lucide/svelte'
@@ -397,7 +398,9 @@
                 <Select bind:value={language}>
                   {#if !['en', 'dv', 'auto'].includes(language)}<option value={language}>{language}</option>{/if}
                   <option value="en">English (LTR)</option>
-                  <option value="dv">Dhivehi (RTL)</option>
+                  {#if dhivehiFeature.enabled || language === 'dv'}
+                    <option value="dv">Dhivehi (RTL)</option>
+                  {/if}
                   <option value="auto">Automatic</option>
                 </Select>
               </label>

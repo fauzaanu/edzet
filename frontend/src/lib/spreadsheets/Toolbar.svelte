@@ -180,7 +180,7 @@
           </div>
         {/snippet}
       </Popover>
-      <Button variant="ghost" class="labelled" title="Right to left: column A on the right, for Dhivehi" aria-pressed={ctl.rtl} {disabled} onclick={() => ctl.setRTL(!ctl.rtl)}>
+      <Button variant="ghost" class="labelled" title="Right to left (column A on the right)" aria-pressed={ctl.rtl} {disabled} onclick={() => ctl.setRTL(!ctl.rtl)}>
         <ArrowLeftRight size={15} strokeWidth={1.75} /><span>RTL</span>
       </Button>
       <span class="tt-sep" aria-hidden="true"></span>

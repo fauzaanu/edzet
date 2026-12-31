@@ -245,7 +245,7 @@ func TestAutoSkillModeReadsOnlyAllowedSkills(t *testing.T) {
 	if _, err := sm.Toggle("plugin-builder", false); err != nil {
 		t.Fatal(err)
 	}
-	// plugin-builder is allowed but turned off; dhivehi-thaana is on but not
+	// plugin-builder is allowed but turned off; workspace-organizer is on but not
 	// allowed for this chat.
 	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeAuto, FilterSkills: true,
 		AllowedSkills: []string{"writing-assistant", "plugin-builder"}})
@@ -262,7 +262,7 @@ func TestAutoSkillModeReadsOnlyAllowedSkills(t *testing.T) {
 		t.Fatalf("list_skills = %+v, %v", listed, err)
 	}
 	successful(t, session, "read_skill", `{"name":"writing-assistant"}`)
-	for name, reason := range map[string]string{"dhivehi-thaana": "not allowed", "plugin-builder": "turned off"} {
+	for name, reason := range map[string]string{"workspace-organizer": "not allowed", "plugin-builder": "turned off"} {
 		for _, result := range []*sdk.CallToolResult{
 			call(t, session, "read_skill", `{"name":"`+name+`"}`),
 			call(t, session, "read_skill_file", `{"name":"`+name+`","path":"references/a.md"}`),
@@ -275,10 +275,10 @@ func TestAutoSkillModeReadsOnlyAllowedSkills(t *testing.T) {
 	}
 	// Turning it back on mid-run does not widen what the chat allowed, and
 	// external clients cannot read a turned-off skill either.
-	successful(t, session, "call_tool", `{"name":"edzet_toggle_skill","arguments":{"name":"dhivehi-thaana","enabled":true}}`)
-	errorText(t, call(t, session, "read_skill", `{"name":"dhivehi-thaana"}`))
+	successful(t, session, "call_tool", `{"name":"edzet_toggle_skill","arguments":{"name":"workspace-organizer","enabled":true}}`)
+	errorText(t, call(t, session, "read_skill", `{"name":"workspace-organizer"}`))
 	external := overHTTP(t, loop.URL, loop.Token)
-	successful(t, external, "read_skill", `{"name":"dhivehi-thaana"}`)
+	successful(t, external, "read_skill", `{"name":"workspace-organizer"}`)
 	errorText(t, call(t, external, "read_skill", `{"name":"plugin-builder"}`))
 }
 

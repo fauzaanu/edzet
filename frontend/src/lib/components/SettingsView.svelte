@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { Button, IconButton, Select } from '../ui'
   import { onMount, tick, untrack } from 'svelte'
   import { isFocusInChat } from '../ai/chatFocus'
@@ -172,7 +173,9 @@
           <h3>Preview</h3>
           <p class="type-sample" dir="auto" aria-label="Font preview" data-selectable>
             <span dir="auto">The quick brown fox</span>
-            <span dir="auto" lang="dv">ދިވެހި ބަސް ލިޔުމަށް</span>
+            {#if dhivehiFeature.enabled}
+              <span dir="auto" lang="dv">ދިވެހި ބަސް ލިޔުމަށް</span>
+            {/if}
           </p>
         {:else if section === 'runtimes'}
           <SettingsHeading title="Runtimes" />

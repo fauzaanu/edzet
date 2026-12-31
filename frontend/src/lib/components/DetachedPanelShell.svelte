@@ -5,7 +5,6 @@
   import {
     Activity,
     BookMarked,
-    BookOpen,
     FileDown,
     FolderOpen,
     Globe,
@@ -27,6 +26,7 @@
   import { markdownOutline } from '../markdown'
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins } from '../plugins/runtime.svelte'
+  import { dhivehiFeature, isDhivehiPanelKey } from '../dhivehi/feature.svelte'
   import { isRecorderPanelKey, recorderFeature } from '../recorder/feature.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import { browserStore } from '../stores/browser.svelte'
@@ -75,7 +75,7 @@
     if (panelId === 'controls') return t('controlsPanel')
     if (panelId === 'chat') return 'Chat'
     if (panelId === 'outline') return t('outlinePanel')
-    if (panelId === 'dictionary') return t('dhivehiDictionary')
+    if (isDhivehiPanelKey(panelId) && !dhivehiFeature.panel) return 'Plugin panel'
     if (panelId === 'citations') return t('citationsPanel')
     if (panelId === 'history') return 'History'
     if (panelId === 'export') return 'Export'
@@ -92,7 +92,6 @@
     if (panelId === 'controls') return SlidersHorizontal
     if (panelId === 'chat') return MessageSquare
     if (panelId === 'outline') return ListTree
-    if (panelId === 'dictionary') return BookOpen
     if (panelId === 'citations') return BookMarked
     if (panelId === 'history') return History
     if (panelId === 'export') return FileDown
@@ -111,8 +110,10 @@
   })
 
   $effect(() => {
-    if (panelId === 'dictionary') void dictionaryPanel.load()
-    else if (panelId === 'citations') void citationsPanel.load()
+    if (isDhivehiPanelKey(panelId)) {
+      if (dhivehiFeature.panel) void dictionaryPanel.load()
+      else if (plugins.list.length && !dhivehiFeature.enabled) untrack(() => void handleDockBack().catch(() => undefined))
+    } else if (panelId === 'citations') void citationsPanel.load()
     else if (panelId === 'browser') void browserSidePaneView.load()
     else if (isPluginPanel(panelId) && recorderFeature.enabled && isRecorderPanelKey(matchedPlugin?.key)) {
       void recorderSidebarView.load()
@@ -140,7 +141,7 @@
     const disconnectAI = panelId === 'chat' ? assistant.connect() : () => {}
     if (panelId === 'chat') void assistant.detect()
     let disconnectPlugins = () => {}
-    if (isPluginPanel(panelId) || panelId === 'chat' || panelId === 'browser' || panelId === 'export') {
+    if (isPluginPanel(panelId) || panelId === 'controls' || panelId === 'appearance' || panelId === 'chat' || panelId === 'browser' || panelId === 'export') {
       void coreReady.then(() => {
         if (!unmounted) disconnectPlugins = plugins.start()
       }, () => undefined)
@@ -272,12 +273,6 @@
             <ControlsPanel onselect={() => { setupOpen = true }} />
           {:else if panelId === 'outline'}
             <OutlinePanel headings={outlineHeadings} onjump={() => {}} />
-          {:else if panelId === 'dictionary'}
-            {#if dictionaryPanel.component}
-              <dictionaryPanel.component />
-            {:else}
-              <p class="detached-status" role="status">Loading Dictionary…</p>
-            {/if}
           {:else if panelId === 'citations'}
             {#if citationsPanel.component}
               <citationsPanel.component onJumpToLine={async () => false} onInsertCitation={async () => false} />
@@ -287,7 +282,13 @@
           {:else if panelId === 'history' || panelId === 'export' || panelId === 'appearance' || panelId === 'canvas-options' || panelId === 'plugin-menu'}
             <ToolPanelBody tool={panelId} onclose={() => void handleDockBack()} />
           {:else if isPluginPanel(panelId)}
-            {#if recorderFeature.enabled && isRecorderPanelKey(matchedPlugin?.key)}
+            {#if isDhivehiPanelKey(panelId)}
+              {#if dhivehiFeature.enabled && isDhivehiPanelKey(matchedPlugin?.key) && dictionaryPanel.component}
+                <dictionaryPanel.component />
+              {:else}
+                <p class="detached-status" role="status">{plugins.list.length && !dhivehiFeature.enabled ? 'Plugin disabled.' : 'Loading panel…'}</p>
+              {/if}
+            {:else if recorderFeature.enabled && isRecorderPanelKey(matchedPlugin?.key)}
               {#if recorderSidebarView.component}
                 <recorderSidebarView.component onopenstudio={() => {}} />
               {:else}

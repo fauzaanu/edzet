@@ -15,6 +15,7 @@ import type {
   ReviewTextResult,
   Status,
 } from '../api/dhivehi'
+import { dhivehiFeature } from '../dhivehi/feature.svelte'
 import { modelPicker } from './modelPicker.svelte'
 
 export const DHIVEHI_PREFS_KEY = 'edzet.dhivehi.prefs.v2'
@@ -274,7 +275,7 @@ function summarizeIssues(issues: Issue[], baseSummary?: CheckSummary): CheckSumm
   }
 }
 
-export function createDhivehiStore(api: DhivehiApi = defaultApi) {
+export function createDhivehiStore(api: DhivehiApi = defaultApi, enabled = () => true) {
   let prefs = $state<DhivehiPrefs>(loadPrefs())
   let status = $state.raw<Status | null>(null)
   let progress = $state.raw<DhivehiProgressEvent | null>(null)
@@ -325,6 +326,7 @@ export function createDhivehiStore(api: DhivehiApi = defaultApi) {
   }
 
   const unsubProgress = api.onDhivehiProgress(event => {
+    if (!enabled()) return
     progress = event
     if (event.stage === 'completed') {
       error = ''
@@ -373,7 +375,7 @@ export function createDhivehiStore(api: DhivehiApi = defaultApi) {
     projectId = activeProjectId,
     optsOverride?: Partial<CheckOptions>,
   ): Promise<CheckResult> {
-    if (!containsThaana(text)) {
+    if (!enabled() || !containsThaana(text)) {
       return { issues: [], summary: emptySummary(), dictionaryReady: Boolean(status?.radheef?.installed) }
     }
     const opts = checkOptions(optsOverride)
@@ -401,6 +403,7 @@ export function createDhivehiStore(api: DhivehiApi = defaultApi) {
   ): Promise<CheckResult> {
     activeProjectId = projectId
     const result = await checkText(text, projectId, optsOverride)
+    if (!enabled()) return result
     issues = result.issues ?? []
     summary = result.summary
     return result
@@ -828,4 +831,4 @@ export function createDhivehiStore(api: DhivehiApi = defaultApi) {
   }
 }
 
-export const dhivehi = createDhivehiStore()
+export const dhivehi = createDhivehiStore(defaultApi, () => dhivehiFeature.enabled)

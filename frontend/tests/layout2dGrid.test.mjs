@@ -52,10 +52,8 @@ beforeEach(() => {
   layout.dock('controls', 'left')
   layout.close('controls')
   layout.dock('outline', 'right')
-  layout.dock('dictionary', 'right')
   layout.dock('citations', 'right')
   layout.close('outline')
-  layout.close('dictionary')
   layout.close('citations')
   layout.unstackLeft('files')
   layout.unstackLeft('tools')
@@ -66,7 +64,6 @@ beforeEach(() => {
   layout.setCompactPanels(false, false)
   layout.rightActive = 'chat'
   layout.rightOpen = true
-  layout.enableDictionaryRail()
   layout.setCitationsRail(true)
 })
 
@@ -308,20 +305,22 @@ test('right sidebar supports multi-panel vertical stacking, Shift+Click toggle, 
   assert.equal(layout.visible('citations'), false)
 
   // Normal selectRight replaces stack; soloRightView expands a stacked view.
-  layout.stackRight('dictionary', 'top')
-  assert.deepEqual(layout.rightStack, ['dictionary', 'chat'])
-  layout.soloRightView('dictionary')
-  assert.deepEqual(layout.rightStack, ['dictionary'])
+  const dictionary = 'plugin:dhivehi-thaana:dictionary'
+  layout.register(dictionary, 'right', false)
+  layout.stackRight(dictionary, 'top')
+  assert.deepEqual(layout.rightStack, [dictionary, 'chat'])
+  layout.soloRightView(dictionary)
+  assert.deepEqual(layout.rightStack, [dictionary])
   assert.deepEqual(layout.rightRatios, [1])
 
   // Compact panel mode preserves stacked right state cleanly across collapse and restore.
   layout.stackRight('chat', 'bottom')
-  assert.deepEqual(layout.rightStack, ['dictionary', 'chat'])
+  assert.deepEqual(layout.rightStack, [dictionary, 'chat'])
   layout.setCompactPanels(true, true)
   assert.equal(layout.rightOpen, false)
   layout.setCompactPanels(false, false)
   assert.equal(layout.rightOpen, true)
-  assert.deepEqual(layout.rightStack, ['dictionary', 'chat'])
+  assert.deepEqual(layout.rightStack, [dictionary, 'chat'])
 })
 
 test('Bottom and Top edge panel hosts support multi-panel horizontal splitting, reordering, height clamping, and 4-edge docking', () => {
@@ -857,4 +856,38 @@ test('left rail selects solo, stacks, preserves ratios across collapse, and keep
   assert.equal(columns().length, 2)
   layout.dockPanel('chat', 'right')
   assert.equal(layout.leftGroupOf('chat'), undefined)
+})
+
+test('saved dictionaries stay parked until registered and leave no empty host on unload', () => {
+  const key = 'plugin:dhivehi-thaana:dictionary'
+  assert.equal(layoutMod.isBuiltinPanel('dictionary'), false)
+  assert.equal(detachedBridgeMod.getDetachedPanelParam('?detachedPanel=dictionary'), key)
+  for (const id of ['dictionary', key]) {
+    const saved = { version: 3, active: [{ id, side: 'right', visible: true, width: 320 }], rightStack: [id] }
+    const parsed = layoutMod.parseStoredLayout(JSON.stringify(saved))
+    assert.deepEqual(parsed.rightStack, ['chat'])
+    assert.equal(parsed.active.some(item => item.id === id || item.id === key), false)
+    assert.equal(parsed.parked.get(key).width, 320)
+    for (const zone of ['left', 'right', 'top', 'bottom']) {
+      const placement = { ...saved, active: [{ ...saved.active[0], side: zone === 'left' ? 'left' : 'right' }],
+        leftGroups: [{ items: ['files', id] }], [zone + 'Host']: { panels: [id] } }
+      localStorage.setItem('edzet.workspace-layout', JSON.stringify(placement))
+      const restored = new layout.constructor()
+      assert.equal(restored.visible(key), false)
+      assert.equal(restored.railPanels.some(panel => panel.id === key), false)
+      restored.register(key, 'right', false)
+      restored.open(key)
+      assert.equal(restored.panelZone(key), zone)
+      assert.equal(restored.visible(key), true)
+      if (zone === 'left') assert.deepEqual(restored.leftGroups[0].items, ['files', key])
+      restored.detachPanel(key)
+      assert.equal(restored.isDetached(key), true)
+      restored.dockBack(key)
+      assert.equal(restored.panelZone(key), zone)
+      restored.unregister(key)
+      assert.equal(restored.visible(key), false)
+      assert.equal(restored.edgeZoneOf(key), null)
+      assert.deepEqual(restored.rightStack, ['chat'])
+    }
+  }
 })

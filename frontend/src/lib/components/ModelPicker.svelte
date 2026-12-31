@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { overlayBounds } from '../ui/overlayBounds'
   import { winTitleBarHeight } from '../core/winChrome'
   import { Button, Input, SegmentedControl } from '../ui'
-  import { Check, ChevronDown, Coins, Gauge, Languages, Pin, RefreshCw, Search, SlidersHorizontal, X } from '@lucide/svelte'
+  import { Check, ChevronDown, Coins, Gauge, Languages, Pin, RefreshCw, Search, SlidersHorizontal, Star, X } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
@@ -71,10 +72,10 @@
     extra: 'Much slower. For the hardest passages',
     max: 'Slowest and most careful',
   }
-  const pickIcons = { best: Languages, cheapest: Coins, quota: Gauge }
+  const pickIcons = { best: Star, cheapest: Coins, quota: Gauge }
 
   const active = $derived(modelPicker.activeSelection(running))
-  const activeFit = $derived(active.entry ? dhivehiFit(active.entry) : undefined)
+  const activeFit = $derived(dhivehiFeature.enabled && active.entry ? dhivehiFit(active.entry) : undefined)
   const activeQuota = $derived(active.harness ? modelPicker.quotaFor(active.harness) : undefined)
   const entriesByHarness = $derived(modelPicker.entriesByHarness())
   const availableHarnesses = $derived(
@@ -122,9 +123,9 @@
     const keys = variant === 'chat' ? ` (${shortcut})` : ''
     if (!active.provider) return `AI Setup: choose what writes for you${keys}`
     const effort = active.effortLabel ? `, ${active.effortLabel} thinking` : ''
-    const fit = activeFit?.great ? ', great at Dhivehi' : ''
+    const fit = activeFit?.great ? '. Supports Dhivehi' : ''
     const quota = activeQuota ? `, ${activeQuota.left}% left` : ''
-    return `${active.provider.label} · ${active.modelLabel}${effort}${fit}${quota}. Change model${keys}`
+    return `${active.provider.label} · ${active.modelLabel}${effort}${quota}${fit}. Change model${keys}`
   })
 
   const activeDescendantId = $derived(rows[highlightedIndex] ? `${listId}-opt-${highlightedIndex}` : undefined)
@@ -157,9 +158,15 @@
   }
 
   function fitTip(entry: ModelEntry): string {
+    if (!dhivehiFeature.enabled) return ''
     const fit = dhivehiFit(entry)
-    if (fit.rank === 'best') return 'Best overall for Dhivehi, at Low thinking'
-    return fit.rank === 'cheapest' ? 'Cheapest model great at Dhivehi' : fit.great ? 'Great at Dhivehi' : ''
+    if (!fit.great) return ''
+    const language = 'Supports Dhivehi'
+    if (fit.rank === 'best') {
+      const effort = entry.levels.includes('low') ? ' at Low thinking' : ''
+      return `Recommended overall model${effort}. ${language}`
+    }
+    return fit.rank === 'cheapest' ? `Economical everyday model. ${language}` : language
   }
 
   export function openPicker() {
@@ -341,7 +348,7 @@
       const left = Math.max(minLeft, Math.min(rect.right - width, maxLeft))
       setStyle('left', left + 'px')
 
-      // Anchor to the trigger-facing edge so dynamic height changes grow away from the composer.
+      // Keep the sheet against the trigger when the available space changes.
       if (placeAbove) {
         setStyle('bottom', aboveBottom + 'px')
         setStyle('top', 'auto')
@@ -736,7 +743,9 @@
     margin: 0;
     padding: 0;
     inline-size: min(360px, calc(100vw - 16px));
-    max-block-size: min(480px, calc(100vh - 32px));
+    /* Short result lists keep the search field and filters in place. */
+    block-size: 480px;
+    max-block-size: calc(100vh - 32px);
     min-block-size: 0;
     display: flex;
     flex-direction: column;
@@ -764,7 +773,7 @@
 
   .filters {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 5px 4px;
     padding: 0 10px 7px;
     border-block-end: 1px solid var(--line);

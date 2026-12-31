@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { IconButton, Input, SegmentedControl, Select, Slider } from '../ui'
   import { Minus, Monitor, Moon, PanelLeft, PanelRight, Plus, RotateCcw, Sun } from '@lucide/svelte'
   import { appearance, ICON_VARIANTS, type IconVariant } from '../appearance/index.svelte'
@@ -90,18 +91,20 @@
   <div class="rows">{@render iconStyle()}</div>
 {:else if writing}
   <div class="rows">
-    <div class="setting-row" data-preference="dhivehiFontFamily" class:focused={target === 'dhivehiFontFamily'}>
-      <span class="setting-label">{t('dhivehiFont')}</span>
-      <FontPicker label={t('dhivehiFont')} value={settings.appearance.dhivehiFontFamily}
-        fonts={settings.systemFonts} filter="thaana" automaticLabel={t('automatic')} loading={settings.fontsLoading}
-        disabled={busy} onopen={() => void settings.loadSystemFonts()} onchange={font => void settings.save({ dhivehiFontFamily: font })} />
-    </div>
     <div class="setting-row" data-preference="englishFontFamily" class:focused={target === 'englishFontFamily'}>
       <span class="setting-label">{t('englishFont')}</span>
       <FontPicker label={t('englishFont')} value={settings.appearance.englishFontFamily}
         fonts={settings.systemFonts} filter="latin" automaticLabel={t('automatic')} loading={settings.fontsLoading}
         disabled={busy} onopen={() => void settings.loadSystemFonts()} onchange={font => void settings.save({ englishFontFamily: font })} />
     </div>
+    {#if dhivehiFeature.enabled}
+      <div class="setting-row" data-preference="dhivehiFontFamily" class:focused={target === 'dhivehiFontFamily'}>
+        <span class="setting-label">{t('dhivehiFont')}</span>
+        <FontPicker label={t('dhivehiFont')} value={settings.appearance.dhivehiFontFamily}
+          fonts={settings.systemFonts} filter="thaana" automaticLabel={t('automatic')} loading={settings.fontsLoading}
+          disabled={busy} onopen={() => void settings.loadSystemFonts()} onchange={font => void settings.save({ dhivehiFontFamily: font })} />
+      </div>
+    {/if}
     {#each metrics as { key, min, max, step } (key)}
       {@render stepperRow(key, min, max, step)}
     {/each}

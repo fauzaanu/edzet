@@ -57,6 +57,7 @@
   import { focusUnlessInChat, isFocusInChat } from '../ai/chatFocus'
   import { blockKey as aiBlockKey, blockOffset } from '../ai/presence'
   import type { ExplainWordResult, ReviewSuggestion } from '../api/dhivehi'
+  import { dhivehiFeature, DHIVEHI_PANEL_KEY } from '../dhivehi/feature.svelte'
   import { dhivehi, containsThaana, extractSentenceAt, locatePhraseSpan, resolveActiveAITarget } from '../stores/dhivehi.svelte'
   import { hasHoverLookupModifier, isAltKeyEvent, isHoverLookupHotkey, resolveDhivehiHoverMode, shouldDismissHoverOnKeydown } from './hoverLookup'
   import { studio } from '../stores/workspace.svelte'
@@ -2515,7 +2516,7 @@
     pointerPos = validTarget && element ? { element, x, y, link } : null
 
     if (hoverInsideCard || hover?.card.pinned || hover?.card.busy) return
-    const lookupRequested = dhivehi.prefs.hoverLookup && hasHoverLookupModifier(event)
+    const lookupRequested = dhivehiFeature.enabled && dhivehi.prefs.hoverLookup && hasHoverLookupModifier(event)
     const hasAIReview = dhivehi.reviewDocId === documentId && dhivehi.activeReviewSuggestions.length > 0
     // A small tremor of the hand is still resting.
     if (hoverAt && Math.abs(hoverAt.x - x) < 4 && Math.abs(hoverAt.y - y) < 4) return
@@ -2534,7 +2535,7 @@
   }
 
   function hoverLookupShortcut(event: KeyboardEvent) {
-    if (!isHoverLookupHotkey(event) || event.defaultPrevented || !dhivehi.prefs.hoverLookup) return
+    if (!isHoverLookupHotkey(event) || event.defaultPrevented || !dhivehiFeature.enabled || !dhivehi.prefs.hoverLookup) return
     if (composing || slip || !writingBody?.offsetParent) return
     if (hoverInsideCard || hover?.card.pinned || hover?.card.busy) return
     const pos = pointerPos
@@ -2940,7 +2941,7 @@
             kind: 'secondary',
             run: () => {
               dhivehi.openLookup(primary.word)
-              workspaceLayout.open('dictionary')
+              workspaceLayout.open(DHIVEHI_PANEL_KEY)
               dismissHover()
             },
           },
@@ -3033,7 +3034,7 @@
       hasDhivehiDecoration: hasDhivehiDec,
       hasReviewHit,
     })
-    if (hoverMode.shouldInspectDhivehi) {
+    if (dhivehiFeature.enabled && hoverMode.shouldInspectDhivehi) {
       const projectId = studio.project?.id ?? ''
       const sentence = extractSentenceAt(body, offset)
       const activeTarget = resolveActiveAITarget()
@@ -3045,7 +3046,7 @@
             hoverMode.includeDictionary ? dhivehi.getCachedWord(word, sentence, activeTarget.model) : Promise.resolve(null),
           ])
         : [null, null]
-      if (request !== hoverRequest || composing || slip) return
+      if (!dhivehiFeature.enabled || request !== hoverRequest || composing || slip) return
       const dhivehiCard = buildDhivehiHoverCard(
         word, offset, block, lookup, cachedAI, sentence, projectId, x, y, hoverMode.includeDictionary,
       )
@@ -3134,7 +3135,8 @@
   const severityRank: Record<Severity, number> = { info: 0, warning: 1, error: 2 }
   const severityLabel: Record<Severity, string> = { info: 'Info', warning: 'Warning', error: 'Error' }
   $effect(() => {
-    dhivehi.setActiveDocument(documentId)
+    if (dhivehiFeature.enabled) dhivehi.setActiveDocument(documentId)
+    else if (hover?.card.pluginId === '__edzet_dhivehi__') dismissHover()
   })
 
   let dhivehiDecorations = $state.raw<Decoration[]>([])
@@ -3144,7 +3146,7 @@
     const currentDoc = documentId
     const projectId = studio.project?.id ?? ''
     const rev = dhivehi.revision
-    const wantCheck = dhivehi.prefs.lintOrthography || dhivehi.prefs.highlightUnknownWords || dhivehi.prefs.checkPunctuation
+    const wantCheck = dhivehiFeature.enabled && (dhivehi.prefs.lintOrthography || dhivehi.prefs.highlightUnknownWords || dhivehi.prefs.checkPunctuation)
     void rev
     if (disabled || !currentBody || !wantCheck || !containsThaana(currentBody)) {
       dhivehiDecorations = []
@@ -3166,7 +3168,7 @@
         }))
       })
     }, 250)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); dhivehiCheckSeq++ }
   })
 
   let decorations = $derived([
@@ -3181,7 +3183,7 @@
       const severity: Severity = item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info'
       return [{ ...item, severity, id: '__edzet_dhivehi__:' + index }]
     }),
-    ...(dhivehi.reviewDocId === documentId
+    ...(dhivehiFeature.enabled && dhivehi.reviewDocId === documentId
       ? dhivehi.activeReviewSuggestions.flatMap(item => {
           const span = locatePhraseSpan(body, item.start, item.original, item.end)
           if (!span) return []

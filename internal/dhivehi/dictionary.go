@@ -74,7 +74,7 @@ type Manager struct {
 	dbMu sync.Mutex
 	db   *sql.DB
 
-	lexReady chan struct{}
+	lexOnce sync.Once
 
 	mu             sync.RWMutex
 	wordSet        map[string]struct{}
@@ -96,8 +96,9 @@ type Manager struct {
 	aiCache     []aiCacheEntry
 }
 
-// NewManager opens (or creates) <appData>/dhivehi/edzet_radheef.db and starts
-// background loading of the in-memory lexicon so desktop startup is not blocked.
+// NewManager opens (or creates) <appData>/dhivehi/edzet_radheef.db. The
+// in-memory lexicon is loaded lazily on first use so desktop startup stays
+// lightweight when the Dhivehi & Thaana plugin is disabled.
 func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, error) {
 	dir := filepath.Join(appDataDir, "dhivehi")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -139,7 +140,6 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 		radheefSHA256: radheefSHA256,
 		wiktionaryURL: wiktionaryURL,
 		db:            db,
-		lexReady:      make(chan struct{}),
 		wordSet:       map[string]struct{}{},
 		normMap:       map[string][]string{},
 		byLen:         map[int][]lexEntry{},
@@ -157,12 +157,6 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 		_ = db.Close()
 		return nil, err
 	}
-	go func() {
-		defer close(m.lexReady)
-		if err := m.reloadLexicon(); err != nil {
-			slog.Warn("dhivehi: failed to load offline lexicon on startup", "error", err)
-		}
-	}()
 	return m, nil
 }
 
@@ -205,15 +199,16 @@ func hasWindowsDrivePrefix(path string) bool {
 }
 
 func (m *Manager) waitLexiconReady() {
-	if m.lexReady != nil {
-		<-m.lexReady
-	}
+	m.lexOnce.Do(func() {
+		if err := m.reloadLexicon(); err != nil {
+			slog.Warn("dhivehi: failed to load offline lexicon", "error", err)
+		}
+	})
 }
 
 // Close cancels any active AI runs and closes the underlying SQLite database.
 func (m *Manager) Close() error {
 	m.CancelAIRun("")
-	m.waitLexiconReady()
 	m.dbMu.Lock()
 	defer m.dbMu.Unlock()
 	if m.db != nil {

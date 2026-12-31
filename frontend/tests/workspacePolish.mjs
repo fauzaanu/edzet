@@ -417,20 +417,27 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await el(split).waitFor()
     await click('[data-dock="usage"] .dock-controls button:last-child')
     assert.equal(await page.evaluate(() => document.activeElement.id), 'usage-rail-toggle')
-    await page.evaluate(() => {
+    const dictionaryKey = 'plugin:dhivehi-thaana:dictionary'
+    await page.evaluate(async key => {
+      const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
+      plugins.list = [...plugins.list, { id: 'dhivehi-thaana', enabled: true }]
+      plugins.panels = [...plugins.panels, { key, dockId: key, title: 'Dhivehi Dictionary', icon: 'BookOpen', pluginId: 'dhivehi-thaana' }]
+      layout.register(key, 'right', false)
       layout.unstackLeft('usage')
-      layout.dockPanel('dictionary', 'left')
-    })
-    const dictionary = '.left-rail [data-panel="dictionary"]'
+      layout.dockPanel(key, 'left')
+    }, dictionaryKey)
+    const dictionary = '.left-rail [data-panel="' + dictionaryKey + '"]'
     await checkHalo(dictionary)
     await el(dictionary).click({ modifiers: ['Shift'] })
     await el(dictionary).click({ modifiers: ['Shift'] })
     await el(split).waitFor()
     await shot('stack-dictionary')
-    await page.evaluate(() => {
-      layout.dock('dictionary', 'right')
-      layout.close('dictionary')
-    })
+    await page.evaluate(async key => {
+      const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
+      layout.unregister(key)
+      plugins.panels = plugins.panels.filter(panel => panel.key !== key)
+      plugins.list = plugins.list.filter(plugin => plugin.id !== 'dhivehi-thaana')
+    }, dictionaryKey)
     assert.equal(await page.locator(dictionary).count(), 0)
     await page.setViewportSize({ width: 360, height: 740 })
     await el(collapse + '[aria-expanded="false"]').waitFor()

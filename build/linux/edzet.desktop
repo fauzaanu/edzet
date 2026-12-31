@@ -2,12 +2,12 @@
 Type=Application
 Version=1.5
 Name=Edzet
-GenericName=Writing Studio
-Comment=Dhivehi and Thaana writing studio
+GenericName=AI Workspace
+Comment=Offline-first AI workspace for open Markdown files
 Exec=/usr/bin/edzet %U
 Icon=edzet
 Terminal=false
 Categories=Office;WordProcessor;
-Keywords=Dhivehi;Thaana;Writing;Letters;Stories;
+Keywords=Edzet;Markdown;Documents;Spreadsheets;Slides;Browser;AI;Workspace;
 StartupNotify=true
 StartupWMClass=edzet

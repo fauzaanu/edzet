@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import Disclosure from '../ui/Disclosure.svelte'
   import { Button, ColorInput, IconButton, Input, Modal, Select, Switch, Textarea } from '../ui'
   import { Plus, RotateCcw, Trash2, X } from '@lucide/svelte'
@@ -330,7 +331,7 @@
   <label class="field">
     <span>{label}</span>
     <Select {value} onchange={event => set(event.currentTarget.value)}>
-      {#each options as [option, name] (option)}<option value={option}>{name}</option>{/each}
+      {#each options.filter(([id]) => id !== 'thaana' || dhivehiFeature.enabled || value === id) as [option, name] (option)}<option value={option}>{name}</option>{/each}
     </Select>
   </label>
 {/snippet}
@@ -439,7 +440,7 @@
               <div class="preset-group">
                 <span class="preset-group-label">General</span>
                 <div class="presets">
-                  {#each GENERAL_PRESETS as [name, label] (name)}
+                  {#each GENERAL_PRESETS.filter(([name]) => dhivehiFeature.enabled || !name.endsWith('-dv')) as [name, label] (name)}
                     <Button size="sm" title={'Apply the ' + label + ' layout'} onclick={() => applyPreset(name)}>{label}</Button>
                   {/each}
                 </div>
@@ -447,7 +448,7 @@
               <div class="preset-group">
                 <span class="preset-group-label">Academic</span>
                 <div class="presets">
-                  {#each ACADEMIC_PRESETS as [name, label] (name)}
+                  {#each ACADEMIC_PRESETS.filter(([name]) => dhivehiFeature.enabled || !name.endsWith('-dv')) as [name, label] (name)}
                     <Button size="sm" title={'Apply the ' + label + ' academic layout'} onclick={() => applyPreset(name)}>{label}</Button>
                   {/each}
                 </div>
@@ -533,21 +534,25 @@
             <h3>Fonts</h3>
             <div class="grid two">
               <div class="field">
-                <span>Dhivehi font</span>
-                <FontPicker label="Dhivehi font" value={str(typeOwn.dvFont)} {fonts} loading={fontsLoading} filter="thaana"
-                  automaticLabel={typeBase.dvFont ? `Automatic (${str(typeBase.dvFont)})` : 'Automatic'}
-                  onopen={onOpenFonts} onchange={value => patchDefaults(buildFontPatch({ ...defaults, ...rawNormal }, 'dhivehi', value))} />
-              </div>
-              <div class="field">
                 <span>English font</span>
                 <FontPicker label="English font" value={str(typeOwn.enFont)} {fonts} loading={fontsLoading} filter="latin"
                   automaticLabel={typeBase.enFont ? `Automatic (${str(typeBase.enFont)})` : 'Automatic'}
                   onopen={onOpenFonts} onchange={value => patchDefaults(buildFontPatch({ ...defaults, ...rawNormal }, 'english', value))} />
               </div>
+              {#if dhivehiFeature.enabled}
+                <div class="field">
+                  <span>Dhivehi font</span>
+                  <FontPicker label="Dhivehi font" value={str(typeOwn.dvFont)} {fonts} loading={fontsLoading} filter="thaana"
+                    automaticLabel={typeBase.dvFont ? `Automatic (${str(typeBase.dvFont)})` : 'Automatic'}
+                    onopen={onOpenFonts} onchange={value => patchDefaults(buildFontPatch({ ...defaults, ...rawNormal }, 'dhivehi', value))} />
+                </div>
+              {/if}
             </div>
             <div class="sample" style:background={paper}>
               <p dir="auto" style={sample('Normal', 22)}>The quick brown fox jumps over the lazy dog.</p>
-              <p dir="auto" style={sample('Normal', 22, true)}>ދިވެހި ބަހުން ލިޔެފައިވާ ލިޔުމެއްގެ ނަމޫނާއެއް.</p>
+              {#if dhivehiFeature.enabled}
+                <p dir="auto" style={sample('Normal', 22, true)}>ދިވެހި ބަހުން ލިޔެފައިވާ ލިޔުމެއްގެ ނަމޫނާއެއް.</p>
+              {/if}
             </div>
           </section>
 
@@ -555,10 +560,14 @@
             <h3>Size and spacing</h3>
             <div class="grid">
               {@render len('English size', typeOwn.size, typeBase.size, 'pt', value => patchDefaults({ size: value }))}
-              {@render len('Dhivehi size', typeOwn.dvSize, type.size ?? typeBase.dvSize ?? typeBase.size, 'pt', value => patchDefaults({ dvSize: value, dhivehiSize: null }))}
+              {#if dhivehiFeature.enabled}
+                {@render len('Dhivehi size', typeOwn.dvSize, type.size ?? typeBase.dvSize ?? typeBase.size, 'pt', value => patchDefaults({ dvSize: value, dhivehiSize: null }))}
+              {/if}
               {@render num('English line height', typeOwn.lineHeight, typeBase.lineHeight, 0.5, 5, 0.05, value => patchDefaults({ lineHeight: value }))}
-              {@render num('Dhivehi line height', typeOwn.dvLineHeight, type.lineHeight ?? typeBase.dvLineHeight ?? typeBase.lineHeight, 0.5, 5, 0.05,
-                value => patchDefaults({ dvLineHeight: value, dhivehiLineHeight: null }))}
+              {#if dhivehiFeature.enabled}
+                {@render num('Dhivehi line height', typeOwn.dvLineHeight, type.lineHeight ?? typeBase.dvLineHeight ?? typeBase.lineHeight, 0.5, 5, 0.05,
+                  value => patchDefaults({ dvLineHeight: value, dhivehiLineHeight: null }))}
+              {/if}
               {@render len('Space before', typeOwn.spaceBefore, typeBase.spaceBefore ?? '0pt', 'pt', value => patchDefaults({ spaceBefore: value }))}
               {@render len('Space after', typeOwn.spaceAfter, typeBase.spaceAfter, 'pt', value => patchDefaults({ spaceAfter: value }))}
               {@render len('Tab width', typeOwn.tabWidth, typeBase.tabWidth ?? base.defaults.tabWidth, 'mm', value => patchDefaults({ tabWidth: value }))}
@@ -579,7 +588,7 @@
                         <bdi>{name}</bdi>
                         {#if !isBuiltin(name)}<span class="tag">Custom</span>{:else if name === 'Normal' ? isNormalEdited(defaults, rawStyles) : hasStyleOverrides(rawStyles[name])}<span class="tag">Edited</span>{/if}
                       </span>
-                      <span class="style-sample" dir="auto" style={sample(name, 17)} style:background={paper}>English ދިވެހި</span>
+                      <span class="style-sample" dir="auto" style={sample(name, 17)} style:background={paper}>{dhivehiFeature.enabled ? 'English ދިވެހި' : 'Sample'}</span>
                     </Button>
                   </li>
                 {/each}
@@ -602,9 +611,11 @@
               </div>
               <div class="sample" style:background={paper}>
                 <p dir="auto" style={sample(current, 26)}>English sample text</p>
-                <p dir="auto" style={sample(current, 26, true)}>ދިވެހި ނަމޫނާ ލިޔުން</p>
+                {#if dhivehiFeature.enabled}
+                  <p dir="auto" style={sample(current, 26, true)}>ދިވެހި ނަމޫނާ ލިޔުން</p>
+                {/if}
               </div>
-              <div class="grid two">
+              <div class="grid two style-details">
                 {#if custom}
                   {@render pick('Kind', styleKind, [['paragraph', 'Paragraph'], ['character', 'Character'], ['table', 'Table']],
                     value => patchStyle({ type: value === 'paragraph' ? null : value }))}
@@ -617,20 +628,26 @@
                   {@render pick('Next style', str(own.next), [[ '', str(styleBase.next) ? `Inherit (${str(styleBase.next)})` : 'Same style' ], ...styleNames.map(name => [name, name] as [string, string])],
                     value => patchStyle({ next: value || null }))}
                 {/if}
-                <div class="field">
-                  <span>Dhivehi font</span>
-                  <FontPicker label="Dhivehi font" value={str(own.dvFont)} {fonts} loading={fontsLoading} filter="thaana"
-                    automaticLabel={inherited.dvFont ? `Inherit (${str(inherited.dvFont)})` : 'Inherit'}
-                    onopen={onOpenFonts} onchange={value => patchStyle(buildFontPatch(current === 'Normal' ? { ...defaults, ...rawNormal } : obj(rawStyles[current]), 'dhivehi', value))} />
-                </div>
+              </div>
+              <div class="grid two">
                 <div class="field">
                   <span>English font</span>
                   <FontPicker label="English font" value={str(own.enFont)} {fonts} loading={fontsLoading} filter="latin"
                     automaticLabel={inherited.enFont ? `Inherit (${str(inherited.enFont)})` : 'Inherit'}
                     onopen={onOpenFonts} onchange={value => patchStyle(buildFontPatch(current === 'Normal' ? { ...defaults, ...rawNormal } : obj(rawStyles[current]), 'english', value))} />
                 </div>
+                {#if dhivehiFeature.enabled}
+                  <div class="field">
+                    <span>Dhivehi font</span>
+                    <FontPicker label="Dhivehi font" value={str(own.dvFont)} {fonts} loading={fontsLoading} filter="thaana"
+                      automaticLabel={inherited.dvFont ? `Inherit (${str(inherited.dvFont)})` : 'Inherit'}
+                      onopen={onOpenFonts} onchange={value => patchStyle(buildFontPatch(current === 'Normal' ? { ...defaults, ...rawNormal } : obj(rawStyles[current]), 'dhivehi', value))} />
+                  </div>
+                {/if}
                 {@render len('English size', own.size, inherited.size, 'pt', value => patchStyle({ size: value }))}
-                {@render len('Dhivehi size', own.dvSize, own.size ?? inherited.dvSize ?? inherited.size, 'pt', value => patchStyle({ dvSize: value, dhivehiSize: null }))}
+                {#if dhivehiFeature.enabled}
+                  {@render len('Dhivehi size', own.dvSize, own.size ?? inherited.dvSize ?? inherited.size, 'pt', value => patchStyle({ dvSize: value, dhivehiSize: null }))}
+                {/if}
                 {@render pick('Weight', own.bold === true ? '700' : str(own.weight), [
                   ['', (inherited.bold === true || inherited.weight) ? `Inherit (${weightLabel(inherited.bold === true ? true : inherited.weight)})` : 'Inherit'],
                   ...WEIGHTS,
@@ -642,8 +659,10 @@
                     ['start', 'Start'], ['center', 'Center'], ['end', 'End'], ['justify', 'Justify'],
                   ], value => patchStyle({ align: value || null }))}
                   {@render num('English line height', own.lineHeight, inherited.lineHeight, 0.5, 5, 0.05, value => patchStyle({ lineHeight: value }))}
-                  {@render num('Dhivehi line height', own.dvLineHeight, own.lineHeight ?? inherited.dvLineHeight ?? inherited.lineHeight, 0.5, 5, 0.05,
-                    value => patchStyle({ dvLineHeight: value, dhivehiLineHeight: null }))}
+                  {#if dhivehiFeature.enabled}
+                    {@render num('Dhivehi line height', own.dvLineHeight, own.lineHeight ?? inherited.dvLineHeight ?? inherited.lineHeight, 0.5, 5, 0.05,
+                      value => patchStyle({ dvLineHeight: value, dhivehiLineHeight: null }))}
+                  {/if}
                   {@render len('Space before', own.spaceBefore, inherited.spaceBefore, 'pt', value => patchStyle({ spaceBefore: value }))}
                   {@render len('Space after', own.spaceAfter, inherited.spaceAfter, 'pt', value => patchStyle({ spaceAfter: value }))}
                   {@render line('Border', own.border, value => patchStyle({ border: value }))}
@@ -665,7 +684,7 @@
           <section class="block">
             <h3>Insert field</h3>
             <div class="presets">
-              {#each FIELDS as field (field)}
+              {#each FIELDS.filter(field => dhivehiFeature.enabled || field !== '{date:dv}') as field (field)}
                 <Button size="sm" class="field-chip" disabled={!lastSlot} title={lastSlot ? 'Insert ' + field : 'Click a slot first'}
                   onpointerdown={event => event.preventDefault()} onclick={() => insertField(field)}>{field}</Button>
               {/each}
@@ -778,7 +797,7 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 12px; align-items: end; }
   .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .field { display: grid; gap: 4px; min-inline-size: 0; color: var(--muted); font-size: var(--fs-13); font-weight: 500; }
-  .field.span { grid-column: 1 / -1; }
+  .field.span, .style-details > .field:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .field :global(:is(input[type='number'], input[type='text'], select, textarea)) {
     inline-size: 100%;
     color: var(--ink);

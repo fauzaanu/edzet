@@ -115,7 +115,6 @@
 
   onMount(() => {
     void store.refreshStatus(projectId)
-    void loadCustomLists()
   })
 
   $effect(() => {

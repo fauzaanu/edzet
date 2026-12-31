@@ -12,7 +12,6 @@ const messages = {
   files: "Files",
   controlsPanel: "Controls",
   outlinePanel: "Outline",
-  dhivehiDictionary: "Dhivehi Dictionary",
   citationsPanel: "Citations",
   dockLeft: "Move left",
   dockRight: "Move right",

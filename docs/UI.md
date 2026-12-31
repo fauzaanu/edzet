@@ -87,10 +87,10 @@ macOS uses WKWebView (WebKit), not Chromium. In every popover, modal, and scroll
 
 ## ModelPicker and `dhivehiFit`
 
-- Single-column `ModelPicker.svelte` shared by chat & inline slip (chips: `All`, `Picks`, `Dhivehi`, `Pinned`, providers).
-- Opens on `writerPicks` (`Best Dhivehi`, `Cheapest good`, `Most quota left`, skipping nearly-exhausted providers), then pinned, then providers (logo, quota in words, `Default`; search matches `dhivehi`/`cheapest`).
+- Single-column `ModelPicker.svelte` shared by chat & inline slip (chips: `All`, `Picks`, `Pinned`, providers).
+- Opens on `writerPicks` (`Best overall`, `Cheapest good`, `Most quota left`, skipping nearly-exhausted providers), then pinned, then providers (logo, quota in words, `Default`; search matches `dhivehi` via `dhivehiFit` and `cheapest`).
 - Thinking Level row for active/focused model (hidden if unsupported); shared across chat/slip; arrows, Enter, Escape, `Cmd/Ctrl+1`–`9`, narrow-window support.
-- `dhivehiFit`: mark all Gemini & Claude models (any provider, incl. OpenRouter & Claude Code) with `Languages` icon + title; Claude Haiku = `Cheapest`, Gemini Hydrogen = `Best` (Low thinking).
+- `dhivehiFit`: mark all Gemini & Claude models (any provider, incl. OpenRouter & Claude Code) with `Languages` icon + title (searchable via `dhivehi`); Claude Haiku = `Cheapest`, Gemini Hydrogen = `Best` (Low thinking).
 
 ## AI presence glow and document lock
 

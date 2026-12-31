@@ -21,7 +21,8 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `openrouter-voice`: cloud voice provider (`voice.registerProvider`), dual-catalog discovery (`/models` audio LLMs + `/audio/transcriptions/models` STT), chunked base64 WAV, `api.secrets`, global-only HTTPS settings page.
 - `whisper-voice`: voice provider (`voice.registerProvider`), `api.net.downloadToData` inside `api.jobs.run`, web worker ONNX WASM inference, settings page.
 - `read-aloud`: `api.net.downloadToData` inside `api.jobs.run`, web worker, panel, commands, settings page.
-- Skill-only: `moodboard-designer`, `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
+- `dhivehi-thaana`: opt-in Dhivehi Dictionary sidebar panel (`registerPanel`), command, `dhivehi-thaana` skill, and gated Radheef/dictionary MCP tools.
+- Skill-only: `moodboard-designer`, `writing-styles` (opt-in), `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
 
 ## Avoid these operations
 - Claiming core extensions or accessing arbitrary paths. Keep private artifacts in `api.data`.

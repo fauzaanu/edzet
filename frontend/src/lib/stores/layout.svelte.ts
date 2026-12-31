@@ -1,9 +1,10 @@
+import { restorePanelKey } from '../dhivehi/panel'
 import { winTitleBarHeight } from '../core/winChrome'
 import { appearance } from '../appearance/index.svelte'
 import { builtinDockWidthControl, builtinDockWidthId, fileWidthControl, fileWidthId, minPanelWidth, minToolWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
 export { minPanelWidth, minToolWidth, maxPanelWidth }
 
-export const panelIds = ['files', 'outline', 'dictionary', 'citations', 'usage', 'controls'] as const
+export const panelIds = ['files', 'outline', 'citations', 'usage', 'controls'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
@@ -17,7 +18,6 @@ export const workspaceTools = ['history', 'export', 'appearance', 'canvas-option
 export const detachableBuiltinIds = [
   'files',
   'outline',
-  'dictionary',
   'citations',
   'usage',
   'controls',
@@ -73,7 +73,6 @@ export const DEFAULT_TOP_HOST_HEIGHT = 220
 export const panelLabels = {
   files: 'files',
   outline: 'outlinePanel',
-  dictionary: 'dhivehiDictionary',
   citations: 'citationsPanel',
   usage: 'usageTitle',
   controls: 'controlsPanel',
@@ -85,7 +84,6 @@ const defaults: readonly Dock[] = [
   { id: 'controls', side: 'left', width: 268, visible: false },
   { id: 'usage', side: 'left', width: 280, visible: false },
   { id: 'outline', side: 'right', width: 224, visible: false },
-  { id: 'dictionary', side: 'right', width: 296, visible: false },
   { id: 'citations', side: 'right', width: 340, visible: false },
 ]
 const key = 'edzet.workspace-layout'
@@ -123,7 +121,7 @@ export function isWorkspaceTool(id: unknown): id is WorkspaceTool {
 }
 
 export function isBuiltinPanel(id: unknown): id is BuiltinPanelId {
-  return id === 'files' || id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls'
+  return id === 'files' || id === 'outline' || id === 'citations' || id === 'usage' || id === 'controls'
 }
 
 export function isPanelId(id: unknown): id is PanelId {
@@ -158,7 +156,7 @@ export function clampEdgeHostHeight(
 function widthId(id: PanelId | 'tools') {
   if (isPluginPanel(id)) return pluginWidthId(id)
   if (isFilePanelId(id)) return fileWidthId(id)
-  if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') return builtinDockWidthId(id)
+  if (id === 'outline' || id === 'citations' || id === 'usage' || id === 'controls') return builtinDockWidthId(id)
   return id + '-width'
 }
 
@@ -249,7 +247,8 @@ function parseEdgeHostPanels(
     ? (raw as { panels: unknown[] }).panels
     : []
   const panels: EdgeHostPanelId[] = []
-  for (const entry of rawPanels) {
+  for (const rawKey of rawPanels) {
+    const entry = restorePanelKey(rawKey)
     if (panels.length >= MAX_STACK_PANELS) break
     if (!isEdgeHostPanelId(entry) || claimed.has(entry)) continue
     claimed.add(entry)
@@ -287,7 +286,8 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
 
     const panels: Dock[] = []
     const fileDocks = new Map<FilePanelId, Dock>()
-    for (const item of stored.active) {
+    for (const saved of stored.active) {
+      const item = { ...saved, id: restorePanelKey(saved?.id) }
       const builtin = isBuiltinPanel(item?.id)
       const plugin = !builtin && isPluginPanel(item?.id)
       const file = !builtin && !plugin && isFilePanelId(item?.id)
@@ -387,7 +387,8 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
       for (const rawGroup of stored.leftGroups) {
         if (!Array.isArray(rawGroup?.items)) continue
         const items: LeftSlotId[] = []
-        for (const item of rawGroup.items) {
+        for (const rawKey of rawGroup.items) {
+          const item = restorePanelKey(rawKey)
           if (!isLeftSlotId(item) || !leftIds.has(item) || seenLeft.has(item)) continue
           seenLeft.add(item)
           items.push(item)
@@ -695,12 +696,7 @@ class WorkspaceLayout {
 
   /** Full-page views fill the window by default; comfortable centres them in a narrower column. */
   comfortable = $state(savedComfortable())
-  private dictionaryRail = $state(false)
   private citationsRail = $state(false)
-
-  enableDictionaryRail() {
-    this.dictionaryRail = true
-  }
 
   setCitationsRail(enabled: boolean) {
     this.citationsRail = enabled
@@ -728,7 +724,7 @@ class WorkspaceLayout {
     this._topHeight = stored.topHeight
     for (const panel of stored.active) {
       if (panel.side === 'left') {
-        if (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations' || panel.id === 'usage' || panel.id === 'controls') {
+        if (panel.id === 'outline' || panel.id === 'citations' || panel.id === 'usage' || panel.id === 'controls') {
           appearance.register(builtinDockWidthControl(panel.id))
         } else if (isFilePanelId(panel.id)) {
           appearance.register(fileWidthControl(panel.id))
@@ -961,7 +957,7 @@ class WorkspaceLayout {
     return stale
   }
 
-  /** Right-side panels with an icon on the rail: every plugin panel, open file panels, Outline/Usage/Controls while open, Dictionary when enabled, and Citations when a document is open. */
+  /** Right-side panels with an icon on the rail: every plugin panel, open file panels, Outline/Usage/Controls while open, and Citations when a document is open. */
   get railPanels() {
     return this.panels.filter(
       panel =>
@@ -971,14 +967,13 @@ class WorkspaceLayout {
         (panel.id !== 'outline' || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'usage' || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'controls' || panel.visible || this.isDetached(panel.id)) &&
-        (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'citations' || this.citationsRail || panel.visible || this.isDetached(panel.id)),
     )
   }
 
   /** A right-side panel is visible while it is part of the open right sidebar stack, or docked in a top/bottom edge host. */
   visible(id: PanelId) {
-    if (this.isDetached(id)) return false
+    if (this.isDetached(id) || (isPluginPanel(id) && !this.panels.some(panel => panel.id === id))) return false
     if (this.edgeZoneOf(id) !== null) return true
     if (this.isRight(id)) return this.rightOpen && this._rightStack.includes(id)
     if (this.leftCollapsed || (isFilePanelId(id) && this.hiddenLeft.includes(id))) return false
@@ -1018,7 +1013,7 @@ class WorkspaceLayout {
       this.rightOpen = false
       return
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls' || isFilePanelId(view)) {
+    if (view === 'outline' || view === 'citations' || view === 'usage' || view === 'controls' || isFilePanelId(view)) {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
     }
     this._rightStack = [view]
@@ -1047,7 +1042,7 @@ class WorkspaceLayout {
       }
       if (isWorkspaceTool(view) && this.leftTool === view) this.tool = null
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
+    if (view === 'outline' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
     }
     if (!this.rightOpen) {
@@ -1109,7 +1104,7 @@ class WorkspaceLayout {
     }
     if (isFilePanelId(view)) {
       this.dropFileDock(view)
-    } else if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
+    } else if (view === 'outline' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: false } : panel)
     }
     this.persist()
@@ -1670,6 +1665,7 @@ class WorkspaceLayout {
     if (wasDetached) {
       this._detachedPanels = this._detachedPanels.filter(item => item !== id)
     }
+    if (isPluginPanel(id) && !this.panels.some(panel => panel.id === id)) return
     const zone: HostZone = targetZone ?? remembered ?? (
       id === 'files' || id === 'usage' || id === 'controls' || isWorkspaceTool(id)
         ? 'left'
@@ -1743,8 +1739,8 @@ class WorkspaceLayout {
         this.closeRightView(id)
         return
       }
-      // Closing Outline, Dictionary, Citations, Usage, or Controls also updates its visible flag; plugin panels stay on the rail while their plugin runs.
-      if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') {
+      // Closing Outline, Citations, Usage, or Controls also updates its visible flag; plugin panels stay on the rail while their plugin runs.
+      if (id === 'outline' || id === 'citations' || id === 'usage' || id === 'controls') {
         this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
       }
       this.persist()
@@ -1810,13 +1806,13 @@ class WorkspaceLayout {
     if (panel.side !== side && side === 'left') {
       if (isPluginPanel(id)) appearance.register(pluginWidthControl(id))
       else if (isFilePanelId(id)) appearance.register(fileWidthControl(id))
-      else if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') appearance.register(builtinDockWidthControl(id))
+      else if (id === 'outline' || id === 'citations' || id === 'usage' || id === 'controls') appearance.register(builtinDockWidthControl(id))
     }
     this.panels = next
     if (panel.side !== side && side === 'right') {
       if (isPluginPanel(id)) appearance.unregister(pluginWidthId(id))
       else if (isFilePanelId(id)) appearance.unregister(fileWidthId(id))
-      else if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') appearance.unregister(widthId(id))
+      else if (id === 'outline' || id === 'citations' || id === 'usage' || id === 'controls') appearance.unregister(widthId(id))
     }
     // Moving into a column or onto the other side removes any stale left stack membership.
     this.pruneLeftGroups(id)

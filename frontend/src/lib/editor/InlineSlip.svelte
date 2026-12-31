@@ -22,6 +22,7 @@
 </script>
 
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { Button, Input, Select, Textarea } from '../ui'
   import {
     ArrowLeftRight, ArrowRight, Braces, Check, ChevronDown, ChevronUp, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
@@ -99,7 +100,7 @@
   let mergeFieldLTR = $state(false)
   let mergeFieldSample = $state<string | undefined>(undefined)
 
-  const baseMergeFormats = [
+  const baseMergeFormats = $derived([
     { value: '', label: 'Auto / Plain' },
     { value: 'date:dv', label: 'Dhivehi Date (date:dv)' },
     { value: 'date:long', label: 'Long Date (date:long)' },
@@ -107,7 +108,7 @@
     { value: 'currency:USD', label: 'Currency (USD)' },
     { value: 'number:2', label: 'Number (2dp)' },
     { value: 'percent', label: 'Percent' },
-  ] as const
+  ].filter(item => dhivehiFeature.enabled || item.value !== 'date:dv'))
 
   const mergeFormatOptions = $derived(
     mergeFieldFormat && !baseMergeFormats.some(item => item.value === mergeFieldFormat)
@@ -136,7 +137,8 @@
   }
 
   $effect(() => {
-    if (!dhivehi.prefs.checkAIOutput || (mode !== 'preview' && mode !== 'review') || (mode === 'preview' && previewKind === 'image')) {
+    const seq = ++warningCheckSeq
+    if (!dhivehiFeature.enabled || !dhivehi.prefs.checkAIOutput || (mode !== 'preview' && mode !== 'review') || (mode === 'preview' && previewKind === 'image')) {
       reviewWarnings = []
       reviewWarningsSummary = ''
       warningsOpen = false
@@ -149,7 +151,6 @@
       warningsOpen = false
       return
     }
-    const seq = ++warningCheckSeq
     const projectId = studio.project?.id ?? ''
     const action = job?.action ?? 'ask'
     const harness = request?.harness ?? ''
@@ -212,6 +213,7 @@
     query, kind: target.kind, text: target.scope.text, last, design: false,
     allowMergeField,
     image: imageProviders.some(item => assistant.imageAvailable(item.id)) || !assistant.harnesses,
+    dhivehiEnabled: dhivehiFeature.enabled,
     languages: translationLanguages, blocks,
     pluginActions: plugins.inlineActions.filter(entry => plugins.isVisible(entry)),
   }))
@@ -334,6 +336,12 @@
       return
     }
     const verb = option.verb!
+    if (verb === 'translate' && !option.language) {
+      query = 'to '
+      active = 0
+      root.querySelector<HTMLInputElement>('[data-focus]')?.focus()
+      return
+    }
     if (option.needsPrompt && (verb === 'draft' || verb === 'image')) {
       prompting = verb
       query = ''

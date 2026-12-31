@@ -6,8 +6,15 @@ import (
 
 	"edzet/internal/dhivehi"
 	"edzet/internal/model"
+	"edzet/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+var dhivehiToolNames = []string{
+	"edzet_lookup_dhivehi",
+	"edzet_search_dhivehi_dictionary",
+	"edzet_check_dhivehi",
+}
 
 type lookupDhivehiInput struct {
 	Word      string `json:"word" jsonschema:"Dhivehi word in Thaana script to look up"`
@@ -88,4 +95,6 @@ func registerDhivehiTools(cat *toolCatalog) {
 		}
 		return res, nil
 	})
+
+	cat.gate(plugins.Dhivehi, dhivehiToolNames...)
 }

@@ -1,11 +1,14 @@
 {
   "apiVersion": 1,
   "id": "dhivehi-thaana",
-  "name": "Dhivehi Thaana",
+  "name": "Dhivehi & Thaana",
   "version": "1.0.0",
-  "description": "Write in Dhivehi (Thaana).",
+  "description": "Dhivehi (Thaana) dictionary, Radheef lookup, spelling and punctuation checks, and writing skills.",
   "author": "Edzet",
   "icon": "Languages",
+  "kind": "extension",
   "entry": "index.js",
-  "permissions": []
+  "permissions": [
+    "ui:chrome"
+  ]
 }

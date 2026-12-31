@@ -11,25 +11,26 @@ GitHub, local-folder, vault-local, and AI-built plugins start disabled; review f
 
 See [Plugin security](PLUGIN_SECURITY.md) for enforcement paths and limitations.
 
-## Bundled plugins (20)
+## Bundled plugins (21)
 
-Edzet ships **20 bundled plugins** (**13 default-on**: 9 default-skill plugins + `openrouter`, `openrouter-voice`, `whisper-voice`, `browser`; **7 opt-in**). Bundled plugins are read-only API examples (inspect in Plugins Studio or `edzet_read_plugin_file`).
+Edzet ships **21 bundled plugins** (**12 default-on**: 8 default-skill plugins + `openrouter`, `openrouter-voice`, `whisper-voice`, `browser`; **9 opt-in**). Bundled plugins are read-only API examples (inspect in Plugins Studio or `edzet_read_plugin_file`).
 
 | ID | Default | Adds |
 | --- | --- | --- |
 | `browser` | On | Embedded browser (`default`, named persistent, ephemeral `incognito`), zoom/find, Take Control/Hand Back, Settings, 17 `edzet_browser_*` MCP tools. Keeps runtime/profiles when off. |
 | `html-design` | On | HTML view/CSS editor, masthead toggle, Design inline action, designed HTML/PDF export base, `edzet_{get,update}_document_design`, `document-designer` skill. Keeps `html_css` when off. |
 | `slide-design` | On | Declarative `decks/{themes,layouts,starters}/*.json` packs + `presentation-designer` skill (`edzet-default-for: "presentation"`). Preserves core decks/`core:edzet` when off. |
+| `academic-research` | On | `academic-research` skill for citations, bibliographies, and academic writing (0 permissions). |
 | `design-studio` | On | `design-studio` skill for single-artboard graphics (0 permissions). |
 | `moodboard-designer` | On | `moodboard-designer` skill for Canvas moodboards (0 permissions). |
-| `writing-styles` | On | `writing-styles` skill (registers & tones). |
-| `dhivehi-thaana` | On | `dhivehi-thaana` skill. |
 | `plugin-builder` | On | `plugin-builder` skill for AI plugin authoring. |
 | `workspace-organizer` | On | `workspace-organizer` skill. |
 | `writing-assistant` | On | `writing-assistant` skill. |
 | `openrouter` | On | OpenRouter AI provider (chat, inline, images), model list, quota, settings page (Keychain key, base URL, site URL/title). Keeps key when off. |
 | `openrouter-voice` | On | Cloud STT via OpenRouter audio LLMs (default `google/gemini-3.8-flash`, Dhivehi Thaana + multilingual) & STT models; isolated Keychain key, global HTTPS base URL, 0 startup calls. |
 | `whisper-voice` | On | Offline WASM Whisper ONNX STT (`tiny`, `tiny.en`, `base`, `small`) + settings page. |
+| `dhivehi-thaana` | Opt-in | Dhivehi & Thaana writing skill, Dhivehi Dictionary sidebar panel (`plugin:dhivehi-thaana:dictionary`), `Open Dhivehi Dictionary` command, and Radheef/dictionary MCP tools (`edzet_lookup_dhivehi`, `edzet_search_dhivehi_dictionary`, `edzet_check_dhivehi`). |
+| `writing-styles` | Opt-in | `writing-styles` skill (registers & tones, including Dhivehi registers). |
 | `data-notebook` | Opt-in | Full-canvas `.edzet-nb` editor (v1 JSON source+outputs, no auto-run on open, `Clear Outputs` keeps DB), vault SQLite workbench (CSV/JSON import <= 4 MiB / 100 cols / 10k rows; SQL fetch <= 2k rows, 50/page), offline Go charts + optional managed Python (`input.{cells,prev,table}` → `table`/`kpis`/`svg`/`json`), `notebook_sql_query` & `notebook_analyze_go` (also headless MCP), `data-notebook` skill. |
 | `reading-stats` | Opt-in | Status item (`replacesCoreSlot: 'document-stats'`), Stats panel, `/stats`, `/reading-time`, `reading_stats` tool. |
 | `callouts` | Opt-in | `[!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]` cards (canvas, chat, HTML, exports); `/callout`, `/tip`, `/warning`. |

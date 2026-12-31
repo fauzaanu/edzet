@@ -35,10 +35,14 @@ func TestBundledSkillsBelongToPlugins(t *testing.T) {
 	}
 }
 
-func TestWritingStylesStartsEnabledInANewRegistry(t *testing.T) {
+func TestDhivehiAndWritingStylesStartDisabledInANewRegistry(t *testing.T) {
 	t.Parallel()
-	if !NewManager(t.TempDir(), nil).IsEnabled("writing-styles") || SkillOwner("writing-styles") != "writing-styles" {
-		t.Fatal("writing-styles must start enabled and own its skill")
+	manager := NewManager(t.TempDir(), nil)
+	if manager.IsEnabled(Dhivehi) || manager.DhivehiEnabled() || SkillOwner("dhivehi-thaana") != Dhivehi {
+		t.Fatal("dhivehi-thaana must start disabled and own its skill")
+	}
+	if manager.IsEnabled("writing-styles") || SkillOwner("writing-styles") != "writing-styles" {
+		t.Fatal("writing-styles must start disabled and own its skill")
 	}
 }
 
@@ -52,7 +56,8 @@ func TestExistingRegistryGainsSkillPlugins(t *testing.T) {
 	}
 	manager := NewManager(dir, nil)
 	for _, id := range skillPluginIDs {
-		if got, want := manager.IsEnabled(id), id != "writing-assistant"; got != want {
+		want := enabledByDefault[id] && id != "writing-assistant"
+		if got := manager.IsEnabled(id); got != want {
 			t.Errorf("IsEnabled(%s) = %v, want %v", id, got, want)
 		}
 	}

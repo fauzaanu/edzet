@@ -40,7 +40,7 @@ A `kind: design` file has standard frontmatter (optional `context_docs` project 
 
 ## Writing styles & document style profiles
 
-- Registers (`highest`/`އެންމެ މާތް`, `formal`/`މާތް`, `ordinary`/`އާދައިގެ`, `literary`) live in bundled `writing-styles` skill (no Styles dialog/service/MCP toolset).
+- Registers (`highest`/`އެންމެ މާތް`, `formal`/`މާތް`, `ordinary`/`އާދައިގެ`, `literary`) live in the opt-in bundled `writing-styles` plugin skill (default-off; no Styles dialog/service/MCP toolset).
 - **Page & Styles** picks English (Source Serif 4), Dhivehi (Faruma body, MV Waheed headings), Automatic (from doc text; leaves profile-less files untouched), or a saved custom profile (copied per doc; defaults/styles layer over profile; direct formatting wins). Agents patch via `edzet_update_document_layout` (`{"profile":"dhivehi"|"english"|null|{id,name,defaults,styles}}`) — profiles live in `edzet_layout`, never retired style tables.
 
 ## Legacy data compatibility

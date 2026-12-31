@@ -2,6 +2,7 @@
   import { Button, IconButton, Input } from '../ui'
   import { tick } from 'svelte'
   import { Keyboard, RotateCcw, Search, TriangleAlert } from '@lucide/svelte'
+  import { DHIVEHI_PLUGIN_ID, dhivehiFeature } from '../dhivehi/feature.svelte'
   import { errorMessage } from '../api/errors'
   import { chordFromEvent, keybindings } from '../plugins/keybindings'
   import { plugins, type CommandEntry, type SearchResult } from '../plugins/runtime.svelte'
@@ -16,7 +17,6 @@
     onopenusage,
     onopencontrols,
     onopenplugins,
-    onopendictionary,
     onopentemplates,
     onvoicedictate,
     onvoicestop,
@@ -34,7 +34,6 @@
     onopenusage?: () => void
     onopencontrols?: () => void
     onopenplugins?: () => void
-    onopendictionary?: () => void
     onopentemplates?: () => void
     onvoicedictate?: () => void
     onvoicestop?: () => void
@@ -58,8 +57,6 @@
       description: 'Manage plugins and their settings', keywords: 'plugin settings extensions configuration', chord: '', run: onopenplugins }] : []),
     ...(onopencontrols ? [{ key: 'core:controls', name: 'Controls',
       description: 'Toggle the workspace panels, devices, and actions hub', keywords: 'controls panels settings phone mcp', chord: '', run: onopencontrols }] : []),
-    ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
-      description: 'Search Radheef, check Thaana issues, and manage offline packs', keywords: 'dictionary radheef spell', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
     ...(onopentemplates ? [{ key: 'core:templates', name: 'Document Templates',
       description: 'Start a new document from a saved or built-in template', keywords: 'template starter new document', chord: '', run: onopentemplates }] : []),
     ...(onnewcanvas ? [{ key: 'core:canvas-new', name: 'New Canvas',
@@ -99,7 +96,9 @@
   const pluginName = (id: string) => plugins.list.find(plugin => plugin.id === id)?.name ?? id
   const groupOf = (command: CommandEntry) => command.category || pluginName(command.pluginId)
 
-  const visible = $derived(open ? plugins.commands.filter(command => plugins.isVisible(command)) : [])
+  const visible = $derived(open ? plugins.commands.filter(command =>
+    (command.pluginId !== DHIVEHI_PLUGIN_ID || dhivehiFeature.enabled) && plugins.isVisible(command),
+  ) : [])
   const shown = $derived(visible
     .map((command, index) => ({ command, index,
       score: fuzzyScore([command.name, command.description, groupOf(command)].join(' '), query) }))

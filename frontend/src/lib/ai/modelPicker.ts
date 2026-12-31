@@ -317,7 +317,7 @@ function providerLabel(harness: HarnessId): string {
 function fitWords(entry: ModelEntry): string {
   const fit = dhivehiFit(entry)
   if (!fit.great) return ''
-  return 'dhivehi thaana' + (fit.rank === 'best' ? ' best' : fit.rank === 'cheapest' ? ' cheapest cheap' : '')
+  return 'dhivehi thaana ދިވެހި ތާނަ' + (fit.rank === 'best' ? ' best' : fit.rank === 'cheapest' ? ' cheapest cheap' : '')
 }
 
 function searchTerms(query: string): string[] {
@@ -342,7 +342,7 @@ export interface WriterPick {
   entry?: ModelEntry
   /** Providers that would offer this pick, when no ready provider does. */
   needs: HarnessId[]
-  /** The Thinking Level the pick sets; the best Dhivehi model runs at Low. */
+  /** The Thinking Level the pick sets; the best overall pick uses Low when available. */
   level?: ThinkingLevel
   /** Quota left for the pick's provider, when its CLI reports one. */
   left?: number
@@ -357,7 +357,7 @@ export interface WriterPickOptions {
 }
 
 export const WRITER_PICK_TITLES: Record<WriterPickId, string> = {
-  best: 'Best Dhivehi',
+  best: 'Best overall',
   cheapest: 'Cheapest good',
   quota: 'Most quota left',
 }
@@ -376,7 +376,7 @@ function pickSources(id: 'best' | 'cheapest'): HarnessId[] {
 }
 
 /**
- * Resolves the writer's picks to real models. Best Dhivehi and Cheapest good
+ * Resolves the writer's picks to real models. Best overall and Cheapest good
  * follow `dhivehiFit` and take the first ready provider that still has quota.
  * Most quota left appears once two ready providers report quota, and keeps the
  * model the writer last used there. A pick no ready provider offers names the
@@ -432,8 +432,7 @@ export type PickerFilter = PickerConceptFilter | HarnessId
 
 export const PICKER_CONCEPT_FILTERS: readonly { id: PickerConceptFilter; label: string; title: string }[] = [
   { id: 'all', label: 'All', title: 'Picks, pinned models and every provider' },
-  { id: 'picks', label: 'Picks', title: 'Best Dhivehi, Cheapest good and Most quota left' },
-  { id: 'dhivehi', label: 'Dhivehi', title: 'Every model that is great at Dhivehi' },
+  { id: 'picks', label: 'Picks', title: `${WRITER_PICK_TITLES.best}, ${WRITER_PICK_TITLES.cheapest} and ${WRITER_PICK_TITLES.quota}` },
   { id: 'pinned', label: 'Pinned', title: 'The models you pinned' },
 ]
 
@@ -491,7 +490,8 @@ export function pickerSections(entriesByHarness: EntriesByHarness, options: Pick
   const filter = options.filter ?? 'all'
   const picks = filter !== 'all' && filter !== 'picks' ? [] : options.picks.filter(pick => {
     if (!terms.length) return true
-    const haystack = `${pick.title} ${pick.entry ? `${pick.entry.label} ${providerLabel(pick.entry.harness)}` : ''}`.toLowerCase()
+    const { entry, title } = pick
+    const haystack = (entry ? `${title} ${entry.label} ${providerLabel(entry.harness)} ${fitWords(entry)}` : title).toLowerCase()
     return terms.every(term => haystack.includes(term))
   })
   if (picks.length) {

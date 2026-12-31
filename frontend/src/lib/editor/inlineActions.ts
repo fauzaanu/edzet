@@ -134,14 +134,15 @@ export function actionOptions(input: {
   design: boolean
   image: boolean
   allowMergeField?: boolean
-  languages: readonly { name: string; native: string }[]
+  dhivehiEnabled?: boolean
+  languages: readonly { id: string; name: string; native: string }[]
   blocks: readonly BlockCommand[]
   pluginActions?: readonly InlineActionOptionInput[]
 }): ActionOption[] {
   const typed = input.query.trim()
   const query = typed.toLowerCase()
   const line = input.kind === 'line'
-  const target = defaultTranslation(input.text)
+  const target = input.dhivehiEnabled ? defaultTranslation(input.text) : ''
   const design: ActionOption = { id: 'design', kind: 'design', label: 'Design', hint: 'Open HTML Design' }
   const blockOption = (block: BlockCommand): ActionOption =>
     ({ id: 'block-' + block.token, kind: 'block', label: block.label, hint: '/' + block.token, token: block.token })
@@ -166,13 +167,16 @@ export function actionOptions(input: {
     }
     const verbs = [
       verbOption('polish'), verbOption('grammar'),
-      verbOption('translate', { hint: 'To ' + target, language: target }), verbOption('continue'),
+      verbOption('translate', { hint: target ? 'To ' + target : 'Choose a language', language: target }), verbOption('continue'),
     ]
     options.push(...verbs.filter(option => !query || matches(option.label, query)))
     if (query) {
       const named = /^(?:translate\s+)?(?:to|into)\s+(.+)$/i.exec(typed)?.[1].trim()
-      const languages = input.languages.filter(language => language.name.toLowerCase().startsWith(named?.toLowerCase() ?? query)
-        || language.native.toLowerCase().startsWith(named?.toLowerCase() ?? query))
+      const languageQuery = query === 'to' ? '' : named?.toLowerCase() ?? query
+      const languages = input.languages.filter(language =>
+        (input.dhivehiEnabled || language.id !== 'dv' || languageQuery !== '') &&
+        (language.name.toLowerCase().startsWith(languageQuery) || language.native.toLowerCase().startsWith(languageQuery)),
+      )
       for (const language of languages) {
         options.push(verbOption('translate', { id: 'to-' + language.name, label: 'To ' + language.name,
           hint: language.native, language: language.name }))

@@ -8,12 +8,12 @@
 			"FileVersion": "@VERSION@",
 			"ProductVersion": "@VERSION@",
 			"CompanyName": "Edzet",
-			"FileDescription": "Edzet Dhivehi Writing Studio",
+			"FileDescription": "Edzet",
 			"InternalName": "Edzet",
 			"OriginalFilename": "edzet-core.exe",
 			"LegalCopyright": "Edzet",
 			"ProductName": "Edzet",
-			"Comments": "Offline Dhivehi and Thaana writing studio"
+			"Comments": "Offline-first AI workspace for open Markdown files"
 		}
 	}
 }

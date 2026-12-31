@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { Button, IconButton, Input, Select } from '../ui'
   import { tick } from 'svelte'
   import { Plus, Trash2 } from '@lucide/svelte'
@@ -81,7 +82,7 @@
     <label>Style profile
       <Select label="Style profile" value={mode === 'switch' ? pending : selected} onchange={e => choose(e.currentTarget.value)}>
         <option value="">Automatic{!value ? ' · ' + profile.name : ''}</option>
-        {#each builtins as item}
+        {#each builtins.filter(item => item.id !== 'dhivehi' || dhivehiFeature.enabled || selected === item.id) as item}
           <option value={item.id}>{item.name}</option>
         {/each}
         {#if embedded}<option value="document" dir="auto">{profile.name} (document copy)</option>{/if}

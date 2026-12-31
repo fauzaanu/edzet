@@ -49,11 +49,16 @@ const SlideDesign = "slide-design"
 // macOS screen recorder, Studio workspace tab, and recorder MCP tools.
 const Recorder = "recorder"
 
+// Dhivehi is the opt-in, off-by-default built-in plugin that owns Edzet's
+// Dhivehi & Thaana writing skill, Dhivehi Dictionary sidebar panel, and
+// Radheef/dictionary MCP tools.
+const Dhivehi = "dhivehi-thaana"
+
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
-	Browser: true, HTMLDesign: true, SlideDesign: true, "academic-research": true, "dhivehi-thaana": true, "plugin-builder": true,
-	"design-studio": true, "moodboard-designer": true, "workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
+	Browser: true, HTMLDesign: true, SlideDesign: true, "academic-research": true, "plugin-builder": true,
+	"design-studio": true, "moodboard-designer": true, "workspace-organizer": true, "writing-assistant": true,
 	"openrouter": true, "openrouter-voice": true, "whisper-voice": true,
 }
 
@@ -1386,6 +1391,9 @@ func (m *Manager) BrowserEnabled() bool { return m.IsEnabled(Browser) }
 
 // RecorderEnabled reports whether the internal built-in Screen Recorder plugin is on.
 func (m *Manager) RecorderEnabled() bool { return m.IsEnabled(Recorder) }
+
+// DhivehiEnabled reports whether the opt-in built-in Dhivehi & Thaana plugin is on.
+func (m *Manager) DhivehiEnabled() bool { return m.IsEnabled(Dhivehi) }
 
 // PinRef pins a GitHub plugin to a specific branch, tag, or commit. Passing an
 // empty ref unpins it.

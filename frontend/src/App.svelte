@@ -6,7 +6,7 @@
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
-  import { Activity, ArrowLeft, FileDown, FileText, FolderTree, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenTool, Presentation, Puzzle, Sheet, SlidersHorizontal, ShieldAlert, VectorSquare, X } from '@lucide/svelte'
+  import { Activity, ArrowLeft, FileDown, FileText, FolderTree, Globe, History, BookMarked, ListTree, MessageSquare, Palette, PanelLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenTool, Presentation, Puzzle, Sheet, SlidersHorizontal, ShieldAlert, VectorSquare, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -80,6 +80,7 @@
   import { errorMessage } from './lib/api/errors'
   import { lazy, type Lazy } from './lib/lazy.svelte'
   import { markdownOutline, type OutlineHeading } from './lib/markdown'
+  import { dhivehiFeature, DHIVEHI_PANEL_KEY, isDhivehiPanelKey } from './lib/dhivehi/feature.svelte'
   import { dhivehi } from './lib/stores/dhivehi.svelte'
   import { editor } from './lib/stores/editor.svelte'
   import {
@@ -113,7 +114,6 @@
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
   import { connectAppearance, connectSchedules, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
-  layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
   function filePanelDocument(id: FilePanelId) {
     const docId = filePanelDocId(id)
@@ -136,13 +136,11 @@
     if (id === 'usage') return t('usageTitle')
     if (id === 'controls') return t('controlsPanel')
     if (id === 'outline') return t('outlinePanel')
-    if (id === 'dictionary') return t('dhivehiDictionary')
     if (id === 'citations') return t('citationsPanel')
     return railPanel(id)?.title ?? id
   }
   function railTooltip(id: PanelId) {
     if (isFilePanelId(id)) return railLabel(id)
-    if (id === 'dictionary') return 'Radheef & Spell Check'
     if (id === 'citations') return 'Citations & Academic Integrity'
     if (id === 'usage') return 'AI Provider Usage & Quotas'
     if (id === 'controls') return 'Workspace Controls & Panels'
@@ -164,7 +162,6 @@
     if (id === 'usage') return Activity
     if (id === 'controls') return SlidersHorizontal
     if (id === 'outline') return ListTree
-    if (id === 'dictionary') return BookOpen
     if (id === 'citations') return BookMarked
     return resolvePluginIcon(railPanel(id)?.icon, 'PanelRight')
   }
@@ -247,8 +244,10 @@
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
   // Only left docks sit beside the canvas; right-side panels show inside the right sidebar, and bottom/top panels sit in horizontal edge hosts.
+  const dictionaryAvailable = $derived(Boolean(dhivehiFeature.panel))
   const leftPanels = $derived(layout.active.filter(item =>
     item.side === 'left' &&
+    (!isDhivehiPanelKey(item.id) || dictionaryAvailable) &&
     layout.edgeZoneOf(item.id) === null &&
     !layout.isDetached(item.id) &&
     ((item.id !== 'outline' && item.id !== 'citations') || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab)),
@@ -265,6 +264,7 @@
   function isEdgePanelAvailable(id: EdgeHostPanelId): boolean {
     if (layout.isDetached(id)) return false
     if (id === 'browser') return browserFeature.enabled
+    if (isDhivehiPanelKey(id)) return dictionaryAvailable
     if (isPanelId(id) && id.startsWith('plugin:')) return Boolean(railPanel(id))
     return true
   }
@@ -306,7 +306,7 @@
   }))
   const leftColumns = $derived(layout.leftColumns(docks, leftExtras))
   // Chat remains available on the rail even with all other panels hidden.
-  const railPanels = $derived(layout.railPanels)
+  const railPanels = $derived(layout.railPanels.filter(panel => !isDhivehiPanelKey(panel.id) || dictionaryAvailable))
   const visibleRightOrder = $derived.by(() => {
     const allowed = layout.rightStack.filter(view => {
       if (isDetachablePanelId(view) && layout.isDetached(view)) return false
@@ -399,7 +399,7 @@
   })
 
   $effect(() => {
-    const activeTextId = textDocumentOpen ? (openDocument ?? '') : ''
+    const activeTextId = dhivehiFeature.enabled && textDocumentOpen ? (openDocument ?? '') : ''
     const mounted = thaanaEditorMounted
     untrack(() => {
       dhivehi.setActiveDocument(activeTextId)
@@ -493,6 +493,12 @@
       case 'drop-marker': await recorderStore.dropManualMarker(detail.label ?? ''); break
       case 'plugin-deactivated': break
     }
+  }
+
+  function openDictionary() {
+    if (!dictionaryAvailable) return
+    if (layout.isDetached(DHIVEHI_PANEL_KEY)) focusOrDockDetached(DHIVEHI_PANEL_KEY)
+    else layout.open(DHIVEHI_PANEL_KEY)
   }
 
   const recorderEnabled = $derived(recorderFeature.enabled)
@@ -1581,7 +1587,12 @@
     }
   })
   $effect(() => {
-    if (rightPanel?.id === 'dictionary' || docks.some(dock => dock.id === 'dictionary') || visibleRightOrder.includes('dictionary') || visibleBottomPanels.includes('dictionary') || visibleTopPanels.includes('dictionary')) {
+    if (dictionaryAvailable && (
+      (layout.rightOpen && visibleRightOrder.includes(DHIVEHI_PANEL_KEY)) ||
+      docks.some(dock => isDhivehiPanelKey(dock.id)) ||
+      visibleBottomPanels.includes(DHIVEHI_PANEL_KEY) ||
+      visibleTopPanels.includes(DHIVEHI_PANEL_KEY)
+    )) {
       void dictionaryPanel.load().catch(loadFailed)
     }
   })
@@ -3063,9 +3074,9 @@
       if (!event.repeat) paletteOpen = !paletteOpen
       return
     }
-    if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'd' || event.code === 'KeyD')) {
+    if (dictionaryAvailable && mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'd' || event.code === 'KeyD')) {
       event.preventDefault()
-      if (!event.repeat) layout.selectRight('dictionary')
+      if (!event.repeat) openDictionary()
       return
     }
     if (event.key.toLowerCase() === 'l' && (event.metaKey || event.ctrlKey) && !event.shiftKey &&
@@ -3882,8 +3893,6 @@
       {@render controlsHub()}
     {:else if item.id === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
-    {:else if item.id === 'dictionary'}
-      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if item.id === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
     {:else if isFilePanelId(item.id)}
@@ -3905,6 +3914,8 @@
         onsetup={openSetup}
         onopenlink={action => void openCanvasLink(action)}
       />
+    {:else if dhivehiFeature.enabled && isDhivehiPanelKey(pluginPanel?.key)}
+      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if pluginPanel}
@@ -3924,8 +3935,6 @@
       {@render controlsHub()}
     {:else if view === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
-    {:else if view === 'dictionary'}
-      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if view === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
     {:else if view === 'history' || view === 'export' || view === 'appearance' || view === 'canvas-options' || view === 'plugin-menu'}
@@ -3966,6 +3975,8 @@
         onsetup={openSetup}
         onopenlink={action => void openCanvasLink(action)}
       />
+    {:else if dhivehiFeature.enabled && isDhivehiPanelKey(matchedPlugin?.key)}
+      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if recorderEnabled && isRecorderPanelKey(matchedPlugin?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if matchedPlugin}
@@ -3984,8 +3995,6 @@
       {@render controlsHub()}
     {:else if id === 'outline'}
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
-    {:else if id === 'dictionary'}
-      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if id === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
     {:else if id === 'history' || id === 'export' || id === 'appearance' || id === 'canvas-options' || id === 'plugin-menu'}
@@ -4038,6 +4047,8 @@
         onsetup={openSetup}
         onopenlink={action => void openCanvasLink(action)}
       />
+    {:else if dhivehiFeature.enabled && isDhivehiPanelKey(matchedPlugin?.key)}
+      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if recorderEnabled && isRecorderPanelKey(matchedPlugin?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if matchedPlugin}
@@ -4073,7 +4084,6 @@
       onopenusage={() => toggleUtilityPanel('usage')}
       onopencontrols={() => layout.toggle('controls')}
       onopenplugins={openPlugins}
-      onopendictionary={() => layout.open('dictionary')}
       onopentemplates={studio.project ? () => { panel = 'templates' } : undefined}
       onnewcanvas={studio.projectId ? () => void createNewCanvasFromCommand() : undefined}
       oncanvasinsert={isCanvas && canvasWorkspace ? () => canvasWorkspace?.openInsert?.() : undefined}

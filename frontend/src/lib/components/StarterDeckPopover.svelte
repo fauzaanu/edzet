@@ -74,6 +74,7 @@
 </script>
 
 <script lang="ts">
+  import { dhivehiFeature } from '../dhivehi/feature.svelte'
   import { Button, IconButton } from '../ui'
   import { ArrowLeft } from '@lucide/svelte'
   import { Call } from '../core/runtime'
@@ -84,7 +85,9 @@
     onback?: () => void
   } = $props()
 
-  let starters = $state<DeckStarterChoice[]>(coreStarterChoices())
+  let catalog = $state<DeckStarterChoice[]>(coreStarterChoices())
+  const starters = $derived(catalog.filter(item => dhivehiFeature.enabled ||
+    (item.id !== 'plugin:slide-design:bilingual' && !(item.source === 'Core' && item.id === 'bilingual'))))
   let active = $state(0)
   let listEl = $state<HTMLDivElement>()
 
@@ -99,7 +102,7 @@
         starters?: RegistryStarterItem[]
       } | null
       if (reg?.starters?.length) {
-        starters = mergeStarterChoices(reg.starters)
+        catalog = mergeStarterChoices(reg.starters)
       }
     } catch {
       // Offline or test environment: keep core DECK_STARTERS fallback.

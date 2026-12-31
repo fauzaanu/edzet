@@ -323,9 +323,10 @@ Priority: optional
 Architecture: $arch
 Maintainer: Fauzaan Gasim <fauzaan@edzet.com>
 Homepage: https://edzet.com
-Description: AI-first document studio for Dhivehi (Thaana) and English
- Edzet is an offline-capable Markdown document studio focused on
- Dhivehi (Thaana) and English writing.
+Description: Offline-first AI workspace for open Markdown files
+ Edzet is an offline-first AI workspace for open Markdown files, including
+ documents, spreadsheets, slides, HTML designs, canvases, and a built-in
+ browser, with full multilingual and RTL support.
 EOF
         chmod 644 "$deb_root/DEBIAN/control"
         dpkg-deb --root-owner-group --build "$deb_root" "$stage/$name.deb" >/dev/null

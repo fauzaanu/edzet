@@ -3,7 +3,7 @@
   "id": "writing-styles",
   "name": "Writing Styles",
   "version": "1.0.0",
-  "description": "Dhivehi registers (highest, formal, ordinary, literary) and writing tone.",
+  "description": "Writing tone, voice, and register guidance, including Dhivehi registers (highest, formal, ordinary, literary).",
   "author": "Edzet",
   "icon": "PenLine",
   "entry": "index.js",
