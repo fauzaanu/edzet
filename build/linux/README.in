@@ -1,11 +1,10 @@
 Edzet @VERSION@ for Linux (@ARCH@)
 ===============================
 
-Pure-Go edzet-core backend (CGO-free; pairs with the Electron desktop shell
-or runs standalone in headless / MCP mode).
+Edzet desktop studio (Electron shell + offline Go core backend).
 
 Run from this folder:
-  ./edzet-core
+  ./edzet
 
 Install for the current user (adds a launcher and icon):
   ./install.sh
@@ -25,4 +24,4 @@ Optional tools
   you have installed and signed in to.
 
 Headless MCP server for external clients:
-  ./edzet-core mcp
+  ./resources/bin/edzet-core mcp

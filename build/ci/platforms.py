@@ -1,12 +1,9 @@
 """Select Go test runners for the Build workflow."""
 import json
 import os
-import re
 import subprocess
 
 RUNNERS = {
-    "Linux amd64": "ubuntu-24.04",
-    "Linux arm64": "ubuntu-24.04-arm",
     "Windows amd64": "windows-latest",
 }
 
@@ -16,9 +13,10 @@ def is_main_push(event_name, ref):
 
 
 def matrix(paths=None, *, event_name=None, ref=None):
-    # GitHub Actions runs Linux and Windows only (no hosted macOS runners).
-    # macOS Go tests, local builds, and release uploads run locally on macOS
-    # (see AGENTS.md / docs/DELIVERY.md).
+    # GitHub Actions runs Windows Go tests only (no hosted macOS runners, and
+    # Linux is community self-built via build/linux/). macOS Go tests, local
+    # builds, and release uploads run locally on macOS (see AGENTS.md and
+    # docs/DELIVERY.md).
     if event_name != "schedule" and paths and all(
         path.startswith(("android/", "design/")) or path in ("elyx.json", "elyx.collections.json")
         for path in paths
@@ -26,19 +24,8 @@ def matrix(paths=None, *, event_name=None, ref=None):
         return {"include": []}
     if event_name == "schedule" or is_main_push(event_name, ref):
         paths = None
-    selected = {"Linux amd64"} if paths is not None else set(RUNNERS)
-    for path in paths or ():
-        if path == "build/ci/linux-packages.txt":
-            selected.add("Linux arm64")
-            continue
-        if path.startswith((".github/workflows/", "build/ci/", "electron/")):
-            selected.update(RUNNERS)
-        if re.search(r"(^|[/_.-])windows([/_.-]|$)", path):
-            selected.add("Windows amd64")
-        if re.search(r"(^|[/_.-])(linux|arm64|unix)([/_.-]|$)", path):
-            selected.add("Linux arm64")
     return {"include": [{"name": name, "runner": runner}
-                        for name, runner in RUNNERS.items() if name in selected]}
+                        for name, runner in RUNNERS.items()]}
 
 
 def changed_paths():

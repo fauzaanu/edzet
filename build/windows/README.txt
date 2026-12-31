@@ -1,10 +1,9 @@
 Edzet for Windows
 ====================
 
-Pure-Go edzet-core backend (CGO-free; pairs with the Electron desktop shell
-or runs standalone in headless / MCP mode).
+Edzet desktop studio (Electron shell + offline Go core backend).
 
-Run edzet-core.exe. No installer is needed.
+Run Edzet.exe. Keep all files in this folder together.
 
 Requirements
 - Windows 10 or 11 (x64 or ARM64 build to match your PC).
@@ -23,6 +22,6 @@ Optional tools
   you have installed and signed in to.
 
 Headless MCP server for external clients:
-  edzet-core.exe mcp
+  resources\bin\edzet-core.exe mcp
 
 The executable is unsigned. SmartScreen may ask you to confirm the first run.

@@ -6,15 +6,14 @@
 #                   svelte-check, node tests, vite build
 #   matrix          select Go test runners from the changed paths
 #   lint            actionlint on the workflows, shellcheck on the build scripts
-#   test            headless Go tests of ./internal/... for the host platform,
-#                   with the race detector and shuffled order on nightly Linux runs
-#   stress          nightly: the timing-sensitive packages, raced, ten times
+#   test            headless Go tests of ./internal/... for the host platform
+#   stress          nightly: the timing-sensitive packages, shuffled, ten times
 #   macos           Apple Silicon app bundle, .zip and .dmg
 #   publish-macos   local Apple Silicon package and upload to the GitHub release
-#   linux           pure-Go edzet-core .tar.gz + .deb for EDZET_LINUX_ARCHES
-#   windows         pure-Go edzet-core Windows amd64/arm64 .zip + NSIS -setup.exe
+#   linux           community self-build: Electron + edzet-core .tar.gz + .deb
+#   windows         Electron + edzet-core Windows amd64/arm64 .zip + NSIS -setup.exe
 #   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
-#                   the packages in release/
+#                   the Windows packages in release/ (macOS uploaded locally)
 #   optimization-gate     on a v* tag: block release if an optimization pass issue is open
 #   optimization-cadence  after a release: open an optimization pass issue every 5 releases
 set -eu
@@ -76,8 +75,16 @@ test)
     esac
     ;;
 stress)
-    gotest -race -shuffle=on -count=10 -timeout 45m \
-        ./internal/plugins/... ./internal/ai/... ./internal/mcp/... ./internal/desktop/...
+    case "$(uname -s)" in
+        Darwin|Linux)
+            gotest -race -shuffle=on -count=10 -timeout 45m \
+                ./internal/plugins/... ./internal/ai/... ./internal/mcp/... ./internal/desktop/...
+            ;;
+        *)
+            CGO_ENABLED=0 gotest -shuffle=on -count=10 -timeout 45m \
+                ./internal/plugins/... ./internal/ai/... ./internal/mcp/... ./internal/desktop/...
+            ;;
+    esac
     ;;
 frontend)
     # Drift checks first: they need no install and fail fast.
@@ -104,6 +111,8 @@ macos)
     test -s release/Edzet-macos-arm64.dmg
     ;;
 linux)
+    npm ci --ignore-scripts --prefix electron
+    npm run build --prefix electron
     EDZET_LINUX_REQUIRE_DEB=1 sh build/linux/package.sh
     for arch in ${EDZET_LINUX_ARCHES:-$(go env GOHOSTARCH)}; do
         test -s "release/Edzet-linux-$arch.tar.gz"
@@ -111,6 +120,8 @@ linux)
     done
     ;;
 windows)
+    npm ci --ignore-scripts --prefix electron
+    npm run build --prefix electron
     if ! command -v makensis >/dev/null 2>&1 \
         && [ ! -x "/c/Program Files (x86)/NSIS/makensis.exe" ] \
         && [ ! -x "/c/Program Files/NSIS/makensis.exe" ]; then
@@ -137,14 +148,11 @@ release)
         echo "Tag $tag does not match internal/version/VERSION." >&2
         exit 1
     fi
-    # The in-app updater downloads the platform archives (.zip / .tar.gz) and
-    # checks SHA256SUMS.txt; end-user installers (.dmg, .deb, -setup.exe) are
-    # hashed and published alongside them.
+    # The in-app updater downloads the platform archives (.zip) and checks
+    # SHA256SUMS.txt; end-user installers (.dmg, -setup.exe) are hashed and
+    # published alongside them. CI publishes Windows assets; macOS assets are
+    # built, signed, and merged locally via `make release-macos`.
     set -- \
-        Edzet-linux-amd64.tar.gz \
-        Edzet-linux-amd64.deb \
-        Edzet-linux-arm64.tar.gz \
-        Edzet-linux-arm64.deb \
         Edzet-windows-amd64.zip \
         Edzet-windows-amd64-setup.exe \
         Edzet-windows-arm64.zip \

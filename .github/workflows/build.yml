@@ -10,6 +10,7 @@ on:
       - "cmd/**"
       - "internal/**"
       - "frontend/**"
+      - "electron/**"
       - "android/**"
       - "design/**"
       - "elyx.json"
@@ -29,6 +30,7 @@ on:
       - "cmd/**"
       - "internal/**"
       - "frontend/**"
+      - "electron/**"
       - "android/**"
       - "design/**"
       - "elyx.json"
@@ -114,44 +116,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  linux:
-    name: Linux (${{ matrix.arch }})
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    needs: frontend
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: Install GTK and WebKitGTK
-        run: |
-          sudo apt-get update
-          xargs -a build/ci/linux-packages.txt sudo apt-get install -y --no-install-recommends
-      - uses: actions/download-artifact@v8
-        with:
-          name: frontend-dist
-          path: frontend/dist
-      - name: Package
-        env:
-          EDZET_LINUX_ARCHES: ${{ matrix.arch }}
-        run: sh build/ci/jobs.sh linux
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Edzet-linux-${{ matrix.arch }}
-          path: |
-            release/Edzet-linux-${{ matrix.arch }}.tar.gz
-            release/Edzet-linux-${{ matrix.arch }}.deb
-          if-no-files-found: error
-
   windows:
     name: Windows (amd64 & arm64)
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
@@ -162,6 +126,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: electron/package-lock.json
       - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
@@ -197,7 +166,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [optimization-gate, lint, test, frontend, linux, windows]
+    needs: [optimization-gate, lint, test, frontend, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

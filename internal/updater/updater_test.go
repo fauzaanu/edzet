@@ -79,10 +79,6 @@ func TestAssetNamesMatchCI(t *testing.T) {
 	for _, want := range []string{
 		"Edzet-macos-arm64.zip",
 		"Edzet-macos-arm64.dmg",
-		"Edzet-linux-amd64.tar.gz",
-		"Edzet-linux-amd64.deb",
-		"Edzet-linux-arm64.tar.gz",
-		"Edzet-linux-arm64.deb",
 		"Edzet-windows-amd64.zip",
 		"Edzet-windows-amd64-setup.exe",
 		"Edzet-windows-arm64.zip",
@@ -780,7 +776,7 @@ func TestCleanUpRemovesOnlyUpdateLeftovers(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, "darwin", nil)
 	dir := filepath.Dir(f.installed)
-	for _, name := range []string{"Edzet.app.edzet-backup", ".edzet-update-123", "Other.app", ".edzet-package.1"} {
+	for _, name := range []string{"Edzet.app.edzet-backup", "Edzet.app.edzet-staged", ".edzet-update-123", "Other.app", ".edzet-package.1"} {
 		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -794,4 +790,367 @@ func TestCleanUpRemovesOnlyUpdateLeftovers(t *testing.T) {
 	if strings.Join(names, ",") != ".edzet-package.1,Edzet.app,Other.app" {
 		t.Fatal(names)
 	}
+}
+
+func TestLocateElectronLayouts(t *testing.T) {
+	t.Parallel()
+
+	// macOS: both Contents/MacOS/Edzet and Contents/Resources/bin/edzet-core resolve to Edzet.app.
+	for _, p := range []string{
+		"/Applications/Edzet.app/Contents/MacOS/Edzet",
+		"/Applications/Edzet.app/Contents/Resources/bin/edzet-core",
+	} {
+		found, err := locate(p, "darwin")
+		if err != nil || filepath.ToSlash(found.path) != "/Applications/Edzet.app" ||
+			!found.bundle || filepath.ToSlash(found.launch) != "/Applications/Edzet.app" {
+			t.Errorf("darwin locate(%q) = %+v, %v", p, found, err)
+		}
+	}
+	for _, p := range []string{
+		"/private/var/folders/a/AppTranslocation/B/d/Edzet.app/Contents/Resources/bin/edzet-core",
+		"/Volumes/Edzet/Edzet.app/Contents/Resources/bin/edzet-core",
+		"/Users/x/dives/build/bin/edzet-core",
+		"/Applications/Edzet.app/Contents/Resources/bin/other",
+	} {
+		if found, err := locate(p, "darwin"); err == nil {
+			t.Errorf("darwin locate(%q) should fail, got %+v", p, found)
+		}
+	}
+
+	// Windows Electron bundle: <appDir>/resources/bin/edzet-core.exe with <appDir>/Edzet.exe.
+	winApp := filepath.Join(t.TempDir(), "Edzet")
+	winCore := filepath.Join(winApp, "resources", "bin", "edzet-core.exe")
+	winLauncher := filepath.Join(winApp, "Edzet.exe")
+	if err := os.MkdirAll(filepath.Dir(winCore), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(winCore, []byte("core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Missing Edzet.exe beside resources/ must be rejected.
+	if found, err := locate(winCore, "windows"); err == nil {
+		t.Errorf("windows core without Edzet.exe should fail, got %+v", found)
+	}
+	if err := os.WriteFile(winLauncher, []byte("electron"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, exe := range []string{winCore, winLauncher} {
+		found, err := locate(exe, "windows")
+		if err != nil || found.path != winApp || !found.bundle || found.launch != winLauncher {
+			t.Errorf("windows locate(%q) = %+v, %v", exe, found, err)
+		}
+	}
+
+	// Legacy single-file Windows Edzet.exe (no resources/ folder).
+	winLegacyDir := t.TempDir()
+	winLegacy := filepath.Join(winLegacyDir, "Edzet.exe")
+	if err := os.WriteFile(winLegacy, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := locate(winLegacy, "windows"); err != nil || found.path != winLegacy || found.bundle || found.launch != winLegacy {
+		t.Errorf("windows legacy locate = %+v, %v", found, err)
+	}
+
+	// Linux Electron bundle: <appDir>/resources/bin/edzet-core with <appDir>/edzet.
+	linApp := filepath.Join(t.TempDir(), "edzet")
+	linCore := filepath.Join(linApp, "resources", "bin", "edzet-core")
+	linLauncher := filepath.Join(linApp, "edzet")
+	if err := os.MkdirAll(filepath.Dir(linCore), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(linCore, []byte("core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := locate(linCore, "linux"); err == nil {
+		t.Errorf("linux core without edzet launcher should fail, got %+v", found)
+	}
+	if err := os.WriteFile(linLauncher, []byte("electron"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, exe := range []string{linCore, linLauncher} {
+		found, err := locate(exe, "linux")
+		if err != nil || found.path != linApp || !found.bundle || found.launch != linLauncher {
+			t.Errorf("linux locate(%q) = %+v, %v", exe, found, err)
+		}
+	}
+
+	// Legacy single-file Linux edzet (no resources/ folder).
+	linLegacy := filepath.Join(t.TempDir(), "edzet")
+	if err := os.WriteFile(linLegacy, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := locate(linLegacy, "linux"); err != nil || found.path != linLegacy || found.bundle || found.launch != linLegacy {
+		t.Errorf("linux legacy locate = %+v, %v", found, err)
+	}
+}
+
+func TestElectronArchiveLimits(t *testing.T) {
+	t.Parallel()
+	// Electron 45 bundles are ~130-160 MB compressed and ~310-400 MB unpacked.
+	if MaxArchiveBytes < 512<<20 {
+		t.Fatalf("MaxArchiveBytes = %d, too small for Electron bundles", MaxArchiveBytes)
+	}
+	if MaxExtractedBytes < 1<<30 {
+		t.Fatalf("MaxExtractedBytes = %d, too small for Electron bundles", MaxExtractedBytes)
+	}
+	if MaxExtractedEntries < 5000 {
+		t.Fatalf("MaxExtractedEntries = %d, too small for Electron bundles", MaxExtractedEntries)
+	}
+	u := New(Options{Version: "0.7.0", GOOS: "windows", GOARCH: "amd64"})
+	if u.maxDownload != MaxArchiveBytes || u.limits.bytes != MaxExtractedBytes || u.limits.entries != MaxExtractedEntries {
+		t.Fatalf("updater limits mismatch: maxDownload=%d limits=%+v", u.maxDownload, u.limits)
+	}
+}
+
+func TestExtractionInternalRelativeSymlinks(t *testing.T) {
+	t.Parallel()
+	t.Run("macOS Electron framework relative symlink allowed", func(t *testing.T) {
+		archive := filepath.Join(t.TempDir(), "Edzet.zip")
+		data := zipBytes(t,
+			entry{name: "Edzet.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework", body: "bin", mode: 0o755},
+			entry{name: "Edzet.app/Contents/Frameworks/Electron Framework.framework/Versions/Current", body: "A", mode: os.ModeSymlink | 0o777},
+			entry{name: "Edzet.app/Contents/Frameworks/Electron Framework.framework/Electron Framework", body: "Versions/Current/Electron Framework", mode: os.ModeSymlink | 0o777},
+		)
+		if err := os.WriteFile(archive, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out := t.TempDir()
+		if err := extract(t.Context(), archive, "Edzet.zip", out, defaultLimits); err != nil {
+			t.Fatalf("valid framework symlinks refused: %v", err)
+		}
+		target, err := os.Readlink(filepath.Join(out, "Edzet.app", "Contents", "Frameworks", "Electron Framework.framework", "Versions", "Current"))
+		if err != nil || target != "A" {
+			t.Fatalf("readlink Current = %q, %v", target, err)
+		}
+	})
+
+	for label, entries := range map[string][]entry{
+		"escapes root": {
+			{name: "Edzet.app/Contents/bad", body: "../../../etc/passwd", mode: os.ModeSymlink | 0o777},
+		},
+		"escapes bundle": {
+			{name: "Edzet.app/bad", body: "../Other.app/x", mode: os.ModeSymlink | 0o777},
+		},
+		"top-level symlink": {
+			{name: "Edzet.app", body: "other", mode: os.ModeSymlink | 0o777},
+		},
+		"duplicate over regular file": {
+			{name: "Edzet.app/Contents/f", body: "data", mode: 0o644},
+			{name: "Edzet.app/Contents/f", body: "other", mode: os.ModeSymlink | 0o777},
+		},
+	} {
+		t.Run(label, func(t *testing.T) {
+			archive := filepath.Join(t.TempDir(), "bad.zip")
+			if err := os.WriteFile(archive, zipBytes(t, entries...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := extract(t.Context(), archive, "bad.zip", t.TempDir(), defaultLimits); err == nil {
+				t.Fatalf("%s was accepted", label)
+			}
+		})
+	}
+}
+
+func TestInstallElectronMacOSFromCoreBinary(t *testing.T) {
+	t.Parallel()
+	data := zipBytes(t,
+		entry{name: "Edzet.app/Contents/Info.plist", body: plist(bundleID, "0.2.0")},
+		entry{name: "Edzet.app/Contents/MacOS/edzet", body: "new-shell", mode: 0o755},
+		entry{name: "Edzet.app/Contents/Resources/bin/edzet-core", body: "new-core", mode: 0o755},
+		entry{name: "Edzet.app/Contents/Resources/app/package.json", body: `{"main":"dist/main.js"}`},
+		entry{name: "Edzet.app/Contents/Resources/app/dist/main.js", body: "console.log('ok');"},
+		entry{name: "Edzet.app/Contents/Frameworks/F.framework/Versions/A/F", body: "fw", mode: 0o755},
+		entry{name: "Edzet.app/Contents/Frameworks/F.framework/Versions/Current", body: "A", mode: os.ModeSymlink | 0o777},
+	)
+	f := newFixture(t, "darwin", data)
+	// Point executable at Contents/Resources/bin/edzet-core (real Electron runtime path).
+	coreExe := filepath.Join(f.installed, "Contents", "Resources", "bin", "edzet-core")
+	if err := os.MkdirAll(filepath.Dir(coreExe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(coreExe, []byte("old-core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.updater.executable = coreExe
+	f.updater.target = sync.OnceValues(f.updater.installTarget)
+
+	status := f.install()
+	if status.State != StateReady {
+		t.Fatalf("status = %+v", status)
+	}
+	gotCore, err := os.ReadFile(coreExe)
+	if err != nil || string(gotCore) != "new-core" {
+		t.Fatalf("core after update = %q, %v", gotCore, err)
+	}
+	if err := f.updater.Restart(); err != nil || len(f.restarted) != 1 || f.restarted[0] != f.installed {
+		t.Fatalf("restart = %v %v", f.restarted, err)
+	}
+}
+
+func TestInstallElectronLinuxBundle(t *testing.T) {
+	t.Parallel()
+	makeArchive := func(launcher, core string, includeMain bool) []byte {
+		headers := []tar.Header{
+			{Name: "Edzet-linux-arm64/", Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: "Edzet-linux-arm64/edzet", Typeflag: tar.TypeReg, Mode: 0o755},
+			{Name: "Edzet-linux-arm64/resources/bin/edzet-core", Typeflag: tar.TypeReg, Mode: 0o755},
+			{Name: "Edzet-linux-arm64/resources/app/package.json", Typeflag: tar.TypeReg, Mode: 0o644},
+		}
+		bodies := []string{"", launcher, core, `{"main":"dist/main.js"}`}
+		if includeMain {
+			headers = append(headers, tar.Header{Name: "Edzet-linux-arm64/resources/app/dist/main.js", Typeflag: tar.TypeReg, Mode: 0o644})
+			bodies = append(bodies, "new-main")
+		}
+		return tarBytes(t, headers, bodies)
+	}
+
+	newLinuxBundleFixture := func(t *testing.T, data []byte) (*fixture, string, string) {
+		t.Helper()
+		f := newFixture(t, "linux", data)
+		appDir := filepath.Join(t.TempDir(), "edzet")
+		launcher := filepath.Join(appDir, "edzet")
+		core := filepath.Join(appDir, "resources", "bin", "edzet-core")
+		if err := os.MkdirAll(filepath.Dir(core), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(launcher, []byte("old-shell"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(core, []byte("old-core"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.installed = appDir
+		f.updater.executable = core
+		f.updater.target = sync.OnceValues(f.updater.installTarget)
+		return f, appDir, launcher
+	}
+
+	t.Run("success swaps full bundle and relaunches GUI binary", func(t *testing.T) {
+		f, appDir, launcher := newLinuxBundleFixture(t, makeArchive("new-shell", "new-core", true))
+		status := f.install()
+		if status.State != StateReady {
+			t.Fatalf("status = %+v", status)
+		}
+		if got, _ := os.ReadFile(launcher); string(got) != "new-shell" {
+			t.Fatalf("launcher = %q", got)
+		}
+		if got, _ := os.ReadFile(filepath.Join(appDir, "resources", "bin", "edzet-core")); string(got) != "new-core" {
+			t.Fatalf("core = %q", got)
+		}
+		if got, _ := os.ReadFile(filepath.Join(appDir, "resources", "app", "dist", "main.js")); string(got) != "new-main" {
+			t.Fatalf("main.js = %q", got)
+		}
+		f.clean()
+		if err := f.updater.Restart(); err != nil || len(f.restarted) != 1 || f.restarted[0] != launcher {
+			t.Fatalf("restart = %v %v, want %q", f.restarted, err, launcher)
+		}
+	})
+
+	t.Run("corrupt core binary leaves old bundle intact", func(t *testing.T) {
+		f, _, launcher := newLinuxBundleFixture(t, makeArchive("new-shell", "corrupt", true))
+		status := f.install()
+		if status.State != StateError || !strings.Contains(status.Error, "core executable") {
+			t.Fatalf("status = %+v", status)
+		}
+		if got, _ := os.ReadFile(launcher); string(got) != "old-shell" {
+			t.Fatalf("launcher was modified: %q", got)
+		}
+		f.clean()
+	})
+
+	t.Run("missing main.js leaves old bundle intact", func(t *testing.T) {
+		f, _, launcher := newLinuxBundleFixture(t, makeArchive("new-shell", "new-core", false))
+		status := f.install()
+		if status.State != StateError || !strings.Contains(status.Error, "main.js") {
+			t.Fatalf("status = %+v", status)
+		}
+		if got, _ := os.ReadFile(launcher); string(got) != "old-shell" {
+			t.Fatalf("launcher was modified: %q", got)
+		}
+		f.clean()
+	})
+}
+
+func TestInstallElectronWindowsBundle(t *testing.T) {
+	t.Parallel()
+	makeArchive := func(launcher, core string, includeMain bool) []byte {
+		entries := []entry{
+			{name: "Edzet-windows-arm64/Edzet.exe", body: launcher, mode: 0o755},
+			{name: "Edzet-windows-arm64/ffmpeg.dll", body: "dll"},
+			{name: "Edzet-windows-arm64/resources/bin/edzet-core.exe", body: core, mode: 0o755},
+			{name: "Edzet-windows-arm64/resources/app/package.json", body: `{"main":"dist/main.js"}`},
+		}
+		if includeMain {
+			entries = append(entries, entry{name: "Edzet-windows-arm64/resources/app/dist/main.js", body: "new-main"})
+		}
+		return zipBytes(t, entries...)
+	}
+
+	newWindowsBundleFixture := func(t *testing.T, data []byte) (*fixture, string, string) {
+		t.Helper()
+		f := newFixture(t, "windows", data)
+		appDir := filepath.Join(t.TempDir(), "Edzet")
+		launcher := filepath.Join(appDir, "Edzet.exe")
+		core := filepath.Join(appDir, "resources", "bin", "edzet-core.exe")
+		if err := os.MkdirAll(filepath.Dir(core), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(launcher, []byte("old-shell"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(core, []byte("old-core"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(appDir, "Uninstall.exe"), []byte("uninstaller"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.installed = appDir
+		f.updater.executable = core
+		f.updater.target = sync.OnceValues(f.updater.installTarget)
+		return f, appDir, launcher
+	}
+
+	t.Run("stages verified bundle beside app dir, preserves Uninstall.exe, relaunches Edzet.exe", func(t *testing.T) {
+		f, appDir, launcher := newWindowsBundleFixture(t, makeArchive("new-shell", "new-core", true))
+		status := f.install()
+		if status.State != StateReady {
+			t.Fatalf("status = %+v", status)
+		}
+		staged := appDir + stagedSuffix
+		if got, err := os.ReadFile(filepath.Join(staged, "Edzet.exe")); err != nil || string(got) != "new-shell" {
+			t.Fatalf("staged Edzet.exe = %q, %v", got, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(staged, "resources", "bin", "edzet-core.exe")); err != nil || string(got) != "new-core" {
+			t.Fatalf("staged edzet-core.exe = %q, %v", got, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(staged, "Uninstall.exe")); err != nil || string(got) != "uninstaller" {
+			t.Fatalf("preserved Uninstall.exe = %q, %v", got, err)
+		}
+		if err := f.updater.Restart(); err != nil || len(f.restarted) != 1 || f.restarted[0] != launcher {
+			t.Fatalf("restart = %v %v, want %q", f.restarted, err, launcher)
+		}
+	})
+
+	t.Run("corrupt core binary leaves app dir untouched with no staged dir", func(t *testing.T) {
+		f, appDir, _ := newWindowsBundleFixture(t, makeArchive("new-shell", "corrupt", true))
+		status := f.install()
+		if status.State != StateError || !strings.Contains(status.Error, "core executable") {
+			t.Fatalf("status = %+v", status)
+		}
+		if _, err := os.Lstat(appDir + stagedSuffix); !os.IsNotExist(err) {
+			t.Fatalf("staged folder should not remain after failure")
+		}
+		f.clean()
+	})
+
+	t.Run("legacy single-file install refuses full Electron bundle with installer hint", func(t *testing.T) {
+		f := newFixture(t, "windows", makeArchive("new-shell", "new-core", true))
+		status := f.install()
+		if status.State != StateError || !strings.Contains(status.Error, "installer") {
+			t.Fatalf("status = %+v, want installer hint", status)
+		}
+		if f.program() != "old" {
+			t.Fatalf("legacy binary was altered")
+		}
+	})
 }

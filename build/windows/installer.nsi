@@ -1,7 +1,7 @@
 ; Edzet per-user Windows installer (NSIS Modern UI 2).
 ; Built headlessly via makensis in build/windows/package.sh.
-; Installs into %LOCALAPPDATA%\Programs\Edzet so no UAC prompt is needed
-; and Edzet's in-app self-updater can replace edzet-core.exe cleanly.
+; Installs the full Electron desktop bundle into %LOCALAPPDATA%\Programs\Edzet
+; so no UAC prompt is needed and Edzet's in-app self-updater can update cleanly.
 
 Unicode True
 
@@ -44,7 +44,7 @@ VIAddVersionKey "LegalCopyright" "Edzet"
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\edzet-core.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Edzet.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Edzet"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -60,23 +60,29 @@ VIAddVersionKey "LegalCopyright" "Edzet"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Edzet"
 
 Section "Edzet" SecMain
+  ; Clean out stale single-file binaries or previous Electron payload trees.
+  Delete "$INSTDIR\edzet-core.exe"
+  Delete "$INSTDIR\edzet-core.exe.old"
+  Delete "$INSTDIR\Edzet.exe.old"
+  RMDir /r "$INSTDIR\resources"
+  RMDir /r "$INSTDIR\locales"
+
   SetOutPath "$INSTDIR"
-  File "${SRCDIR}\edzet-core.exe"
-  File "${SRCDIR}\README.txt"
+  File /r "${SRCDIR}\*.*"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Edzet"
-  CreateShortcut "$SMPROGRAMS\Edzet\Edzet.lnk" "$INSTDIR\edzet-core.exe" "" "$INSTDIR\edzet-core.exe" 0
+  CreateShortcut "$SMPROGRAMS\Edzet\Edzet.lnk" "$INSTDIR\Edzet.exe" "" "$INSTDIR\Edzet.ico" 0
   CreateShortcut "$SMPROGRAMS\Edzet\Uninstall Edzet.lnk" "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Edzet.lnk" "$INSTDIR\edzet-core.exe" "" "$INSTDIR\edzet-core.exe" 0
+  CreateShortcut "$DESKTOP\Edzet.lnk" "$INSTDIR\Edzet.exe" "" "$INSTDIR\Edzet.ico" 0
 
   WriteRegStr HKCU "Software\Edzet" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "Edzet"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Edzet"
   WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://edzet.com"
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\edzet-core.exe"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\Edzet.ico"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -85,12 +91,6 @@ Section "Edzet" SecMain
 SectionEnd
 
 Section "Uninstall"
-  Delete "$INSTDIR\edzet-core.exe"
-  Delete "$INSTDIR\edzet-core.exe.old"
-  Delete "$INSTDIR\README.txt"
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
-
   Delete "$SMPROGRAMS\Edzet\Edzet.lnk"
   Delete "$SMPROGRAMS\Edzet\Uninstall Edzet.lnk"
   RMDir "$SMPROGRAMS\Edzet"
@@ -98,4 +98,6 @@ Section "Uninstall"
 
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\Edzet"
+
+  RMDir /r "$INSTDIR"
 SectionEnd

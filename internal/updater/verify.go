@@ -85,7 +85,56 @@ func (u *Updater) checkBundle(ctx context.Context, app, version string) error {
 	if err := u.checkExecutable(filepath.Join(app, "Contents", "MacOS", executable)); err != nil {
 		return err
 	}
+	// When packaged with the Electron layout, verify the bundled edzet-core
+	// binary and Electron entrypoint too.
+	resourcesDir := filepath.Join(app, "Contents", "Resources")
+	if isDir(filepath.Join(resourcesDir, "bin")) || isDir(filepath.Join(resourcesDir, "app")) {
+		if err := u.checkExecutable(filepath.Join(resourcesDir, "bin", "edzet-core")); err != nil {
+			return fmt.Errorf("the download is missing its core executable: %w", err)
+		}
+		for _, rel := range []string{
+			filepath.Join("app", "package.json"),
+			filepath.Join("app", "dist", "main.js"),
+		} {
+			fi, err := os.Lstat(filepath.Join(resourcesDir, rel))
+			if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+				return fmt.Errorf("the download is missing Contents/Resources/%s", filepath.ToSlash(rel))
+			}
+		}
+	}
 	return u.signature(ctx, app)
+}
+
+// checkAppDir validates a staged Windows or Linux Electron app directory
+// (Edzet-windows-<arch>/ or Edzet-linux-<arch>/) before it may replace
+// anything.
+func (u *Updater) checkAppDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return errors.New("the download is not an Edzet app")
+	}
+	launcher := "edzet"
+	core := "edzet-core"
+	if u.goos == "windows" {
+		launcher = "Edzet.exe"
+		core = "edzet-core.exe"
+	}
+	if err := u.checkExecutable(filepath.Join(dir, launcher)); err != nil {
+		return err
+	}
+	if err := u.checkExecutable(filepath.Join(dir, "resources", "bin", core)); err != nil {
+		return fmt.Errorf("the download is missing its core executable: %w", err)
+	}
+	for _, rel := range []string{
+		filepath.Join("resources", "app", "package.json"),
+		filepath.Join("resources", "app", "dist", "main.js"),
+	} {
+		fi, err := os.Lstat(filepath.Join(dir, rel))
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			return fmt.Errorf("the download is missing %s", filepath.ToSlash(rel))
+		}
+	}
+	return nil
 }
 
 func (u *Updater) checkExecutable(file string) error {

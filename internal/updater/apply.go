@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 const (
 	backupSuffix  = ".edzet-backup"
+	stagedSuffix  = ".edzet-staged"
 	stagingPrefix = ".edzet-update-"
 	// Windows cannot delete a running program, so it is renamed aside.
 	oldSuffix = ".old"
@@ -19,9 +21,23 @@ const (
 
 // target is what an update replaces.
 type target struct {
-	// path is the .app bundle on macOS and the executable elsewhere.
+	// path is the .app bundle on macOS, the Electron app folder on packaged
+	// Windows/Linux builds, or the single executable on legacy installs.
 	path   string
 	bundle bool
+	// launch is what Restart opens (.app on macOS, Edzet.exe on Windows, edzet
+	// on Linux).
+	launch string
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func isDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
 }
 
 // locate finds the installed app this process runs from. A development or
@@ -36,28 +52,92 @@ func locate(executable, goos string) (target, error) {
 	}
 	switch goos {
 	case "darwin":
-		contents := filepath.Dir(filepath.Dir(executable))
-		app := filepath.Dir(contents)
-		if filepath.Base(filepath.Dir(executable)) != "MacOS" || filepath.Base(contents) != "Contents" ||
-			!strings.HasSuffix(app, ".app") {
+		var app string
+		dir := filepath.Dir(executable)
+		parent := filepath.Dir(dir)
+		switch {
+		case filepath.Base(dir) == "MacOS" && filepath.Base(parent) == "Contents":
+			app = filepath.Dir(parent)
+		case filepath.Base(executable) == "edzet-core" &&
+			filepath.Base(dir) == "bin" &&
+			filepath.Base(parent) == "Resources" &&
+			filepath.Base(filepath.Dir(parent)) == "Contents":
+			app = filepath.Dir(filepath.Dir(parent))
+		default:
+			return target{}, dev
+		}
+		if !strings.HasSuffix(app, ".app") {
 			return target{}, dev
 		}
 		if strings.Contains(slashed, "/AppTranslocation/") || strings.HasPrefix(slashed, "/Volumes/") {
 			return target{}, errors.New("move Edzet to the Applications folder, reopen it and update again")
 		}
-		return target{path: app, bundle: true}, nil
+		return target{path: app, bundle: true, launch: app}, nil
 	case "linux":
-		if filepath.Base(executable) != "edzet" {
+		base := filepath.Base(executable)
+		dir := filepath.Dir(executable)
+		parent := filepath.Dir(dir)
+		if base == "edzet-core" && filepath.Base(dir) == "bin" && filepath.Base(parent) == "resources" {
+			appDir := filepath.Dir(parent)
+			launcher := filepath.Join(appDir, "edzet")
+			if appDir != filepath.Dir(appDir) && isRegularFile(launcher) {
+				return target{path: appDir, bundle: true, launch: launcher}, nil
+			}
 			return target{}, dev
 		}
+		if base != "edzet" {
+			return target{}, dev
+		}
+		if isDir(filepath.Join(dir, "resources")) {
+			return target{path: dir, bundle: true, launch: executable}, nil
+		}
+		return target{path: executable, launch: executable}, nil
 	case "windows":
-		if !strings.EqualFold(filepath.Base(executable), "Edzet.exe") {
+		base := filepath.Base(executable)
+		dir := filepath.Dir(executable)
+		parent := filepath.Dir(dir)
+		if strings.EqualFold(base, "edzet-core.exe") &&
+			strings.EqualFold(filepath.Base(dir), "bin") &&
+			strings.EqualFold(filepath.Base(parent), "resources") {
+			appDir := filepath.Dir(parent)
+			launcher := filepath.Join(appDir, "Edzet.exe")
+			if appDir != filepath.Dir(appDir) && isRegularFile(launcher) {
+				return target{path: appDir, bundle: true, launch: launcher}, nil
+			}
 			return target{}, dev
 		}
+		if !strings.EqualFold(base, "Edzet.exe") {
+			return target{}, dev
+		}
+		if isDir(filepath.Join(dir, "resources")) {
+			return target{path: dir, bundle: true, launch: executable}, nil
+		}
+		return target{path: executable, launch: executable}, nil
 	default:
 		return target{}, dev
 	}
-	return target{path: executable}, nil
+}
+
+// copyFile copies a regular file from src to dst if dst does not exist.
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Close()
 }
 
 // writable reports whether updates can be staged beside the target.
@@ -70,14 +150,15 @@ func writable(t target) error {
 	return os.Remove(dir)
 }
 
-// cleanLeftovers removes what an earlier update could not: its backup, the
-// replaced Windows program and abandoned staging folders.
+// cleanLeftovers removes what an earlier update could not: its backup, any
+// abandoned staged folder, the replaced Windows program and staging folders.
 func cleanLeftovers(t target) {
 	// A backup is only a leftover while the app itself is in place.
 	if _, err := os.Lstat(t.path); err != nil {
 		return
 	}
 	_ = os.RemoveAll(t.path + backupSuffix)
+	_ = os.RemoveAll(t.path + stagedSuffix)
 	if !t.bundle {
 		_ = os.Remove(t.path + oldSuffix)
 	}

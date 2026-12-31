@@ -104,23 +104,24 @@ type Updater struct {
 	target      func() (target, error)
 	signature   func(context.Context, string) error
 	binary      func(string) error
-	relaunch    func(string, bool) error
+	relaunch    func(appDir, launchPath, stagedDir string, bundle bool) error
 	progress    func(Progress)
 	swap        swapper
 	limits      limits
 	maxDownload int64
 	idleTimeout time.Duration
 
-	mu       sync.Mutex
-	state    State
-	failure  string
-	last     *CheckResult
-	found    release
-	step     Progress
-	cancel   context.CancelFunc
-	closed   bool
-	wait     sync.WaitGroup
-	restarts bool
+	mu           sync.Mutex
+	state        State
+	failure      string
+	last         *CheckResult
+	found        release
+	step         Progress
+	cancel       context.CancelFunc
+	closed       bool
+	wait         sync.WaitGroup
+	restarts     bool
+	pendingStage string
 }
 
 func New(options Options) *Updater {
@@ -149,9 +150,9 @@ func New(options Options) *Updater {
 	u := &Updater{
 		source: src, current: options.Version, goos: options.GOOS, goarch: options.GOARCH,
 		executable: options.Executable, prereleases: options.Prereleases,
-		signature: options.Signature, binary: options.Binary, relaunch: options.Relaunch, progress: options.Progress,
+		signature: options.Signature, binary: options.Binary, progress: options.Progress,
 		swap:   swapper{goos: options.GOOS, rename: os.Rename},
-		limits: defaultLimits, maxDownload: 512 << 20, idleTimeout: time.Minute,
+		limits: defaultLimits, maxDownload: MaxArchiveBytes, idleTimeout: time.Minute,
 		state: StateIdle,
 	}
 	if strings.Contains(u.current, "-") {
@@ -163,8 +164,12 @@ func New(options Options) *Updater {
 	if u.binary == nil {
 		u.binary = func(file string) error { return binaryFor(file, u.goos, u.goarch) }
 	}
-	if u.relaunch == nil {
-		u.relaunch = relaunch
+	if options.Relaunch != nil {
+		u.relaunch = func(_, launchPath, _ string, bundle bool) error {
+			return options.Relaunch(launchPath, bundle)
+		}
+	} else {
+		u.relaunch = relaunchApp
 	}
 	if u.goos == "darwin" {
 		u.swap.exchange = exchangePaths
@@ -414,18 +419,56 @@ func (u *Updater) install(ctx context.Context, installed target, asset releaseAs
 	var staged string
 	var verify func(context.Context, string) error
 	switch {
-	case installed.bundle:
+	case installed.bundle && u.goos == "darwin":
 		staged = filepath.Join(staging, "Edzet.app")
 		if err := u.checkBundle(ctx, staged, wanted); err != nil {
 			return contextOr(ctx, err)
 		}
 		verify = u.signature
+	case installed.bundle:
+		staged = filepath.Join(staging, "Edzet-"+u.goos+"-"+u.goarch)
+		if err := u.checkAppDir(staged); err != nil {
+			return err
+		}
+		if u.goos == "windows" {
+			// Preserve NSIS Uninstall.exe when updating an installer-managed folder.
+			oldUninstaller := filepath.Join(installed.path, "Uninstall.exe")
+			if isRegularFile(oldUninstaller) {
+				_ = copyFile(oldUninstaller, filepath.Join(staged, "Uninstall.exe"))
+			}
+			// Windows locks open directories while Electron and edzet-core run,
+			// so stage beside the app folder and let the relaunch helper swap
+			// immediately after Edzet exits.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			deferred := installed.path + stagedSuffix
+			if err := os.RemoveAll(deferred); err != nil {
+				return fmt.Errorf("could not clear an earlier staged update: %w", err)
+			}
+			if err := u.swap.rename(staged, deferred); err != nil {
+				return fmt.Errorf("could not stage the new app beside %s: %w", installed.path, err)
+			}
+			if err := u.checkAppDir(deferred); err != nil {
+				_ = os.RemoveAll(deferred)
+				return err
+			}
+			u.mu.Lock()
+			u.pendingStage = deferred
+			u.mu.Unlock()
+			return nil
+		}
+		verify = func(_ context.Context, dir string) error { return u.checkAppDir(dir) }
 	default:
+		folder := filepath.Join(staging, "Edzet-"+u.goos+"-"+u.goarch)
+		if isDir(filepath.Join(folder, "resources")) {
+			return errors.New("this release requires the full Edzet installer; download it from " + ReleasesPage)
+		}
 		name := "edzet"
 		if u.goos == "windows" {
 			name = "Edzet.exe"
 		}
-		staged = filepath.Join(staging, "Edzet-"+u.goos+"-"+u.goarch, name)
+		staged = filepath.Join(folder, name)
 		if err := u.checkExecutable(staged); err != nil {
 			return err
 		}
@@ -534,7 +577,7 @@ func (u *Updater) Restart() error {
 	if err != nil {
 		return err
 	}
-	if err := u.relaunch(found.path, found.bundle); err != nil {
+	if err := u.relaunch(found.path, found.launch, u.pendingStage, found.bundle); err != nil {
 		return fmt.Errorf("could not restart Edzet; quit and reopen it: %w", err)
 	}
 	u.restarts = true
