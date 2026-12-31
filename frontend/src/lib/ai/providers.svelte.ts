@@ -11,6 +11,8 @@ export const localProviders = [
     install: 'https://developers.openai.com/codex/cli', login: 'codex login' },
   { id: 'claude', token: 'claude', label: 'Claude Code',
     install: 'https://code.claude.com/docs/en/setup', login: 'claude auth login' },
+  { id: 'grok', token: 'grok', label: 'Grok Build',
+    install: 'https://grok.com/product/build', login: 'grok login' },
 ] as const
 
 /** Any harness id: a built-in CLI or a provider Go lists. */

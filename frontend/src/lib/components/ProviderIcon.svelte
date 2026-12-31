@@ -4,6 +4,7 @@
   import antigravity from '@lobehub/icons-static-svg/icons/antigravity.svg'
   import claudeColor from '@lobehub/icons-static-svg/icons/claude-color.svg'
   import claude from '@lobehub/icons-static-svg/icons/claude.svg'
+  import grok from '@lobehub/icons-static-svg/icons/grok.svg'
   import openai from '@lobehub/icons-static-svg/icons/openai.svg'
   import { providerMark, type BrandProvider } from '../ai/providerIcon'
   import { providerById, type HarnessId } from '../ai/providers'
@@ -21,11 +22,12 @@
     colored?: boolean
   } = $props()
 
-  // Official brand marks. OpenAI is monochrome, so it follows the text colour.
+  // Official brand marks. OpenAI and Grok are monochrome, so they follow the text colour.
   const logos: Record<BrandProvider, { mono: string; color?: string }> = {
     antigravity: { mono: antigravity, color: antigravityColor },
     codex: { mono: openai },
     claude: { mono: claude, color: claudeColor },
+    grok: { mono: grok },
   }
 
   const mark = $derived(provider === 'favorites' ? undefined : providerMark(provider, providerById(provider)))

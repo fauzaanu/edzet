@@ -12,7 +12,7 @@ export function usageHarness(entry: Pick<HarnessUsage, 'harness'>, providers: re
 
 /** The name a quota row shows: the CLI's short name, else the provider's own, else the report's label. */
 export function usageName(entry: Pick<HarnessUsage, 'harness' | 'label'>, providers: readonly KnownProvider[]): string {
-  const short: Record<string, string> = { codex: 'Codex', claude: 'Claude', agy: 'Antigravity', antigravity: 'Antigravity' }
+  const short: Record<string, string> = { codex: 'Codex', claude: 'Claude', agy: 'Antigravity', antigravity: 'Antigravity', grok: 'Grok' }
   return short[entry.harness] ?? providers.find(item => item.id === entry.harness)?.label ?? (entry.label || entry.harness)
 }
 

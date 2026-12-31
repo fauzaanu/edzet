@@ -46,7 +46,7 @@
   ] : [
     'Files on your computer outside the open vault and its own plugin folder.',
     'Terminal commands and other programs on your computer.',
-    'Starting Edzet AI Chat or your AI CLIs (Codex, Claude Code, Antigravity) on its own.',
+    'Starting Edzet AI Chat or your AI CLIs (Codex, Claude Code, Antigravity, Grok Build) on its own.',
     'Local web servers that accept incoming connections, and other plugins’ private data and secrets.',
   ])
   const lead = $derived(action === 'install'

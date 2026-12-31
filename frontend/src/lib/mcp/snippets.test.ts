@@ -73,7 +73,7 @@ describe('MCP snippet generator', () => {
     })
   })
 
-  it('generates guides for all 7 clients with valid JSON/TOML blocks', () => {
+  it('generates guides for all 8 clients with valid JSON/TOML blocks', () => {
     const guides = buildAllClientGuides({
       executablePath: '/Applications/Edzet.app/Contents/MacOS/Edzet',
       platform: 'darwin',
@@ -81,7 +81,7 @@ describe('MCP snippet generator', () => {
     })
 
     assert.deepEqual(Object.keys(guides), MCP_CLIENTS.map(c => c.id))
-    assert.equal(MCP_CLIENTS.length, 7)
+    assert.equal(MCP_CLIENTS.length, 8)
 
     for (const client of MCP_CLIENTS) {
       const guide = guides[client.id]
@@ -112,7 +112,7 @@ describe('MCP snippet generator', () => {
     assert.ok(generic.note?.includes('--full'))
   })
 
-  it('generates tailored setup prompts for all 7 clients in search and full modes', () => {
+  it('generates tailored setup prompts for all 8 clients in search and full modes', () => {
     const exe = '/Applications/My Edzet.app/Contents/MacOS/Edzet'
     const guides = buildAllClientGuides({ executablePath: exe, platform: 'darwin', catalogMode: 'search' })
 
@@ -138,6 +138,8 @@ describe('MCP snippet generator', () => {
     assert.ok(guides.claude.prompt.includes(`claude mcp add --scope user edzet -- "${exe}" mcp`))
     assert.ok(guides.claude.prompt.includes('claude mcp list'))
     assert.ok(guides.antigravity.prompt.includes('mcp_config.json'))
+    assert.ok(guides.grok.prompt.includes(`grok mcp add --scope user edzet -- "${exe}" mcp`))
+    assert.ok(guides.grok.prompt.includes('grok mcp list'))
     assert.ok(guides.t3code.prompt.includes('t3_mcp_server_update'))
     assert.ok(guides.t3code.prompt.includes('do NOT edit `settings.json` directly'))
     assert.ok(guides.opencode.prompt.includes('opencode.json'))

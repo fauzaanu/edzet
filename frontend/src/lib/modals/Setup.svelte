@@ -19,6 +19,7 @@
     antigravity: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
     codex: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
     claude: 'curl -fsSL https://claude.ai/install.sh | bash',
+    grok: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash',
   }
 
   let selected = $derived(focusHarness)

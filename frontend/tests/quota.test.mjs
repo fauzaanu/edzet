@@ -2,7 +2,7 @@
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bindingQuota, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageBalance } from '../src/lib/ai/quota.ts'
+import { bindingQuota, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageBalance, usageHarness, usageName } from '../src/lib/ai/quota.ts'
 
 const agy = {
   harness: 'agy', label: 'Antigravity', available: true, plan: 'Local CLI', checkedAt: '',
@@ -51,4 +51,15 @@ test('usage distinguishes credit, permissions and quota windows', () => {
   assert.equal(usageBalance({ balance: { amount: Infinity, currency: 'USD' } }), '')
   assert.equal(quotaSummary({ permissionsUnavailable: true }, 0), 'Permissions unavailable')
   assert.equal(quotaSummary({ ...entry, quota: [{ period: '5h', leftPercent: 30 }] }, 0), '$0.00 · 5h 30% left')
+})
+
+test('usageHarness and usageName support native Grok Build', () => {
+  const list = [
+    { id: 'antigravity', label: 'Antigravity' },
+    { id: 'codex', label: 'Codex' },
+    { id: 'claude', label: 'Claude Code' },
+    { id: 'grok', label: 'Grok Build' },
+  ]
+  assert.equal(usageHarness({ harness: 'grok' }, list), 'grok')
+  assert.equal(usageName({ harness: 'grok', label: 'Grok Build' }, list), 'Grok')
 })

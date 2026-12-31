@@ -128,6 +128,19 @@ test('groups explicit thinking-level variants while keeping non-variant IDs inta
   const matched = picker.findEntryAndLevel(entries, 'gemini-4-hydrogen-high')
   assert.equal(matched.entry?.baseId, 'gemini-4-hydrogen')
   assert.equal(matched.level, 'high')
+
+  const grokEntries = picker.groupProviderModels('grok', [
+    { id: '', label: 'Default' },
+    { id: 'grok-4.6', label: 'Grok 4.6', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'grok-4.5', label: 'Grok 4.5', efforts: ['low', 'medium', 'high'] },
+  ])
+  assert.equal(grokEntries.length, 3)
+  assert.equal(grokEntries[1].baseId, 'grok-4.6')
+  assert.equal(grokEntries[1].label, 'Grok 4.6')
+  assert.deepEqual(grokEntries[1].levels, ['low', 'medium', 'high', 'extra'])
+  assert.equal(picker.effortForLevel(grokEntries[1], 'extra'), 'xhigh')
+  assert.equal(picker.pickInitialLevel(grokEntries[1]), 'low')
+  assert.deepEqual(grokEntries[2].levels, ['low', 'medium', 'high'])
 })
 
 function writerFixture() {
@@ -203,7 +216,7 @@ test('lays the picker out as picks, pinned and every provider, with every model 
 
   const sections = picker.pickerSections(byHarness, options)
   // Ready providers come before the ones that still need setup, which keep an empty section.
-  assert.deepEqual(sections.map(section => section.id), ['picks', 'pinned', 'antigravity', 'claude', 'openrouter', 'codex'])
+  assert.deepEqual(sections.map(section => section.id), ['picks', 'pinned', 'antigravity', 'claude', 'openrouter', 'codex', 'grok'])
   assert.deepEqual(ids(sections[0]), ['best', 'cheapest'])
   assert.deepEqual(ids(sections[1]), ['opus', 'vendor/model-19'])
   assert.deepEqual(ids(sections[2]), ['', 'gemini-4-neon', 'gemini-4-hydrogen'])
@@ -291,7 +304,7 @@ test('the picker sheet matches the chat sidebar and stays compact in the slip', 
   // Chips: three concepts, then the available provider chips.
   assert.match(source, /<div class="filters" role="toolbar" aria-label="Filter models">\s*\{#each PICKER_CONCEPT_FILTERS as item/)
   // The CLIs in fixed order, then every other provider from the live provider list; no provider is named.
-  assert.match(source, /const cliOrder = \['claude', 'codex', 'antigravity'\]/)
+  assert.match(source, /const cliOrder = \['claude', 'codex', 'antigravity', 'grok'\]/)
   assert.match(source, /const chipOrder = \$derived\(\[\s*\.\.\.cliOrder\.filter\(id => providers\.some\(item => item\.id === id\)\),\s*\.\.\.providers\.map\(item => item\.id\)\.filter\(id => !cliOrder\.includes\(id\)\),\s*\]\)/)
   assert.doesNotMatch(source, /'openrouter'/)
   assert.match(source, /class="filter-chip provider"[^>]*aria-pressed=\{filter === harness\}\s*aria-label=[^]*?onclick=\{\(\) => setFilter\(harness\)\}>\s*<ProviderIcon provider=\{harness\}/)

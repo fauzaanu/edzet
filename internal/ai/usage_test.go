@@ -148,6 +148,7 @@ app-server)
 esac`,
 		"claude": `printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'`,
 		"agy":    `printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'`,
+		"grok":   `printf '%s\n' "Error: grok usage unavailable"`,
 	}
 	for name, body := range scripts {
 		script := "#!/bin/sh\necho \"" + name + " $*\" >> \"" + log + "\"\n" + body + "\n"
@@ -156,6 +157,7 @@ esac`,
 		}
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	t.Setenv("HOME", t.TempDir())
 	return log
 }
 
@@ -200,12 +202,12 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	want := []string{"agy usage --json", "claude auth status", "codex app-server"}
+	want := []string{"agy usage --json", "claude auth status", "codex app-server", "grok usage --json"}
 	if calls := loggedCalls(t, log); !slices.Equal(calls, want) {
 		t.Fatalf("CLI calls = %q, want %q (and never `codex login status`)", calls, want)
 	}
 	for _, usage := range results {
-		codex, claude, agy := usageOf(t, usage, "codex"), usageOf(t, usage, "claude"), usageOf(t, usage, "agy")
+		codex, claude, agy, grok := usageOf(t, usage, "codex"), usageOf(t, usage, "claude"), usageOf(t, usage, "agy"), usageOf(t, usage, "grok")
 		if codex.Plan != "Plus" || len(codex.Quota) != 1 || codex.Quota[0].LeftPercent != 75 {
 			t.Fatalf("codex = %+v", codex)
 		}
@@ -215,7 +217,10 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 		if len(agy.Quota) != 1 || agy.Quota[0].LeftPercent != 50 {
 			t.Fatalf("agy = %+v", agy)
 		}
-		if len(usage) != 3 {
+		if len(grok.Quota) != 0 || grok.Unavailable != quotaUnavailableGrok {
+			t.Fatalf("grok = %+v", grok)
+		}
+		if len(usage) != 4 {
 			t.Fatalf("usage without plugin providers = %+v", usage)
 		}
 	}
@@ -227,7 +232,7 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls := loggedCalls(t, log); len(calls) != 3 {
+	if calls := loggedCalls(t, log); len(calls) != 4 {
 		t.Fatalf("a call within the TTL probed again: %q", calls)
 	}
 	if usageOf(t, again, "codex").Quota[0].LeftPercent != 75 {
@@ -244,7 +249,7 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 	if len(claude.Quota) != 1 || claude.Quota[0].LeftPercent != 42 || claude.Unavailable != "" || claude.ObservedAt == "" || claude.Plan != "Max" {
 		t.Fatalf("claude after a run = %+v", claude)
 	}
-	if calls := loggedCalls(t, log); len(calls) != 3 {
+	if calls := loggedCalls(t, log); len(calls) != 4 {
 		t.Fatalf("saving Claude quota probed again: %q", calls)
 	}
 
@@ -255,7 +260,7 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 	if _, err := r.Usage(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if calls := loggedCalls(t, log); len(calls) != 6 {
+	if calls := loggedCalls(t, log); len(calls) != 8 {
 		t.Fatalf("an expired reading was reused: %q", calls)
 	}
 
@@ -263,14 +268,14 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 	if _, err := r.RefreshUsage(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if calls := loggedCalls(t, log); len(calls) != 9 {
+	if calls := loggedCalls(t, log); len(calls) != 12 {
 		t.Fatalf("RefreshUsage did not bypass TTL: %q", calls)
 	}
 	// A non-forced call right after RefreshUsage reuses the fresh reading.
 	if _, err := r.Usage(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if calls := loggedCalls(t, log); len(calls) != 9 {
+	if calls := loggedCalls(t, log); len(calls) != 12 {
 		t.Fatalf("Usage after RefreshUsage did not reuse fresh cache: %q", calls)
 	}
 }

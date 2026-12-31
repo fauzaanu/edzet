@@ -273,7 +273,7 @@
           onclick={() => { activeClient = client.id }}
           onkeydown={event => onTabKeydown(event, index)}
         >
-          {#if client.id === 'codex' || client.id === 'claude' || client.id === 'antigravity'}
+          {#if client.id === 'codex' || client.id === 'claude' || client.id === 'antigravity' || client.id === 'grok'}
             <ProviderIcon provider={client.id} size={14} />
           {:else if client.id === 't3code'}
             <AppWindow size={14} strokeWidth={1.75} aria-hidden="true" />

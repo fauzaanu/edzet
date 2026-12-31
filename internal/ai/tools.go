@@ -360,9 +360,10 @@ func cmpString(values ...string) string {
 	return ""
 }
 
-// acpEdzetName matches how Antigravity names a call to Edzet's MCP server:
-// mcp_edzet_<tool>, a bare edzet_<tool>, or a title naming either.
-var acpEdzetName = regexp.MustCompile(`(?i)(^|[^a-z0-9])(mcp_edzet_|mcp__edzet__|edzet_[a-z])`)
+// acpEdzetName matches how Antigravity or Grok Build names a call to Edzet's
+// MCP server: mcp_edzet_<tool>, mcp__edzet__<tool>, edzet__<tool> (Grok
+// use_tool proxy), a bare edzet_<tool>, or a title naming any of them.
+var acpEdzetName = regexp.MustCompile(`(?i)(^|[^a-z0-9])(mcp_edzet_|mcp__edzet__|edzet__|edzet_[a-z])`)
 
 // acpOtherServer matches mcp_<server>_<tool> and mcp__<server>__<tool>.
 var acpOtherServer = regexp.MustCompile(`(?i)^mcp__?[a-z0-9-]+_`)
@@ -393,6 +394,13 @@ func (c *acpClient) nativeTool(tool acpToolCall) {
 		if tool.ToolKind == "think" || acpGenericTitles[strings.ToLower(strings.TrimSpace(tool.Title))] {
 			return
 		}
+	}
+	// Grok Build wraps non-Edzet MCP calls through its `use_tool` built-in as
+	// "<server>__<tool>" with rawInput {tool_name, tool_input}. Unwrap them so
+	// native tool activity shows the real MCP tool and arguments.
+	if server, innerTool, innerArgs, ok := grokUseToolCall(tool); ok {
+		c.stream.tool(tool.ID, "mcp__"+server+"__"+innerTool, toolStatus(tool.Status), ToolArguments(innerArgs, c.stream.redact))
+		return
 	}
 	name := cmpString(tool.Name, tool.ToolKind)
 	if name == "" && !c.stream.knownTool(tool.ID) {
@@ -447,7 +455,7 @@ func acpEdzetCall(tool acpToolCall) bool {
 	if server := field("server", "serverName", "server_name", "mcpServer", "mcpServerName", "mcp_server"); server != "" {
 		return server == "edzet"
 	}
-	if strings.HasPrefix(field("tool", "toolName", "tool_name", "name"), "edzet_") {
+	if toolName := field("tool", "toolName", "tool_name", "name"); strings.HasPrefix(toolName, "edzet_") || strings.HasPrefix(toolName, "edzet__") {
 		return true
 	}
 	// mcp_<server>_<tool> names another server; a bare MCP call names none.
@@ -456,4 +464,30 @@ func acpEdzetCall(tool acpToolCall) bool {
 	}
 	label := strings.ToLower(tool.Name + " " + tool.Title)
 	return strings.Contains(label, "mcp") && (tool.ToolKind == "" || tool.ToolKind == "other")
+}
+
+// grokUseToolCall unwraps Grok Build's `use_tool` MCP proxy frame when it
+// targets a non-Edzet MCP server (`<server>__<tool>`).
+func grokUseToolCall(tool acpToolCall) (server, name string, args json.RawMessage, ok bool) {
+	var meta struct {
+		XaiTool struct {
+			Name string `json:"name"`
+		} `json:"x.ai/tool"`
+	}
+	_ = json.Unmarshal(tool.Meta, &meta)
+	if meta.XaiTool.Name != "use_tool" && strings.TrimSpace(tool.Title) != "use_tool" {
+		return "", "", nil, false
+	}
+	var input struct {
+		ToolName  string          `json:"tool_name"`
+		ToolInput json.RawMessage `json:"tool_input"`
+	}
+	if json.Unmarshal(tool.RawInput, &input) != nil {
+		return "", "", nil, false
+	}
+	server, name, found := strings.Cut(strings.TrimSpace(input.ToolName), "__")
+	if !found || server == "" || name == "" || server == "edzet" {
+		return "", "", nil, false
+	}
+	return server, name, input.ToolInput, true
 }

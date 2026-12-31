@@ -102,8 +102,8 @@
   const thinkingLevel = $derived(thinkingEntry ? modelPicker.effectiveThinkingLevel(thinkingEntry) : 'low')
 
   /** Short chip names; the tooltip and accessible name carry the provider's full label. */
-  const cliChips: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
-  const cliOrder = ['claude', 'codex', 'antigravity']
+  const cliChips: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' }
+  const cliOrder = ['claude', 'codex', 'antigravity', 'grok']
   /** The CLIs first, then every other provider in list order. */
   const chipOrder = $derived([
     ...cliOrder.filter(id => providers.some(item => item.id === id)),

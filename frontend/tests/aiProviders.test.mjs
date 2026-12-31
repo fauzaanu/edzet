@@ -260,7 +260,7 @@ test('the provider list follows ListHarnesses: CLIs first, then Go order, plugin
     { id: 'p.acme.fast', label: 'Acme', name: 'Acme', available: true, source: 'plugin', pluginId: 'acme',
       settingsTab: 'acme-settings', iconSvg: '<svg></svg>', monochrome: true, history: true, image: true, status: 'Key saved' },
   ])
-  assert.deepEqual(providers.providerList.map(item => item.id), ['antigravity', 'codex', 'claude', 'p.acme.fast'])
+  assert.deepEqual(providers.providerList.map(item => item.id), ['antigravity', 'codex', 'claude', 'grok', 'p.acme.fast'])
   const acme = providers.providerById('p.acme.fast')
   assert.equal(acme.source, 'plugin')
   assert.equal(acme.pluginId, 'acme')
@@ -295,7 +295,7 @@ test('pickerSections and writerPicks work with a synthetic plugin provider', () 
   assert.deepEqual(none.find(pick => pick.id === 'cheapest').needs, ['claude', 'p.acme.fast'])
 
   const sections = picker.pickerSections(byHarness, { query: '', favorites: new Set(), availableHarnesses: available, picks })
-  assert.deepEqual(sections.map(section => section.id), ['picks', 'claude', 'p.acme.fast', 'antigravity', 'codex'])
+  assert.deepEqual(sections.map(section => section.id), ['picks', 'claude', 'p.acme.fast', 'antigravity', 'codex', 'grok'])
   const filtered = picker.pickerSections(byHarness, { query: 'acme', filter: 'p.acme.fast', favorites: new Set(), availableHarnesses: available, picks })
   assert.equal(filtered.length, 1)
   assert.equal(filtered[0].id, 'p.acme.fast')
@@ -314,8 +314,10 @@ test('dhivehiFit reads the model name on any provider, including a plugin model'
 
 test('ProviderIcon falls back from brand to iconSvg to Lucide icon to Bot', () => {
   assert.deepEqual(icons.providerMark('codex'), { kind: 'brand', brand: 'codex' })
+  assert.deepEqual(icons.providerMark('grok'), { kind: 'brand', brand: 'grok' })
   // A plugin cannot borrow a built-in brand by id.
   assert.equal(icons.providerMark('codex', { source: 'plugin' }).kind, 'bot')
+  assert.equal(icons.providerMark('grok', { source: 'plugin' }).kind, 'bot')
   const svg = icons.providerMark('p.a.b', { source: 'plugin', monochrome: true,
     iconSvg: '<svg viewBox="0 0 1 1"><use href="#x"/><path fill="#123" stroke="none" d="M0 0" style="fill:url(http://x)"/></svg>' })
   assert.equal(svg.kind, 'svg')

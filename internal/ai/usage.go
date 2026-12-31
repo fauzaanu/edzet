@@ -61,6 +61,7 @@ const (
 	quotaUnavailableCodex       = "Codex did not report rate limits. Sign in with a ChatGPT plan to see them."
 	quotaUnavailableClaude      = "Claude Code reports quota only during a run. It appears after your next Claude run with a Claude subscription."
 	quotaUnavailableAntigravity = "agy usage reported no quota. It reads the agy CLI's own sign-in, not Edzet's Antigravity profile, so sign in with agy in a terminal to see it."
+	quotaUnavailableGrok        = "Grok Build did not report usage limits. Run /usage inside grok to check your plan."
 	claudeQuotaFile             = "claude-quota.json"
 )
 
@@ -100,7 +101,12 @@ func cloneUsage(usage []HarnessUsage) []HarnessUsage {
 // It skips the `codex login status` probe that ListHarnesses runs to learn
 // about image support.
 func (r *Runner) usageHarnesses() []Harness {
-	list := []Harness{{ID: "codex", Label: "Codex"}, {ID: "claude", Label: "Claude Code"}, {ID: "antigravity", Label: "Antigravity"}}
+	list := []Harness{
+		{ID: "codex", Label: "Codex"},
+		{ID: "claude", Label: "Claude Code"},
+		{ID: "antigravity", Label: "Antigravity"},
+		{ID: "grok", Label: "Grok Build"},
+	}
 	for i := range list {
 		_, err := executable(list[i].ID)
 		list[i].Available = err == nil
@@ -198,6 +204,8 @@ func (r *Runner) readUsage(ctx context.Context) []HarnessUsage {
 				entry.Unavailable = quotaUnavailableClaude
 			case "agy":
 				entry.Unavailable = quotaUnavailableAntigravity
+			case "grok":
+				entry.Unavailable = quotaUnavailableGrok
 			}
 		}
 	}
@@ -242,6 +250,8 @@ func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessU
 			return
 		}
 		args, timeout = []string{"usage", "--json"}, 10*time.Second
+	case "grok":
+		args, timeout = []string{"usage", "--json"}, 3*time.Second
 	default:
 		return
 	}
@@ -251,6 +261,9 @@ func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessU
 	stopKill := configureProcess(cmd)
 	defer stopKill()
 	cmd.Dir, cmd.Env, cmd.Stderr = r.dir, childEnv(), io.Discard
+	if harness == "grok" {
+		cmd.Env = grokProbeEnv()
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return
@@ -282,6 +295,9 @@ func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessU
 	case "antigravity":
 		_ = stdin.Close()
 		readAntigravityUsage(stdout, entry)
+	case "grok":
+		_ = stdin.Close()
+		readGrokUsage(stdout, entry)
 	}
 	if len(entry.Quota) > 0 && entry.ObservedAt == "" {
 		entry.ObservedAt = now.Format(time.RFC3339)
