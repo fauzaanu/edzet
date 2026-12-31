@@ -2,7 +2,7 @@
 
 **Product name (hard rule):** Use "Edzet" (`edzet.com`) in UI copy, docs, code identifiers, prompts, tests, packaging, and file names (`edzet_*` stays lowercase). Earlier names exist only in compatibility fallbacks (`internal/legacy`, `frontend/src/lib/legacy.ts`, and their tests).
 
-**Stack:** Electron, Go, SQLite (WAL), Svelte 5, Vite. Offline-first AI document studio for Markdown `.edzet` files (Dhivehi/Thaana + English). AI runs via local CLI harnesses using existing user logins and AI provider plugins (e.g. bundled `openrouter`).
+**Stack:** Electron, Go, SQLite (WAL), Svelte 5, Vite. Offline-first AI workspace for Markdown `.edzet` files (documents, spreadsheets, slides, HTML designs, canvases, and browser) with full multilingual and RTL (including Dhivehi/Thaana) support. AI runs via local CLI harnesses using existing user logins and AI provider plugins (e.g. bundled `openrouter`).
 
 ## Maintainer vs. contributor mode
 

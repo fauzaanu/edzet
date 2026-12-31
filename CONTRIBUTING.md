@@ -8,7 +8,7 @@ Pull requests are welcome for:
 
 - Bug fixes, including crashes, data loss and security problems
 - Performance and reliability improvements that do not change behaviour
-- Fixes to Dhivehi/Thaana typing, direction, fonts and wording, and to mixed-script text
+- Fixes to multilingual and RTL/LTR typing (including Dhivehi/Thaana), direction, fonts, wording, and mixed-script text
 - Tests and documentation
 - Build and packaging fixes
 

@@ -11,7 +11,7 @@
   <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
 </p>
 
-[![The Q4 Operations Brief in Dhivehi and English with project files, provider usage and AI chat](site/public/img/ui/hero-studio.png)](https://edzet.com/#workspace)
+[![Edzet desktop workspace showing a multilingual operations brief alongside project files, provider usage and AI chat](site/public/img/ui/hero-studio.png)](https://edzet.com/#workspace)
 
 ## Workspace
 
@@ -19,14 +19,14 @@ One project folder and one AI chat across every file type. Review every edit inl
 
 | Tool | Highlights |
 | --- | --- |
-| [Documents](site/public/img/ui/docs.png) | Markdown with automatic RTL/LTR direction and separate Dhivehi Thaana and English fonts. Style pages with HTML Design and export PDF, DOCX or HTML. |
+| [Documents](site/public/img/ui/docs.png) | Open Markdown files with automatic multilingual and RTL/LTR direction (including Dhivehi/Thaana) and per-script fonts. Style pages with HTML Design and export PDF, DOCX or HTML. |
 | [Design & social graphics](site/public/img/ui/design.png) | Artboards, resizable layers, masks, duotone and three-way color grading. [Split Layers](site/public/img/ui/split.png) turns images into editable cutout layers via OpenRouter. |
 | [Canvas](site/public/img/ui/canvas.png) | Infinite board connecting rich notes, browser clippings, documents, live sheet charts and media. Export to PDF, PNG or JPEG. |
 | [Spreadsheets](site/public/img/ui/sheets.png) | 217 functions, 26 chart types (including [Sankey diagrams](site/public/img/ui/sankey.png)) and sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
-| [Presentations](site/public/img/ui/slides.png) | Bilingual slides with curated deck packs, Design System v2 and PPTX or PDF export. |
+| [Presentations](site/public/img/ui/slides.png) | Curated deck packs, Design System v2, full LTR/RTL layout parity and PPTX or PDF export. |
 | [Browser & AI Studio](site/public/img/ui/browser.png) | Research beside your draft and bring findings straight into the project with Claude Code, Codex, Antigravity or OpenRouter. |
 
-[Voice Input & Usage](site/public/img/ui/voice-usage.png) add offline or Dhivehi voice dictation in Chat alongside live provider limits and credit balances. [Edzet Remote for Android](site/public/img/ui/remote-android.png) (experimental) pairs with your desktop workspace over your network.
+[Voice Input & Usage](site/public/img/ui/voice-usage.png) add offline and multilingual cloud voice dictation (including Dhivehi/Thaana) in Chat alongside live provider limits and credit balances. [Edzet Remote for Android](site/public/img/ui/remote-android.png) (experimental) pairs with your desktop workspace over your network.
 
 ### Skills
 

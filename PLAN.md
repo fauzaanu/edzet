@@ -2,7 +2,7 @@
 
 ## Scope and baseline
 
-Edzet is an offline-first desktop studio for Dhivehi (Thaana) and English Markdown writing. UI chrome is English-only LTR (`lang="en"`, `dir="ltr"`); document content, titles, chat paragraphs, and user metadata use `dir="auto"` for natural Thaana (`RTL`), English (`LTR`), and mixed flow. Writing, vault media, plugins, and exports work offline; AI is optional via installed, authenticated Codex, Claude Code, and Antigravity CLIs plus AI provider plugins (incl. bundled `openrouter`).
+Edzet is an offline-first, open-file AI desktop workspace for documents, spreadsheets, slides, HTML designs, canvases, and browsing. UI chrome is English-only LTR (`lang="en"`, `dir="ltr"`); document content, titles, chat paragraphs, and user metadata use `dir="auto"` for natural LTR, RTL (including Dhivehi/Thaana), and mixed-script flow. Local files, vault media, plugins, and exports work offline; AI is optional via installed, authenticated Codex, Claude Code, and Antigravity CLIs plus AI provider plugins (incl. bundled `openrouter`).
 
 Toolchain baseline: Go 1.26.2, Wails v3.1.0, `modernc.org/sqlite`, MCP Go SDK, Svelte 5.59.2, Vite 7.3.8, Svelte Vite plugin 6.2.4, TypeScript 5.9.3, `svelte-check` 4.7.8, `@wailsio/runtime` 3.1.0; macOS 15.0+ (Apple Silicon), Windows, and Linux targets.
 

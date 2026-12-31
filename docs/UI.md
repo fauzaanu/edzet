@@ -28,7 +28,7 @@ macOS uses WKWebView (WebKit), not Chromium. In every popover, modal, and scroll
 ## Language, direction, and typography
 
 - Desktop chrome: English-only LTR (`lang="en"`, `dir="ltr"`).
-- Document content, titles, chat paragraphs, and user metadata: `dir="auto"` (Thaana RTL, English LTR, mixed flow); code blocks stay LTR. Preserve native typing, IME, selection, clipboard, and punctuation.
+- Document content, titles, chat paragraphs, and user metadata: `dir="auto"` (LTR, RTL including Thaana, and mixed-script flow); code blocks stay LTR. Preserve native typing, IME, selection, clipboard, and punctuation.
 - Profiles include Faruma (Thaana), MV Waheed (Dhivehi headings), Source Serif 4 (English), plus installed system fonts (`dhivehiFontFamily`, `englishFontFamily`, `uiFontFamily`, font size, line-height; Automatic falls back to defaults).
 
 ## Layout, chrome, and controls

@@ -5,7 +5,7 @@ Shared tasks must look and behave identically in Edzet Desktop and Edzet Remote 
 ## Mandatory mobile-first build order
 
 For every new or changed shared control, block, and screen:
-1. **Design in Elyx at 360 dp first** (`design/`): check Light/Dark, English/Dhivehi, long labels, focus, selection, disabled, empty, and error states.
+1. **Design in Elyx at 360 dp first** (`design/`): check Light/Dark, LTR/RTL (English/Dhivehi), long labels, focus, selection, disabled, empty, and error states.
 2. **Implement Android native first** (`android/app/src/main/java/com/edzet/remote/StudioUi.kt`, `ui/`): add to the debug gallery and inspect Light/Dark screenshots before desktop work.
 3. **Match Desktop/Web** (`frontend/src/lib/ui/`): same sample data, labels, action order, dimensions, states, native input behavior, and touch targets.
 4. **Verify side by side in the Unified Web Parity Catalog**, fix discrepancies, refresh native captures, and note platform-specific differences explicitly.
