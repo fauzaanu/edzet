@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+- **Windows Electron 45 Packaging & Upgraded Self-Updater:** packaged full Electron 45 desktop bundles for Windows (`amd64` and `arm64` `.zip` archives and NSIS `-setup.exe` installers), hid the `edzet-core` subprocess console window on Windows (`windowsHide: true`), and upgraded `internal/updater` to safely verify, stage, swap, and relaunch full Electron application bundles with rollback protection.
+- **Electron Runtime, Browser & Metal Recorder Optimizations (`#173`):** cached Chrome extension permissions, commands, and pre-compiled host matchers in memory; eliminated redundant startup extension manifest hydration; made main-window and detached-panel bounds persistence debounced and asynchronous; dirty-checked browser tab resize, device emulation, and overlay z-order updates; eliminated redundant CDP focus guards; routed browser viewport bounds over a direct preload IPC fast-path with throttled scroll handling; continuously drained `edzet-core` stdout after handshake; and accelerated macOS Metal recorder compositing and FFmpeg export with cached shadow/backdrop intermediates.
+- **Dynamic Per-Video Auto-Trim Categories & Recorder Studio Polish:** replaced fixed trim rules with dynamic, full-coverage per-video Auto-Trim categories (including Agent Browsing classification), cleaner permission errors, and improved Export Studio progress and size feedback.
+- **Focused macOS + Windows CI & Landing Page Refresh:** focused GitHub Actions CI and releases on Windows (paired with local signed macOS Apple Silicon releases; Linux packaging scripts remain in `build/linux/` for community self-builds), and updated `edzet.com` to document Chrome extensions, opt-in AI extension access, 4-edge panels & Floatables, Citations, and Screen Recorder Studio.
+- There is no schema change.
+
 ## 0.7.0
 
 - **Electron 45 Desktop Shell, WebSocket RPC & Performance Overhaul:** replaced the Wails desktop shell with Electron 45.8.2 (Chromium 156) paired with a multiplexed WebSocket RPC Go core and code-generated typed dispatcher, overlapping startup, native OS filesystem watchers, pooled `goja` VMs, warm stdio Python/R spreadsheet workers, O(1) disjoint spill skipping, and faster FTS5 indexing, SQLite write transactions, and SIGTERM shutdown.
