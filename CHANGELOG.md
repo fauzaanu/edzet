@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- **Electron 45 Desktop Shell, WebSocket RPC & Performance Overhaul:** replaced the Wails desktop shell with Electron 45.8.2 (Chromium 156) paired with a multiplexed WebSocket RPC Go core and code-generated typed dispatcher, overlapping startup, native OS filesystem watchers, pooled `goja` VMs, warm stdio Python/R spreadsheet workers, O(1) disjoint spill skipping, and faster FTS5 indexing, SQLite write transactions, and SIGTERM shutdown.
+- **Edzet Design System, Elyx Adoption & Desktop Polish:** established shared desktop, Android, and Elyx semantic design tokens with Edzet emerald and Chemical Light accents, Solar Linear icons by default, custom accessible `Select` controls, live Icon/Text size controls, zero-layout-shift and compulsory row-spacing invariants, and seamless full-space document and HTML Design surfaces.
+- **4-Edge Docking, Multi-Monitor Detached Windows & Edzet Floatables:** rebuilt the desktop workspace around 2D panel tiling, vertical stacking, 4-edge docking (`Left` / `Right` / `Top` / `Bottom`), multi-monitor detached Electron windows, a symmetric Contextual Left Edge Rail with standalone dockable `Usage` and `Controls` panels, universal File-to-Panel multitasking, and **Edzet Floatables**.
+- **Realtime Canvas Sync & Editing Fixes:** added Go realtime in-memory Canvas sync, fixed pointer-capture drag snap-back and lock ordering, prevented autosave from interrupting active inline text edits, and fixed in-place text focus and height growth.
+- **Citations, Academic Integrity & Inline PDF:** added a 6-style citation engine (BibTeX/RIS import, RTL support, live formatted citations in Editing mode, equation numbering, and academic presets), an offline Academic Integrity engine with jump highlights, quick fixes, and persistent audits, academic MCP tools and research skill, inline PDF rendering in the Electron browser, and `edzet_read_asset`.
+- **Chrome Extensions & Browser Upgrades:** added Chrome Extension management with Chrome Web Store "Add to Edzet" install, MV3 API bridge (`sidePanel`, `cookies`, `tabGroups`, `action.onClicked`, session storage, and docked popup view), opt-in AI-authorized (`allowAiChat`) popup inspection, debugger-free human browsing with lazy on-demand AI CDP attach, Google sign-in User-Agent / Client Hints / OAuth alignment, and configurable default Agent browser viewport (`defaultAgentViewport`).
+- **Recorder v2 Studio & FFmpeg Export:** rebuilt screen recording with an FFmpeg Export Studio modal, granular Auto-Trim rules with static-screen detection, DOM-aware 9:16 Smart Pane, Split Stack, and semantic HTML-boundary framing, draggable Studio custom crop box, and 5 animated 60fps "Made with Edzet" End Cards.
+- **Unlinked Cross-Folder Chats & Agent Controls:** added standalone unlinked cross-folder chat threads, editable synthetic chat history, per-folder Edzet/Assets/All views, and Settings → Agents & Chat limits.
+
+**Upgrading** from 0.6.1 moves the workspace database from schema 19 to 20. Migration `020_unlinked_chats.sql` allows `project_id` to be `NULL` on `chat_threads` for standalone cross-folder chats while preserving folder-linked foreign keys and archive triggers. Older builds cannot open the upgraded database. Back up the Edzet app data folder before upgrading if you may need to go back.
+
 ## 0.6.1
 
 - **Compact Chat Tool Activity & One-Click Sub-Agent Threads:** redesigned main-chat tool-call display into compact collapsed-by-default tool and failure badges that expand into linked arrow-connected actions with icon-only statuses, and enabled one-click navigation directly into dedicated sub-agent threads with delegation details and cancellation inside the child view.
