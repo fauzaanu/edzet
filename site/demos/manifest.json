@@ -1,0 +1,558 @@
+{
+  "schemaVersion": 1,
+  "defaults": {
+    "harness": "codex",
+    "model": "gpt-6.2-sol",
+    "preset": "demo",
+    "theme": "light",
+    "accent": "emerald",
+    "timeoutMs": 0,
+    "typingDelayMs": 20,
+    "window": {
+      "maximize": true
+    },
+    "ui": {
+      "chatWidth": 520,
+      "uiFontSize": 15.5,
+      "uiIconSize": 17
+    },
+    "showcase": {
+      "enabled": true,
+      "holdMs": 2600,
+      "scrollStepMs": 1400,
+      "excludeKinds": ["browser", "reading-trail", "web"],
+      "order": ["document", "html-design", "spreadsheet", "presentation", "design", "canvas"]
+    }
+  },
+  "demos": [
+    {
+      "id": "documents",
+      "title": "Rich documents",
+      "outVideo": "site/public/video/features/documents.mp4",
+      "outPoster": "site/public/img/ui/hero-studio.png",
+      "setup": {
+        "project": "Maternity Rights",
+        "plugins": {
+          "enable": ["recorder", "writing-assistant"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "seedFiles": []
+      },
+      "prompt": "i work at a private company in malé and just told hr i'm pregnant. they said i only get 30 days paid maternity leave and hinted my probation/contract renewal might get paused, and want my reply by thursday. can u use subagents to check what the actual maldives law says, break it down vs what hr claimed, draft me a polite but firm email in a separate doc, make a quick sheet for my leave dates and pay, and put everything on a canvas so i can see the whole plan?"
+    },
+    {
+      "id": "citations",
+      "title": "Citations",
+      "outVideo": "site/public/video/features/citations.mp4",
+      "outPoster": "site/public/img/ui/citations-audit.png",
+      "setup": {
+        "project": "Urban Transit Policy",
+        "plugins": {
+          "enable": ["recorder", "academic-research"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Transit-Accessibility-Policy.edzet",
+        "openView": "citations",
+        "seedFiles": [
+          {
+            "path": "Transit-Accessibility-Policy.edzet",
+            "content": "---\nedzet: 1\ntitle: Urban Transit Accessibility Policy Brief\nkind: document\nedzet_layout:\n  dialect: 2\n---\n\n# Accelerating Step-Free Access Across Metropolitan Rail Networks\n\n## 1. Operational Baseline\n\nAging rapid-transit stations impose disproportionate travel penalties on riders with mobility devices, caregivers with strollers, and older adults. In a comparative review of twelve metropolitan rail systems, Chen and Alvarez (2023) found that stations retrofitted with redundant dual elevators reduced elevator-outage trip diversions by 84% within eighteen months of commissioning.\n\n## 2. Ridership and Economic Spillovers\n\nAccessibility upgrades also expand total network ridership beyond paratransit substitution. According to the Nordic Mobility Institute's longitudinal commuter panel, corridor stations achieving full step-free parity recorded a 14.2% increase in off-peak weekday boardings and generated $2.40 in local retail activity per dollar of capital expenditure over ten years.\n\n## 3. Capital Phasing Recommendations\n\nMunicipalities that bundle elevator installation with scheduled platform waterproofing cut civil-engineering mobilization costs by roughly a third compared with standalone retrofits. However, procurement rules that score bids solely on lowest upfront price routinely select proprietary lift hardware with long spare-parts lead times.\n\n## 4. Governance and Telemetry\n\nPublic uptime dashboards have emerged as a low-cost accountability lever. Systems publishing real-time elevator fault telemetry at five-minute intervals cut mean time to repair from 31 hours to under 9 hours across participating North American and European agencies.\n"
+          },
+          {
+            "path": "Source-Notes.edzet",
+            "content": "---\nedzet: 1\ntitle: Verified Source Extracts\nkind: document\n---\n\n# Verified Source Extracts\n\n1. **Chen, M., & Alvarez, R. (2023).** *Redundant Vertical Circulation in Legacy Rapid Transit.* Journal of Urban Mobility Infrastructure, 18(4), 211–229. DOI: 10.1080/jumi.2023.418211\n   - Exact finding on p. 219: \"Stations retrofitted with redundant dual elevators reduced elevator-outage trip diversions by **64%** (not 84%) within eighteen months of commissioning.\"\n\n2. **Nordic Mobility Institute. (2024).** *Step-Free Corridors: Ten-Year Commuter Panel & Retail Spillover Report* (Report No. NMI-2024-09). Stockholm: NMI Press.\n   - Exact finding on p. 42: \"Corridor stations achieving full step-free parity recorded a 14.2% increase in off-peak weekday boardings and generated $2.40 in local retail activity per dollar of capital expenditure over ten years.\"\n\n3. **Okafor, T., Lindholm, S., & Patel, D. (2022).** *Bundled Station Renewal: Procurement and Lifecycle Economics.* Transport Policy Quarterly, 39(2), 88–104. DOI: 10.1016/tpq.2022.02.008\n   - Exact finding on p. 95: \"Bundling elevator shafts with scheduled platform waterproofing reduced civil mobilization costs by 31–36% compared with standalone retrofits.\"\n\n4. **Vargas, E. (2025).** *Open Fault Telemetry and Mean Time to Repair in Public Transit Elevators.* Civic Infrastructure Review, 11(1), 54–71. DOI: 10.1177/cir.2025.110104\n   - Exact finding on p. 63: \"Agencies publishing live 5-minute elevator fault telemetry reduced mean time to repair from 31.4 hours to 8.7 hours.\"\n"
+          }
+        ]
+      },
+      "prompt": "Audit Transit-Accessibility-Policy.edzet against the four verified extracts in Source-Notes.edzet. Catch the misquoted diversion percentage from Chen & Alvarez (2023) and correct it in the draft, add all four sources to the document's citation library in APA 7 style, insert proper inline citations across all four sections, and append the formatted bibliography block."
+    },
+    {
+      "id": "html-design",
+      "title": "HTML Design",
+      "outVideo": "site/public/video/features/html-design.mp4",
+      "outPoster": "site/public/img/ui/docs.png",
+      "setup": {
+        "project": "Annual Impact Report",
+        "plugins": {
+          "enable": ["recorder", "html-design"],
+          "disable": ["dhivehi-thaana"]
+        },
+        "openFile": "Marine-Impact-Report.edzet",
+        "openView": "html-design",
+        "seedFiles": [
+          {
+            "path": "Marine-Impact-Report.edzet",
+            "content": "---\nedzet: 1\ntitle: 2026 Coral Resilience Annual Report\nkind: document\nedzet_layout:\n  dialect: 2\n---\n\n# 2026 Coral Resilience Annual Report\n\n*Prepared for the Indian Ocean Reef Coalition — Print & Digital Edition*\n\n## Executive Highlights\n\n- **42,800** heat-tolerant coral fragments outplanted across 19 degraded reef flats\n- **76.4%** 18-month survivorship following the April thermal anomaly (+21 pts vs control reefs)\n- **14** island community nurseries operating on solar microgrids with local marine technicians\n- **$3.18M** deployed directly to coastal restoration teams (89% program ratio)\n\n> \"Pairing automated reef-temperature buoys with community-run nurseries shifted restoration from emergency triage to predictable multi-year recovery.\" — Dr. Aishath Naeem, Chief Marine Ecologist\n\n## Regional Restoration Outcomes\n\n| Atoll Region | Nurseries | Fragments Outplanted | 18-Mo Survivorship | Live Coral Cover Delta |\n| --- | ---: | ---: | ---: | ---: |\n| North Ari | 5 | 14,200 | 79.1% | +11.4% |\n| Baa Biosphere | 4 | 12,600 | 77.8% | +10.2% |\n| Laamu Outer Reef | 3 | 9,400 | 74.0% | +8.9% |\n| Addu Lagoon | 2 | 6,600 | 71.2% | +7.6% |\n\n## 2027 Strategic Priorities\n\n1. Expand acoustic larval-settlement trials to six newly designated marine protected areas.\n2. Publish open quarterly thermal-stress datasets alongside high-resolution photogrammetry transects.\n3. Train 35 additional certified reef-monitoring divers from partner island councils.\n"
+          }
+        ]
+      },
+      "prompt": "Transform Marine-Impact-Report.edzet in HTML Design view into a print-ready editorial magazine report: style an emerald-and-slate cover header band, turn the four Executive Highlights into a 4-column CSS grid KPI strip, style the blockquote as a refined left-accent editorial pull-quote, polish the Regional Restoration Outcomes table with tabular numerals and subtle row striping, and add clean @page print rules with running headers and page numbers."
+    },
+    {
+      "id": "sheets",
+      "title": "Formulas",
+      "outVideo": "site/public/video/features/sheets.mp4",
+      "outPoster": "site/public/img/ui/sheets.png",
+      "setup": {
+        "project": "K-Beauty Shop",
+        "plugins": {
+          "enable": ["recorder", "html-design"],
+          "disable": ["dhivehi-thaana"]
+        },
+        "seedFiles": []
+      },
+      "prompt": "thinking of starting a small instagram k-beauty shop in malé importing beauty of joseon sunscreen, anua toner, cosrx snail mucin, laneige lip mask and the ordinary niacinamide from yesstyle (about 20 each). can u use subagents to check actual maldives customs duty/gst and bml card vs street dollar rates, make a sheet figuring out my real landed cost and what mvr prices i need to actually make 30% profit with a chart, design a cute clean price list i can send customers, make an instagram launch poster, and put everything on a canvas?"
+    },
+    {
+      "id": "sankey",
+      "title": "Charts",
+      "outVideo": "site/public/video/features/sankey.mp4",
+      "outPoster": "site/public/img/ui/sankey.png",
+      "setup": {
+        "project": "FY26 Revenue Flow",
+        "plugins": {
+          "enable": ["recorder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "FY26-PnL-Sankey.edzet",
+        "seedFiles": [
+          {
+            "path": "FY26-PnL-Sankey.edzet",
+            "content": "---\nedzet: 1\nkind: spreadsheet\ntitle: FY26 Multi-Region P&L\nworkbook:\n  active: 0\n  sheets:\n    - name: Flow\n---\n\n## Flow\n\nA1\tSource\nB1\tTarget\nC1\tAmount ($K)\nA2\tNorth America Subscriptions\nB2\tTotal Revenue\nC2\t6400\nA3\tEMEA Enterprise\nB3\tTotal Revenue\nC3\t3900\nA4\tAPAC & Usage Expansion\nB4\tTotal Revenue\nC4\t2100\nA5\tTotal Revenue\nB5\tGross Profit\nC5\t9920\nA6\tTotal Revenue\nB6\tCloud & AI COGS\nC6\t2480\nA7\tGross Profit\nB7\tR&D Engineering\nC7\t3450\nA8\tGross Profit\nB8\tSales & Marketing\nC8\t2890\nA9\tGross Profit\nB9\tG&A Operations\nC9\t1260\nA10\tGross Profit\nB10\tOperating Profit\nC10\t2320\nA11\tCloud & AI COGS\nB11\tGPU Inference\nC11\t1420\nA12\tCloud & AI COGS\nB12\tHosting & Support\nC12\t1060\n"
+          }
+        ]
+      },
+      "prompt": "Build an interactive multi-stage Sankey diagram on FY26-PnL-Sankey.edzet from A1:C12 tracing the $12.4M revenue across North America Subscriptions, EMEA Enterprise, and APAC & Usage Expansion into Total Revenue, splitting into Gross Profit vs Cloud & AI COGS (GPU Inference and Hosting & Support), and flowing Gross Profit through R&D Engineering, Sales & Marketing, G&A Operations, and $2.32M Operating Profit. Title it 'FY26 Revenue to Operating Margin ($K)' with clean color grouping."
+    },
+    {
+      "id": "runtimes",
+      "title": "Script runtimes",
+      "outVideo": "site/public/video/features/runtimes.mp4",
+      "outPoster": "site/public/img/ui/runtimes.png",
+      "setup": {
+        "project": "Monte Carlo Cohort Model",
+        "plugins": {
+          "enable": ["recorder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Cohort-Monte-Carlo.edzet",
+        "seedFiles": [
+          {
+            "path": "Cohort-Monte-Carlo.edzet",
+            "trust": true,
+            "content": "---\nedzet: 1\nkind: spreadsheet\ntitle: Cohort Revenue Sensitivity\nworkbook:\n  active: 0\n  sheets:\n    - name: Inputs\n---\n\n## Inputs\n\nA1\tParameter\nB1\tValue\nC1\tNotes\nA2\tStarting ARR ($)\nB2\t4800000\nC2\tQ1 opening contracted ARR\nA3\tMean Monthly Expansion\nB3\t0.024\nC3\tHistorical net expansion mean\nA4\tExpansion Std Dev\nB4\t0.008\nC4\tMonthly volatility\nA5\tMean Monthly Churn\nB5\t0.015\nC5\tLogo & contraction churn mean\nA6\tChurn Std Dev\nB6\t0.005\nC6\tMonthly churn volatility\nA7\tNew Logo ARR / Mo ($)\nB7\t165000\nC7\tBaseline new business\nA8\tSimulation Runs\nB8\t2500\nC8\t12-month seeded Monte Carlo\n"
+          }
+        ]
+      },
+      "prompt": "Write and execute a live Python script in Cohort-Monte-Carlo.edzet that reads the assumptions from Inputs!B2:B8, runs a seeded 2,500-trial 12-month Monte Carlo ARR projection with Gaussian expansion and churn shocks, and writes a new 'Simulation' sheet containing monthly P10, P50, and P90 ARR trajectories plus final 12-month summary statistics and probability of exceeding $8.0M ARR."
+    },
+    {
+      "id": "slides",
+      "title": "Slide decks",
+      "outVideo": "site/public/video/features/slides.mp4",
+      "outPoster": "site/public/img/ui/slides.png",
+      "setup": {
+        "project": "Series B Board Deck",
+        "plugins": {
+          "enable": ["recorder", "slide-design"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Q4-Operating-Memo.edzet",
+        "seedFiles": [
+          {
+            "path": "Q4-Operating-Memo.edzet",
+            "content": "---\nedzet: 1\ntitle: Q4 Operating Summary\nkind: document\n---\n\n# Q4 Operating Summary\n\n- **ARR**: $14.8M (+58% YoY), Net New ARR $1.7M in Q4.\n- **Enterprise Mix**: 62% of ARR now sits on multi-year contracts (up from 44% last year).\n- **Efficiency**: Gross Margin 78.4%, Magic Number 1.14, Rule of 40 score 49.\n- **Product Milestones**: Local-first sync engine shipped to 100% of accounts; zero Sev-1 incidents in Q4; AI workflow adoption reached 81% weekly active users.\n- **Q1 Priorities**: Launch EU residency cluster (Frankfurt), scale enterprise solutions team from 4 to 9, and release automated SOC 2 evidence exports.\n"
+          }
+        ]
+      },
+      "prompt": "Turn Q4-Operating-Memo.edzet into a polished 5-slide board presentation named 'Q4-Board-Deck.edzet' using varied declarative layouts (cover slide, 3-metric KPI highlight slide, enterprise momentum split layout, Q1 roadmap timeline/columns, and board approvals closing slide) with a crisp editorial theme and concise executive copy."
+    },
+    {
+      "id": "presenter",
+      "title": "Presenter view",
+      "outVideo": "site/public/video/features/presenter.mp4",
+      "outPoster": "site/public/img/ui/slides-presenter.png",
+      "setup": {
+        "project": "Keynote Rehearsal",
+        "plugins": {
+          "enable": ["recorder", "slide-design"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Keynote-Deck.edzet",
+        "seedFiles": [
+          {
+            "path": "Keynote-Deck.edzet",
+            "content": "---\nedzet: 1\nkind: presentation\ntitle: Product Keynote 2026\ndeck:\n  size: \"16:9\"\n  theme:\n    background: \"#f8fafc\"\n    text: \"#0f172a\"\n    accent: \"#059669\"\n---\n\n# Local-First AI Workspaces\n\nEvery document, sheet, deck, and board in portable files you own.\n\n---\n\n# Why Teams Switch\n\n- 68% faster review cycles when docs, data, and slides share one folder\n- Zero vendor lock-in: plain Markdown and YAML under version control\n- Local CLI AI models run alongside your existing security boundary\n\n---\n\n# Q2 Enterprise Rollout\n\n- Automated audit trails across every AI edit\n- Role-based plugin permission reviews\n- Dedicated offline voice and translation packs\n"
+          }
+        ]
+      },
+      "prompt": "Draft timed, natural speaker notes with pacing cues, transition bridges, and one anticipated audience question for all three slides of Keynote-Deck.edzet so it is ready for live rehearsal.",
+      "postActions": [
+        {
+          "type": "openPresenterView",
+          "advanceSlides": 1,
+          "slideDelayMs": 1400
+        }
+      ]
+    },
+    {
+      "id": "design",
+      "title": "Artboards",
+      "outVideo": "site/public/video/features/design.mp4",
+      "outPoster": "site/public/img/ui/design.png",
+      "setup": {
+        "project": "Summit Poster Campaign",
+        "plugins": {
+          "enable": ["recorder", "design-studio"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Annual-Summit-Poster.edzet",
+        "seedFiles": [
+          {
+            "path": "Annual-Summit-Poster.edzet",
+            "content": "---\nedzet: 1\nkind: design\ntitle: Annual Summit Poster\n---\n\n```edzet-design\n{\"version\":1,\"artboard\":{\"preset\":\"ig-portrait\",\"width\":1080,\"height\":1350,\"background\":\"#0b1f1a\"},\"layers\":[{\"id\":\"bg-band\",\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":1080,\"height\":420,\"fill\":\"#11382d\",\"visible\":true,\"opacity\":1},{\"id\":\"kicker\",\"kind\":\"text\",\"x\":96,\"y\":110,\"width\":888,\"height\":48,\"content\":\"INDIAN OCEAN DESIGN & SYSTEMS SYMPOSIUM\",\"fontSize\":24,\"fontWeight\":700,\"letterSpacing\":4,\"color\":\"#6ee7b7\",\"visible\":true,\"opacity\":1},{\"id\":\"headline\",\"kind\":\"text\",\"x\":96,\"y\":190,\"width\":888,\"height\":240,\"content\":\"ANNUAL SUMMIT 2026\",\"fontSize\":112,\"fontWeight\":800,\"lineHeight\":0.95,\"color\":\"#f8fafc\",\"visible\":true,\"opacity\":1},{\"id\":\"details\",\"kind\":\"text\",\"x\":96,\"y\":1060,\"width\":888,\"height\":180,\"content\":\"October 14–16 · Male' Cultural Pavilion · Keynotes, Live Studios & Open Workshops\",\"fontSize\":34,\"fontWeight\":500,\"lineHeight\":1.35,\"color\":\"#cbd5e1\",\"visible\":true,\"opacity\":1}]}\n```\n"
+          }
+        ]
+      },
+      "prompt": "Refine Annual-Summit-Poster.edzet into a high-contrast editorial conference poster: add geometric emerald accent framing, a speaker schedule highlight card in the middle band, crisp typographic hierarchy, then run a layout lint check to ensure zero clipped text or safe-zone overlaps and preview the finished artboard."
+    },
+    {
+      "id": "split-layers",
+      "title": "AI Split Layers",
+      "outVideo": "site/public/video/features/split-layers.mp4",
+      "outPoster": "site/public/img/ui/split.png",
+      "setup": {
+        "project": "Layered Editorial Cover",
+        "plugins": {
+          "enable": ["recorder", "design-studio"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Pavilion-Cover.edzet",
+        "seedFiles": [
+          {
+            "path": "Pavilion-Cover.edzet",
+            "content": "---\nedzet: 1\nkind: design\ntitle: Pavilion Architectural Cover\n---\n\n```edzet-design\n{\"version\":1,\"artboard\":{\"preset\":\"ig-portrait\",\"width\":1080,\"height\":1350,\"background\":\"#0f172a\"},\"layers\":[{\"id\":\"sky-backdrop\",\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":1080,\"height\":820,\"fill\":\"#1e3a5f\",\"visible\":true,\"opacity\":1},{\"id\":\"arch-silhouette\",\"kind\":\"rect\",\"x\":180,\"y\":480,\"width\":720,\"height\":870,\"cornerRadius\":360,\"fill\":\"#e2e8f0\",\"visible\":true,\"opacity\":1},{\"id\":\"cover-title\",\"kind\":\"text\",\"x\":80,\"y\":360,\"width\":920,\"height\":220,\"content\":\"PAVILION\",\"fontSize\":176,\"fontWeight\":900,\"align\":\"center\",\"color\":\"#f8fafc\",\"visible\":true,\"opacity\":1},{\"id\":\"issue-meta\",\"kind\":\"text\",\"x\":96,\"y\":1200,\"width\":888,\"height\":72,\"content\":\"ISSUE 14 · COASTAL ARCHITECTURE & LIGHT\",\"fontSize\":28,\"fontWeight\":600,\"align\":\"center\",\"letterSpacing\":3,\"color\":\"#0f172a\",\"visible\":true,\"opacity\":1}]}\n```\n"
+          }
+        ]
+      },
+      "prompt": "Recompose Pavilion-Cover.edzet with clear depth planes: place the bold 'PAVILION' display headline tucked cleanly behind the foreground architectural arch silhouette with subtle depth shadowing, add a warm dusk sky gradient behind the headline, and verify alignment with edzet_preview_design."
+    },
+    {
+      "id": "canvas",
+      "title": "Infinite Canvas",
+      "outVideo": "site/public/video/features/canvas.mp4",
+      "outPoster": "site/public/img/ui/canvas.png",
+      "setup": {
+        "project": "Launch War Room",
+        "plugins": {
+          "enable": ["recorder", "design-studio"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Launch-Board.edzet",
+        "seedFiles": [
+          {
+            "path": "Launch-Brief.edzet",
+            "content": "---\nedzet: 1\ntitle: V2 Launch Brief\nkind: document\n---\n\n# V2 Launch Brief\n\nTarget launch date: **May 18**. Coordinate engineering freeze, customer migration guide, pricing page update, and webinar announcement.\n"
+          },
+          {
+            "path": "Launch-Budget.edzet",
+            "content": "---\nedzet: 1\nkind: spreadsheet\ntitle: Launch Budget\nworkbook:\n  active: 0\n  sheets:\n    - name: Spend\n---\n\n## Spend\n\nA1\tChannel\nB1\tPlanned ($)\nC1\tCommitted ($)\nA2\tLaunch Event\nB2\t45000\nC2\t38500\nA3\tCustomer Video\nB3\t18000\nC3\t18000\nA4\tDocs & Benchmarks\nB4\t12000\nC4\t9200\n"
+          },
+          {
+            "path": "Launch-Board.edzet",
+            "content": "---\nedzet: 1\nkind: canvas\ntitle: V2 Launch War Room\n---\n\n```edzet-canvas\n{\"version\":1,\"objects\":[]}\n```\n"
+          }
+        ]
+      },
+      "prompt": "Build an organized Launch War Room on Launch-Board.edzet: embed live cards for Launch-Brief.edzet and Launch-Budget.edzet, add three milestone frames (Pre-Launch QA, Launch Day Choreography, Post-Launch Telemetry) with concrete owner checklists, and connect the dependencies with labeled directional arrows in a clean left-to-right spatial layout."
+    },
+    {
+      "id": "browser",
+      "title": "Project browser",
+      "outVideo": "site/public/video/features/browser.mp4",
+      "outPoster": "site/public/img/ui/browser.png",
+      "setup": {
+        "project": "Accessibility Review",
+        "plugins": {
+          "enable": ["recorder", "browser"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Accessibility-Audit.edzet",
+        "openView": "browser",
+        "seedFiles": [
+          {
+            "path": "Accessibility-Audit.edzet",
+            "content": "---\nedzet: 1\ntitle: Landing Page Responsive & A11y Audit\nkind: document\n---\n\n# Landing Page Responsive & Accessibility Audit\n\nReview `https://edzet.com` across desktop and mobile viewports and record concrete visual, contrast, and navigation findings below.\n\n## Findings\n\n*(Pending live browser inspection)*\n"
+          }
+        ]
+      },
+      "prompt": "Open https://edzet.com in the project browser, capture screenshots at desktop and mobile (390px) viewports into the vault, inspect heading hierarchy and responsive spacing, and update Accessibility-Audit.edzet with a structured QA scorecard embedding both captured screenshots."
+    },
+    {
+      "id": "reading-trail",
+      "title": "Reading Trail",
+      "outVideo": "site/public/video/features/reading-trail.mp4",
+      "outPoster": "site/public/img/ui/reading-trail.png",
+      "setup": {
+        "project": "Energy Storage Research",
+        "plugins": {
+          "enable": ["recorder", "browser"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Grid-Storage-Trail.edzet",
+        "openView": "browser",
+        "seedFiles": [
+          {
+            "path": "Grid-Storage-Trail.edzet",
+            "content": "---\nedzet: 1\nkind: browser\ntitle: Grid-Scale Storage Reading Trail\nactive_node: n1\nviewport: desktop\n---\n\n## Trail\n\n- [n1] [Edzet Overview](https://edzet.com) *(active)*\n"
+          },
+          {
+            "path": "Research-Synthesis.edzet",
+            "content": "---\nedzet: 1\ntitle: Research Synthesis\nkind: document\n---\n\n# Research Synthesis\n\nCompile pinned passages and trail branches into an evidence-backed brief.\n"
+          }
+        ]
+      },
+      "prompt": "Inspect the active page in Grid-Storage-Trail.edzet, pin two element-anchored research notes highlighting key architecture and privacy claims directly on the page, and summarize the annotated reading trail into Research-Synthesis.edzet with links back to each pinned note."
+    },
+    {
+      "id": "browser-extensions",
+      "title": "Browser extensions",
+      "outVideo": "site/public/video/features/browser-extensions.mp4",
+      "outPoster": "site/public/img/ui/browser-extensions.png",
+      "setup": {
+        "project": "Extension Security Review",
+        "plugins": {
+          "enable": ["recorder", "browser"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Extension-Policy.edzet",
+        "openView": "browser-extensions",
+        "seedFiles": [
+          {
+            "path": "Extension-Policy.edzet",
+            "content": "---\nedzet: 1\ntitle: Browser Extension Access Policy\nkind: document\n---\n\n# Browser Extension AI-Access Governance\n\nDocument which installed browser extensions are permitted for AI chat inspection vs restricted to manual-only browsing.\n"
+          }
+        ]
+      },
+      "prompt": "Review the project's browser extension permission boundaries and update Extension-Policy.edzet with a clear governance matrix covering least-privilege AI access, popup vs side-panel usage rules, and quarterly audit steps for research teams."
+    },
+    {
+      "id": "ai-chat",
+      "title": "Parallel sub-agents",
+      "outVideo": "site/public/video/features/ai-chat.mp4",
+      "outPoster": "site/public/img/ui/ai-chat.png",
+      "setup": {
+        "project": "Q4 Cross-Check",
+        "subagentsEnabled": true,
+        "plugins": {
+          "enable": ["recorder", "slide-design"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Revenue-Brief.edzet",
+        "seedFiles": [
+          {
+            "path": "Revenue-Brief.edzet",
+            "content": "---\nedzet: 1\ntitle: Q4 Revenue Brief\nkind: document\n---\n\n# Q4 Revenue Brief\n\nDraft claims:\n- Total Q4 revenue reached **$3.85M** across three regions.\n- EMEA grew 28% QoQ to $1.15M.\n- Net operating margin finished at **24.5%**.\n- Headcount remained flat at 48 FTEs.\n"
+          },
+          {
+            "path": "Q4-Ledger.edzet",
+            "content": "---\nedzet: 1\nkind: spreadsheet\ntitle: Q4 Actuals Ledger\nworkbook:\n  active: 0\n  sheets:\n    - name: Actuals\n---\n\n## Actuals\n\nA1\tRegion\nB1\tQ3 Revenue ($)\nC1\tQ4 Revenue ($)\nD1\tQ4 Operating Expense ($)\nA2\tNorth America\nB2\t1620000\nC2\t1840000\nD2\t1310000\nA3\tEMEA\nB3\t900000\nC3\t1080000\nD3\t860000\nA4\tAPAC\nB4\t610000\nC4\t720000\nD4\t590000\nA5\tTotal\nB5\t=SUM(B2:B4)\nC5\t=SUM(C2:C4)\nD5\t=SUM(D2:D4)\n"
+          }
+        ]
+      },
+      "prompt": "Coordinate parallel sub-agents simultaneously: (1) have one sub-agent reconcile every figure in Revenue-Brief.edzet against Q4-Ledger.edzet and list exact discrepancies, (2) have a second sub-agent update Revenue-Brief.edzet with the verified numbers and a reconciliation table, and (3) have a third sub-agent draft a 3-slide executive summary deck named Q4-Executive-Summary.edzet based on the reconciled ledger."
+    },
+    {
+      "id": "skills",
+      "title": "Skills",
+      "outVideo": "site/public/video/features/skills.mp4",
+      "outPoster": "site/public/img/ui/writer.png",
+      "setup": {
+        "project": "Editorial Playbooks",
+        "plugins": {
+          "enable": ["recorder", "writing-assistant"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openView": "skills",
+        "seedFiles": [
+          {
+            "path": "Draft-Release-Note.edzet",
+            "content": "---\nedzet: 1\ntitle: Draft Release Note\nkind: document\n---\n\n# v2.8 Release Notes (Draft)\n\nWe shipped a bunch of cool stuff! Sync is way faster now and we fixed annoying crashes on big spreadsheets. Also added new export options.\n"
+          }
+        ]
+      },
+      "prompt": "Create a reusable project skill named 'executive-release-editor' with clear Markdown instructions, tone rules, forbidden fluff phrases, and a mandatory verification checklist for customer-facing release notes; then apply that skill to rewrite Draft-Release-Note.edzet into a crisp, concrete changelog."
+    },
+    {
+      "id": "mcp",
+      "title": "MCP server",
+      "outVideo": "site/public/video/features/mcp.mp4",
+      "outPoster": "site/public/img/ui/mcp-connect.png",
+      "setup": {
+        "project": "Local MCP Workspace",
+        "plugins": {
+          "enable": ["recorder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "MCP-Workflow-Guide.edzet",
+        "openView": "mcp",
+        "seedFiles": [
+          {
+            "path": "MCP-Workflow-Guide.edzet",
+            "content": "---\nedzet: 1\ntitle: Local MCP Integration Guide\nkind: document\n---\n\n# Local MCP Integration Guide\n\nThis workspace exposes structured document, spreadsheet, presentation, canvas, and plugin tools to local MCP clients.\n"
+          }
+        ]
+      },
+      "prompt": "Inspect the active workspace tools and update MCP-Workflow-Guide.edzet with a concise operator runbook listing the key Edzet MCP tool families (documents, spreadsheets, slides, canvas, recorder), search-first discovery tips, and security boundaries for connecting an external local AI client."
+    },
+    {
+      "id": "voice-usage",
+      "title": "Voice input",
+      "outVideo": "site/public/video/features/voice-usage.mp4",
+      "outPoster": "site/public/img/ui/voice-usage.png",
+      "setup": {
+        "project": "Field Interview Notes",
+        "plugins": {
+          "enable": ["recorder", "whisper-voice"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Field-Voice-Memo.edzet",
+        "openView": "voice-usage",
+        "seedFiles": [
+          {
+            "path": "Field-Voice-Memo.edzet",
+            "content": "---\nedzet: 1\ntitle: Field Voice Transcript\nkind: document\n---\n\n# Raw Dictation — Port Logistics Site Visit\n\nuh okay quick voice note walking out of berth four, crane three was offline from oh six thirty to ten fifteen because of a hydraulic sensor fault, supervisor said container dwell time jumped from fourteen hours to twenty two hours, also customs pre-clearance tablet app kept timing out on the dock Wi-Fi, need IT to add an access point by Friday and ops to schedule preventive sensor swaps on cranes one and two before the Sunday vessel arrives.\n"
+          }
+        ]
+      },
+      "prompt": "Turn the raw voice transcript in Field-Voice-Memo.edzet into a clean structured incident and action-item report with Incident Timeline, Operational Impact metrics, and an Owner / Due Date Action Table while preserving every operational detail."
+    },
+    {
+      "id": "screen-recorder",
+      "title": "Screen Recorder",
+      "outVideo": "site/public/video/features/screen-recorder.mp4",
+      "outPoster": "site/public/img/ui/screen-recorder.png",
+      "setup": {
+        "project": "Product Demo Studio",
+        "plugins": {
+          "enable": ["recorder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Demo-Runbook.edzet",
+        "openView": "recorder",
+        "seedFiles": [
+          {
+            "path": "Demo-Runbook.edzet",
+            "content": "---\nedzet: 1\ntitle: Demo Recording Checklist\nkind: document\n---\n\n# Product Demo Recording Checklist\n\n- Target format: Frameless web MP4 (H.264, silent, 30 fps)\n- Trim preset: `demo` (accelerated typing, cut idle pauses)\n- Poster extraction: Final settled frame as PNG\n"
+          }
+        ]
+      },
+      "prompt": "Inspect the Screen Recorder status and available takes using Edzet's recorder tools, verify the current Auto-Trim presets and web export settings, and add a concrete production-ready Auto-Trim and export specification table to Demo-Runbook.edzet."
+    },
+    {
+      "id": "panels",
+      "title": "Window docking",
+      "outVideo": "site/public/video/features/panels.mp4",
+      "outPoster": "site/public/img/ui/panels-floatables.png",
+      "setup": {
+        "project": "Multi-Pane Analysis",
+        "plugins": {
+          "enable": ["recorder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openFile": "Expansion-Brief.edzet",
+        "openView": "panels",
+        "seedFiles": [
+          {
+            "path": "Expansion-Brief.edzet",
+            "content": "---\nedzet: 1\ntitle: Regional Expansion Brief\nkind: document\n---\n\n# Regional Expansion Brief\n\n## Overview\nEvaluating Frankfurt and Singapore regional hubs for Q2 enterprise onboarding.\n\n## Infrastructure Readiness\nCompare latency, compliance, and unit cost against the attached Capex model.\n\n## Open Questions\n1. Expected payback period per region?\n2. Minimum committed enterprise seats needed to break even?\n"
+          },
+          {
+            "path": "Regional-Capex.edzet",
+            "content": "---\nedzet: 1\nkind: spreadsheet\ntitle: Regional Capex Model\nworkbook:\n  active: 0\n  sheets:\n    - name: Capex\n---\n\n## Capex\n\nA1\tHub\nB1\tSetup Capex ($)\nC1\tMonthly Ops ($)\nD1\tTarget Seats\nE1\tPrice/Seat/Mo ($)\nA2\tFrankfurt\nB2\t640000\nC2\t42000\nD2\t2200\nE2\t45\nA3\tSingapore\nB3\t520000\nC3\t36000\nD3\t1900\nE3\t42\n"
+          }
+        ]
+      },
+      "prompt": "Cross-reference Regional-Capex.edzet and answer both Open Questions in Expansion-Brief.edzet with exact break-even seat counts and payback-month calculations for Frankfurt and Singapore, formatting a crisp side-by-side comparison table."
+    },
+    {
+      "id": "plugins",
+      "title": "Plugins",
+      "outVideo": "site/public/video/features/plugins.mp4",
+      "outPoster": "site/public/img/ui/plugins.png",
+      "setup": {
+        "project": "Custom Plugin Lab",
+        "plugins": {
+          "enable": ["recorder", "plugin-builder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openView": "plugins",
+        "seedFiles": [
+          {
+            "path": "Plugin-Spec.edzet",
+            "content": "---\nedzet: 1\ntitle: Readability Auditor Plugin Spec\nkind: document\n---\n\n# Readability Auditor Plugin Spec\n\nBuild a lightweight local project plugin that computes reading time, average sentence length, and passive-voice density for the active document in a read-only sidebar panel with minimal declared permissions.\n"
+          }
+        ]
+      },
+      "prompt": "Scaffold a clean, minimal local project plugin named 'readability-auditor' based on Plugin-Spec.edzet with least-privilege permissions (read-only document access only, no network or shell access), and summarize its manifest and declared permissions so I can review it in the Plugins inspector.",
+      "postActions": [
+        {
+          "type": "openPanel",
+          "panel": "plugins"
+        },
+        {
+          "type": "waitMs",
+          "ms": 1200
+        }
+      ]
+    },
+    {
+      "id": "appearance",
+      "title": "Appearance",
+      "outVideo": "site/public/video/features/appearance.mp4",
+      "outPoster": "site/public/img/ui/appearance-themes.png",
+      "setup": {
+        "project": "Studio Themes",
+        "theme": "light",
+        "accent": "emerald",
+        "plugins": {
+          "enable": ["recorder"],
+          "disable": ["html-design", "dhivehi-thaana"]
+        },
+        "openView": "appearance",
+        "seedFiles": [
+          {
+            "path": "Typography-Specimen.edzet",
+            "content": "---\nedzet: 1\ntitle: Editorial Typography Specimen\nkind: document\n---\n\n# Editorial Typography Specimen\n\nTesting calm high-contrast reading ergonomics across accent palettes, icon styles, and balanced line heights.\n"
+          }
+        ]
+      },
+      "prompts": [
+        "Switch the workspace appearance to a refined ocean-blue editorial feel with crisp spacing and explain the updated accent and typography settings.",
+        "Now restore the Emerald accent and Light theme so the workspace stays bright and crisp."
+      ]
+    },
+    {
+      "id": "dhivehi-features",
+      "title": "Dhivehi Features",
+      "outVideo": "site/public/video/features/dhivehi-features.mp4",
+      "outPoster": "site/public/img/ui/dhivehi-features.png",
+      "setup": {
+        "project": "ދިވެހި ލިޔުންތައް",
+        "plugins": {
+          "enable": ["recorder", "dhivehi-thaana"],
+          "disable": ["html-design"]
+        },
+        "openFile": "Coastal-Notes-DV.edzet",
+        "openView": "dhivehi-dictionary",
+        "seedFiles": [
+          {
+            "path": "Coastal-Notes-DV.edzet",
+            "content": "---\nedzet: 1\ntitle: ގޮނޑުދޮށުގެ ލިޔުން\nkind: document\nedzet_layout:\n  dialect: 2\n---\n\n# ގޮނޑުދޮށުގެ ޤުދުރަތީ ރީތިކަން\n\nދިވެހިރާއްޖޭގެ ރަށްރަށުގެ ހުދު ދޮންވެލި ގޮނޑުދޮށާއި، ނޫ ކަނޑުގެ ރާޅުތަކަކީ ދިވެހި ތިމާވެށީގެ އެންމެ މުހިންމު އެއް ބައެވެ. ރަށުގެ ފަރު ހިމާޔަތްކުރުމަކީ ކުރިއަށް އޮތް ޖީލުތަކަށް މި ނިޢުމަތް ދެމެހެއްޓުމަށްޓަކައި ކޮންމެހެން ކުރަންޖެހޭ ކަމެކެވެ.\n\n## Bilingual Summary\n\nProtecting white sandy shorelines (`ހުދު ދޮންވެލި`) and outer coral reefs (`ފަރު`) is essential for long-term island resilience.\n"
+          }
+        ]
+      },
+      "prompt": "Look up the Dhivehi words 'ހުދު' and 'ފަރު' in the offline Radheef dictionary, check Coastal-Notes-DV.edzet for Thaana spelling and phrasing clarity, and add a clean bilingual glossary table at the bottom pairing each key Dhivehi term with its Radheef definition and English gloss."
+    }
+  ]
+}
