@@ -76,7 +76,7 @@ func (cat *toolCatalog) taskCaller(ctx context.Context) app.TaskCaller {
 }
 
 type delegateTarget struct {
-	Harness string `json:"harness,omitempty" jsonschema:"Provider id from edzet_orchestrator_capabilities, such as codex, claude or antigravity. Omit for this chat's own provider."`
+	Harness string `json:"harness,omitempty" jsonschema:"Provider id from edzet_orchestrator_capabilities, such as codex, claude, antigravity or grok. Omit for this chat's own provider."`
 	Model   string `json:"model,omitempty" jsonschema:"Exact model id from capabilities. Omit target to inherit this chat's provider and model. Harness alone selects its default."`
 	Effort  string `json:"effort,omitempty" jsonschema:"Thinking level the model lists, such as low or high"`
 }

@@ -7,7 +7,7 @@ import (
 )
 
 // HarnessDriver is the pluggable interface for an AI provider harness.
-// Built-in harnesses (codex, claude, antigravity), plugin
+// Built-in harnesses (codex, claude, antigravity, grok), plugin
 // providers and custom harnesses register against a HarnessRegistry.
 type HarnessDriver interface {
 	ID() string
@@ -142,4 +142,5 @@ func registerBuiltinHarnesses(reg *HarnessRegistry, r *Runner) {
 	reg.Register(builtinDriver{id: "codex", label: "Codex", r: r})
 	reg.Register(builtinDriver{id: "claude", label: "Claude Code", r: r})
 	reg.Register(builtinDriver{id: "antigravity", label: "Antigravity", r: r})
+	reg.Register(builtinDriver{id: "grok", label: "Grok Build", r: r})
 }

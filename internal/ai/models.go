@@ -53,7 +53,7 @@ type Model struct {
 	Efforts []string `json:"efforts,omitempty"`
 }
 
-var executables = map[string]string{"codex": "codex", "claude": "claude", "antigravity": "agy"}
+var executables = map[string]string{"codex": "codex", "claude": "claude", "antigravity": "agy", "grok": "grok"}
 
 // acpEffort matches the effort suffix of an agy model ID.
 var acpEffort = regexp.MustCompile(`^(minimal|low|medium|high|xhigh|max)$`)
@@ -95,8 +95,13 @@ func executable(id string) (string, error) {
 		}
 	}
 	home, _ := os.UserHomeDir()
+	dirs := []string{filepath.Join(home, ".local", "bin")}
+	if id == "grok" {
+		dirs = append(dirs, filepath.Join(home, ".grok", "bin"))
+	}
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
 	for _, name := range names {
-		for _, dir := range []string{filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"} {
+		for _, dir := range dirs {
 			if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 				return path, nil
 			}
@@ -189,7 +194,12 @@ func codexLoggedIn(path string) bool {
 }
 
 func ListHarnesses() []Harness {
-	list := []Harness{{ID: "codex", Label: "Codex"}, {ID: "claude", Label: "Claude Code"}, {ID: "antigravity", Label: "Antigravity"}}
+	list := []Harness{
+		{ID: "codex", Label: "Codex"},
+		{ID: "claude", Label: "Claude Code"},
+		{ID: "antigravity", Label: "Antigravity"},
+		{ID: "grok", Label: "Grok Build"},
+	}
 	for i := range list {
 		path, err := executable(list[i].ID)
 		list[i].Available = err == nil
@@ -224,6 +234,8 @@ func listModels(ctx context.Context, id, dir string) []Model {
 			Model{ID: "sonnet", Label: "Sonnet", Efforts: efforts}, Model{ID: "haiku", Label: "Haiku"})
 	case "antigravity":
 		result = append(result, antigravityModels(ctx, path, dir)...)
+	case "grok":
+		result = append(result, grokModels(ctx, path, dir)...)
 	}
 	seen := map[string]bool{}
 	clean := result[:0]

@@ -780,6 +780,9 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	if req.Harness == "antigravity" {
 		return executeAntigravity(ctx, path, dir, access, req, input, emit)
 	}
+	if req.Harness == "grok" {
+		return executeGrok(ctx, path, dir, access, req, input, emit)
+	}
 	if req.Harness == "codex" && req.SaveImage == nil {
 		return executeCodex(ctx, path, dir, access, req, input, emit)
 	}

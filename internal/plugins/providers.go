@@ -55,7 +55,7 @@ var (
 var reservedProviderIDs = map[string]string{"openrouter": "openrouter"}
 
 // builtinHarnessIDs are the CLI providers no plugin can register.
-var builtinHarnessIDs = map[string]bool{"codex": true, "claude": true, "antigravity": true, "agy": true}
+var builtinHarnessIDs = map[string]bool{"codex": true, "claude": true, "antigravity": true, "agy": true, "grok": true}
 
 // Provider is one AI provider an enabled plugin registers.
 type Provider struct {

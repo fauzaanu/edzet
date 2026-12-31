@@ -4,19 +4,21 @@ Rules for local AI CLI harnesses, provider plugins, Agent Skills, chat persisten
 
 ## Do not control the models
 
-- Codex, Claude Code, and Antigravity runs (chat, inline, image) keep all native tools and the user's CLI config, MCP servers, plugins, and skills with full access (shell, files, network) and no approval prompts:
+- Codex, Claude Code, Antigravity, and Grok Build runs (chat, inline, image) keep all native tools and the user's CLI config, MCP servers, plugins, and skills with full access (shell, files, network) and no approval prompts:
   - Codex: `danger-full-access`, approval policy `never`
   - Claude Code: `--dangerously-skip-permissions`
   - Antigravity: `agy acp --dangerously-skip-permissions`
+  - Grok Build: `grok agent --always-approve --no-leader stdio`
   - Accept every approval/permission request.
 - Never add disable flags, tool allow/deny lists, sandboxes, or permission denials. Attach Edzet's MCP server alongside and run each CLI in the open vault (or temp dir if none).
 
 ## Harnesses, discovery, Thinking Level, and Quota
 
-- Offer `codex`, `claude`, `agy`, and plugin providers (incl. `openrouter`), each with `Default` + discovered models persisted per harness in `localStorage`: Codex app-server `model/list`, Antigravity ACP session options (`thought_level`), Claude Code documented aliases + `--effort` from `claude --help`.
+- Offer `codex`, `claude`, `agy`, `grok`, and plugin providers (incl. `openrouter`), each with `Default` + discovered models persisted per harness in `localStorage`: Codex app-server `model/list`, Antigravity ACP session options (`thought_level`), Claude Code documented aliases + `--effort` from `claude --help`, Grok Build ACP `initialize` `_meta.modelState.availableModels` (with `grok models` + static fallback).
 - **Codex:** chat/inline via `codex app-server` (streaming replies/reasoning); `codex exec` only for one-shot Image. Save `imageGeneration` items to `assets/` via safe media writer, emit `image_generation` activity, and steer turn with each path. Scope `default_tools_approval_mode="approve"` to `mcp_servers.edzet`.
 - **Antigravity:** unmodified `agy acp` / `antigravity-acp` JSON-RPC ACP only, `oauth-personal` sign-in, CLI's own profile (never edit its settings), loopback HTTP MCP via ACP `mcpServers`. Refuse `mcpCapabilities.http` false/omitted except Antigravity ACP Server (omits since 1.5.22; fail closed if rejected). Use server-observed MCP events (no duplicate ACP activity), instruct it to copy images to `assets/`, keep `edzet_search_tools` under ~10 KB naming omitted tools. **Never** invoke `-p`/`--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
-- **Thinking Level:** show only where applied (Codex `turn/start` effort, Claude `--effort`, plugin efforts / OpenRouter `reasoning.effort`, Antigravity variants or `thought_level`); hide when unsupported. No Default level: start at Low (or lowest) and raise only after user pick (persisted per model).
+- **Grok Build:** unmodified `grok agent --always-approve --no-leader stdio` JSON-RPC ACP v1, using the user's existing `grok login` credentials (never read `~/.grok/auth.json` or scrape tokens), loopback HTTP MCP via ACP `mcpServers` (`mcpCapabilities.http: true`), native `session/resume` / `session/load`, `--model` + `--reasoning-effort` + ACP `session/set_model` (`_meta.reasoningEffort`), `GROK_DISABLE_AUTOUPDATER=1` on background discovery/usage probes, and `use_tool` proxy deduplication for Edzet MCP calls.
+- **Thinking Level:** show only where applied (Codex `turn/start` effort, Claude `--effort`, Grok Build `--reasoning-effort` / ACP `reasoningEffort`, plugin efforts / OpenRouter `reasoning.effort`, Antigravity variants or `thought_level`); hide when unsupported. No Default level: start at Low (or lowest) and raise only after user pick (persisted per model).
 - **Quota:** read only supported sources — Codex `account/rateLimits/read`, `agy usage --json`, latest Claude Code `rate_limit_event` (saved owner-only to `<appData>/claude-quota.json`), or plugin quota. Show `Unavailable` + reason when absent; never count Edzet runs as quota.
 - **Errors and timeouts:** show bounded, redacted provider errors (never show errors, quota, refusals, or pre-tool narration as reply text). End runs only for silence (10 min no output/MCP activity), never total runtime; cancel gracefully (`turn/interrupt` / `session/cancel` / SIGTERM) before force-kill (2 s).
 

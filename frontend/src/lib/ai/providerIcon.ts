@@ -5,7 +5,7 @@ import { sanitizePluginHTML } from '../plugins/sanitize'
 import { PLUGIN_ICON_NAMES } from '../plugins/icons'
 import type { ProviderInfo } from './providers.svelte'
 
-export const BRAND_PROVIDERS = ['antigravity', 'codex', 'claude'] as const
+export const BRAND_PROVIDERS = ['antigravity', 'codex', 'claude', 'grok'] as const
 export type BrandProvider = (typeof BRAND_PROVIDERS)[number]
 
 export type ProviderMark =

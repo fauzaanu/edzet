@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -93,22 +94,28 @@ type acpIncoming struct {
 }
 
 type acpClient struct {
-	cmd       *exec.Cmd
-	in        *os.File
-	out       io.ReadCloser
-	messages  chan acpIncoming
-	stopRead  chan struct{}
-	readDone  chan struct{}
-	sequence  int
-	profile   acpProfile
-	session   string
-	stream    *stream
-	prompting bool
-	image     *acpImageOutput
-	alive     func() // reports each ACP frame to the run's idle watchdog
+	cmd        *exec.Cmd
+	in         *os.File
+	out        io.ReadCloser
+	messages   chan acpIncoming
+	stopRead   chan struct{}
+	readDone   chan struct{}
+	sequence   int
+	profile    acpProfile
+	provider   string
+	cancelMeta map[string]any
+	session    string
+	stream     *stream
+	prompting  bool
+	image      *acpImageOutput
+	alive      func() // reports each ACP frame to the run's idle watchdog
 	// edzetCalls holds the IDs of calls to Edzet's own MCP server, whose
 	// activity the run-scoped server publishes.
 	edzetCalls map[string]bool
+}
+
+func (c *acpClient) providerName() string {
+	return cmp.Or(c.provider, "Antigravity")
 }
 
 func startACP(ctx context.Context, path, dir string, stream *stream, imagine bool) (*acpClient, error) {
@@ -119,7 +126,13 @@ func startACP(ctx context.Context, path, dir string, stream *stream, imagine boo
 	if err != nil {
 		return nil, err
 	}
-	cmd := profile.command(path)
+	return startACPCommand(ctx, profile.command(path), profile, stream, imagine, "Antigravity")
+}
+
+func startACPCommand(ctx context.Context, cmd *exec.Cmd, profile acpProfile, stream *stream, imagine bool, provider string) (*acpClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -135,7 +148,7 @@ func startACP(ctx context.Context, path, dir string, stream *stream, imagine boo
 		}
 		return nil, err
 	}
-	client := &acpClient{cmd: cmd, in: stdin.(*os.File), out: stdout, profile: profile, stream: stream,
+	client := &acpClient{cmd: cmd, in: stdin.(*os.File), out: stdout, profile: profile, provider: provider, stream: stream,
 		messages: make(chan acpIncoming), stopRead: make(chan struct{}), readDone: make(chan struct{})}
 	if imagine {
 		client.image = &acpImageOutput{}
@@ -224,7 +237,11 @@ func (c *acpClient) call(ctx context.Context, method string, params, result any)
 func (c *acpClient) close(cancelled bool) {
 	if cancelled && c.session != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		_ = c.send(ctx, acpMessage{Method: "session/cancel", Params: map[string]string{"sessionId": c.session}})
+		params := map[string]any{"sessionId": c.session}
+		if len(c.cancelMeta) > 0 {
+			params["_meta"] = c.cancelMeta
+		}
+		_ = c.send(ctx, acpMessage{Method: "session/cancel", Params: params})
 		// Let the agent finish processing cancellation before closing stdin.
 		id := strconv.Itoa(c.sequence)
 		c.prompting = false
@@ -296,6 +313,22 @@ type acpInitialization struct {
 	Agent struct {
 		Name string `json:"name"`
 	} `json:"agentInfo"`
+	Meta struct {
+		ModelState struct {
+			CurrentModelID  string `json:"currentModelId"`
+			AvailableModels []struct {
+				ID   string `json:"modelId"`
+				Name string `json:"name"`
+				Meta struct {
+					SupportsReasoningEffort bool `json:"supportsReasoningEffort"`
+					ReasoningEfforts        []struct {
+						ID    string `json:"id"`
+						Value string `json:"value"`
+					} `json:"reasoningEfforts"`
+				} `json:"_meta"`
+			} `json:"availableModels"`
+		} `json:"modelState"`
+	} `json:"_meta"`
 }
 
 // acpAntigravityAgent is the agentInfo name of the Antigravity ACP server.
@@ -322,13 +355,21 @@ func (i acpInitialization) resumes() bool {
 }
 
 func (c *acpClient) initialize(ctx context.Context) (acpInitialization, error) {
-	var init acpInitialization
-	err := c.call(ctx, "initialize", map[string]any{
+	return c.initializeWithMeta(ctx, nil)
+}
+
+func (c *acpClient) initializeWithMeta(ctx context.Context, meta map[string]any) (acpInitialization, error) {
+	params := map[string]any{
 		"protocolVersion": acpVersion, "clientCapabilities": struct{}{},
 		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": version.Version},
-	}, &init)
+	}
+	if len(meta) > 0 {
+		params["_meta"] = meta
+	}
+	var init acpInitialization
+	err := c.call(ctx, "initialize", params, &init)
 	if err == nil && init.Version != acpVersion {
-		err = errors.New("unsupported Antigravity ACP protocol")
+		err = errors.New("unsupported " + c.providerName() + " ACP protocol")
 	}
 	return init, err
 }
@@ -348,9 +389,13 @@ type acpMCPServer struct {
 type acpSession struct {
 	ID     string `json:"sessionId"`
 	Models struct {
+		Current   string `json:"currentModelId"`
 		Available []struct {
 			ID   string `json:"modelId"`
 			Name string `json:"name"`
+			Meta struct {
+				ReasoningEffort string `json:"reasoningEffort"`
+			} `json:"_meta"`
 		} `json:"availableModels"`
 	} `json:"models"`
 	Options []struct {
@@ -386,7 +431,7 @@ func (c *acpClient) setup(ctx context.Context, resume string, servers []acpMCPSe
 		session.ID = resume
 	}
 	if !safeSession.MatchString(session.ID) || (c.stream != nil && c.stream.redact(session.ID) != session.ID) {
-		return acpSession{}, errors.New("invalid Antigravity session ID")
+		return acpSession{}, errors.New("invalid " + c.providerName() + " session ID")
 	}
 	c.session = session.ID
 	return session, nil
@@ -550,7 +595,7 @@ func (s acpSession) effortSelection(effort string) map[string]string {
 		return nil
 	}
 	for _, option := range s.Options {
-		if option.Category != "thought_level" || option.Type != "select" {
+		if (option.Category != "thought_level" && option.Category != "reasoning_effort") || option.Type != "select" {
 			continue
 		}
 		for _, value := range option.Values {
@@ -601,15 +646,20 @@ func (c *acpClient) withReason(failure string, err error) string {
 // stoppedEarly explains a turn that streamed text but did not end normally.
 // Its text is partial or refused and must not be offered as the reply.
 func (c *acpClient) stoppedEarly(stopReason string) string {
+	name := c.providerName()
 	switch stopReason {
 	case "refusal":
-		return "Antigravity refused this request"
+		return name + " refused this request"
 	case "max_tokens":
-		return "Antigravity reached its token limit, so the reply is incomplete"
+		return name + " reached its token limit, so the reply is incomplete"
 	case "max_turn_requests":
-		return "Antigravity reached its turn limit, so the reply is incomplete"
+		return name + " reached its turn limit, so the reply is incomplete"
 	case "cancelled":
-		return "Antigravity cancelled the turn before finishing its reply"
+		return name + " cancelled the turn before finishing its reply"
+	case "rate_limit":
+		return name + " usage limit reached. Try again later."
+	case "error":
+		return name + " ended the turn with an error"
 	}
 	return ""
 }
@@ -622,34 +672,40 @@ func (c *acpClient) clean(text string, limit int) string {
 }
 
 func (c *acpClient) promptFailure(err error) string {
+	name := c.providerName()
 	var rpcErr *acpRPCError
 	switch {
 	case errors.As(err, &rpcErr):
-		failure := fmt.Sprintf("Antigravity reported error %d", rpcErr.Code)
+		failure := fmt.Sprintf("%s reported error %d", name, rpcErr.Code)
 		if message := c.clean(rpcErr.Message, 300); message != "" {
 			failure += ": " + message
 		}
 		return failure
 	case errors.Is(err, errACPTransport):
-		return "Antigravity disconnected before finishing its reply"
+		return name + " disconnected before finishing its reply"
 	default:
-		return "Antigravity sent a response Edzet could not read"
+		return name + " sent a response Edzet could not read"
 	}
 }
 
 // emptyTurn explains a prompt that finished without any reply text.
 func (c *acpClient) emptyTurn(stopReason string) string {
+	name := c.providerName()
 	switch {
 	case stopReason == "refusal":
-		return "Antigravity refused this request"
+		return name + " refused this request"
 	case stopReason == "max_tokens":
-		return "Antigravity reached its token limit before replying"
+		return name + " reached its token limit before replying"
 	case stopReason == "max_turn_requests":
-		return "Antigravity reached its turn limit before replying"
+		return name + " reached its turn limit before replying"
 	case stopReason == "cancelled":
-		return "Antigravity cancelled the turn before replying"
+		return name + " cancelled the turn before replying"
+	case stopReason == "rate_limit":
+		return name + " usage limit reached. Try again later."
+	case stopReason == "error":
+		return name + " ended the turn with an error"
 	default:
-		return "Antigravity finished with an empty reply"
+		return name + " finished with an empty reply"
 	}
 }
 
@@ -668,13 +724,20 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 	}
 	var update struct {
 		Session string `json:"sessionId"`
-		Update  struct {
+		Meta    struct {
+			PromptID string `json:"promptId"`
+		} `json:"_meta"`
+		Update struct {
 			acpToolCall
 			Kind    string          `json:"sessionUpdate"`
 			Content json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(msg.Params, &update) != nil || update.Session != c.session {
+		return nil
+	}
+	// Grok background command wakes use task-completed-* prompt IDs and are not part of the active reply.
+	if strings.HasPrefix(update.Meta.PromptID, "task-completed-") {
 		return nil
 	}
 	switch update.Update.Kind {

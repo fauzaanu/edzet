@@ -1,6 +1,6 @@
 export type MCPPlatform = 'darwin' | 'linux' | 'windows'
 export type MCPCatalogMode = 'search' | 'full'
-export type MCPClientId = 'codex' | 'claude' | 'antigravity' | 't3code' | 'opencode' | 'pi' | 'generic'
+export type MCPClientId = 'codex' | 'claude' | 'antigravity' | 'grok' | 't3code' | 'opencode' | 'pi' | 'generic'
 
 export interface MCPSnippetBlock {
   id: string
@@ -31,6 +31,7 @@ export const MCP_CLIENTS: readonly { id: MCPClientId; label: string; shortLabel:
   { id: 'codex', label: 'Codex', shortLabel: 'Codex' },
   { id: 'claude', label: 'Claude Code', shortLabel: 'Claude' },
   { id: 'antigravity', label: 'Antigravity (agy)', shortLabel: 'Antigravity' },
+  { id: 'grok', label: 'Grok Build', shortLabel: 'Grok' },
   { id: 't3code', label: 'T3 Code', shortLabel: 'T3 Code' },
   { id: 'opencode', label: 'OpenCode', shortLabel: 'OpenCode' },
   { id: 'pi', label: 'Pi', shortLabel: 'Pi' },
@@ -177,6 +178,16 @@ export function buildClientPrompt(client: MCPClientId, options: MCPGuideOptions)
         verifyOutro,
       ].join('\n')
 
+    case 'grok':
+      return [
+        'Configure the "edzet" stdio MCP server in Grok Build.',
+        `- Command: ${exe}`,
+        `- Args: ${argsJson}`,
+        `- Run \`grok mcp add --scope user edzet -- ${quotedExe} ${argsStr}\` (or add \`[mcp_servers.edzet]\` to \`~/.grok/config.toml\`). ${preserve}`,
+        `- Verify with \`grok mcp list\` and \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
     case 't3code':
       return [
         'Configure the "edzet" stdio MCP server in T3 Code.',
@@ -312,6 +323,33 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         ],
       }
 
+    case 'grok':
+      return {
+        id: 'grok',
+        label: 'Grok Build',
+        shortLabel: 'Grok',
+        promptInstruction: 'Paste this prompt into Grok Build to configure Edzet MCP automatically.',
+        prompt,
+        steps: [
+          'Add Edzet globally with the Grok Build CLI, or add the entry to ~/.grok/config.toml.',
+          'Run grok mcp list to confirm edzet is connected.',
+        ],
+        blocks: [
+          {
+            id: 'grok-cli',
+            label: 'Add via CLI (user scope)',
+            language: 'bash',
+            code: `grok mcp add --scope user edzet -- ${quotedExe} ${argsStr}`,
+          },
+          {
+            id: 'grok-verify',
+            label: 'Verify',
+            language: 'bash',
+            code: 'grok mcp list',
+          },
+        ],
+      }
+
     case 't3code':
       return {
         id: 't3code',
@@ -417,6 +455,7 @@ export function buildAllClientGuides(options: MCPGuideOptions): Record<MCPClient
     codex: buildClientGuide('codex', options),
     claude: buildClientGuide('claude', options),
     antigravity: buildClientGuide('antigravity', options),
+    grok: buildClientGuide('grok', options),
     t3code: buildClientGuide('t3code', options),
     opencode: buildClientGuide('opencode', options),
     pi: buildClientGuide('pi', options),

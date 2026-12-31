@@ -212,7 +212,7 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		}
 	case model.SettingDefaultHarness:
 		switch value {
-		case "codex", "claude", "agy":
+		case "codex", "claude", "agy", "grok":
 			return nil
 		}
 	default:

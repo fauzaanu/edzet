@@ -65,6 +65,10 @@ echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 read -r session
 echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fake","models":{"availableModels":[{"modelId":"example-high","name":"Example High"}]}}}'
 read -r end`,
+		"grok": `[ "$1" = agent ] || exit 0
+read -r init
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"_meta":{"modelState":{"availableModels":[{"modelId":"grok-4.6","name":"Grok 4.6","_meta":{"reasoningEfforts":[{"value":"low"},{"value":"high"}]}}]}}}}'
+read -r end`,
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -86,7 +90,7 @@ read -r end`,
 	ended := make(chan ai.Terminal, 1)
 	runner.OnTerminal(func(e ai.Terminal) { ended <- e })
 	providers := phoneCall(t, s, command{request: request{Op: "threads"}}, true).Providers
-	if len(providers) != 5 || host.listed != 0 {
+	if len(providers) != 6 || host.listed != 0 {
 		t.Fatal("provider discovery should not require prior model discovery")
 	}
 	i := slices.IndexFunc(providers, func(p chatProvider) bool { return p.ID == "openrouter" })
@@ -107,7 +111,7 @@ read -r end`,
 		}
 		return result.Models, result.Cursor
 	}
-	for id, model := range map[string]string{"codex": "custom[1m]", "claude": "opus", "antigravity": "example-high"} {
+	for id, model := range map[string]string{"codex": "custom[1m]", "claude": "opus", "antigravity": "example-high", "grok": "grok-4.6"} {
 		q.Harness = id
 		rows, cursor := read()
 		i := slices.IndexFunc(rows, func(m chatModel) bool { return m.ID == model })

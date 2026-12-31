@@ -154,8 +154,8 @@ func TestModelParityActivation(t *testing.T) {
 	}
 	host.configured = true
 	check()
-	if len(runner.ListHarnesses()) != 4 {
-		t.Fatal("expected three CLIs plus OpenRouter")
+	if len(runner.ListHarnesses()) != 5 {
+		t.Fatal("expected four CLIs plus OpenRouter")
 	}
 	q.Op = "chatSettings"
 	phoneCall(t, s, q, true)
