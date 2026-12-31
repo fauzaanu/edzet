@@ -6,6 +6,7 @@
     ArrowUpRight,
     ChevronsLeft,
     ChevronsRight,
+    CodeXml,
     Crop,
     Eraser,
     FileCog,
@@ -18,6 +19,7 @@
     History,
     Layers,
     LayoutTemplate,
+    MessageSquarePlus,
     MessageSquareText,
     Monitor,
     MousePointer2,
@@ -41,10 +43,12 @@
     Tablet,
     Type,
     Undo2,
+    X,
   } from '@lucide/svelte'
   import { captureActiveTabToCanvas } from '../browser/captureToCanvas'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
+  import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { canvasRail } from '../canvas/canvasRail.svelte'
   import CanvasOptionsPanel from '../canvas/CanvasOptionsPanel.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -100,6 +104,7 @@
     ontooldragend,
     fileLayoutOptions,
     onfilelayout,
+    onclosemain,
   }: {
     /** Keep one owner for dialogs and tool state while the shell moves the rail. */
     shell?: Snippet<[Snippet, Snippet<[boolean?, (PanelId | 'tools')?]>, Snippet]>
@@ -132,6 +137,7 @@
     ontooldragend?: () => void
     fileLayoutOptions?: readonly Choice<string>[]
     onfilelayout?: (action: string) => void
+    onclosemain?: () => void
   } = $props()
 
   // Document tools step aside while a studio view fills the canvas.
@@ -172,6 +178,9 @@
   )
   const browserNotesCount = $derived(browserStore.activeNodeAnnotations.length)
   const browserTrailOpen = $derived(browserActive ? browserStore.workspaceTrailOpen : browserStore.sidePaneTrailOpen)
+  const browserZoomPercent = $derived(
+    Math.round((browserStore.activeTab?.zoomFactor ?? browserStore.settings.defaultZoom ?? 1) * 100),
+  )
   const browserHasUrl = $derived.by(() => {
     const url = (browserStore.activeTab?.url ?? browserStore.activeTrailNode?.url ?? '').trim()
     return Boolean(url && url !== 'about:blank')
@@ -540,6 +549,20 @@
     <span class="action-label">{browserNotesCount > 0 ? `Notes (${browserNotesCount})` : 'Notes'}</span>
   </Button>
 
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="pin-note"
+    aria-label={browserStore.pinModeActive ? 'Cancel pin note' : 'Pin note'}
+    aria-pressed={browserStore.pinModeActive}
+    disabled={!browserStore.activeTab}
+    title={browserStore.pinModeActive ? 'Cancel pin mode (Esc)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
+    onclick={() => browserStore.pinModeActive ? void browserStore.cancelPinMode() : void browserStore.startPinMode()}
+  >
+    <MessageSquarePlus size={16} strokeWidth={1.75} />
+    <span class="action-label">{browserStore.pinModeActive ? 'Cancel pin' : 'Pin note'}</span>
+  </Button>
+
   <hr class="rail-divider" aria-hidden="true" />
   {#each viewports as preset (preset.id)}
     <Button
@@ -556,6 +579,20 @@
       <span class="action-label">{preset.label}</span>
     </Button>
   {/each}
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="view"
+    aria-label={`View ${browserZoomPercent}%`}
+    aria-pressed={browserStore.activeToolbarBar === 'view'}
+    aria-expanded={browserStore.activeToolbarBar === 'view'}
+    title={`View ${browserZoomPercent}% · Zoom, appearance, and viewport`}
+    onclick={() => browserStore.toggleToolbarBar('view')}
+  >
+    <SlidersHorizontal size={16} strokeWidth={1.75} />
+    <span class="action-label">View {browserZoomPercent}%</span>
+  </Button>
   <hr class="rail-divider" aria-hidden="true" />
 
   <Button
@@ -968,6 +1005,18 @@
             <ViewIcon size={15} strokeWidth={1.75} /><span class="action-label" dir="auto">{view.label}</span>
           </Button>
         {/each}
+        {#if active && htmlDesign.open && htmlDesign.rail}
+          {@const designTools = htmlDesign.rail}
+          <Button variant="ghost" class="labelled" aria-label={t('editDesignCSS')} title={t('editDesignCSS')}
+            aria-pressed={designTools.expanded} aria-expanded={designTools.expanded}
+            aria-controls={designTools.expanded ? 'design-css' : undefined} onclick={designTools.toggle}>
+            <CodeXml size={16} strokeWidth={1.75} /><span class="action-label">{t('editDesignCSS')}</span>
+          </Button>
+          <Button variant="ghost" class="labelled" aria-label={t('resetDesign')} title={t('resetDesign')}
+            disabled={!designTools.canReset || studio.switching} onclick={designTools.reset}>
+            <RotateCcw size={16} strokeWidth={1.75} /><span class="action-label">{t('resetDesign')}</span>
+          </Button>
+        {/if}
         {#each visibleButtons as button (button.key)}
           {@const ButtonIcon = button.icon || docked ? resolvePluginIcon(button.icon || 'Puzzle') : null}
           {#if button.popover}
@@ -1007,6 +1056,17 @@
     <div class="masthead-group workspace-shortcuts">
       {#if !docked && fileLayoutOptions?.length && onfilelayout}
         <PanelLayoutMenu label="File layout" options={fileLayoutOptions} onselect={onfilelayout} />
+      {/if}
+      {#if !docked && onclosemain}
+        <IconButton
+          size="sm"
+          label="Close"
+          title="Close"
+          data-main-close="masthead"
+          onclick={onclosemain}
+        >
+          <X size={14} strokeWidth={1.75} />
+        </IconButton>
       {/if}
       <UpdateButton {updates} />
       <IconButton
@@ -1099,6 +1159,13 @@
     justify-content: flex-start;
     overflow: visible;
   }
+  /* Keep preset dimensions readable in the fixed-width rail at larger text sizes. */
+  .masthead.docked.expanded :global([data-browser-viewport] .action-label) {
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.15;
+    text-align: start;
+  }
   .rail-title {
     flex: 1;
     min-inline-size: 0;
@@ -1106,8 +1173,8 @@
     font-size: var(--fs-13);
     font-weight: 600;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.15;
+    white-space: normal;
   }
   .masthead:not(.onRight) .rail-title { order: -1; }
   .rail-divider {

@@ -28,6 +28,8 @@
   /* Semantic UI design tokens (overridable via Appearance settings on :root) */
   --ui-scale: 1;
   --ui-font-scale: 1;
+  --ui-icon-size: var(--appearance-ui-icon-size, 16px);
+  --ui-icon-scale: 1;
   --ui-radius: 8px;
   --ui-radius-scale: 1;
   --ui-density: 1;
@@ -176,9 +178,9 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --fs-28: calc(28px * var(--ui-scale) * var(--ui-font-scale));
 
   --fs-icon: 16px;
-  --fs-badge: 10.5px;
-  --fs-cli: .8125rem;
-  --fs-detail: .75rem;
+  --fs-badge: calc(10.5px * var(--ui-font-scale));
+  --fs-cli: calc(.8125rem * var(--ui-font-scale));
+  --fs-detail: calc(.75rem * var(--ui-font-scale));
   --fs-mono-inline: var(--appearance-mono-font-size, .92em);
   --fs-normal: 1em;
   --fs-table: .875em;

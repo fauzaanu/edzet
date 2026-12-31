@@ -138,13 +138,31 @@ test('D3#2 & #7a: Templates filters non-templateable kinds, awaits flush, and re
 })
 
 // ---------------------------------------------------------------------------
-// Domain 3 #3: HTMLDesign clears failed/cancelled runId so manual CSS saves
+// Domain 3 #3: manual CSS saves are independent of inline AI runs.
 // ---------------------------------------------------------------------------
-test('D3#3: HTMLDesign clears runId on failed/cancelled runs and manual edits', () => {
+test('D3#3: HTMLDesign saves only reviewed CSS against the same document version', () => {
   const src = read('../src/lib/htmlDesign/HTMLDesign.svelte')
-  assert.match(src, /else \{\s*operationError = run\.error[\s\S]*?assistant\.discardInline\(runId\)[\s\S]*?runId = ''/)
-  assert.match(src, /function editCSS\(value: string\) \{[\s\S]*?run\?\.status !== 'done'[\s\S]*?operationError = ''/)
-  assert.match(src, /const reviewedRun = reset \|\| run\?\.status !== 'done' \? '' : runId/)
+  assert.doesNotMatch(src, /ApplyInlineAction|startInline|command-bar|designWithAI|describeDesign/)
+  assert.match(src, /preview\?\.css === draftCss && preview\?\.version === version/)
+  assert.match(src, /current.id !== documentId \|\| current.version !== reviewedVersion\) return\s*const result = await writing.UpdateDocument/)
+})
+
+test('HTML Design rail cleanup cannot detach a newer document’s actions', async () => {
+  const { htmlDesign } = await server.ssrLoadModule('/src/lib/htmlDesign/feature.svelte.ts')
+  const detachFirst = htmlDesign.attachRail({ expanded: false })
+  const next = { expanded: true }
+  const detachNext = htmlDesign.attachRail(next)
+  detachFirst()
+  assert.equal(htmlDesign.rail, next)
+  detachNext()
+  assert.equal(htmlDesign.rail, null)
+})
+
+test('HTML Design starts with no in-document prompt or editor', async () => {
+  const { default: HTMLDesign } = await server.ssrLoadModule('/src/lib/htmlDesign/HTMLDesign.svelte')
+  const { body } = renderSvelte(HTMLDesign, { props: { visible: true, documentId: 'preview' } })
+  assert.match(body, /aria-label="HTML Design Preview"/)
+  assert.doesNotMatch(body, /<form|<button|<input|<textarea/)
 })
 
 // ---------------------------------------------------------------------------

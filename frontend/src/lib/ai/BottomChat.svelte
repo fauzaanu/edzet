@@ -1331,7 +1331,6 @@
             <Folder size={14} aria-hidden="true" /><bdi dir="auto">{scopeLabel}</bdi>
           </Button>
           {#if openFileTitle}
-            <span aria-hidden="true" class="scope-separator">·</span>
             <Button variant="plain" class="scope" data-scope-kind="file"
               aria-pressed={fileFocused} aria-label={'Current file, ' + openFileTitle} title={'Current file · ' + openFileTitle}
               onclick={() => { conversation.focusedFileId = scope.documentId }}>
@@ -1837,39 +1836,54 @@
     display: flex;
     flex: none;
     align-items: center;
-    justify-content: space-between;
-    gap: 7px;
-    block-size: 35px;
+    gap: 4px;
+    min-inline-size: 0;
     margin-inline: -12px -8px;
-    padding-inline: 12px;
+    padding: 5px 7px;
     border-start-start-radius: inherit;
     border-start-end-radius: inherit;
-    background: color-mix(in srgb, var(--ai-halo) 5%, var(--chrome));
+    background: var(--surface);
     border-block-end: 1px solid var(--line);
   }
   .context-shelf :global(.scope) {
-    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     min-inline-size: 0;
-    block-size: 100%;
-    padding: 0;
+    max-inline-size: 100%;
+    block-size: 26px;
+    padding-block: 0;
+    padding-inline: 8px 10px;
     border: 0;
+    border-radius: calc(var(--r-card) - 3px);
     background: transparent;
     color: var(--muted);
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .context-shelf :global(button.scope) { min-inline-size: min(5rem, 40%); border-radius: var(--r-chip); }
-  .context-shelf bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scope-separator { flex: none; color: var(--quiet); }
-  .context-shelf :global(.scope[aria-pressed="true"]) { color: var(--ink); background: var(--selection); }
-  .context-shelf :global(.scope[aria-pressed="true"] svg),
-  .context-shelf :global(button.scope:hover) { color: var(--ai-index); }
-  .context-shelf :global(button.scope:focus-visible) {
-    background-color: color-mix(in srgb, var(--accent-solid) 22%, var(--paper));
+  .context-shelf :global(.scope[data-scope-kind="project"]:not(:only-child)) {
+    flex: none;
+    max-inline-size: 45%;
+  }
+  .context-shelf :global(.scope svg) { flex: none; }
+  .context-shelf bdi {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .context-shelf :global(button.scope:is(:hover, :focus-visible)) {
+    background: var(--hover);
     color: var(--ink);
+  }
+  .context-shelf :global(.scope[aria-pressed="true"]) {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ai-halo) 14%, transparent);
+  }
+  .context-shelf :global(.scope[aria-pressed="true"] svg) { color: var(--ai-index); }
+  .context-shelf :global(button.scope[aria-pressed="true"]:is(:hover, :focus-visible)) {
+    background: color-mix(in srgb, var(--ai-halo) 21%, transparent);
   }
   .stacked-pane .composer { max-block-size: max(145px, 52cqh); }
   .composer-body {

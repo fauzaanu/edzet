@@ -268,7 +268,7 @@
     background: transparent;
   }
   .choice :global(.ui-select) {
-    padding-inline: calc(var(--inset) + 22px) calc(var(--inset) + 18px);
+    padding-inline: calc(var(--inset) + var(--ui-icon-size) + 6px) calc(var(--inset) + 12px * var(--ui-icon-scale) + 6px);
   }
   .view :global(.ui-select) { font-weight: 600; }
   .choice :global(.ui-select:disabled) { color: var(--quiet); }

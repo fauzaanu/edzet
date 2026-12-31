@@ -186,6 +186,7 @@ test('Composer shelf identifies the project and current file in Docs, Browser an
       assert.ok(header)
       assert.doesNotMatch(header, /data-scope-kind|edzet_docs/)
       assert.match(html, /<form[^>]*class="composer[^]*aria-label="Message scope"[^]*<textarea/)
+      assert.doesNotMatch(html, /scope-separator/)
       assert.match(html, /data-scope-kind="project"/)
       assert.match(html, /<bdi[^>]*dir="auto"[^>]*>edzet_docs<\/bdi>/)
       assert.match(html, /Ask about this project/)

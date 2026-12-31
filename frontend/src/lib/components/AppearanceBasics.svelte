@@ -1,14 +1,25 @@
 <script lang="ts">
-  import { IconButton, Input, SegmentedControl, Select } from '../ui'
-  import { Minus, Monitor, Moon, PanelLeft, PanelRight, Plus, Sun } from '@lucide/svelte'
+  import { IconButton, Input, SegmentedControl, Select, Slider } from '../ui'
+  import { Minus, Monitor, Moon, PanelLeft, PanelRight, Plus, RotateCcw, Sun } from '@lucide/svelte'
   import { appearance, ICON_VARIANTS, type IconVariant } from '../appearance/index.svelte'
+  import { semanticTokens } from '../appearance/tokens'
   import { layout } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
   import { t } from '../i18n.svelte'
   import AccentPicker from './AccentPicker.svelte'
   import FontPicker from './FontPicker.svelte'
 
-  let { writing = false, target = '' }: { writing?: boolean; target?: string } = $props()
+  let {
+    writing = false, target = '',
+    onSliderInput = (id, value) => appearance.set(id, value, { deferSave: true }),
+    onSliderCommit = appearance.set,
+  }: {
+    writing?: boolean
+    target?: string
+    onSliderInput?: (id: string, value: number) => void
+    onSliderCommit?: (id: string, value: number) => void
+  } = $props()
+  const sizes = ['ui-icon-size', 'ui-font-size'].map(id => semanticTokens.find(token => token.id === id)!)
   const prefix = $props.id()
   const busy = $derived(settings.saving)
   const themeIcons = { light: Sun, dark: Moon, system: Monitor }
@@ -97,6 +108,21 @@
       <Select label="Icon style" value={appearance.iconVariant} options={ICON_VARIANTS}
         onchange={event => appearance.setIconVariant(event.currentTarget.value as IconVariant)} />
     </div>
+    {#each sizes as { id, label, min, max, step, defaultValue, unit } (id)}
+      {@const value = appearance.value(id)}
+      {@const title = id === 'ui-font-size' ? 'Text size' : label}
+      <div class="setting-row" data-preference={id} class:focused={target === id}>
+        <label class="setting-label" for={prefix + id}>{title}</label>
+        <div class="size-control">
+          <Slider id={prefix + id} {min} {max} {step} {value} aria-valuetext={value + unit}
+            oninput={event => onSliderInput(id, event.currentTarget.valueAsNumber)}
+            onchange={event => onSliderCommit(id, event.currentTarget.valueAsNumber)} />
+          <output for={prefix + id} dir="ltr">{value}{unit}</output>
+          <IconButton size="sm" label={'Reset ' + title} title={'Reset to ' + defaultValue + unit}
+            disabled={!appearance.modified(id)} onclick={() => appearance.reset(id)}><RotateCcw size={14} /></IconButton>
+        </div>
+      </div>
+    {/each}
     <div class="setting-row">
       <span class="setting-label">File browser position</span>
       <SegmentedControl label="File browser position" value={layout.isRight('files') ? 'right' : 'left'}
@@ -155,12 +181,28 @@
   .setting-row :global(.ui-choices) {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-columns: minmax(min-content, 1fr);
     inline-size: 100%;
     gap: 2px;
     box-shadow: var(--ui-switch-shadow);
   }
-  .setting-row :global(.ui-choices > button) { min-block-size: var(--h-compact); gap: 5px; padding-inline: 2px; }
+  .setting-row :global(.ui-choices > button) {
+    min-block-size: var(--h-compact);
+    gap: 3px;
+    padding-inline: 2px;
+    overflow-wrap: normal;
+  }
+  .setting-row[data-preference="theme"] :global(.ui-choices > button) { font-size: var(--fs-12); }
+  .size-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5.5ch var(--h-compact);
+    align-items: center;
+    gap: var(--ui-spacing);
+    font-size: var(--fs-13);
+    font-variant-numeric: tabular-nums;
+  }
+  .size-control :global(.ui-slider) { inline-size: 100%; min-inline-size: 0; }
+  .size-control output { text-align: end; font-weight: 500; }
   .stepper {
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr) 32px;
@@ -185,11 +227,9 @@
   .stepper :global(button[aria-disabled="true"]) { color: var(--quiet); }
   @container preferences (max-width: 395px) {
     .setting-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-    .setting-row :global(.ui-choices > button) { gap: 3px; font-size: var(--fs-12); }
+    .setting-row :global(.ui-choices > button) { font-size: var(--fs-12); }
   }
   @container preferences (max-width: 270px) {
-    .setting-row :global(.ui-choices) { grid-auto-columns: minmax(min-content, 1fr); }
-    .setting-row :global(.ui-choices > button) { overflow-wrap: normal; }
     .setting-row :global(.ui-choices > button::before) { display: none; }
   }
 </style>

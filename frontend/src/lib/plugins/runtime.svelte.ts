@@ -2082,6 +2082,15 @@ class PluginRuntime {
     this.activeDocumentViewId = key && this.documentViews.some(view => view.key === key) ? key : null
   }
 
+  /** Closes the active plugin workspace tab/page (e.g. Recorder) and returns to the underlying core mode. */
+  closeTab(key?: string): boolean {
+    const active = workspaceMode.pluginTab
+    if (!active) return false
+    if (key && active.id !== key) return false
+    workspaceMode.set(workspaceMode.core)
+    return true
+  }
+
   // ---- Workspace tabs, pages and settings pages. ----
 
   /**

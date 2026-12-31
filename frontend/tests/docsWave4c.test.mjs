@@ -41,9 +41,10 @@ test('PagePreview guards unset page width against NaN or Infinity preview scale'
   assert.match(src, /if \(pageWidth > 0\) page\.style\.setProperty\('--preview-scale', Math\.min\(1, Math\.max\(1, width - 40\) \/ pageWidth\)\);/)
 })
 
-test('HTMLDesign conditionally sets aria-controls to match design panel mount condition', () => {
-  const src = read('../src/lib/htmlDesign/HTMLDesign.svelte')
-  assert.match(src, /const panelOpen = \$derived\(thinking \|\| drawer \|\| !!operationError \|\| !!previewError \|\| stale\)/)
-  assert.match(src, /aria-controls=\{panelOpen \? 'design-css' : undefined\}/)
-  assert.match(src, /\{#if panelOpen\}/)
+test('the Edit CSS rail control targets the drawer only while it is mounted', () => {
+  const view = read('../src/lib/htmlDesign/HTMLDesign.svelte')
+  const rail = read('../src/lib/components/Masthead.svelte')
+  assert.match(view, /get expanded\(\) \{ return drawer \}/)
+  assert.match(view, /\{#if drawer\}\s*<div [^>]*id="design-css"/)
+  assert.match(rail, /aria-expanded=\{designTools.expanded\}\s*aria-controls=\{designTools.expanded \? 'design-css' : undefined\}/)
 })

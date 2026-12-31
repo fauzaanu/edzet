@@ -444,6 +444,7 @@
     onopensidebar?: () => void
     layoutOptions?: readonly Choice<string>[]
     onlayoutaction?: (action: string) => void
+    onclose?: () => void
   }>>> = {
     [RECORDER_TAB_KEY]: recorderStudioView,
     [RECORDER_TAB_MODE]: recorderStudioView,
@@ -511,7 +512,10 @@
 
   async function openBrowserFile(docId: string, { automatic = false } = {}) {
     if (automatic && !presence.followEnabled) return
-    if (!automatic) markUserNavigation()
+    if (!automatic) {
+      markUserNavigation()
+      mainDocumentClosed = false
+    }
     const navSeq = userNavSeq
     if (!browserFeature.enabled) {
       await studio.selectDocument(docId, automatic ? () => presence.followEnabled && navSeq === userNavSeq : undefined)
@@ -534,6 +538,7 @@
   async function createBrowserFileInVault(folderId: string | null = null) {
     const projectId = studio.projectId
     if (!projectId || !browserFeature.enabled) return
+    mainDocumentClosed = false
     studioView = null
     layout.closeBrowserPanel()
     const siblings = studio.documents.filter(item => item.folderId === folderId)
@@ -1436,6 +1441,21 @@
   })
   /** The last pick that was tried, so one that cannot open is not tried in a loop. */
   let triedOpen = $state('')
+  /** Explicit user-initiated main-area close state: prevents auto-open from immediately reopening another file. */
+  let mainDocumentClosed = $state(false)
+  let lastProjectForClose = ''
+  $effect(() => {
+    const project = studio.projectId ?? ''
+    if (project && project !== lastProjectForClose) {
+      lastProjectForClose = project
+      mainDocumentClosed = false
+    }
+  })
+  $effect(() => {
+    if (openDocument || fileEditors.active) {
+      mainDocumentClosed = false
+    }
+  })
   $effect(() => {
     const project = studio.projectId
     const declared = plugins.list.some(plugin => plugin.fileFormats?.length)
@@ -1446,6 +1466,7 @@
   /** The item about to open in an empty workspace, which holds back the blank canvas. */
   let visibleProject = $state<string | null>(null)
   const pendingOpen = $derived.by(() => {
+    if (mainDocumentClosed) return null
     if (fileEditors.active || editor.draft || studio.loading || !studio.projectId) return null
     // Plugin tabs (Browser, Recorder) own their own surfaces; never auto-load a doc into editor.draft behind them or behind Settings/Plugins.
     if (studioView || isPluginMode(workspaceMode.current)) return null
@@ -1490,6 +1511,7 @@
   /** Switching mode opens that mode's item in place of the open one, saving it first. */
   function changeMode(mode: WorkspaceMode) {
     markUserNavigation()
+    if (!isPluginMode(mode)) mainDocumentClosed = false
     // Any mode tab leaves a studio view, the mode already underneath it included.
     const change = modeChange(workspaceMode.current, mode)
     studioView = change.view
@@ -1781,9 +1803,73 @@
   }
 
   async function created() {
+    mainDocumentClosed = false
     close()
     await tick()
     await livePreview?.focusStart()
+  }
+
+  const canCloseMainContent = $derived(
+    Boolean(editor.draft || fileEditors.active || pluginTab),
+  )
+
+  function closeMainPluginTab() {
+    markUserNavigation()
+    const activeTab = pluginTab
+    if (!editor.draft && !fileEditors.active) {
+      mainDocumentClosed = true
+    }
+    if (activeTab) {
+      if (!plugins.closeTab(activeTab.key)) {
+        workspaceMode.set(workspaceMode.core)
+      }
+    } else if (isPluginMode(workspaceMode.current)) {
+      workspaceMode.set(workspaceMode.core)
+    }
+  }
+
+  async function closeMainDocument() {
+    markUserNavigation()
+    if (browserWorkspace) {
+      if (browserStore.activeFile) {
+        await browserStore.flushActiveFileSave()
+        if (browserStore.fileErrors[browserStore.activeFile.id]) return
+      }
+      if (editor.draft || fileEditors.active) {
+        if (!await editor.flush()) return
+      }
+      mainDocumentClosed = true
+      browserStore.clearActiveFile()
+      browserStore.setSurfaceMode(
+        activeBrowserSurface === 'center-split' ? 'side-pane' : 'hidden',
+        { syncSidePaneOpen: false },
+      )
+      if (pluginTab) plugins.closeTab(pluginTab.key)
+      else if (isPluginMode(workspaceMode.current)) workspaceMode.set(workspaceMode.core)
+      if (plugins.activeDocumentViewId) plugins.openDocumentView(null)
+      if (fileEditors.active) fileEditors.close()
+      if (editor.draft) await editor.open(null)
+      return
+    }
+
+    if (pluginTab) {
+      closeMainPluginTab()
+      return
+    }
+
+    if (fileEditors.active) {
+      if (!await editor.flush()) return
+      mainDocumentClosed = true
+      fileEditors.close()
+      return
+    }
+
+    if (editor.draft) {
+      if (!await editor.flush()) return
+      mainDocumentClosed = true
+      if (plugins.activeDocumentViewId) plugins.openDocumentView(null)
+      await editor.open(null)
+    }
   }
 
   function toolDisplayLabel(tool: WorkspaceTool) {
@@ -3077,7 +3163,8 @@
       ontooldrag={startDrag}
       ontooldragend={endDrag}
       fileLayoutOptions={mainFileLayoutOptions()}
-      onfilelayout={action => void runMainFileLayoutAction(action)} />
+      onfilelayout={action => void runMainFileLayoutAction(action)}
+      onclosemain={!studioView && canCloseMainContent ? () => void closeMainDocument() : undefined} />
     {#if drop}
       <div
         class="drop-preview"
@@ -3174,7 +3261,22 @@
                   {#if !layout.visible('files')}
                     {@render workspaceTools()}
                   {:else if !studioView && (!hostWorkspaceTab || isRecorderTabKey(hostWorkspaceTab.key))}
-                    <header class="document-header">{@render heading()}</header>
+                    <header class="document-header">
+                      <span class="document-header-spacer" aria-hidden="true"></span>
+                      <div class="document-header-center">{@render heading()}</div>
+                      <div class="document-header-actions">
+                        <IconButton
+                          size="sm"
+                          class="document-close-btn"
+                          label="Close"
+                          title="Close"
+                          data-main-close="plugin-tab"
+                          onclick={() => closeMainPluginTab()}
+                        >
+                          <X size={14} strokeWidth={1.75} />
+                        </IconButton>
+                      </div>
+                    </header>
                   {/if}
                 {/if}
                 <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
@@ -3197,7 +3299,7 @@
                 {#if hostWorkspaceTab && !studioView}
                   {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
                   {@const isBrowserHostTab = hostWorkspaceTab.key === BROWSER_TAB_KEY || hostWorkspaceTab.key === BROWSER_TAB_MODE}
-                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} layoutOptions={isBrowserHostTab ? browserWorkspaceLayoutOptions() : undefined} onlayoutaction={isBrowserHostTab ? runBrowserWorkspaceLayoutAction : undefined} /></div>{/if}
+                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} layoutOptions={isBrowserHostTab ? browserWorkspaceLayoutOptions() : undefined} onlayoutaction={isBrowserHostTab ? runBrowserWorkspaceLayoutAction : undefined} onclose={isBrowserHostTab ? () => void closeMainDocument() : undefined} /></div>{/if}
                 {/if}
                 {#if studioView || pluginTab}{@render agentActivity()}{/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
@@ -3230,6 +3332,18 @@
                                 options={mainFileLayoutOptions()}
                                 onselect={action => void runMainFileLayoutAction(action)}
                               />
+                            {/if}
+                            {#if canCloseMainContent}
+                              <IconButton
+                                size="sm"
+                                class="document-close-btn"
+                                label="Close"
+                                title="Close"
+                                data-main-close="document"
+                                onclick={() => void closeMainDocument()}
+                              >
+                                <X size={14} strokeWidth={1.75} />
+                              </IconButton>
                             {/if}
                           </div>
                         </header>
@@ -3704,7 +3818,7 @@
   {/snippet}
 
   {#snippet projectFiles()}
-    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { markUserNavigation(); studioView = null }}
+    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { markUserNavigation(); mainDocumentClosed = false; studioView = null }}
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
       onopeninpanel={(doc, target) => void openFileInPanel(doc, target)}

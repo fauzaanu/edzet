@@ -3,7 +3,7 @@
   import { onDestroy, tick } from 'svelte'
   import { RotateCcw, Search } from '@lucide/svelte'
   import { appearance, type Control } from '../appearance/index.svelte'
-  import { primaryCssVar } from '../appearance/tokens'
+  import { appearanceSearchText, primaryCssVar } from '../appearance/tokens'
   import { settings } from '../stores/settings.svelte'
   import AppearanceBasics from './AppearanceBasics.svelte'
 
@@ -15,7 +15,7 @@
   const controls = $derived(appearance.controls)
   const groupNames = $derived([...new Set(controls.map(control => control.group))])
   const categories = $derived([all, general, ...groupNames, changed])
-  const index = $derived(controls.map(c => (c.group + ' ' + c.label + ' ' + c.id + ' ' + primaryCssVar(c.id)).toLowerCase()))
+  const index = $derived(controls.map(appearanceSearchText))
   let section = $state(all)
   let query = $state('')
   let confirming = $state(false)
@@ -137,12 +137,12 @@
         <option value={name}>{name}{name === changed ? ' (' + modified.length + ')' : ''}</option>
       {/each}
     </Select>
-    {#if modified.length && section !== changed}
-      {#if confirming}
+    {#if section !== changed}
+      {#if confirming && modified.length}
         <Button variant="ghost" size="sm" onclick={() => { confirming = false }}>Cancel</Button>
         <Button variant="danger" size="sm" onclick={() => { appearance.reset(); confirming = false }}>Confirm reset</Button>
       {:else}
-        <Button size="sm" class="reset-all" onclick={() => { confirming = true }} title="Reset all modified design tokens and widths">
+        <Button size="sm" class="reset-all" disabled={!modified.length} onclick={() => { confirming = true }} title="Reset all modified design tokens and widths">
           <RotateCcw size={13} />Reset ({modified.length})
         </Button>
       {/if}
@@ -168,7 +168,7 @@
   {/if}
   {#if basics}
     <h3>Theme &amp; interface</h3>
-    <AppearanceBasics {target} />
+    <AppearanceBasics {target} {onSliderInput} {onSliderCommit} />
   {/if}
   {#if writing}
     <h3>Writing canvas</h3>
@@ -214,9 +214,9 @@
   .tools { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); padding-block: 6px 12px; background: var(--frame); }
   .search { position: relative; flex: 1 1 190px; min-inline-size: 0; color: var(--quiet); }
   .search :global(svg) { position: absolute; inset-inline-start: 10px; inset-block-start: 50%; transform: translateY(-50%); }
-  .search :global(input) { inline-size: 100%; padding-inline-start: 32px; background: var(--paper); }
+  .search :global(input) { inline-size: 100%; padding-inline-start: calc(17px + 15px * var(--ui-icon-scale)); background: var(--paper); }
   .tools :global(.section-select) { flex: 0 1 170px; max-inline-size: 100%; background-color: var(--paper); }
-  .tools :global(.reset-all) { background: var(--paper); box-shadow: var(--raise-1); color: var(--muted); }
+  .tools :global(.reset-all) { font-variant-numeric: tabular-nums; background: var(--paper); box-shadow: var(--raise-1); color: var(--muted); }
   .tools :global(.reset-all:hover:not(:disabled)) { color: var(--ink); }
   h3 { font-size: var(--fs-13); font-weight: 600; color: var(--ink); margin: 22px 0 8px; }
   .tools + h3 { margin-block-start: 4px; }
@@ -265,8 +265,10 @@
   .number { display: flex; align-items: center; gap: 5px; color: var(--quiet); font-size: var(--fs-12); }
   .number :global(input[type="number"]) { width: 66px; padding-inline: 4px; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
   .unit { min-inline-size: 16px; }
-  @container preferences (max-width: 400px) {
-    .tools :global(.section-select) { flex: 1 1 100%; }
+  @container preferences (max-width: 520px) {
+    .search { flex-basis: 100%; }
+    .tools :global(.section-select) { flex: 1 1 0; }
+    .tools :global(.section-select:has(~ .danger)) { flex-basis: 100%; }
   }
   @container preferences (max-width: 460px) {
     .control { grid-template-columns: minmax(0, 1fr) 92px 28px; gap: 6px; }

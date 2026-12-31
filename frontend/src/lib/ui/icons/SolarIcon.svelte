@@ -19,6 +19,8 @@
 </script>
 
 <script lang="ts">
+  import { scaledIconSize } from './scaledIconSize'
+
   import { iconVariantState } from '../../appearance/iconVariant.svelte'
   import { SOLAR_ICONS, SOLAR_VARIANT_INDEX } from './solarData'
 
@@ -58,6 +60,9 @@
   data-solar-variant={activeVariant}
   class={['solar-icon', className]}
   {...rest}
+  style:width={scaledIconSize(width ?? size)}
+  style:height={scaledIconSize(height ?? size)}
+  style:flex="none"
 >
   {@html body}
   {@render children?.()}

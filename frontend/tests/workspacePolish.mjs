@@ -564,9 +564,10 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     }
     const pagesButton = '[data-browser-tool="pages"]'
     async function checkPages() {
-      await el('.pages-header').waitFor()
+      await el('[data-browser-bubbles]').waitFor()
       assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'true')
-      assert.equal(await page.locator('.browser-viewport [data-browser-trail-panel],.bubble-layer').count(), 0)
+      assert.equal(await page.locator('.browser-sidebar').count(), 0)
+      assert.equal(await page.locator('[data-browser-bubbles] [aria-label="Browser tools"]').count(), 0)
       if (await page.locator('.masthead.docked').count()) await checkHalo(pagesButton)
       // Match the measured anchor and its neighbours in the same frame as the bounds push.
       await page.waitForFunction(() => {
@@ -574,7 +575,7 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
         const r = document.querySelector('.native-placeholder')?.getBoundingClientRect()
         if (!b || !r || !b.width || !b.height) return false
         return ['x', 'y', 'width', 'height'].every(key => Math.abs(b[key] - r[key]) < 1) &&
-          [...document.querySelectorAll('.browser-sidebar,.ann-panel')].every(panel => {
+          [...document.querySelectorAll('.ann-panel')].every(panel => {
             const { left, right, top, bottom } = panel.getBoundingClientRect()
             return right <= b.x || left >= b.x + b.width || bottom <= b.y || top >= b.y + b.height
           })
@@ -583,13 +584,10 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await click(pagesButton)
     await checkPages()
     await assertRowSpacing(page.locator('[data-trail-node]'), 'Trail pages')
-    await shot('trail-hover', '.browser-sidebar', true)
+    await shot('trail-hover', '[data-browser-bubbles]', true)
     await assertRowSpacing(page.locator('.ann-card'), 'Page notes')
-    await click('.pages-header [aria-label="Browser tools"]')
-    for (const label of ['Pin a note', 'Ad blocker', 'Dock to side pane', 'Zoom, appearance, and viewport'])
-      await el('.browser-sidebar [title*="' + label + '"]').waitFor()
-    await shot('page-tools', '.browser-sidebar')
-    await click('.pages-header [aria-label="Browser tools"]')
+    for (const tool of ['pin-note', 'adblock', 'view'])
+      await el('[data-browser-tool="' + tool + '"]').waitFor()
     await showGuide()
     await shot('polish-wave-c')
     await expand()
@@ -606,7 +604,7 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await shot('both-rails')
     await page.evaluate(() => layout.close('usage'))
     await expand()
-    await click('[aria-label="Close pages panel"]')
+    await click('[data-browser-bubbles] [aria-label="Move or collapse pages"]')
     assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'false')
     await click(pagesButton)
     await page.setViewportSize({ width: 1840, height: 900 })
@@ -653,7 +651,7 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
         dot.width === '7px' && dot.height === '7px' && parseFloat(dot.borderRadius) >= 3.5
     })), true)
     await shot('unanchored', '.ann-panel')
-    await page.setViewportSize({ width: 796, height: 900 })
+    await page.setViewportSize({ width: 620, height: 900 })
     await el(pagesButton + '[aria-pressed="false"]').waitFor()
     await click(pagesButton)
     await el('.browser-workspace.stacked').waitFor()
@@ -661,10 +659,10 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await showGuide()
     await shot('stack-browser', '.browser-workspace')
     await page.setViewportSize({ width: 1580, height: 900 })
-    await el('.browser-workspace:not(.stacked) .browser-sidebar').waitFor()
+    await el('.browser-workspace:not(.stacked) [data-browser-bubbles]').waitFor()
     await checkPages()
-    await click('.pages-header [aria-label="Browser tools"]')
-    await click('[title="Dock to side pane"]')
+    await click('[aria-label="Move browser to panel"]')
+    await click('[role="menuitem"]:has-text("Center Split")')
     await el('.browser-side-pane').waitFor()
     assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'false')
     await click(pagesButton)
@@ -676,9 +674,9 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await checkPages()
     await showGuide()
     await shot('side-stacked', '.browser-side-pane')
-    await click('.pages-header .new-tab')
-    await el('[aria-current="page"] .trail-title:text-is("New Tab")').waitFor()
-    await click('[aria-label="Close pages panel"]')
+    await click('[data-browser-bubbles] [aria-label="New branch"]')
+    await el('[aria-current="page"] .page-title:text-is("New Tab")').waitFor()
+    await click('[data-browser-bubbles] [aria-label="Move or collapse pages"]')
     assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'false')
     assert.deepEqual(errors, [])
     await page.close()

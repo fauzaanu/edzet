@@ -83,6 +83,16 @@ test('semantic design tokens apply and reset both --appearance-* and semantic CS
   assert.equal(dom.props.get('--font-size-ui'), '15px')
   assert.equal(dom.props.get('--ui-font-scale'), '1.1111')
 
+  appearance.set('ui-icon-size', 22)
+  assert.equal(dom.props.get('--appearance-ui-icon-size'), '22px')
+  assert.equal(dom.props.get('--ui-icon-size'), '22px')
+  assert.equal(dom.props.get('--ui-icon-scale'), '1.375')
+  assert.equal(primaryCssVar('ui-icon-size'), '--ui-icon-size')
+  appearance.reset('ui-icon-size')
+  assert.equal(appearance.value('ui-icon-size'), 16)
+  assert.equal(dom.props.has('--ui-icon-size'), false)
+  assert.equal(dom.props.has('--ui-icon-scale'), false)
+
   appearance.set('mono-font-size', 15)
   assert.equal(dom.props.get('--appearance-mono-font-size'), '15px')
   assert.equal(dom.props.get('--font-size-mono'), '15px')
@@ -229,6 +239,12 @@ test('MCP appearance tool handlers inspect, update, validate, navigate and reset
   assert.equal(appearance.value('files-width'), 281)
   assert.equal(appearance.value('document-width'), 920)
 
+  for (const [query, id] of [['icons size', 'ui-icon-size'], ['interface text size', 'ui-font-size']]) {
+    const result = await handleAppearance({ action: 'get', query })
+    assert.deepEqual(result.controls.map(c => c.id), [id])
+    assert.equal(visits.at(-1), id)
+  }
+
   const cards = await handleAppearance({ action: 'get', query: 'project card color' })
   assert.deepEqual(cards.controls.map(c => c.id), ['activeProjectColor', 'inactiveProjectColor'])
   assert.equal(visits.at(-1), 'activeProjectColor')
@@ -237,6 +253,7 @@ test('MCP appearance tool handlers inspect, update, validate, navigate and reset
   for (const invalid of [
     { activeProjectColor: 'blue' },
     { inactiveProjectColor: '#1234' },
+    { 'ui-icon-size': 23 },
     { 'chat-width': 0 },
     { 'ui-scale': 500 },
     { theme: 'missing' },

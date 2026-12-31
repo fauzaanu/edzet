@@ -18,6 +18,8 @@
 </script>
 
 <script lang="ts">
+  import { scaledIconSize } from './scaledIconSize'
+
   let {
     iconNode = [],
     size = 16,
@@ -52,6 +54,9 @@
   aria-hidden={ariaHidden}
   class={['solar-icon', className]}
   {...rest}
+  style:width={scaledIconSize(width ?? size)}
+  style:height={scaledIconSize(height ?? size)}
+  style:flex="none"
 >
   {#each iconNode as [tag, attrs]}
     <svelte:element this={tag} {...attrs} />

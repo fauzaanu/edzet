@@ -220,7 +220,26 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   await detached.goto(origin + '/?detachedPanel=chat')
   const detachedFile = detached.locator('.context-shelf [data-scope-kind="file"] bdi')
   assert.equal(await detachedFile.textContent(), 'Field Report')
-  assert.ok(await detached.locator('.context-shelf').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await detached.evaluate(async () => {
+    const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
+    studio.documents = studio.documents.map(file => file.id === 'doc-1'
+      ? { ...file, title: 'Kling AI video generation costs' } : file)
+    await document.fonts.ready
+  })
+  const scopeBoxes = () => detached.locator('.composer, .context-shelf, .context-shelf .scope, .context-shelf bdi')
+    .evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()))
+  const initialBoxes = await scopeBoxes()
+  await detachedFile.click()
+  assert.deepEqual(await scopeBoxes(), initialBoxes)
+  assert.ok(await detachedFile.evaluate(label => {
+    const pill = label.closest('button')
+    const shelf = pill.parentElement
+    return shelf.children.length === 2 && shelf.scrollWidth <= shelf.clientWidth &&
+      label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis' &&
+      pill.getBoundingClientRect().right - label.getBoundingClientRect().right === 10
+  }))
+  await detached.locator('[data-scope-kind="project"]').click()
+  assert.deepEqual(await scopeBoxes(), initialBoxes)
   await composer.fill('Keep this draft')
   await fileScope.press('Enter')
   assert.equal(await fileScope.getAttribute('aria-pressed'), 'true')

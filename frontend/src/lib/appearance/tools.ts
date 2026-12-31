@@ -1,4 +1,5 @@
 import { tick } from 'svelte'
+import { appearanceSearchText } from './tokens'
 import { defaultAccent } from '../accent'
 import { validFontName } from '../editor/fonts.svelte'
 import { settings, type Preferences } from '../stores/settings.svelte'
@@ -57,7 +58,7 @@ export async function handleAppearance(request: Request) {
   if (action === 'get') {
     const words = query.toLowerCase().trim().split(/[\s-]+/).filter(Boolean)
     const matches = controls.filter(c => {
-      const text = (c.group + ' ' + c.label + ' ' + c.id).toLowerCase()
+      const text = appearanceSearchText(c)
       return words.every(word => text.includes(word))
     })
     const page = matches.slice(offset, offset + limit)

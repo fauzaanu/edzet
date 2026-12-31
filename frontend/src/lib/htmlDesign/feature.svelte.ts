@@ -1,7 +1,7 @@
 // HTML Design belongs to the built-in html-design plugin, which starts
 // enabled. Everything it adds lives in this folder and shows only while the
-// plugin is enabled: the HTML view (HTMLDesign.svelte) with its CSS editor and
-// Design with AI, the masthead HTML toggle, the designed PDF export format and
+// plugin is enabled: the HTML view (HTMLDesign.svelte), its CSS editor,
+// the masthead HTML toggle, the designed PDF export format and
 // the saved design as the base of HTML exports. Turning the plugin off keeps
 // each document's saved design, so turning it on again restores it.
 import { FileCode } from '@lucide/svelte'
@@ -32,7 +32,24 @@ export function designEnabledIn(list: readonly { id: string; enabled: boolean; e
   return list.some(plugin => plugin.id === HTML_DESIGN_PLUGIN && plugin.enabled && !plugin.error)
 }
 
+interface DesignRail {
+  readonly expanded: boolean
+  readonly canReset: boolean
+  toggle: () => void
+  reset: () => void
+}
+
 class HTMLDesignFeature {
+  rail = $state.raw<DesignRail | null>(null)
+
+  /** The host stays mounted when hidden. Only the visible document owns the tools. */
+  attachRail(tools: DesignRail) {
+    this.rail = tools
+    return () => {
+      if (this.rail === tools) this.rail = null
+    }
+  }
+
   /** Follows the plugin registry, so views update when the plugin is toggled. */
   get enabled() { return designEnabledIn(plugins.list) }
   /** The HTML view the plugin registered, while it is loaded. */
