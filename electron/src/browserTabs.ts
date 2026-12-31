@@ -109,6 +109,7 @@ interface ManagedTab {
   cdpFocusEmulationActive: boolean;
   pendingFocusVerify?: NodeJS.Immediate;
   deviceEmulationEnabled: boolean;
+  pendingDeviceEmulationSync: boolean;
   mobileUserAgentApplied: boolean;
   cdpMessageListener?: (
     event: Electron.Event,
@@ -1000,6 +1001,11 @@ export class BrowserTabManager {
       await this.extensionManager.attachSession(partition, sess);
     }
 
+    const liveHostWindow = this.getHostWindow();
+    if (!liveHostWindow || liveHostWindow.isDestroyed()) {
+      throw new Error('Main window is not available');
+    }
+
     const sanitizedBounds = sanitizeBounds(bounds) ?? this.lastExtensionPopupBounds;
     if (bounds && sanitizedBounds && sanitizedBounds.width > 0 && sanitizedBounds.height > 0) {
       this.lastExtensionPopupBounds = sanitizedBounds;
@@ -1026,7 +1032,7 @@ export class BrowserTabManager {
       }
       if (sanitizedBounds && sanitizedBounds.width > 0 && sanitizedBounds.height > 0) {
         existing.bounds = sanitizedBounds;
-        this.applyExtensionPopupVisibility(existing, hostWindow, true);
+        this.applyExtensionPopupVisibility(existing, liveHostWindow, true);
       }
       const state = this.getExtensionPopupState();
       this.emitExtensionPopupChanged(state);
@@ -1076,11 +1082,11 @@ export class BrowserTabManager {
     // Still apply sensible fallback viewport dimensions (380x600) when hidden so
     // layout, bounding boxes, and AI CDP commands work before the docked pane mounts.
     view.setVisible(false);
-    hostWindow.contentView.addChildView(view);
+    liveHostWindow.contentView.addChildView(view);
     popup.attachedToWindow = true;
 
     if (hasPositiveBounds && sanitizedBounds) {
-      this.applyExtensionPopupVisibility(popup, hostWindow, true);
+      this.applyExtensionPopupVisibility(popup, liveHostWindow, true);
     } else {
       view.setBounds(DEFAULT_EXTENSION_POPUP_FALLBACK_BOUNDS);
     }
@@ -2034,6 +2040,88 @@ export class BrowserTabManager {
     return this.lastBoundsHeight;
   }
 
+  /**
+   * Electron 45's WebContents::EnableDeviceEmulation (+0x2e1d2f0) and
+   * WebContents::DisableDeviceEmulation (+0x2e1d340) dereference
+   * RenderFrameHostImpl::GetView() without a null check (NULL + 0x170 SIGSEGV).
+   * GetView() returns nullptr when a WebContentsView has no live renderer yet
+   * (before loadURL initializes a RenderWidgetHostView) or after a renderer
+   * crash (render-process-gone). Guard every native call behind this check.
+   */
+  private canSafelyUseDeviceEmulation(tab: ManagedTab): boolean {
+    if (tab.closed || !tab.attachedToWindow) return false;
+    const wc = tab.webContents;
+    if (!wc || wc.isDestroyed()) return false;
+    if (typeof wc.isCrashed === 'function' && wc.isCrashed()) return false;
+    if (typeof wc.getOSProcessId === 'function') {
+      const osPid = wc.getOSProcessId();
+      if (!Number.isFinite(osPid) || osPid <= 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private safeEnableDeviceEmulation(
+    tab: ManagedTab,
+    params: Electron.Parameters,
+  ): boolean {
+    if (!this.canSafelyUseDeviceEmulation(tab)) {
+      return false;
+    }
+    const wc = tab.webContents;
+    if (typeof wc.enableDeviceEmulation !== 'function') {
+      return false;
+    }
+    try {
+      wc.enableDeviceEmulation(params);
+      tab.deviceEmulationEnabled = true;
+      tab.pendingDeviceEmulationSync = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private safeDisableDeviceEmulation(tab: ManagedTab): boolean {
+    const wc = tab.webContents;
+    if (!wc || wc.isDestroyed() || (typeof wc.isCrashed === 'function' && wc.isCrashed())) {
+      tab.deviceEmulationEnabled = false;
+      tab.pendingDeviceEmulationSync = false;
+      return true;
+    }
+    if (!this.canSafelyUseDeviceEmulation(tab)) {
+      return false;
+    }
+    if (typeof wc.disableDeviceEmulation !== 'function') {
+      tab.deviceEmulationEnabled = false;
+      tab.pendingDeviceEmulationSync = false;
+      return true;
+    }
+    try {
+      wc.disableDeviceEmulation();
+    } catch {
+      // ignore device emulation errors on closing or unsupported views
+    }
+    tab.deviceEmulationEnabled = false;
+    tab.pendingDeviceEmulationSync = false;
+    return true;
+  }
+
+  private flushPendingDeviceEmulation(tab: ManagedTab): void {
+    if (!tab.pendingDeviceEmulationSync) return;
+    if (!this.canSafelyUseDeviceEmulation(tab)) return;
+    if (this.viewportPreset !== 'desktop') {
+      this.applyViewportPresetToTab(tab);
+      return;
+    }
+    if (this.wantsDeviceEmulation(tab.viewport) || tab.deviceEmulationEnabled) {
+      this.applyViewport(tab, tab.viewport);
+      return;
+    }
+    tab.pendingDeviceEmulationSync = false;
+  }
+
   private applyViewportPresetToTab(tab: ManagedTab): void {
     if (tab.closed) return;
     const wc = tab.webContents;
@@ -2043,14 +2131,11 @@ export class BrowserTabManager {
 
     if (preset === 'desktop') {
       if (tab.deviceEmulationEnabled) {
-        try {
-          if (typeof wc.disableDeviceEmulation === 'function') {
-            wc.disableDeviceEmulation();
-          }
-        } catch {
-          // ignore device emulation errors on closing or unsupported views
+        if (!this.safeDisableDeviceEmulation(tab)) {
+          tab.pendingDeviceEmulationSync = true;
         }
-        tab.deviceEmulationEnabled = false;
+      } else {
+        tab.pendingDeviceEmulationSync = false;
       }
       if (tab.mobileUserAgentApplied) {
         try {
@@ -2082,20 +2167,16 @@ export class BrowserTabManager {
       // ignore
     }
 
-    try {
-      if (typeof wc.enableDeviceEmulation === 'function') {
-        wc.enableDeviceEmulation({
-          screenPosition: 'mobile',
-          screenSize: { width, height },
-          viewSize: { width, height },
-          viewPosition: { x: 0, y: 0 },
-          deviceScaleFactor: 0,
-          scale: 1,
-        });
-        tab.deviceEmulationEnabled = true;
-      }
-    } catch {
-      // ignore
+    const applied = this.safeEnableDeviceEmulation(tab, {
+      screenPosition: 'mobile',
+      screenSize: { width, height },
+      viewSize: { width, height },
+      viewPosition: { x: 0, y: 0 },
+      deviceScaleFactor: 0,
+      scale: 1,
+    });
+    if (!applied && typeof wc.enableDeviceEmulation === 'function') {
+      tab.pendingDeviceEmulationSync = true;
     }
   }
 
@@ -2151,6 +2232,7 @@ export class BrowserTabManager {
           if (!tab.webContents.isDestroyed()) {
             reparentedWcIds.push(tab.webContents.id);
           }
+          this.flushPendingDeviceEmulation(tab);
           if (!this.isHeadlessTest) {
             this.restoreHostFocusIfStolen(tab, targetWin, targetHostWasFocused);
           }
@@ -2476,6 +2558,11 @@ export class BrowserTabManager {
       await this.extensionManager.attachSession(partition, tabSession);
     }
 
+    const liveHostWindow = this.getHostWindow();
+    if (!liveHostWindow || liveHostWindow.isDestroyed()) {
+      throw new Error('Main window is not available');
+    }
+
     const view = this.createWebContentsView({
       webPreferences: buildBrowserTabWebPreferences(partition),
     });
@@ -2486,13 +2573,31 @@ export class BrowserTabManager {
     const viewport: ViewportSetting = params.viewport ? { ...params.viewport } : {};
     const bounds = sanitizeBounds(params.bounds);
     const visible = Boolean(params.visible);
-    const wantsMobileUA = this.wantsDeviceEmulation(viewport) && Boolean(viewport.mobile);
+    const normalizedViewportPreset = String(viewport.preset ?? '').trim().toLowerCase();
+    const wantsPresetUA = this.viewportPreset === 'mobile' || this.viewportPreset === 'tablet';
+    const wantsViewportMobileUA =
+      this.wantsDeviceEmulation(viewport) &&
+      (Boolean(viewport.mobile) || normalizedViewportPreset === 'tablet');
+    const wantsMobileUA = wantsPresetUA || wantsViewportMobileUA;
 
     // Desktop tabs inherit app.userAgentFallback without calling wc.setUserAgent()
     // so Chromium's native navigator.userAgentData and Sec-CH-UA metadata stay intact.
-    // Only override the UA when mobile viewport emulation is explicitly requested.
+    // Apply the mobile/tablet UA before loadURL so the initial request uses the
+    // right UA and Sec-CH-UA-Mobile headers without invoking enableDeviceEmulation
+    // before the renderer's RenderWidgetHostView exists.
     if (wantsMobileUA) {
-      wc.setUserAgent(buildMobileBrowserUserAgent(process.versions.chrome));
+      const initialPresetUA =
+        this.viewportPreset === 'tablet' ||
+        (!wantsPresetUA && normalizedViewportPreset === 'tablet')
+          ? buildTabletBrowserUserAgent(process.versions.chrome)
+          : buildMobileBrowserUserAgent(process.versions.chrome);
+      try {
+        if (typeof wc.setUserAgent === 'function') {
+          wc.setUserAgent(initialPresetUA);
+        }
+      } catch {
+        // ignore
+      }
     }
 
     const tab: ManagedTab = {
@@ -2522,6 +2627,7 @@ export class BrowserTabManager {
       cdpTemporaryFocus: false,
       cdpFocusEmulationActive: false,
       deviceEmulationEnabled: false,
+      pendingDeviceEmulationSync: false,
       mobileUserAgentApplied: wantsMobileUA,
       cdpNewDocumentScriptIds: new Set<string>(),
       cdpBindingNames: new Set<string>(),
@@ -2542,12 +2648,12 @@ export class BrowserTabManager {
 
     // Always hide BEFORE attaching to contentView so background or no-follow
     // agent tabs never flash visibly or steal clicks/focus over the Studio UI.
-    const hostWasFocused = this.isHostWebContentsFocused(hostWindow);
+    const hostWasFocused = this.isHostWebContentsFocused(liveHostWindow);
     view.setVisible(false);
-    hostWindow.contentView.addChildView(view);
+    liveHostWindow.contentView.addChildView(view);
     tab.attachedToWindow = true;
     if (bounds) {
-      const clampedBounds = this.toClampedElectronRect(bounds, hostWindow);
+      const clampedBounds = this.toClampedElectronRect(bounds, liveHostWindow);
       view.setBounds(clampedBounds);
       if (clampedBounds.height > 0) {
         this.lastBoundsHeight = clampedBounds.height;
@@ -2559,15 +2665,11 @@ export class BrowserTabManager {
     }
     this.applyTabVisibility(tab, hostWasFocused);
     if (!tab.visible && !this.isHeadlessTest) {
-      this.restoreHostFocusIfStolen(tab, hostWindow, hostWasFocused);
+      this.restoreHostFocusIfStolen(tab, liveHostWindow, hostWasFocused);
     }
 
     if (zoom !== 1) {
       wc.setZoomFactor(zoom);
-    }
-
-    if (this.viewportPreset !== 'desktop') {
-      this.applyViewportPresetToTab(tab);
     }
 
     if (initialUrl) {
@@ -2593,12 +2695,14 @@ export class BrowserTabManager {
       });
     }
 
-    if (this.wantsDeviceEmulation(viewport)) {
-      wc.once('dom-ready', () => {
-        if (!tab.closed && this.wantsDeviceEmulation(tab.viewport)) {
-          this.applyViewport(tab, tab.viewport);
-        }
-      });
+    // Apply device emulation ONLY after loadURL has started; if the renderer
+    // process is not yet live (osPid === 0 in Electron 45), this marks
+    // pendingDeviceEmulationSync and flushes automatically on did-navigate /
+    // dom-ready / did-finish-load once RenderWidgetHostView exists.
+    if (this.viewportPreset !== 'desktop') {
+      this.applyViewportPresetToTab(tab);
+    } else if (this.wantsDeviceEmulation(viewport)) {
+      this.applyViewport(tab, tab.viewport);
     }
 
     return this.buildTabState(tab);
@@ -2627,6 +2731,9 @@ export class BrowserTabManager {
     }
     if (isSensitiveAuthUrl(url)) {
       await this.detachTabDebuggerAsync(tab, true, 'auth_navigation');
+    }
+    if (tab.closed || tab.webContents.isDestroyed()) {
+      return { ok: false };
     }
     tab.hadLoadError = false;
     tab.url = url;
@@ -3179,6 +3286,9 @@ export class BrowserTabManager {
     if (!targetWc || targetWc.isDestroyed()) {
       return { dataUrl: '' };
     }
+    if (typeof targetWc.isCrashed === 'function' && targetWc.isCrashed()) {
+      return { dataUrl: '' };
+    }
     if (typeof targetWc.capturePage !== 'function') {
       return { dataUrl: '' };
     }
@@ -3260,11 +3370,14 @@ export class BrowserTabManager {
         }
       }
       try {
+        if (popup.closed || popup.webContents.isDestroyed() || !popup.webContents.debugger.isAttached()) {
+          return { cdpError: { code: -32000, message: `Extension popup is closed: ${popup.tabId}` } };
+        }
         const dbg = popup.webContents.debugger;
         const result = sessionId
           ? await dbg.sendCommand(method, cmdParams, sessionId)
           : await dbg.sendCommand(method, cmdParams);
-        if (!sessionId) {
+        if (!sessionId && !popup.closed) {
           this.trackCdpSessionScriptState(popup, method, cmdParams, result);
         }
         return result === undefined ? {} : result;
@@ -3307,11 +3420,14 @@ export class BrowserTabManager {
           }
         }
       }
+      if (tab.closed || tab.webContents.isDestroyed() || !tab.webContents.debugger.isAttached()) {
+        return { cdpError: { code: -32000, message: `Browser tab is closed: ${tab.tabId}` } };
+      }
       const dbg = tab.webContents.debugger;
       const result = sessionId
         ? await dbg.sendCommand(method, cmdParams, sessionId)
         : await dbg.sendCommand(method, cmdParams);
-      if (!sessionId) {
+      if (!sessionId && !tab.closed) {
         this.trackCdpSessionScriptState(tab, method, cmdParams, result);
       }
       return result === undefined ? {} : result;
@@ -3799,6 +3915,7 @@ export class BrowserTabManager {
     wc.on('did-navigate', (_event, url) => {
       if (tab.closed) return;
       tab.url = url;
+      this.flushPendingDeviceEmulation(tab);
       this.emitTabEvent(tab, {
         kind: 'navigated',
         url,
@@ -4121,6 +4238,7 @@ export class BrowserTabManager {
     wc.on('dom-ready', () => {
       guardSilentLoadFocus();
       if (!tab.closed) {
+        this.flushPendingDeviceEmulation(tab);
         this.extensionApiBridge.broadcastEvent('webNavigation.onDOMContentLoaded', [
           {
             tabId: wc.id,
@@ -4134,6 +4252,9 @@ export class BrowserTabManager {
     });
     wc.on('did-finish-load', () => {
       guardSilentLoadFocus();
+      if (!tab.closed) {
+        this.flushPendingDeviceEmulation(tab);
+      }
       this.maybeInjectChromeWebStoreBridge(tab);
       this.maybeInjectRecordingFocusTelemetry(tab);
       if (!tab.closed) {
@@ -4147,6 +4268,13 @@ export class BrowserTabManager {
           },
         ]);
       }
+    });
+
+    wc.on('render-process-gone', () => {
+      if (tab.closed) return;
+      tab.deviceEmulationEnabled = false;
+      tab.pendingDeviceEmulationSync =
+        this.viewportPreset !== 'desktop' || this.wantsDeviceEmulation(tab.viewport);
     });
 
     wc.on('console-message', (detailsOrEvent: unknown, _level?: unknown, legacyMessage?: unknown) => {
@@ -4775,20 +4903,43 @@ export class BrowserTabManager {
 
   private applyViewport(tab: ManagedTab, viewport: ViewportSetting): void {
     tab.viewport = { ...viewport };
+    if (tab.closed) return;
     const wc = tab.webContents;
-    if (wc.isDestroyed()) return;
+    if (!wc || wc.isDestroyed()) return;
 
     if (this.wantsDeviceEmulation(viewport)) {
       const width = Math.round(Number(viewport.width));
       const height = Math.round(Number(viewport.height));
-      if (viewport.mobile) {
-        wc.setUserAgent(buildMobileBrowserUserAgent(process.versions.chrome));
-        tab.mobileUserAgentApplied = true;
+      const preset = String(viewport.preset ?? '').trim().toLowerCase();
+      if (preset === 'tablet') {
+        try {
+          if (typeof wc.setUserAgent === 'function') {
+            wc.setUserAgent(buildTabletBrowserUserAgent(process.versions.chrome));
+          }
+          tab.mobileUserAgentApplied = true;
+        } catch {
+          // ignore
+        }
+      } else if (viewport.mobile) {
+        try {
+          if (typeof wc.setUserAgent === 'function') {
+            wc.setUserAgent(buildMobileBrowserUserAgent(process.versions.chrome));
+          }
+          tab.mobileUserAgentApplied = true;
+        } catch {
+          // ignore
+        }
       } else if (tab.mobileUserAgentApplied) {
-        wc.setUserAgent('');
+        try {
+          if (typeof wc.setUserAgent === 'function') {
+            wc.setUserAgent('');
+          }
+        } catch {
+          // ignore
+        }
         tab.mobileUserAgentApplied = false;
       }
-      wc.enableDeviceEmulation({
+      const applied = this.safeEnableDeviceEmulation(tab, {
         screenPosition: viewport.mobile ? 'mobile' : 'desktop',
         screenSize: { width, height },
         viewPosition: { x: 0, y: 0 },
@@ -4799,14 +4950,25 @@ export class BrowserTabManager {
         viewSize: { width, height },
         scale: 1,
       });
-      tab.deviceEmulationEnabled = true;
+      if (!applied && typeof wc.enableDeviceEmulation === 'function') {
+        tab.pendingDeviceEmulationSync = true;
+      }
     } else {
       if (tab.deviceEmulationEnabled) {
-        wc.disableDeviceEmulation();
-        tab.deviceEmulationEnabled = false;
+        if (!this.safeDisableDeviceEmulation(tab)) {
+          tab.pendingDeviceEmulationSync = true;
+        }
+      } else if (this.viewportPreset === 'desktop') {
+        tab.pendingDeviceEmulationSync = false;
       }
-      if (tab.mobileUserAgentApplied) {
-        wc.setUserAgent('');
+      if (tab.mobileUserAgentApplied && this.viewportPreset === 'desktop') {
+        try {
+          if (typeof wc.setUserAgent === 'function') {
+            wc.setUserAgent('');
+          }
+        } catch {
+          // ignore
+        }
         tab.mobileUserAgentApplied = false;
       }
     }

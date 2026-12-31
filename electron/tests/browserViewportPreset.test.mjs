@@ -375,3 +375,211 @@ test('BrowserTabManager viewport preset handles destroyed webContents and missin
   assert.doesNotThrow(() => manager2.setViewportPreset('mobile'));
   assert.doesNotThrow(() => manager2.setViewportPreset('desktop'));
 });
+
+function createLifecycleAwareTabFactory() {
+  let nextWcId = 400;
+  const created = [];
+
+  const createWebContentsView = () => {
+    const wcId = nextWcId++;
+    const wcEmitter = new EventEmitter();
+    const dbgEmitter = new EventEmitter();
+    let destroyed = false;
+    let crashed = false;
+    let osPid = 0; // Fresh WebContentsView has no RenderWidgetHostView yet (osPid === 0)
+    let url = 'about:blank';
+    let currentUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0.0.0 Safari/537.36';
+    const eventsOrder = [];
+    const enableCalls = [];
+    let disableCalls = 0;
+
+    const wc = Object.assign(wcEmitter, {
+      id: wcId,
+      isDestroyed: () => destroyed,
+      isCrashed: () => crashed,
+      getOSProcessId: () => osPid,
+      isFocused: () => false,
+      focus: () => {},
+      getUserAgent: () => currentUA,
+      setUserAgent: (ua) => {
+        currentUA = ua || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0.0.0 Safari/537.36';
+        eventsOrder.push(`setUserAgent:${ua ? 'override' : 'clear'}`);
+      },
+      setZoomFactor: () => {},
+      setAudioMuted: () => {},
+      loadURL: async (targetUrl) => {
+        url = targetUrl;
+        eventsOrder.push(`loadURL:${targetUrl}`);
+      },
+      reload: () => {},
+      reloadIgnoringCache: () => {},
+      stop: () => {},
+      getURL: () => url,
+      getTitle: () => '',
+      navigationHistory: {
+        canGoBack: () => false,
+        canGoForward: () => false,
+        goBack: () => {},
+        goForward: () => {},
+      },
+      setWindowOpenHandler: () => {},
+      findInPage: () => 1,
+      stopFindInPage: () => {},
+      openDevTools: () => {},
+      inspectElement: () => {},
+      enableDeviceEmulation: (params) => {
+        // Simulate Electron 45 SIGSEGV guard: fail loudly if called with osPid <= 0 or crashed.
+        if (destroyed || crashed || osPid <= 0) {
+          throw new Error(`FATAL Electron 45 SIGSEGV: enableDeviceEmulation called while destroyed=${destroyed} crashed=${crashed} osPid=${osPid}`);
+        }
+        enableCalls.push(params);
+        eventsOrder.push('enableDeviceEmulation');
+      },
+      disableDeviceEmulation: () => {
+        if (destroyed || crashed || osPid <= 0) {
+          throw new Error(`FATAL Electron 45 SIGSEGV: disableDeviceEmulation called while destroyed=${destroyed} crashed=${crashed} osPid=${osPid}`);
+        }
+        disableCalls += 1;
+        eventsOrder.push('disableDeviceEmulation');
+      },
+      close: () => {
+        if (!destroyed) {
+          destroyed = true;
+          wcEmitter.emit('destroyed');
+        }
+      },
+      debugger: Object.assign(dbgEmitter, {
+        isAttached: () => false,
+        attach: () => {},
+        detach: () => {},
+        sendCommand: async () => ({}),
+      }),
+    });
+
+    const view = {
+      webContents: wc,
+      setVisible: () => {},
+      setBounds: () => {},
+      simulateRendererReady: (pid = 5000 + wcId) => {
+        crashed = false;
+        osPid = pid;
+        wcEmitter.emit('dom-ready');
+      },
+      simulateRendererCrash: () => {
+        crashed = true;
+        osPid = 0;
+        wcEmitter.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 });
+      },
+      getStats: () => ({
+        currentUA,
+        eventsOrder: [...eventsOrder],
+        enableCalls: [...enableCalls],
+        disableCalls,
+      }),
+    };
+    created.push(view);
+    return view;
+  };
+
+  return { createWebContentsView, created };
+}
+
+test('Electron 45 SIGSEGV regression: defers device emulation until renderer is live and never calls native emulation on fresh or crashed views', async () => {
+  const bridge = new FakeBridge();
+  const hostWin = createFakeHostWindow([1440, 1000]);
+  const factory = createLifecycleAwareTabFactory();
+  const fakeSession = createFakeSession();
+
+  const manager = new BrowserTabManager({
+    bridge,
+    getMainWindow: () => hostWin,
+    originPolicy: new OriginPolicy(),
+    isHeadlessTest: true,
+    createWebContentsView: factory.createWebContentsView,
+    getSessionFromPartition: () => fakeSession,
+  });
+  manager.registerHandlers();
+
+  // Switch to mobile BEFORE opening a new tab (exact user crash sequence #1/#2).
+  manager.setViewportPreset('mobile');
+
+  await bridge.invoke('browser.openTab', {
+    tabId: 'tab-fresh-mobile',
+    url: 'https://example.com',
+    visible: true,
+    bounds: { x: 0, y: 44, width: 390, height: 760 },
+  });
+
+  const view1 = factory.created[0];
+  let stats1 = view1.getStats();
+  // Mobile UA MUST be set before loadURL so initial HTTP request uses mobile UA,
+  // while enableDeviceEmulation MUST NOT be called while osPid === 0!
+  assert.match(stats1.currentUA, /Mobile Safari/i);
+  assert.equal(stats1.enableCalls.length, 0);
+  assert.equal(stats1.disableCalls, 0);
+  assert.deepEqual(stats1.eventsOrder.slice(0, 2), [
+    'setUserAgent:override',
+    'loadURL:https://example.com',
+  ]);
+
+  // Calling setBounds before renderer is ready must still skip native enableDeviceEmulation.
+  await bridge.invoke('browser.setBounds', {
+    tabId: 'tab-fresh-mobile',
+    bounds: { x: 0, y: 44, width: 390, height: 820 },
+  });
+  assert.equal(view1.getStats().enableCalls.length, 0);
+
+  // Once renderer is live (osPid > 0) and dom-ready fires, emulation flushes automatically!
+  view1.simulateRendererReady(4242);
+  stats1 = view1.getStats();
+  assert.equal(stats1.enableCalls.length, 1);
+  assert.deepEqual(stats1.enableCalls[0].screenSize, { width: 390, height: 820 });
+
+  // Simulate renderer crash (render-process-gone): toggling presets, setBounds, and
+  // browser.setViewport MUST NOT call enableDeviceEmulation or disableDeviceEmulation.
+  view1.simulateRendererCrash();
+  manager.setViewportPreset('desktop');
+  manager.setViewportPreset('tablet');
+  await bridge.invoke('browser.setBounds', {
+    tabId: 'tab-fresh-mobile',
+    bounds: { x: 0, y: 44, width: 768, height: 780 },
+  });
+  await bridge.invoke('browser.setViewport', {
+    tabId: 'tab-fresh-mobile',
+    viewport: { preset: 'mobile', width: 390, height: 844, deviceScaleFactor: 3, mobile: true },
+  });
+  await bridge.invoke('browser.setViewport', {
+    tabId: 'tab-fresh-mobile',
+    viewport: { preset: 'responsive' },
+  });
+  assert.equal(view1.getStats().enableCalls.length, 1);
+  assert.equal(view1.getStats().disableCalls, 0);
+
+  // After renderer recovers, tablet preset flushes automatically on dom-ready.
+  view1.simulateRendererReady(4343);
+  stats1 = view1.getStats();
+  assert.equal(stats1.enableCalls.length, 2);
+  assert.deepEqual(stats1.enableCalls[1].screenSize, { width: 768, height: 780 });
+
+  // Reset global preset to desktop and test explicit per-tab mobile viewport on openTab
+  // (used when DefaultAgentViewport === 'mobile').
+  manager.setViewportPreset('desktop');
+  assert.equal(view1.getStats().disableCalls, 1);
+
+  await bridge.invoke('browser.openTab', {
+    tabId: 'tab-agent-mobile',
+    url: 'https://example.org',
+    visible: true,
+    viewport: { preset: 'mobile', width: 390, height: 844, deviceScaleFactor: 3, mobile: true },
+    bounds: { x: 0, y: 44, width: 390, height: 844 },
+  });
+  const view2 = factory.created[1];
+  assert.match(view2.getStats().currentUA, /Mobile Safari/i);
+  assert.equal(view2.getStats().enableCalls.length, 0);
+
+  view2.simulateRendererReady(4444);
+  const stats2 = view2.getStats();
+  assert.equal(stats2.enableCalls.length, 1);
+  assert.deepEqual(stats2.enableCalls[0].screenSize, { width: 390, height: 844 });
+  assert.equal(stats2.enableCalls[0].deviceScaleFactor, 3);
+});
