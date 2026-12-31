@@ -1619,7 +1619,7 @@ footer .credit a {
   padding-block: var(--space);
   border-top: 1px solid var(--line);
 }
-.handoff h2 em { display: block; color: var(--accent); }
+.handoff h2 em { color: var(--accent); }
 .handoff p {
   margin-top: 1em;
   color: var(--muted);
