@@ -391,6 +391,12 @@ func (m *Manager) cookieHeaderForURL(ctx context.Context, tabID, targetURL strin
 		err     error
 	)
 	if cdp, endpoint, _ := m.resolveTabCDP(cookieCtx, tabID); cdp != nil && endpoint != "" {
+		if AgentBinding(ctx) {
+			release := m.beginAICDP(tabID)
+			defer release()
+		} else {
+			defer m.maybeDetachTabIfIdle(tabID)
+		}
 		cookies, err = cdp.GetCookies(cookieCtx, endpoint, tabID, targetURL)
 	} else if cb, ok := be.(CookieBackend); ok {
 		cookies, err = cb.GetCookies(cookieCtx, tabID, targetURL)

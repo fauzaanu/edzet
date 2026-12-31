@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	filtersDirName        = "browser-filters"
-	adBlockEmitDebounceMs = 150
+	filtersDirName          = "browser-filters"
+	adBlockEmitDebounceMs   = 150
+	defaultAICDPIdleTimeout = 6 * time.Second
 )
 
 // ManagerOptions configures a browser Manager.
@@ -32,6 +33,7 @@ type ManagerOptions struct {
 	AdBlock                    *adblock.Engine
 	Backend                    Backend
 	CDP                        CDPProvider
+	AICDPIdleTimeout           time.Duration
 	ParentWindowHandle         uintptr
 	ParentWindowHandleProvider func() uintptr
 	OnChanged                  func(ChangedEvent)
@@ -73,6 +75,7 @@ type Manager struct {
 	downloadDirProvider        func() string
 	onDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
 	pdfExtractor               func(context.Context, []byte) ([]string, error)
+	aiCDPIdleTimeout           time.Duration
 
 	agentOpenMu  sync.Mutex
 	visibilityMu sync.Mutex
@@ -135,6 +138,11 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		})
 	}
 
+	aiIdleTimeout := opts.AICDPIdleTimeout
+	if aiIdleTimeout <= 0 {
+		aiIdleTimeout = defaultAICDPIdleTimeout
+	}
+
 	m := &Manager{
 		resolveFile:                opts.ResolveFile,
 		profiles:                   profiles,
@@ -148,6 +156,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		onDiagnostic:               opts.OnDiagnostic,
 		downloadDirProvider:        opts.DownloadDirProvider,
 		onDownloadCompleted:        opts.OnDownloadCompleted,
+		aiCDPIdleTimeout:           aiIdleTimeout,
 		reservedDownloads:          make(map[string]struct{}),
 		blockEmitTimers:            make(map[string]*time.Timer),
 		backend:                    opts.Backend,
@@ -775,6 +784,9 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 
 	m.tabRevision++
 	delete(m.tabs, tabID)
+	if meta := m.tabMeta[tabID]; meta != nil {
+		meta.stopAIIdleTimer()
+	}
 	delete(m.tabMeta, tabID)
 	m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == tabID })
 
@@ -909,6 +921,9 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return TabState{}, err
+	}
+	if IsSensitiveAuthURL(validated) {
+		m.forceDetachTabForAuth(tabID)
 	}
 	if err := be.Navigate(ctx, tabID, validated); err != nil {
 		return TabState{}, err
@@ -1099,9 +1114,15 @@ func (m *Manager) SetAppearance(ctx context.Context, tabID string, appearance Ap
 	if err := be.SetAppearance(ctx, tabID, appearance); err != nil {
 		return err
 	}
-	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-		if err := cdp.SetAppearance(ctx, endpoint, tabID, appearance); err != nil {
-			return err
+	if (AgentBinding(ctx) || m.isTabCDPAttached(tabID)) && !m.isTabOnSensitiveAuth(tabID) {
+		if AgentBinding(ctx) {
+			release := m.beginAICDP(tabID)
+			defer release()
+		}
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			if err := cdp.SetAppearance(ctx, endpoint, tabID, appearance); err != nil {
+				return err
+			}
 		}
 	}
 	m.mutateTab(tabID, func(t *TabState) { t.Appearance = appearance })
@@ -1126,9 +1147,15 @@ func (m *Manager) SetViewport(ctx context.Context, tabID string, viewport Viewpo
 	if err := be.SetViewport(ctx, tabID, viewport); err != nil {
 		return err
 	}
-	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-		if err := cdp.Resize(ctx, endpoint, tabID, viewport); err != nil {
-			return err
+	if (AgentBinding(ctx) || m.isTabCDPAttached(tabID)) && !m.isTabOnSensitiveAuth(tabID) {
+		if AgentBinding(ctx) {
+			release := m.beginAICDP(tabID)
+			defer release()
+		}
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			if err := cdp.Resize(ctx, endpoint, tabID, viewport); err != nil {
+				return err
+			}
 		}
 	}
 	epoch := m.control.BumpEpoch(tabID, "viewport")
@@ -1299,6 +1326,9 @@ func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts Snapshot
 		return SnapshotResult{}, err
 	}
 
+	release := m.beginAICDP(tabID)
+	defer release()
+
 	var res SnapshotResult
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		res, err = cdp.Snapshot(ctx, endpoint, tabID, opts)
@@ -1338,6 +1368,9 @@ func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest)
 		return ActionResult{}, err
 	}
 
+	release := m.beginAICDP(tabID)
+	defer release()
+
 	var res ActionResult
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		res, err = cdp.Act(ctx, endpoint, tabID, req)
@@ -1362,6 +1395,8 @@ func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitReques
 	if err != nil {
 		return err
 	}
+	release := m.beginAICDP(tabID)
+	defer release()
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.WaitFor(ctx, endpoint, tabID, req)
 	}
@@ -1379,6 +1414,8 @@ func (m *Manager) AgentEvaluate(ctx context.Context, tabID string, req EvalReque
 	if err != nil {
 		return EvalResult{}, err
 	}
+	release := m.beginAICDP(tabID)
+	defer release()
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.Evaluate(ctx, endpoint, tabID, req)
 	}
@@ -1396,9 +1433,18 @@ func (m *Manager) HandleDialog(ctx context.Context, tabID string, accept bool, p
 	if err != nil {
 		return err
 	}
-	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-		err = cdp.HandleDialog(ctx, endpoint, tabID, accept, promptText)
-	} else {
+	usedCDP := false
+	if AgentBinding(ctx) || m.isTabCDPAttached(tabID) {
+		if AgentBinding(ctx) {
+			release := m.beginAICDP(tabID)
+			defer release()
+		}
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			usedCDP = true
+			err = cdp.HandleDialog(ctx, endpoint, tabID, accept, promptText)
+		}
+	}
+	if !usedCDP {
 		err = be.HandleDialog(ctx, tabID, accept, promptText)
 	}
 	if err != nil {
@@ -1413,13 +1459,18 @@ func (m *Manager) AgentHandleDialog(ctx context.Context, tabID string, accept bo
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return err
 	}
-	return m.HandleDialog(ctx, tabID, accept, promptText)
+	release := m.beginAICDP(tabID)
+	defer release()
+	return m.HandleDialog(WithAgentProject(ctx, agentProjectID(ctx)), tabID, accept, promptText)
 }
 
-// Always-on Shadow DOM annotation overlay & cosmetic CSS methods.
+// On-demand Shadow DOM annotation overlay & cosmetic CSS methods.
+// Human tabs stay completely debugger-free unless Pin/Clip mode is active or
+// the current page actually has saved annotations.
 
 // EnsureOverlay installs the persistent annotation binding and Shadow DOM
 // overlay script on tabID (idempotent) via CDP or native OverlayBackend.
+// Skipped on sensitive authentication origins.
 func (m *Manager) EnsureOverlay(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
@@ -1427,10 +1478,17 @@ func (m *Manager) EnsureOverlay(ctx context.Context, tabID string) error {
 	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
+	if m.isTabOnSensitiveAuth(tabID) {
+		m.forceDetachTabForAuth(tabID)
+		return nil
+	}
 	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
+	m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+		meta.overlayAttached = true
+	})
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.EnsureOverlay(ctx, endpoint, tabID)
 	}
@@ -1441,7 +1499,10 @@ func (m *Manager) EnsureOverlay(ctx context.Context, tabID string) error {
 }
 
 // SyncAnnotations reconciles annotations, pin visibility, and active node ID
-// inside tabID's Shadow DOM overlay.
+// inside tabID's Shadow DOM overlay. When anns is empty and neither pin mode
+// nor an overlay session is active, this returns immediately without attaching
+// CDP; if an overlay was previously attached and is no longer needed, CDP is
+// cleanly detached.
 func (m *Manager) SyncAnnotations(ctx context.Context, tabID string, anns []annotations.OverlayAnnotation, visible bool, activeNodeID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
@@ -1449,10 +1510,42 @@ func (m *Manager) SyncAnnotations(ctx context.Context, tabID string, anns []anno
 	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
+	if m.isTabOnSensitiveAuth(tabID) {
+		m.forceDetachTabForAuth(tabID)
+		return nil
+	}
 	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
+
+	if len(anns) == 0 {
+		var wasAttached, pinActive bool
+		m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+			wasAttached = meta.overlayAttached
+			pinActive = meta.pinModeActive
+			meta.hasAnnotations = false
+		})
+		if !wasAttached && !pinActive && !m.isTabCDPAttached(tabID) {
+			if ob, ok := be.(OverlayBackend); ok {
+				return ob.SyncAnnotations(ctx, tabID, anns, visible, activeNodeID)
+			}
+			return nil
+		}
+		var syncErr error
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			syncErr = cdp.SyncAnnotations(ctx, endpoint, tabID, anns, visible, activeNodeID)
+		} else if ob, ok := be.(OverlayBackend); ok {
+			syncErr = ob.SyncAnnotations(ctx, tabID, anns, visible, activeNodeID)
+		}
+		m.maybeDetachTabIfIdle(tabID)
+		return syncErr
+	}
+
+	m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+		meta.hasAnnotations = true
+		meta.overlayAttached = true
+	})
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.SyncAnnotations(ctx, endpoint, tabID, anns, visible, activeNodeID)
 	}
@@ -1462,7 +1555,8 @@ func (m *Manager) SyncAnnotations(ctx context.Context, tabID string, anns []anno
 	return nil
 }
 
-// StartPinMode activates one-shot crosshair pin mode in tabID's page overlay.
+// StartPinMode activates one-shot crosshair pin (or clip-element) mode in
+// tabID's page overlay, attaching CDP on demand. Refused on sensitive auth origins.
 func (m *Manager) StartPinMode(ctx context.Context, tabID, repinAnnotationID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
@@ -1470,10 +1564,19 @@ func (m *Manager) StartPinMode(ctx context.Context, tabID, repinAnnotationID str
 	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
+	if m.isTabOnSensitiveAuth(tabID) {
+		m.forceDetachTabForAuth(tabID)
+		return nil
+	}
 	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
+	m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+		meta.pinModeActive = true
+		meta.clipModeActive = repinAnnotationID == annotations.ClipModeToken
+		meta.overlayAttached = true
+	})
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.StartPinMode(ctx, endpoint, tabID, repinAnnotationID)
 	}
@@ -1483,7 +1586,8 @@ func (m *Manager) StartPinMode(ctx context.Context, tabID, repinAnnotationID str
 	return nil
 }
 
-// CancelPinMode exits crosshair pin mode in tabID's page overlay.
+// CancelPinMode exits crosshair pin mode in tabID's page overlay and cleanly
+// detaches CDP when the tab has no saved annotations and no active AI session.
 func (m *Manager) CancelPinMode(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
@@ -1495,13 +1599,27 @@ func (m *Manager) CancelPinMode(ctx context.Context, tabID string) error {
 	if err != nil {
 		return err
 	}
+	var wasAttached, wasPinMode bool
+	m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+		wasAttached = meta.overlayAttached
+		wasPinMode = meta.pinModeActive
+		meta.pinModeActive = false
+		meta.clipModeActive = false
+	})
+	if !wasAttached && !wasPinMode && !m.isTabCDPAttached(tabID) {
+		if ob, ok := be.(OverlayBackend); ok {
+			return ob.CancelPinMode(ctx, tabID)
+		}
+		return nil
+	}
+	var cancelErr error
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-		return cdp.CancelPinMode(ctx, endpoint, tabID)
+		cancelErr = cdp.CancelPinMode(ctx, endpoint, tabID)
+	} else if ob, ok := be.(OverlayBackend); ok {
+		cancelErr = ob.CancelPinMode(ctx, tabID)
 	}
-	if ob, ok := be.(OverlayBackend); ok {
-		return ob.CancelPinMode(ctx, tabID)
-	}
-	return nil
+	m.maybeDetachTabIfIdle(tabID)
+	return cancelErr
 }
 
 // AddNoteAtPoint opens the inline note composer anchored to the deepest DOM
@@ -1513,10 +1631,19 @@ func (m *Manager) AddNoteAtPoint(ctx context.Context, tabID string, x, y float64
 	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
+	if m.isTabOnSensitiveAuth(tabID) {
+		m.forceDetachTabForAuth(tabID)
+		return nil
+	}
 	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
+	m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+		meta.pinModeActive = true
+		meta.clipModeActive = false
+		meta.overlayAttached = true
+	})
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.AddNoteAtPoint(ctx, endpoint, tabID, x, y)
 	}
@@ -1534,10 +1661,18 @@ func (m *Manager) FocusAnnotation(ctx context.Context, tabID, annotationID strin
 	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
+	if m.isTabOnSensitiveAuth(tabID) {
+		m.forceDetachTabForAuth(tabID)
+		return nil
+	}
 	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
+	m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+		meta.hasAnnotations = true
+		meta.overlayAttached = true
+	})
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.FocusAnnotation(ctx, endpoint, tabID, annotationID)
 	}
@@ -1548,6 +1683,7 @@ func (m *Manager) FocusAnnotation(ctx context.Context, tabID, annotationID strin
 }
 
 // SetPinsVisible toggles annotation pin visibility (quiet view) on tabID.
+// When the overlay is not attached on a debugger-free human tab, this is a no-op.
 func (m *Manager) SetPinsVisible(ctx context.Context, tabID string, visible bool) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
@@ -1559,6 +1695,12 @@ func (m *Manager) SetPinsVisible(ctx context.Context, tabID string, visible bool
 	if err != nil {
 		return err
 	}
+	if !m.isTabOverlayAttached(tabID) && !m.isTabCDPAttached(tabID) {
+		if ob, ok := be.(OverlayBackend); ok {
+			return ob.SetPinsVisible(ctx, tabID, visible)
+		}
+		return nil
+	}
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
 		return cdp.SetPinsVisible(ctx, endpoint, tabID, visible)
 	}
@@ -1569,6 +1711,7 @@ func (m *Manager) SetPinsVisible(ctx context.Context, tabID string, visible bool
 }
 
 // SyncCosmeticCSS injects or clears the domain-scoped ad-blocker cosmetic CSS on tabID.
+// Never attaches a CDP debugger on debugger-free human tabs.
 func (m *Manager) SyncCosmeticCSS(ctx context.Context, tabID, css string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
@@ -1580,8 +1723,10 @@ func (m *Manager) SyncCosmeticCSS(ctx context.Context, tabID, css string) error 
 	if err != nil {
 		return err
 	}
-	if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-		return cdp.SyncCosmeticCSS(ctx, endpoint, tabID, css)
+	if m.isTabOverlayAttached(tabID) || m.isTabCDPAttached(tabID) {
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
+			return cdp.SyncCosmeticCSS(ctx, endpoint, tabID, css)
+		}
 	}
 	if ob, ok := be.(OverlayBackend); ok {
 		return ob.SyncCosmeticCSS(ctx, tabID, css)
@@ -1590,8 +1735,9 @@ func (m *Manager) SyncCosmeticCSS(ctx context.Context, tabID, css string) error 
 }
 
 // CaptureViewportPreview returns a best-effort JPEG data URL snapshot of
-// tabID's live viewport (or the active tab when tabID is empty). Returns ""
-// without error when CDP/OverlayBackend is unavailable or the tab has no endpoint yet.
+// tabID's live viewport (or the active tab when tabID is empty). Prefers native
+// debugger-free ViewportPreviewBackend (e.g. Electron webContents.capturePage)
+// so opening modals during human browsing never attaches wc.debugger.
 func (m *Manager) CaptureViewportPreview(ctx context.Context, tabID string) (string, error) {
 	if err := m.requirePluginEnabled(); err != nil {
 		return "", err
@@ -1610,11 +1756,16 @@ func (m *Manager) CaptureViewportPreview(ctx context.Context, tabID string) (str
 	if err != nil {
 		return "", nil
 	}
-	if cdp, endpoint, _ := m.resolveTabCDP(ctx, targetID); cdp != nil && endpoint != "" {
-		return cdp.CaptureViewportPreview(ctx, endpoint, targetID)
+	if vpb, ok := be.(ViewportPreviewBackend); ok {
+		return vpb.CaptureViewportPreview(ctx, targetID)
 	}
 	if ob, ok := be.(OverlayBackend); ok {
 		return ob.CaptureViewportPreview(ctx, targetID)
+	}
+	if m.isTabCDPAttached(targetID) && !m.isTabOnSensitiveAuth(targetID) {
+		if cdp, endpoint, _ := m.resolveTabCDP(ctx, targetID); cdp != nil && endpoint != "" {
+			return cdp.CaptureViewportPreview(ctx, endpoint, targetID)
+		}
 	}
 	return "", nil
 }
@@ -1661,6 +1812,9 @@ func (m *Manager) teardownRuntime(ctx context.Context) error {
 	wasReady := m.backendReady
 	m.backendReady = false
 	m.tabRevision++
+	for _, meta := range m.tabMeta {
+		meta.stopAIIdleTimer()
+	}
 	m.tabs = make(map[string]*TabState)
 	m.tabMeta = make(map[string]*tabRuntime)
 	m.tabOrder = nil
@@ -1871,6 +2025,30 @@ func (m *Manager) handleAnnotationEvent(tabID, instanceToken string, ev annotati
 	if !m.matchesActiveTabInstance(tabID, instanceToken) {
 		return
 	}
+	switch ev.Type {
+	case annotations.EventCreate:
+		m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+			meta.hasAnnotations = true
+			meta.pinModeActive = false
+			meta.clipModeActive = false
+			meta.overlayAttached = true
+		})
+	case annotations.EventPinModeChanged:
+		m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+			meta.pinModeActive = ev.Active
+			if ev.Active {
+				meta.clipModeActive = ev.RepinID == annotations.ClipModeToken
+				meta.overlayAttached = true
+			} else {
+				meta.clipModeActive = false
+			}
+		})
+	case annotations.EventClipElement:
+		m.setTabOverlayState(tabID, func(meta *tabRuntime) {
+			meta.pinModeActive = false
+			meta.clipModeActive = false
+		})
+	}
 	if m.onAnnotation != nil {
 		m.onAnnotation(AnnotationEvent{
 			TabID: tabID,
@@ -1929,48 +2107,6 @@ func (m *Manager) cancelAllBlockedCountTimers() {
 	m.blockEmitMu.Unlock()
 }
 
-func (m *Manager) syncTabOverlayAndCosmeticAsync(tabID, pageURL string) {
-	if strings.TrimSpace(tabID) == "" {
-		return
-	}
-	go func() {
-		m.mu.RLock()
-		closed := m.closed || !m.pluginEnabled || !m.backendReady
-		be := m.backend
-		_, exists := m.tabs[tabID]
-		m.mu.RUnlock()
-		if closed || !exists || be == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-
-		settings := m.profiles.GetSettings()
-		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-			_ = cdp.EnsureOverlay(ctx, endpoint, tabID)
-			if cdpDiag, ok := cdp.(CDPDiagnosticsProvider); ok {
-				_ = cdpDiag.EnsureDiagnostics(ctx, endpoint, tabID)
-			}
-			if m.adblock != nil {
-				_ = cdp.SyncCosmeticCSS(ctx, endpoint, tabID, m.adblock.CosmeticCSS(pageURL))
-			}
-			if settings.HideAnnotationPins {
-				_ = cdp.SetPinsVisible(ctx, endpoint, tabID, false)
-			}
-			return
-		}
-		if ob, ok := be.(OverlayBackend); ok {
-			_ = ob.EnsureOverlay(ctx, tabID)
-			if m.adblock != nil {
-				_ = ob.SyncCosmeticCSS(ctx, tabID, m.adblock.CosmeticCSS(pageURL))
-			}
-			if settings.HideAnnotationPins {
-				_ = ob.SetPinsVisible(ctx, tabID, false)
-			}
-		}
-	}()
-}
-
 func (m *Manager) resyncCosmeticCSSAllTabs(ctx context.Context) {
 	m.mu.RLock()
 	ready := m.backendReady
@@ -1982,10 +2118,20 @@ func (m *Manager) resyncCosmeticCSSAllTabs(ctx context.Context) {
 		ctx = context.Background()
 	}
 	for _, tab := range m.ListTabs() {
+		if IsSensitiveAuthURL(tab.URL) {
+			continue
+		}
 		css := m.adblock.CosmeticCSS(tab.URL)
-		if cdp, endpoint, be := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
-			_ = cdp.SyncCosmeticCSS(ctx, endpoint, tab.ID, css)
-		} else if ob, ok := be.(OverlayBackend); ok {
+		if m.isTabOverlayAttached(tab.ID) {
+			if cdp, endpoint, _ := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
+				_ = cdp.SyncCosmeticCSS(ctx, endpoint, tab.ID, css)
+				continue
+			}
+		}
+		m.mu.RLock()
+		be := m.backend
+		m.mu.RUnlock()
+		if ob, ok := be.(OverlayBackend); ok {
 			_ = ob.SyncCosmeticCSS(ctx, tab.ID, css)
 		}
 	}
@@ -2002,12 +2148,210 @@ func (m *Manager) resyncPinsVisibleAllTabs(ctx context.Context, visible bool) {
 		ctx = context.Background()
 	}
 	for _, tab := range m.ListTabs() {
-		if cdp, endpoint, be := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
-			_ = cdp.SetPinsVisible(ctx, endpoint, tab.ID, visible)
-		} else if ob, ok := be.(OverlayBackend); ok {
+		if m.isTabOverlayAttached(tab.ID) {
+			if cdp, endpoint, _ := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
+				_ = cdp.SetPinsVisible(ctx, endpoint, tab.ID, visible)
+				continue
+			}
+		}
+		m.mu.RLock()
+		be := m.backend
+		m.mu.RUnlock()
+		if ob, ok := be.(OverlayBackend); ok {
 			_ = ob.SetPinsVisible(ctx, tab.ID, visible)
 		}
 	}
+}
+
+// ReleaseAICDP releases the ephemeral AI CDP lease for tabID and immediately
+// detaches wc.debugger when no AI CDP call is in flight and neither Pin/Clip
+// mode nor saved page annotations require the overlay.
+func (m *Manager) ReleaseAICDP(tabID string) {
+	if strings.TrimSpace(tabID) == "" {
+		return
+	}
+	m.mu.Lock()
+	meta := m.tabMeta[tabID]
+	if meta == nil || meta.aiCDPInFlight > 0 {
+		m.mu.Unlock()
+		return
+	}
+	meta.stopAIIdleTimer()
+	meta.aiCDPActive = false
+	shouldDetach := !meta.pinModeActive && !meta.hasAnnotations
+	if shouldDetach {
+		meta.overlayAttached = false
+	}
+	m.mu.Unlock()
+
+	if shouldDetach {
+		m.detachTabCDPOnly(tabID)
+	}
+}
+
+// ReleaseAllAICDP releases ephemeral AI CDP leases across all open tabs
+// (for example, immediately when an AI chat turn finishes) while keeping any
+// tab with active Pin/Clip mode or saved annotations attached.
+func (m *Manager) ReleaseAllAICDP() {
+	m.mu.Lock()
+	var toDetach []string
+	for tabID, meta := range m.tabMeta {
+		if meta == nil || (!meta.aiCDPActive && meta.aiIdleTimer == nil) || meta.aiCDPInFlight > 0 {
+			continue
+		}
+		meta.stopAIIdleTimer()
+		meta.aiCDPActive = false
+		if !meta.pinModeActive && !meta.hasAnnotations {
+			meta.overlayAttached = false
+			toDetach = append(toDetach, tabID)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, tabID := range toDetach {
+		m.detachTabCDPOnly(tabID)
+	}
+}
+
+func (m *Manager) aiIdleTimeout() time.Duration {
+	if m.aiCDPIdleTimeout > 0 {
+		return m.aiCDPIdleTimeout
+	}
+	return defaultAICDPIdleTimeout
+}
+
+func (m *Manager) beginAICDP(tabID string) func() {
+	m.mu.Lock()
+	if meta := m.tabMeta[tabID]; meta != nil {
+		meta.stopAIIdleTimer()
+		meta.aiCDPActive = true
+		meta.aiCDPInFlight++
+	}
+	m.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			meta := m.tabMeta[tabID]
+			if meta == nil || m.closed {
+				m.mu.Unlock()
+				return
+			}
+			if meta.aiCDPInFlight > 0 {
+				meta.aiCDPInFlight--
+			}
+			if meta.aiCDPInFlight == 0 && meta.aiCDPActive {
+				meta.stopAIIdleTimer()
+				gen := meta.aiIdleGen
+				delay := m.aiIdleTimeout()
+				meta.aiIdleTimer = time.AfterFunc(delay, func() {
+					m.handleAICDPIdleTimeout(tabID, gen)
+				})
+			}
+			m.mu.Unlock()
+		})
+	}
+}
+
+func (m *Manager) handleAICDPIdleTimeout(tabID string, gen uint64) {
+	m.mu.Lock()
+	meta := m.tabMeta[tabID]
+	if m.closed || meta == nil || meta.aiIdleGen != gen || meta.aiCDPInFlight > 0 {
+		m.mu.Unlock()
+		return
+	}
+	meta.aiIdleTimer = nil
+	meta.aiCDPActive = false
+	shouldDetach := !meta.pinModeActive && !meta.hasAnnotations
+	if shouldDetach {
+		meta.overlayAttached = false
+	}
+	m.mu.Unlock()
+
+	if shouldDetach {
+		m.detachTabCDPOnly(tabID)
+	}
+}
+
+func (m *Manager) maybeDetachTabIfIdle(tabID string) {
+	m.mu.Lock()
+	meta := m.tabMeta[tabID]
+	if m.closed || meta == nil || meta.pinModeActive || meta.hasAnnotations || meta.aiCDPActive || meta.aiCDPInFlight > 0 {
+		m.mu.Unlock()
+		return
+	}
+	meta.overlayAttached = false
+	m.mu.Unlock()
+
+	m.detachTabCDPOnly(tabID)
+}
+
+func (m *Manager) forceDetachTabForAuth(tabID string) {
+	m.mu.Lock()
+	if meta := m.tabMeta[tabID]; meta != nil {
+		meta.stopAIIdleTimer()
+		meta.pinModeActive = false
+		meta.clipModeActive = false
+		meta.hasAnnotations = false
+		meta.overlayAttached = false
+		meta.aiCDPActive = false
+	}
+	m.mu.Unlock()
+
+	m.detachTabCDPOnly(tabID)
+}
+
+func (m *Manager) detachTabCDPOnly(tabID string) {
+	m.mu.RLock()
+	cdp := m.cdp
+	m.mu.RUnlock()
+	if cdp == nil {
+		return
+	}
+	if d, ok := cdp.(CDPDetachableProvider); ok {
+		if d.IsTabAttached(tabID) {
+			_ = d.DetachTab(tabID)
+		}
+		return
+	}
+	_ = cdp.CloseTab(tabID)
+}
+
+func (m *Manager) isTabCDPAttached(tabID string) bool {
+	m.mu.RLock()
+	cdp := m.cdp
+	meta := m.tabMeta[tabID]
+	localActive := meta != nil && (meta.overlayAttached || meta.aiCDPActive || meta.aiCDPInFlight > 0 || meta.pinModeActive)
+	m.mu.RUnlock()
+	if cdp != nil {
+		if d, ok := cdp.(CDPDetachableProvider); ok {
+			return d.IsTabAttached(tabID)
+		}
+	}
+	return localActive
+}
+
+func (m *Manager) isTabOverlayAttached(tabID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	meta := m.tabMeta[tabID]
+	return meta != nil && (meta.overlayAttached || meta.pinModeActive || meta.hasAnnotations)
+}
+
+func (m *Manager) isTabOnSensitiveAuth(tabID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	tab := m.tabs[tabID]
+	return tab != nil && IsSensitiveAuthURL(tab.URL)
+}
+
+func (m *Manager) setTabOverlayState(tabID string, fn func(*tabRuntime)) {
+	m.mu.Lock()
+	if meta := m.tabMeta[tabID]; meta != nil {
+		fn(meta)
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) handlePopupRequested(req PopupRequest) {
@@ -2068,6 +2412,9 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		ready := m.backendReady
 		m.tabRevision++
 		delete(m.tabs, ev.TabID)
+		if meta != nil {
+			meta.stopAIIdleTimer()
+		}
 		delete(m.tabMeta, ev.TabID)
 		m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == ev.TabID })
 		var (
@@ -2186,14 +2533,26 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	tab.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	curEpoch := tab.Epoch
 	curURL := tab.URL
+	var detachOnNav bool
+	if ev.Kind == TabEventNavigated && meta != nil {
+		meta.pinModeActive = false
+		meta.clipModeActive = false
+		meta.hasAnnotations = false
+		if !meta.aiCDPActive && meta.aiCDPInFlight == 0 && meta.overlayAttached {
+			meta.overlayAttached = false
+			detachOnNav = true
+		}
+	}
 	m.mu.Unlock()
 
 	if ev.Diagnostic != nil {
 		m.handleDiagnosticEvent(ev.TabID, ev.InstanceToken, *ev.Diagnostic)
 	}
 
-	if ev.Kind == TabEventNavigated || (ev.Kind == TabEventStatus && ev.Status == NavStatusLoaded) {
-		m.syncTabOverlayAndCosmeticAsync(ev.TabID, curURL)
+	if IsSensitiveAuthURL(curURL) && (ev.Kind == TabEventNavigated || (ev.Kind == TabEventStatus && ev.Status == NavStatusLoaded)) {
+		m.forceDetachTabForAuth(ev.TabID)
+	} else if detachOnNav {
+		m.detachTabCDPOnly(ev.TabID)
 	}
 
 	m.emitChanged(ChangedEvent{

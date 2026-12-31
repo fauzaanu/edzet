@@ -234,10 +234,13 @@ type PageSession struct {
 	overlayMu           sync.Mutex
 	overlayBindingOn    bool
 	overlayDocScript    bool
+	overlayScriptID     string
 	overlayLiveInjected bool
 	overlayLoadedGen    uint64
 	diagBindingOn       bool
+	diagBindingName     string
 	diagDocScript       bool
+	diagScriptID        string
 	diagLiveInjected    bool
 	diagLoadedGen       uint64
 	unsubs              []func()

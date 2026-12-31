@@ -294,9 +294,14 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 		cancel()
 		l.mu.Lock()
 		delete(l.runs, token)
+		noActiveRuns := len(l.runs) == 0
+		browserMgr := l.browser
 		l.mu.Unlock()
 		if trackedRunID != "" && l.workspace != nil {
 			l.workspace.UnregisterActiveRun(trackedRunID)
+		}
+		if noActiveRuns && browserMgr != nil {
+			browserMgr.ReleaseAllAICDP()
 		}
 	}
 }

@@ -16,6 +16,7 @@ import { ShellBridge } from './shellBridge';
 import {
   OriginPolicy,
   isLikelyOAuthUrl,
+  isSensitiveAuthUrl,
   sanitizeProfilePartition,
 } from './urlPolicy';
 import {
@@ -106,6 +107,8 @@ interface ManagedTab {
     sessionId: string,
   ) => void;
   cdpDetachListener?: (event: Electron.Event, reason: string) => void;
+  cdpNewDocumentScriptIds: Set<string>;
+  cdpBindingNames: Set<string>;
   lastFindQuery: string;
   pendingFind?: {
     requestId: number;
@@ -318,6 +321,9 @@ export class BrowserTabManager {
     this.bridge.handle('browser.cdpAttach', (params) => this.handleCdpAttach(params));
     this.bridge.handle('browser.cdpDetach', (params) => this.handleCdpDetach(params));
     this.bridge.handle('browser.cdpSendCommand', (params) => this.handleCdpSendCommand(params));
+    this.bridge.handle('browser.captureViewportPreview', (params) =>
+      this.handleCaptureViewportPreview(params),
+    );
     this.bridge.handle('browser.setAdBlockSnapshot', (params) => this.handleSetAdBlockSnapshot(params));
     this.bridge.handle('browser.listExtensions', () => this.handleListExtensions());
     this.bridge.handle('browser.triggerExtension', (params) => this.handleTriggerExtension(params));
@@ -1780,6 +1786,8 @@ export class BrowserTabManager {
       deviceEmulationEnabled: false,
       mobileUserAgentApplied: wantsMobileUA,
       defaultUserAgent: initialDefaultUA,
+      cdpNewDocumentScriptIds: new Set<string>(),
+      cdpBindingNames: new Set<string>(),
       lastFindQuery: '',
       cwsChannelPrefix: `__EDZET_CWS_ACTION__:${crypto.randomBytes(12).toString('hex')}:`,
       closed: false,
@@ -1869,6 +1877,9 @@ export class BrowserTabManager {
     }
     if (this.originPolicy.isBlockedRequest(url, true)) {
       throw new Error(`Navigation blocked by URL policy: ${url}`);
+    }
+    if (isSensitiveAuthUrl(url)) {
+      await this.detachTabDebuggerAsync(tab, true, 'auth_navigation');
     }
     tab.hadLoadError = false;
     tab.url = url;
@@ -2369,13 +2380,37 @@ export class BrowserTabManager {
     return { ok: true, tabId: tab.tabId };
   }
 
-  private handleCdpDetach(rawParams: unknown): { ok: boolean } {
+  private async handleCdpDetach(rawParams: unknown): Promise<{ ok: boolean }> {
     const tabId = requireTabId(rawParams);
     const tab = this.tabs.get(tabId);
     if (tab) {
-      this.detachTabDebugger(tab);
+      await this.detachTabDebuggerAsync(tab, false);
     }
     return { ok: true };
+  }
+
+  private async handleCaptureViewportPreview(rawParams: unknown): Promise<{ dataUrl: string }> {
+    const tabId = requireTabId(rawParams);
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.closed || tab.webContents.isDestroyed()) {
+      return { dataUrl: '' };
+    }
+    if (typeof tab.webContents.capturePage !== 'function') {
+      return { dataUrl: '' };
+    }
+    try {
+      const img = await tab.webContents.capturePage();
+      if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) {
+        return { dataUrl: '' };
+      }
+      const jpeg = img.toJPEG(75);
+      if (!jpeg || jpeg.length === 0) {
+        return { dataUrl: '' };
+      }
+      return { dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}` };
+    } catch {
+      return { dataUrl: '' };
+    }
   }
 
   private async handleCdpSendCommand(rawParams: unknown): Promise<unknown> {
@@ -2406,6 +2441,9 @@ export class BrowserTabManager {
       const result = sessionId
         ? await dbg.sendCommand(method, cmdParams, sessionId)
         : await dbg.sendCommand(method, cmdParams);
+      if (!sessionId) {
+        this.trackCdpSessionScriptState(tab, method, cmdParams, result);
+      }
       return result === undefined ? {} : result;
     } catch (err) {
       return { cdpError: normalizeCdpCommandError(err) };
@@ -2422,6 +2460,35 @@ export class BrowserTabManager {
         tab.webContents.isFocused()
       ) {
         this.bounceUnauthorizedTabFocus(tab);
+      }
+    }
+  }
+
+  private trackCdpSessionScriptState(
+    tab: ManagedTab,
+    method: string,
+    cmdParams: unknown,
+    result: unknown,
+  ): void {
+    if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+      const id = String(asRecord(result).identifier ?? '').trim();
+      if (id) {
+        tab.cdpNewDocumentScriptIds.add(id);
+      }
+    } else if (method === 'Page.removeScriptToEvaluateOnNewDocument') {
+      const id = String(asRecord(cmdParams).identifier ?? '').trim();
+      if (id) {
+        tab.cdpNewDocumentScriptIds.delete(id);
+      }
+    } else if (method === 'Runtime.addBinding') {
+      const name = String(asRecord(cmdParams).name ?? '').trim();
+      if (name) {
+        tab.cdpBindingNames.add(name);
+      }
+    } else if (method === 'Runtime.removeBinding') {
+      const name = String(asRecord(cmdParams).name ?? '').trim();
+      if (name) {
+        tab.cdpBindingNames.delete(name);
       }
     }
   }
@@ -2465,6 +2532,8 @@ export class BrowserTabManager {
 
     if (!tab.cdpDetachListener) {
       const onDetach = (_ev: Electron.Event, reason: string) => {
+        tab.cdpNewDocumentScriptIds.clear();
+        tab.cdpBindingNames.clear();
         this.removeTabDebuggerListeners(tab);
         if (tab.closed) return;
         this.bridge.notify('browser.cdpDetached', {
@@ -2503,7 +2572,58 @@ export class BrowserTabManager {
     }
   }
 
-  private detachTabDebugger(tab: ManagedTab): void {
+  private collectAndClearCdpCleanupPromises(tab: ManagedTab): Promise<unknown>[] {
+    const scriptIds = Array.from(tab.cdpNewDocumentScriptIds);
+    const bindingNames = Array.from(tab.cdpBindingNames);
+    tab.cdpNewDocumentScriptIds.clear();
+    tab.cdpBindingNames.clear();
+
+    if (tab.webContents.isDestroyed() || !tab.webContents.debugger.isAttached()) {
+      return [];
+    }
+    const dbg = tab.webContents.debugger;
+    const promises: Promise<unknown>[] = [];
+    for (const identifier of scriptIds) {
+      try {
+        const p = dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+        if (p && typeof p.catch === 'function') {
+          promises.push(p.catch(() => undefined));
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    for (const name of bindingNames) {
+      try {
+        const p = dbg.sendCommand('Runtime.removeBinding', { name });
+        if (p && typeof p.catch === 'function') {
+          promises.push(p.catch(() => undefined));
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    return promises;
+  }
+
+  private async detachTabDebuggerAsync(
+    tab: ManagedTab,
+    notifyGo = false,
+    reason = 'detached',
+  ): Promise<void> {
+    const wasAttached = !tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached();
+    if (wasAttached) {
+      const cleanupPromises = this.collectAndClearCdpCleanupPromises(tab);
+      if (cleanupPromises.length > 0) {
+        await Promise.race([
+          Promise.allSettled(cleanupPromises),
+          new Promise<void>((resolve) => setTimeout(resolve, 150)),
+        ]);
+      }
+    } else {
+      tab.cdpNewDocumentScriptIds.clear();
+      tab.cdpBindingNames.clear();
+    }
     this.removeTabDebuggerListeners(tab);
     if (!tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached()) {
       try {
@@ -2511,6 +2631,39 @@ export class BrowserTabManager {
       } catch {
         // ignore detach errors during teardown
       }
+    }
+    if (notifyGo && wasAttached && !tab.closed) {
+      this.bridge.notify('browser.cdpDetached', {
+        tabId: tab.tabId,
+        reason,
+      });
+    }
+  }
+
+  private detachTabDebugger(tab: ManagedTab, notifyGo = false, reason = 'detached'): void {
+    const wasAttached = !tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached();
+    if (wasAttached) {
+      // Queue removal of any Page.addScriptToEvaluateOnNewDocument scripts and
+      // Runtime bindings before synchronously detaching so auth navigations
+      // commit with zero debugger attached and zero injected new-document scripts.
+      void this.collectAndClearCdpCleanupPromises(tab);
+    } else {
+      tab.cdpNewDocumentScriptIds.clear();
+      tab.cdpBindingNames.clear();
+    }
+    this.removeTabDebuggerListeners(tab);
+    if (!tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached()) {
+      try {
+        tab.webContents.debugger.detach();
+      } catch {
+        // ignore detach errors during teardown
+      }
+    }
+    if (notifyGo && wasAttached && !tab.closed) {
+      this.bridge.notify('browser.cdpDetached', {
+        tabId: tab.tabId,
+        reason,
+      });
     }
   }
 
@@ -2541,6 +2694,9 @@ export class BrowserTabManager {
 
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (tab.closed || !isMainFrame || isInPlace) return;
+      if (isSensitiveAuthUrl(url)) {
+        this.detachTabDebugger(tab, true, 'auth_navigation');
+      }
       this.extensionApiBridge.broadcastEvent('webNavigation.onBeforeNavigate', [
         {
           tabId: wc.id,
@@ -2671,12 +2827,20 @@ export class BrowserTabManager {
           status: 'error',
           error: `Navigation blocked by URL policy: ${url}`,
         });
+        return;
+      }
+      if (isSensitiveAuthUrl(url)) {
+        this.detachTabDebugger(tab, true, 'auth_navigation');
       }
     });
 
     wc.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
       if (this.originPolicy.isBlockedRequest(url, isMainFrame)) {
         event.preventDefault();
+        return;
+      }
+      if (isMainFrame && isSensitiveAuthUrl(url)) {
+        this.detachTabDebugger(tab, true, 'auth_navigation');
       }
     });
 
@@ -3052,6 +3216,12 @@ export class BrowserTabManager {
       }
 
       const pageUrl = !tab.webContents.isDestroyed() ? tab.webContents.getURL() || tab.url : tab.url;
+      // Never ad-block subresources on or targeting sensitive auth/sign-in origins
+      // (e.g. Google, Microsoft, Apple SSO) so 2FA & sign-in flows stay intact.
+      if (isSensitiveAuthUrl(pageUrl) || isSensitiveAuthUrl(details.url)) {
+        callback({ cancel: false });
+        return;
+      }
       const blocked = this.adBlockMatcher.shouldBlock(
         details.url,
         pageUrl,

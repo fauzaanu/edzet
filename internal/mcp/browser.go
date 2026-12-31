@@ -467,10 +467,7 @@ func registerBrowserTools(cat *toolCatalog) {
 				return browserDiagnosticsResult{}, browser.NewError(model.ErrValidation, "sub-agents may only inspect diagnostics on tabs they opened")
 			}
 		}
-		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
-			return browserDiagnosticsResult{}, err
-		}
-		diag, err := mgr.GetTabDiagnostics(ctx, tabID)
+		diag, err := mgr.AgentGetTabDiagnostics(ctx, tabID)
 		if err != nil {
 			return browserDiagnosticsResult{}, err
 		}
@@ -653,6 +650,9 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
 			return browser.TabState{}, err
 		}
+		if !browser.AgentBinding(ctx) {
+			ctx = browser.WithAgentProject(ctx, "")
+		}
 		if err := mgr.SetViewport(ctx, tabID, browser.ViewportSetting{
 			Preset:            in.Preset,
 			Width:             in.Width,
@@ -672,6 +672,9 @@ func registerBrowserTools(cat *toolCatalog) {
 		}
 		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
 			return browser.TabState{}, err
+		}
+		if !browser.AgentBinding(ctx) {
+			ctx = browser.WithAgentProject(ctx, "")
 		}
 		if err := mgr.SetAppearance(ctx, tabID, browser.Appearance(strings.ToLower(strings.TrimSpace(in.Appearance)))); err != nil {
 			return browser.TabState{}, err

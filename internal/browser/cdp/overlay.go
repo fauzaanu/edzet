@@ -87,12 +87,16 @@ func (s *PageSession) EnsureOverlay(ctx context.Context) error {
 	var script string
 	if !s.overlayDocScript {
 		script = annotations.OverlayScript()
+		var addResp struct {
+			Identifier string `json:"identifier"`
+		}
 		if err := s.client.Call(ctx, s.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
 			"source": script,
-		}, nil); err != nil {
+		}, &addResp); err != nil {
 			return fmt.Errorf("cdp: Page.addScriptToEvaluateOnNewDocument(overlay): %w", err)
 		}
 		s.overlayDocScript = true
+		s.overlayScriptID = strings.TrimSpace(addResp.Identifier)
 	}
 
 	// On subsequent navigations after addScriptToEvaluateOnNewDocument is
@@ -334,15 +338,20 @@ func (s *PageSession) EnsurePageDiagnostics(ctx context.Context, bindingName, sc
 			return fmt.Errorf("cdp: Runtime.addBinding(%s): %w", bindingName, err)
 		}
 		s.diagBindingOn = true
+		s.diagBindingName = strings.TrimSpace(bindingName)
 	}
 
 	if !s.diagDocScript && strings.TrimSpace(script) != "" {
+		var addResp struct {
+			Identifier string `json:"identifier"`
+		}
 		if err := s.client.Call(ctx, s.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
 			"source": script,
-		}, nil); err != nil {
+		}, &addResp); err != nil {
 			return fmt.Errorf("cdp: Page.addScriptToEvaluateOnNewDocument(diagnostics): %w", err)
 		}
 		s.diagDocScript = true
+		s.diagScriptID = strings.TrimSpace(addResp.Identifier)
 	}
 
 	if strings.TrimSpace(script) != "" {
@@ -353,6 +362,58 @@ func (s *PageSession) EnsurePageDiagnostics(ctx context.Context, bindingName, sc
 		s.diagLoadedGen = navGen
 	}
 	return nil
+}
+
+// CleanupInjectedScripts best-effort removes any scripts registered via
+// Page.addScriptToEvaluateOnNewDocument and any Runtime bindings installed by
+// EnsureOverlay or EnsurePageDiagnostics prior to detaching the debugger.
+func (s *PageSession) CleanupInjectedScripts(ctx context.Context) {
+	if s == nil || s.client == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	s.overlayMu.Lock()
+	overlayScriptID := s.overlayScriptID
+	diagScriptID := s.diagScriptID
+	removeOverlayBinding := s.overlayBindingOn
+	diagBindingName := ""
+	if s.diagBindingOn {
+		diagBindingName = s.diagBindingName
+	}
+	s.overlayScriptID = ""
+	s.overlayDocScript = false
+	s.overlayBindingOn = false
+	s.overlayLiveInjected = false
+	s.diagScriptID = ""
+	s.diagDocScript = false
+	s.diagBindingOn = false
+	s.diagBindingName = ""
+	s.diagLiveInjected = false
+	s.overlayMu.Unlock()
+
+	if overlayScriptID != "" {
+		_ = s.client.Call(ctx, s.sessionID, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{
+			"identifier": overlayScriptID,
+		}, nil)
+	}
+	if diagScriptID != "" {
+		_ = s.client.Call(ctx, s.sessionID, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{
+			"identifier": diagScriptID,
+		}, nil)
+	}
+	if removeOverlayBinding {
+		_ = s.client.Call(ctx, s.sessionID, "Runtime.removeBinding", map[string]any{
+			"name": annotations.BindingName,
+		}, nil)
+	}
+	if diagBindingName != "" {
+		_ = s.client.Call(ctx, s.sessionID, "Runtime.removeBinding", map[string]any{
+			"name": diagBindingName,
+		}, nil)
+	}
 }
 
 // CheckDirtyForm evaluates a read-only dirty-form probe script in the main

@@ -278,6 +278,7 @@ export class BrowserStore {
   private tabToNode = new Map<string, string>()
   private tabNavState = new Map<string, TabNavMeta>()
   private ignoredPreexistingTabs = new Set<string>()
+  private syncedAnnotationTabs = new Set<string>()
   private programmaticNav: { fileId: string; tabId: string; fromUrl: string; url: string; nodeId: string } | null = null
   private pendingFocusAnnotationId: string | null = null
   private activeFileLoadSeq = 0
@@ -852,6 +853,9 @@ export class BrowserStore {
     for (const tabId of [...this.ignoredPreexistingTabs]) {
       if (!liveIds.has(tabId)) this.ignoredPreexistingTabs.delete(tabId)
     }
+    for (const tabId of [...this.syncedAnnotationTabs]) {
+      if (!liveIds.has(tabId)) this.syncedAnnotationTabs.delete(tabId)
+    }
     if (Object.keys(this.diagnosticsByTab).some(id => !liveIds.has(id))) {
       const kept: Record<string, readonly BrowserDiagnosticEvent[]> = {}
       for (const [id, list] of Object.entries(this.diagnosticsByTab)) {
@@ -909,6 +913,7 @@ export class BrowserStore {
     const tab = this.sanitizeIncomingTab(rawTab)
     const index = this.tabs.findIndex(item => item.id === tab.id)
     let urlChanged = false
+    let finishedLoading = false
     if (index === -1) {
       this.tabs = [...this.tabs, tab]
       if (!this.activeTabId && tab.active !== false) this.activeTabId = tab.id
@@ -917,6 +922,9 @@ export class BrowserStore {
       if (prev && prev.url !== tab.url) {
         urlChanged = true
         this.tabPreviewCache.delete(tab.id)
+      }
+      if (prev?.loading && !tab.loading) {
+        finishedLoading = true
       }
       const next = [...this.tabs]
       next[index] = tab
@@ -946,6 +954,9 @@ export class BrowserStore {
       }
       this.ignoredPreexistingTabs.delete(tab.id)
       this.reconcileTrailWithTab(tab)
+      if (finishedLoading && this.activeNodeAnnotations.length > 0) {
+        void this.syncActiveAnnotations(tab.id)
+      }
     } else {
       if (urlChanged) {
         this.ignoredPreexistingTabs.delete(tab.id)
@@ -1872,8 +1883,18 @@ export class BrowserStore {
     if (!tabId) return
     const node = this.activeTrailNode
     const anns = node ? this.activeNodeAnnotations : []
+    // Keep normal human browsing tabs debugger-free: never attach the overlay
+    // when the page has zero saved annotations and no overlay/pin mode is active.
+    if (anns.length === 0 && !this.pinModeActive && !this.syncedAnnotationTabs.has(tabId)) {
+      return
+    }
     try {
       await this.api.syncAnnotations(tabId, anns, this.pinsVisible, node?.id ?? '')
+      if (anns.length > 0) {
+        this.syncedAnnotationTabs.add(tabId)
+      } else {
+        this.syncedAnnotationTabs.delete(tabId)
+      }
     } catch {
       // Page may still be loading; overlay will request sync on `ready`.
     }
@@ -3129,6 +3150,7 @@ export class BrowserStore {
     this.tabToNode.clear()
     this.tabNavState.clear()
     this.ignoredPreexistingTabs.clear()
+    this.syncedAnnotationTabs.clear()
     this.overlayCaptureSeq += 1
     this.activeFile = null
     this.programmaticNav = null

@@ -237,10 +237,86 @@ export function sanitizeProfilePartition(profileDir: string | undefined): string
   return `p-${digest}`;
 }
 
+const SENSITIVE_AUTH_EXACT_HOSTS = new Set([
+  'accounts.google.com',
+  'accounts.youtube.com',
+  'ogs.google.com',
+  'myaccount.google.com',
+  'consent.google.com',
+  'consent.youtube.com',
+  'login.microsoftonline.com',
+  'login.live.com',
+  'login.microsoft.com',
+  'account.live.com',
+  'appleid.apple.com',
+  'idmsa.apple.com',
+  'login.yahoo.com',
+  'id.atlassian.com',
+  'signin.aws.amazon.com',
+  'accounts.firefox.com',
+  'auth.openai.com',
+  'login.salesforce.com',
+]);
+
+const SENSITIVE_AUTH_DOMAIN_SUFFIXES = [
+  'auth0.com',
+  'okta.com',
+  'oktapreview.com',
+  'onelogin.com',
+  'duosecurity.com',
+  'b2clogin.com',
+];
+
+/**
+ * Returns true when rawUrl targets a sensitive authentication / SSO origin
+ * (such as Google, Microsoft, Apple, Auth0, or Okta sign-in) where attaching
+ * DevTools / CDP or ad-blocking subresources must be avoided so sign-in and
+ * 2FA challenges succeed cleanly.
+ */
+export function isSensitiveAuthUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  const scheme = parsed.protocol.toLowerCase();
+  if (scheme !== 'http:' && scheme !== 'https:') {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (!host) return false;
+  if (SENSITIVE_AUTH_EXACT_HOSTS.has(host)) {
+    return true;
+  }
+  for (const suffix of SENSITIVE_AUTH_DOMAIN_SUFFIXES) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) {
+      return true;
+    }
+  }
+  if (host === 'github.com') {
+    const pathname = parsed.pathname.toLowerCase();
+    if (
+      pathname === '/login' ||
+      pathname.startsWith('/login/') ||
+      pathname === '/sessions' ||
+      pathname.startsWith('/sessions/')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Heuristic matching common OAuth / SSO popup authorization URLs.
  */
 export function isLikelyOAuthUrl(rawUrl: string): boolean {
+  if (isSensitiveAuthUrl(rawUrl)) {
+    return true;
+  }
   try {
     const u = new URL(rawUrl);
     const full = `${u.hostname}${u.pathname}${u.search}`.toLowerCase();

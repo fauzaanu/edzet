@@ -190,6 +190,21 @@ type CDPDiagnosticsProvider interface {
 	EnsureDiagnostics(ctx context.Context, endpoint, tabID string) error
 }
 
+// CDPDetachableProvider is optionally implemented by a CDPProvider (such as
+// *CDPBridge) to inspect attachment state and cleanly detach a tab's debugger
+// without closing the tab.
+type CDPDetachableProvider interface {
+	IsTabAttached(tabID string) bool
+	DetachTab(tabID string) error
+}
+
+// ViewportPreviewBackend is an optional capability interface for backends that
+// capture a lightweight viewport preview natively (e.g. Electron
+// webContents.capturePage) without attaching a CDP debugger.
+type ViewportPreviewBackend interface {
+	CaptureViewportPreview(ctx context.Context, tabID string) (string, error)
+}
+
 // CDPDirtyFormProvider is optionally implemented by a CDPProvider (such as
 // *CDPBridge) to probe unsaved form state.
 type CDPDirtyFormProvider interface {

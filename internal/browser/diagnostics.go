@@ -285,14 +285,33 @@ func defaultSummaryForDiagnostic(kind DiagnosticKind) string {
 }
 
 type tabRuntime struct {
-	instanceToken string
-	diagnostics   []DiagnosticEvent
+	instanceToken   string
+	diagnostics     []DiagnosticEvent
+	pinModeActive   bool
+	clipModeActive  bool
+	hasAnnotations  bool
+	overlayAttached bool
+	aiCDPActive     bool
+	aiCDPInFlight   int
+	aiIdleTimer     *time.Timer
+	aiIdleGen       uint64
 }
 
 func newTabRuntime(instanceToken string) *tabRuntime {
 	return &tabRuntime{
 		instanceToken: instanceToken,
 	}
+}
+
+func (r *tabRuntime) stopAIIdleTimer() {
+	if r == nil {
+		return
+	}
+	if r.aiIdleTimer != nil {
+		r.aiIdleTimer.Stop()
+		r.aiIdleTimer = nil
+	}
+	r.aiIdleGen++
 }
 
 func (r *tabRuntime) recordDiagnostic(ev DiagnosticEvent) {
@@ -315,8 +334,48 @@ func metaMatches(meta *tabRuntime, instanceToken string) bool {
 }
 
 // GetTabDiagnostics returns the sanitized diagnostic history and dirty-form
-// status for tabID (or the active tab when tabID is empty).
+// status for tabID (or the active tab when tabID is empty). During normal human
+// browsing it never eagerly attaches a CDP debugger; CDP diagnostics and
+// dirty-form probes run only when CDP is already attached or when invoked via
+// AgentGetTabDiagnostics.
 func (m *Manager) GetTabDiagnostics(ctx context.Context, tabID string) (TabDiagnostics, error) {
+	return m.getTabDiagnostics(ctx, tabID, false)
+}
+
+// AgentGetTabDiagnostics attaches CDP on demand (when not on a sensitive auth
+// origin), enables diagnostics for the active AI session, probes dirty-form
+// state, and arms the AI CDP idle detach timer.
+func (m *Manager) AgentGetTabDiagnostics(ctx context.Context, tabID string) (TabDiagnostics, error) {
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
+		return TabDiagnostics{}, err
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		targetID = m.ActiveTabID()
+	}
+	if targetID == "" {
+		return TabDiagnostics{}, NewError(model.ErrNotFound, "no active browser tab")
+	}
+	tab, err := m.GetTab(targetID)
+	if err != nil {
+		return TabDiagnostics{}, err
+	}
+	if !IsSensitiveAuthURL(tab.URL) {
+		release := m.beginAICDP(targetID)
+		defer release()
+		if _, err := m.ensureBackendInitialized(ctx); err == nil {
+			if cdp, endpoint, _ := m.resolveTabCDP(ctx, targetID); cdp != nil && endpoint != "" {
+				if cdpDiag, ok := cdp.(CDPDiagnosticsProvider); ok {
+					_ = cdpDiag.EnsureDiagnostics(ctx, endpoint, targetID)
+				}
+			}
+		}
+		return m.getTabDiagnostics(ctx, targetID, true)
+	}
+	return m.getTabDiagnostics(ctx, targetID, false)
+}
+
+func (m *Manager) getTabDiagnostics(ctx context.Context, tabID string, allowCDPAttach bool) (TabDiagnostics, error) {
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabDiagnostics{}, err
 	}
@@ -346,7 +405,7 @@ func (m *Manager) GetTabDiagnostics(ctx context.Context, tabID string) (TabDiagn
 	}
 	m.mu.RUnlock()
 
-	dirty, _ := m.probeDirtyForm(ctx, targetID)
+	dirty, _ := m.probeDirtyForm(ctx, targetID, allowCDPAttach && !IsSensitiveAuthURL(tabURL))
 
 	return TabDiagnostics{
 		TabID:        targetID,
@@ -357,7 +416,7 @@ func (m *Manager) GetTabDiagnostics(ctx context.Context, tabID string) (TabDiagn
 	}, nil
 }
 
-func (m *Manager) probeDirtyForm(ctx context.Context, tabID string) (DirtyFormState, error) {
+func (m *Manager) probeDirtyForm(ctx context.Context, tabID string, allowCDPAttach bool) (DirtyFormState, error) {
 	m.mu.RLock()
 	be := m.backend
 	ready := m.backendReady
@@ -376,6 +435,9 @@ func (m *Manager) probeDirtyForm(ctx context.Context, tabID string) (DirtyFormSt
 		if err == nil {
 			return st, nil
 		}
+	}
+	if !allowCDPAttach && !m.isTabCDPAttached(tabID) {
+		return DirtyFormState{}, nil
 	}
 	if cdp, endpoint, _ := m.resolveTabCDP(probeCtx, tabID); cdp != nil && endpoint != "" {
 		if cdpDirty, ok := cdp.(CDPDirtyFormProvider); ok {

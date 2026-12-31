@@ -21,6 +21,7 @@ var (
 	_ CDPDiagnosticsProvider = (*CDPBridge)(nil)
 	_ CDPDirtyFormProvider   = (*CDPBridge)(nil)
 	_ CDPScreenshotProvider  = (*CDPBridge)(nil)
+	_ CDPDetachableProvider  = (*CDPBridge)(nil)
 )
 
 const defaultCDPMediaErrorDebounce = 1500 * time.Millisecond
@@ -241,7 +242,7 @@ func (b *CDPBridge) getOrConnect(ctx context.Context, endpoint, tabID string) (*
 		}
 		b.scheduleCDPMediaDiagnostic(tabID, entry, ev)
 	})
-	if err := sess.Init(ctx); err != nil {
+	if err := sess.InitBase(ctx); err != nil {
 		_ = entry.close()
 		return nil, mapCDPError(err)
 	}
@@ -277,6 +278,9 @@ func (b *CDPBridge) Snapshot(ctx context.Context, endpoint, tabID string, opts S
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
 		return SnapshotResult{}, err
+	}
+	if err := sess.EnsureAgentDomains(ctx); err != nil {
+		return SnapshotResult{}, mapCDPError(err)
 	}
 
 	cdpOpts := cdp.SnapshotOptions{
@@ -321,6 +325,9 @@ func (b *CDPBridge) Act(ctx context.Context, endpoint, tabID string, req ActionR
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
 		return ActionResult{}, err
+	}
+	if err := sess.EnsureAgentDomains(ctx); err != nil {
+		return ActionResult{}, mapCDPError(err)
 	}
 
 	actCtx := ctx
@@ -379,6 +386,9 @@ func (b *CDPBridge) WaitFor(ctx context.Context, endpoint, tabID string, req Wai
 	if err != nil {
 		return err
 	}
+	if err := sess.EnsureAgentDomains(ctx); err != nil {
+		return mapCDPError(err)
+	}
 
 	cdpReq := cdp.WaitRequest{
 		Ref:      req.Ref,
@@ -408,6 +418,9 @@ func (b *CDPBridge) Evaluate(ctx context.Context, endpoint, tabID string, req Ev
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
 		return EvalResult{}, err
+	}
+	if err := sess.EnsureAgentDomains(ctx); err != nil {
+		return EvalResult{}, mapCDPError(err)
 	}
 
 	evalCtx := ctx
@@ -601,12 +614,16 @@ func (b *CDPBridge) SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css st
 	return nil
 }
 
-// EnsureDiagnostics installs the persistent __edzetDiagnosticEvent CDP binding,
-// enables Media domain diagnostics, and injects diagnostics.js on tabID.
+// EnsureDiagnostics enables Network/Log/Media diagnostics domains, installs
+// the persistent __edzetDiagnosticEvent CDP binding, and injects diagnostics.js
+// on tabID on demand.
 func (b *CDPBridge) EnsureDiagnostics(ctx context.Context, endpoint, tabID string) error {
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
 		return err
+	}
+	if err := sess.EnsureDiagnostics(ctx); err != nil {
+		return mapCDPError(err)
 	}
 	if err := sess.EnsurePageDiagnostics(ctx, DiagnosticBindingName, DiagnosticsScript()); err != nil {
 		return mapCDPError(err)
@@ -691,6 +708,9 @@ func (b *CDPBridge) CaptureScreenshot(ctx context.Context, endpoint, tabID strin
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
 		return ScreenshotResult{}, err
+	}
+	if err := sess.EnsureAgentDomains(ctx); err != nil {
+		return ScreenshotResult{}, mapCDPError(err)
 	}
 	var cdpClip *cdp.ScreenshotClip
 	if opts.Clip != nil {
@@ -781,6 +801,32 @@ func (b *CDPBridge) InvalidateRefs(tabID string, _ uint64) {
 	if entry != nil && entry.session != nil {
 		entry.session.InvalidateRefs()
 	}
+}
+
+// IsTabAttached reports whether tabID currently has a live attached CDP session.
+func (b *CDPBridge) IsTabAttached(tabID string) bool {
+	b.mu.Lock()
+	entry := b.sessions[tabID]
+	b.mu.Unlock()
+	return entry != nil && entry.alive()
+}
+
+// DetachTab removes any injected new-document scripts/bindings while the
+// session is alive and closes the tab's CDP session (detaching wc.debugger).
+func (b *CDPBridge) DetachTab(tabID string) error {
+	b.mu.Lock()
+	entry := b.sessions[tabID]
+	delete(b.sessions, tabID)
+	b.mu.Unlock()
+	if entry == nil {
+		return nil
+	}
+	if entry.alive() && entry.session != nil {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		entry.session.CleanupInjectedScripts(cleanCtx)
+		cancel()
+	}
+	return entry.close()
 }
 
 // CloseTab closes and removes the CDP session for tabID.

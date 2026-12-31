@@ -905,7 +905,8 @@ func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// TabEventNavigated resets per-tab blocked count and triggers EnsureOverlay + SyncCosmeticCSS.
+	// TabEventNavigated resets per-tab blocked count and keeps human browsing
+	// debugger-free (must NOT eagerly call EnsureOverlay on normal navigation).
 	cfg.OnTabEvent(TabEvent{
 		Kind:  TabEventNavigated,
 		TabID: tab.ID,
@@ -914,29 +915,30 @@ func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 	if mgr.AdBlock().BlockedCount(tab.ID) != 0 {
 		t.Fatalf("expected BlockedCount reset on TabEventNavigated")
 	}
+	cdpMock.mu.Lock()
+	eagerEnsureCount := cdpMock.ensureOverlay
+	cdpMock.mu.Unlock()
+	if eagerEnsureCount != 0 {
+		t.Fatalf("expected zero eager EnsureOverlay calls on normal TabEventNavigated, got %d", eagerEnsureCount)
+	}
 
-	// Right-click "Add note here" triggers Manager.AddNoteAtPoint -> CDP.AddNoteAtPoint.
+	// Right-click "Add note here" triggers Manager.AddNoteAtPoint -> CDP.AddNoteAtPoint on demand.
 	cfg.OnContextMenuAddNote(tab.ID, 320, 180)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		cdpMock.mu.Lock()
 		nAdd := len(cdpMock.addNoteCalls)
-		nEnsure := cdpMock.ensureOverlay
 		cdpMock.mu.Unlock()
-		if nAdd > 0 && nEnsure > 0 {
+		if nAdd > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	cdpMock.mu.Lock()
 	addCalls := append([][2]float64(nil), cdpMock.addNoteCalls...)
-	ensureCount := cdpMock.ensureOverlay
 	cdpMock.mu.Unlock()
 	if len(addCalls) == 0 || addCalls[0][0] != 320 || addCalls[0][1] != 180 {
 		t.Fatalf("expected AddNoteAtPoint(320, 180) from context menu, got %+v", addCalls)
-	}
-	if ensureCount == 0 {
-		t.Fatalf("expected EnsureOverlay to be called after TabEventNavigated")
 	}
 
 	// Overlay methods delegate cleanly through Manager -> CDPProvider.

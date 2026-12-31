@@ -866,3 +866,70 @@ func boundedText(text string, limit int) string {
 	}
 	return text[:limit] + "…"
 }
+
+var sensitiveAuthExactHosts = map[string]struct{}{
+	"accounts.google.com":       {},
+	"accounts.youtube.com":      {},
+	"ogs.google.com":            {},
+	"myaccount.google.com":      {},
+	"consent.google.com":        {},
+	"consent.youtube.com":       {},
+	"login.microsoftonline.com": {},
+	"login.live.com":            {},
+	"login.microsoft.com":       {},
+	"account.live.com":          {},
+	"appleid.apple.com":         {},
+	"idmsa.apple.com":           {},
+	"login.yahoo.com":           {},
+	"id.atlassian.com":          {},
+	"signin.aws.amazon.com":     {},
+	"accounts.firefox.com":      {},
+	"auth.openai.com":           {},
+	"login.salesforce.com":      {},
+}
+
+var sensitiveAuthDomainSuffixes = []string{
+	"auth0.com",
+	"okta.com",
+	"oktapreview.com",
+	"onelogin.com",
+	"duosecurity.com",
+	"b2clogin.com",
+}
+
+// IsSensitiveAuthURL reports whether rawURL targets a sensitive authentication
+// or SSO origin (such as Google, Microsoft, Apple, Auth0, or Okta sign-in)
+// where attaching CDP or injecting overlay/diagnostic scripts must be avoided.
+func IsSensitiveAuthURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(parsed.Hostname())), ".")
+	if host == "" {
+		return false
+	}
+	if _, ok := sensitiveAuthExactHosts[host]; ok {
+		return true
+	}
+	for _, suffix := range sensitiveAuthDomainSuffixes {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	if host == "github.com" {
+		p := strings.ToLower(parsed.Path)
+		if p == "/login" || strings.HasPrefix(p, "/login/") || p == "/sessions" || strings.HasPrefix(p, "/sessions/") {
+			return true
+		}
+	}
+	return false
+}

@@ -20,13 +20,14 @@ import (
 )
 
 // Compile-time checks that *Backend implements browser.Backend,
-// browser.DiagnosticsBackend, browser.AdBlockSnapshotBackend, and
-// browser.ExtensionBackend.
+// browser.DiagnosticsBackend, browser.AdBlockSnapshotBackend,
+// browser.ExtensionBackend, and browser.ViewportPreviewBackend.
 var (
 	_ browser.Backend                = (*Backend)(nil)
 	_ browser.DiagnosticsBackend     = (*Backend)(nil)
 	_ browser.AdBlockSnapshotBackend = (*Backend)(nil)
 	_ browser.ExtensionBackend       = (*Backend)(nil)
+	_ browser.ViewportPreviewBackend = (*Backend)(nil)
 )
 
 type electronTab struct {
@@ -822,6 +823,29 @@ func (b *Backend) ClearBrowsingData(ctx context.Context) error {
 		return err
 	}
 	return b.bridge.Call(ctx, "browser.clearBrowsingData", nil, nil)
+}
+
+// CaptureViewportPreview implements browser.ViewportPreviewBackend using
+// Electron's native webContents.capturePage() without attaching wc.debugger.
+func (b *Backend) CaptureViewportPreview(ctx context.Context, tabID string) (string, error) {
+	if err := b.requireInitialized(); err != nil {
+		return "", err
+	}
+	if err := b.requireTab(tabID); err != nil {
+		return "", err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var resp struct {
+		DataURL string `json:"dataUrl"`
+	}
+	if err := b.bridge.Call(ctx, "browser.captureViewportPreview", map[string]any{
+		"tabId": tabID,
+	}, &resp); err != nil {
+		return "", err
+	}
+	return resp.DataURL, nil
 }
 
 func (b *Backend) requireAutomationEndpoint(ctx context.Context, tabID string) (string, error) {

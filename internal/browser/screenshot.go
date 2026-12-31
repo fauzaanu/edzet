@@ -189,6 +189,12 @@ func (m *Manager) CaptureScreenshot(ctx context.Context, tabID string, opts Scre
 		if !ok {
 			return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s CDP provider does not support screenshots", EngineDisplayName(EngineChromium)))
 		}
+		if AgentBinding(ctx) {
+			release := m.beginAICDP(targetID)
+			defer release()
+		} else {
+			defer m.maybeDetachTabIfIdle(targetID)
+		}
 		res, err = csp.CaptureScreenshot(ctx, endpoint, targetID, norm)
 	} else if sb, ok := be.(ScreenshotBackend); ok {
 		res, err = sb.CaptureScreenshot(ctx, targetID, norm)
@@ -256,7 +262,7 @@ func (m *Manager) AgentCaptureScreenshot(ctx context.Context, tabID string, opts
 	if err := m.SelectAgentTab(ctx, targetID); err != nil {
 		return ScreenshotResult{}, err
 	}
-	return m.CaptureScreenshot(ctx, targetID, norm)
+	return m.CaptureScreenshot(WithAgentProject(ctx, agentProjectID(ctx)), targetID, norm)
 }
 
 // SaveScreenshotToVault atomically persists shot into assetsDir (using os.Root
