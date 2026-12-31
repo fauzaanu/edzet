@@ -29,6 +29,7 @@ export const MIN_DETACHED_WIDTH = 320;
 export const MIN_DETACHED_HEIGHT = 360;
 export const DEFAULT_DETACHED_WIDTH = 520;
 export const DEFAULT_DETACHED_HEIGHT = 720;
+export const DETACHED_BOUNDS_SAVE_DEBOUNCE_MS = 300;
 
 const PANEL_DEFAULT_SIZES: Partial<Record<DetachedBuiltinPanelId, { width: number; height: number }>> = {
   files: { width: 380, height: 740 },
@@ -331,24 +332,33 @@ export function loadDetachedPanelBounds(
   }
 }
 
-export function saveDetachedPanelBoundsSync(
-  statePath: string,
-  panelId: string,
-  bounds: DetachedPanelBounds,
-  isHeadlessTest = false,
-): boolean {
-  if (isHeadlessTest || !statePath || !isValidDetachedPanelId(panelId)) {
-    return false;
-  }
+function normalizeDetachedPanelBounds(bounds: DetachedPanelBounds): DetachedPanelBounds | null {
   if (!Number.isFinite(bounds.width) || !Number.isFinite(bounds.height)) {
-    return false;
+    return null;
   }
-  const normalized: DetachedPanelBounds = {
+  return {
     ...(Number.isFinite(bounds.x) ? { x: Math.round(Number(bounds.x)) } : {}),
     ...(Number.isFinite(bounds.y) ? { y: Math.round(Number(bounds.y)) } : {}),
     width: Math.max(MIN_DETACHED_WIDTH, Math.round(bounds.width)),
     height: Math.max(MIN_DETACHED_HEIGHT, Math.round(bounds.height)),
   };
+}
+
+function sameDetachedBounds(
+  a: DetachedPanelBounds | undefined,
+  b: DetachedPanelBounds,
+): boolean {
+  return Boolean(
+    a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height,
+  );
+}
+
+let detachedSyncTmpSeq = 0;
+
+function mergeAndWriteDetachedPanelsSync(
+  statePath: string,
+  panelsPatch: Record<string, DetachedPanelBounds>,
+): boolean {
   try {
     let existing: Record<string, unknown> = {};
     try {
@@ -366,13 +376,15 @@ export function saveDetachedPanelBoundsSync(
       !Array.isArray(existing.detachedPanels)
         ? { ...(existing.detachedPanels as Record<string, unknown>) }
         : {};
-    existingPanels[panelId] = normalized;
+    for (const [panelId, normalized] of Object.entries(panelsPatch)) {
+      existingPanels[panelId] = normalized;
+    }
     const nextState = {
       ...existing,
       detachedPanels: existingPanels,
     };
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++detachedSyncTmpSeq}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(nextState, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
@@ -382,6 +394,22 @@ export function saveDetachedPanelBoundsSync(
   } catch {
     return false;
   }
+}
+
+export function saveDetachedPanelBoundsSync(
+  statePath: string,
+  panelId: string,
+  bounds: DetachedPanelBounds,
+  isHeadlessTest = false,
+): boolean {
+  if (isHeadlessTest || !statePath || !isValidDetachedPanelId(panelId)) {
+    return false;
+  }
+  const normalized = normalizeDetachedPanelBounds(bounds);
+  if (!normalized) {
+    return false;
+  }
+  return mergeAndWriteDetachedPanelsSync(statePath, { [panelId]: normalized });
 }
 
 export interface DetachedPanelWindowLike {
@@ -412,6 +440,7 @@ export interface DetachedPanelManagerOptions<TWin extends DetachedPanelWindowLik
   getStatePath: () => string;
   screen?: DetachedScreenLike | null;
   isHeadlessTest?: boolean;
+  boundsSaveDebounceMs?: number;
   createWindow: (spec: {
     panelId: string;
     title: string;
@@ -431,10 +460,233 @@ export class DetachedPanelManager<TWin extends DetachedPanelWindowLike = Detache
   private readonly opts: DetachedPanelManagerOptions<TWin>;
   private readonly windows = new Map<string, TWin>();
   private readonly closingReasons = new Map<string, 'closed' | 'docked-back'>();
+  private cachedStatePath = '';
+  private cachedBoundsLoaded = false;
+  private readonly cachedBounds = new Map<string, DetachedPanelBounds>();
+  private dirtyBounds = false;
+  private boundsSaveTimer: NodeJS.Timeout | null = null;
+  private boundsWriteInFlight: Promise<void> | null = null;
+  private boundsWriteNeedsFollowUp = false;
+  private boundsFlushGeneration = 0;
+  private boundsTmpSeq = 0;
   private quitting = false;
 
   constructor(options: DetachedPanelManagerOptions<TWin>) {
     this.opts = options;
+  }
+
+  private getDebounceMs(): number {
+    const raw = this.opts.boundsSaveDebounceMs;
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+      return raw;
+    }
+    return DETACHED_BOUNDS_SAVE_DEBOUNCE_MS;
+  }
+
+  private ensureBoundsCacheLoaded(statePath: string): void {
+    if (this.opts.isHeadlessTest || !statePath) return;
+    if (this.cachedBoundsLoaded && this.cachedStatePath === statePath) return;
+    this.cachedBounds.clear();
+    this.cachedStatePath = statePath;
+    this.cachedBoundsLoaded = true;
+    try {
+      const rawText = fs.readFileSync(statePath, 'utf8');
+      const parsed = JSON.parse(rawText) as {
+        detachedPanels?: Record<string, Partial<DetachedPanelBounds>>;
+      };
+      const panels = parsed?.detachedPanels;
+      if (panels && typeof panels === 'object' && !Array.isArray(panels)) {
+        for (const [panelId, rawBounds] of Object.entries(panels)) {
+          if (!isValidDetachedPanelId(panelId) || !rawBounds || typeof rawBounds !== 'object') {
+            continue;
+          }
+          const normalized = normalizeDetachedPanelBounds(rawBounds as DetachedPanelBounds);
+          if (normalized) {
+            this.cachedBounds.set(panelId, normalized);
+          }
+        }
+      }
+    } catch {
+      // File may not exist yet or may be malformed; start with empty in-memory cache.
+    }
+  }
+
+  private loadInitialPanelBounds(panelId: string): DetachedPanelBounds {
+    if (this.opts.isHeadlessTest) {
+      return defaultDetachedSize(panelId);
+    }
+    const statePath = this.opts.getStatePath();
+    if (!statePath) {
+      return defaultDetachedSize(panelId);
+    }
+    this.ensureBoundsCacheLoaded(statePath);
+    const saved = this.cachedBounds.get(panelId);
+    return validateDetachedPanelBounds(saved, this.opts.screen, panelId);
+  }
+
+  private recordWindowBoundsInMemory(panelId: string, win: TWin): boolean {
+    if (this.opts.isHeadlessTest || win.isDestroyed()) return false;
+    try {
+      const rect = typeof win.getNormalBounds === 'function' ? win.getNormalBounds() : win.getBounds();
+      if (rect.width < MIN_DETACHED_WIDTH || rect.height < MIN_DETACHED_HEIGHT) {
+        return false;
+      }
+      const normalized = normalizeDetachedPanelBounds({
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      });
+      if (!normalized) return false;
+      const statePath = this.opts.getStatePath();
+      if (statePath) {
+        this.ensureBoundsCacheLoaded(statePath);
+      }
+      if (sameDetachedBounds(this.cachedBounds.get(panelId), normalized)) {
+        return false;
+      }
+      this.cachedBounds.set(panelId, normalized);
+      this.dirtyBounds = true;
+      return true;
+    } catch {
+      // ignore bounds read failures during close
+      return false;
+    }
+  }
+
+  private clearBoundsSaveTimer(): void {
+    if (this.boundsSaveTimer !== null) {
+      clearTimeout(this.boundsSaveTimer);
+      this.boundsSaveTimer = null;
+    }
+  }
+
+  private scheduleBoundsFlush(): void {
+    if (this.opts.isHeadlessTest || this.quitting) return;
+    this.clearBoundsSaveTimer();
+    this.boundsSaveTimer = setTimeout(() => {
+      this.boundsSaveTimer = null;
+      this.triggerAsyncBoundsFlush();
+    }, this.getDebounceMs());
+    if (typeof this.boundsSaveTimer.unref === 'function') {
+      this.boundsSaveTimer.unref();
+    }
+  }
+
+  private async writeDetachedBoundsAsync(
+    statePath: string,
+    panelsSnapshot: Record<string, DetachedPanelBounds>,
+    generation: number,
+  ): Promise<void> {
+    let existing: Record<string, unknown> = {};
+    try {
+      const rawText = await fs.promises.readFile(statePath, 'utf8');
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Start fresh if the file doesn't exist yet or is malformed.
+    }
+    const existingPanels =
+      existing.detachedPanels &&
+      typeof existing.detachedPanels === 'object' &&
+      !Array.isArray(existing.detachedPanels)
+        ? { ...(existing.detachedPanels as Record<string, unknown>) }
+        : {};
+    for (const [panelId, bounds] of Object.entries(panelsSnapshot)) {
+      existingPanels[panelId] = bounds;
+    }
+    const nextState = {
+      ...existing,
+      detachedPanels: existingPanels,
+    };
+    await fs.promises.mkdir(path.dirname(statePath), { recursive: true });
+    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++this.boundsTmpSeq}.tmp`;
+    await fs.promises.writeFile(tmpPath, JSON.stringify(nextState, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    if (generation !== this.boundsFlushGeneration) {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+      return;
+    }
+    try {
+      await fs.promises.rename(tmpPath, statePath);
+    } catch (err) {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  private triggerAsyncBoundsFlush(): void {
+    if (this.opts.isHeadlessTest || !this.dirtyBounds) return;
+    if (this.boundsWriteInFlight) {
+      this.boundsWriteNeedsFollowUp = true;
+      return;
+    }
+    const statePath = this.opts.getStatePath();
+    if (!statePath) return;
+
+    const snapshot: Record<string, DetachedPanelBounds> = {};
+    for (const [panelId, bounds] of this.cachedBounds.entries()) {
+      snapshot[panelId] = { ...bounds };
+    }
+    const generation = ++this.boundsFlushGeneration;
+    this.dirtyBounds = false;
+    this.boundsWriteNeedsFollowUp = false;
+
+    this.boundsWriteInFlight = this.writeDetachedBoundsAsync(statePath, snapshot, generation)
+      .catch(() => {
+        // Ignore transient write failures; next move/close will persist.
+      })
+      .finally(() => {
+        this.boundsWriteInFlight = null;
+        if ((this.boundsWriteNeedsFollowUp || this.dirtyBounds) && !this.boundsSaveTimer && !this.quitting) {
+          this.boundsWriteNeedsFollowUp = false;
+          this.triggerAsyncBoundsFlush();
+        }
+      });
+  }
+
+  /**
+   * Synchronously flushes any pending debounced detached panel bounds to disk.
+   * Intended ONLY for window `close`, `app.before-quit`, and teardown paths.
+   */
+  flushPendingBoundsSync(): boolean {
+    this.clearBoundsSaveTimer();
+    if (this.opts.isHeadlessTest) {
+      this.dirtyBounds = false;
+      this.boundsWriteNeedsFollowUp = false;
+      return false;
+    }
+    for (const [panelId, win] of this.windows.entries()) {
+      if (win && !win.isDestroyed()) {
+        this.recordWindowBoundsInMemory(panelId, win);
+      }
+    }
+    if (!this.dirtyBounds) {
+      return false;
+    }
+    const statePath = this.opts.getStatePath();
+    if (!statePath) {
+      return false;
+    }
+    const snapshot: Record<string, DetachedPanelBounds> = {};
+    for (const [panelId, bounds] of this.cachedBounds.entries()) {
+      snapshot[panelId] = { ...bounds };
+    }
+    this.boundsFlushGeneration += 1;
+    this.dirtyBounds = false;
+    this.boundsWriteNeedsFollowUp = false;
+    return mergeAndWriteDetachedPanelsSync(statePath, snapshot);
+  }
+
+  /** Waits for any currently running async bounds write (and follow-up) to finish. */
+  async waitForPendingBoundsWrite(): Promise<void> {
+    while (this.boundsWriteInFlight) {
+      await this.boundsWriteInFlight;
+    }
   }
 
   listDetachedPanels(): string[] {
@@ -517,40 +769,25 @@ export class DetachedPanelManager<TWin extends DetachedPanelWindowLike = Detache
     }
     const url = buildDetachedPanelUrl(baseUrl, panelId);
     const title = buildDetachedPanelTitle(panelId, requestedTitle);
-    const bounds = loadDetachedPanelBounds(
-      this.opts.getStatePath(),
-      panelId,
-      this.opts.screen,
-      Boolean(this.opts.isHeadlessTest),
-    );
+    const bounds = this.loadInitialPanelBounds(panelId);
 
     const win = this.opts.createWindow({ panelId, title, url, bounds });
     this.windows.set(panelId, win);
 
-    const saveCurrentBounds = () => {
-      if (this.opts.isHeadlessTest || win.isDestroyed()) return;
-      try {
-        const rect = typeof win.getNormalBounds === 'function' ? win.getNormalBounds() : win.getBounds();
-        if (rect.width >= MIN_DETACHED_WIDTH && rect.height >= MIN_DETACHED_HEIGHT) {
-          saveDetachedPanelBoundsSync(
-            this.opts.getStatePath(),
-            panelId,
-            { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-            Boolean(this.opts.isHeadlessTest),
-          );
-        }
-      } catch {
-        // ignore bounds read failures during close
+    const onWindowMovedOrResized = () => {
+      if (this.recordWindowBoundsInMemory(panelId, win)) {
+        this.scheduleBoundsFlush();
       }
     };
 
     if (!this.opts.isHeadlessTest) {
-      win.on('move', saveCurrentBounds);
-      win.on('resize', saveCurrentBounds);
+      win.on('move', onWindowMovedOrResized);
+      win.on('resize', onWindowMovedOrResized);
     }
 
     win.on('close', () => {
-      saveCurrentBounds();
+      this.recordWindowBoundsInMemory(panelId, win);
+      this.flushPendingBoundsSync();
       if (panelId === 'browser') {
         this.opts.onBrowserWindowChanged?.(null);
       }
@@ -629,6 +866,7 @@ export class DetachedPanelManager<TWin extends DetachedPanelWindowLike = Detache
 
   closeAllForQuit(): void {
     this.quitting = true;
+    this.flushPendingBoundsSync();
     const entries = Array.from(this.windows.entries());
     this.windows.clear();
     this.closingReasons.clear();

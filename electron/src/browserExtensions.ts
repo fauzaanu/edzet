@@ -4,6 +4,10 @@ import https from 'https';
 import path from 'path';
 import zlib from 'zlib';
 import {
+  CompiledHostPermissions,
+  compileHostPermissions,
+} from './extensionApiBridge';
+import {
   BrowserExtensionRecord,
   BrowserExtensionSource,
   BrowserExtensionSummary,
@@ -71,6 +75,34 @@ export interface ParsedExtensionManifest {
   sidePanelPath?: string;
   optionsPage?: string;
 }
+
+export interface ExtensionCommandDescriptor {
+  readonly name: string;
+  readonly description: string;
+  readonly shortcut: string;
+}
+
+export interface ExtensionPermissionsSnapshot {
+  readonly permissions: readonly string[];
+  readonly hostPermissions: readonly string[];
+  readonly permissionSet: ReadonlySet<string>;
+  readonly compiledHostMatcher: CompiledHostPermissions;
+}
+
+interface CachedExtensionManifestMeta {
+  readonly path: string;
+  readonly version: string;
+  readonly permissions: ExtensionPermissionsSnapshot;
+  readonly commands: readonly ExtensionCommandDescriptor[];
+}
+
+const EMPTY_EXTENSION_COMMANDS: readonly ExtensionCommandDescriptor[] = Object.freeze([]);
+const EMPTY_EXTENSION_PERMISSIONS: ExtensionPermissionsSnapshot = Object.freeze({
+  permissions: Object.freeze([]),
+  hostPermissions: Object.freeze([]),
+  permissionSet: new Set<string>(),
+  compiledHostMatcher: compileHostPermissions([]),
+});
 
 export interface BrowserExtensionManagerOptions {
   userDataDir: string;
@@ -924,7 +956,140 @@ function readBestIconDataUrl(
   return undefined;
 }
 
-export function readExtensionManifest(extDir: string): ParsedExtensionManifest {
+function extractManifestPermissions(
+  manifest: Record<string, unknown>,
+): ExtensionPermissionsSnapshot {
+  const permissions: string[] = [];
+  const hostPermissions: string[] = [];
+  const rawPerms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+  for (const item of rawPerms) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed === '<all_urls>' || trimmed.includes('://')) {
+      hostPermissions.push(trimmed);
+    } else {
+      permissions.push(trimmed);
+    }
+  }
+  const rawHostPerms = Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [];
+  for (const item of rawHostPerms) {
+    if (typeof item === 'string' && item.trim()) {
+      hostPermissions.push(item.trim());
+    }
+  }
+  const frozenPermissions = Object.freeze(permissions);
+  const frozenHostPermissions = Object.freeze(hostPermissions);
+  return Object.freeze({
+    permissions: frozenPermissions,
+    hostPermissions: frozenHostPermissions,
+    permissionSet: new Set<string>(frozenPermissions),
+    compiledHostMatcher: compileHostPermissions(frozenHostPermissions),
+  });
+}
+
+function extractManifestCommands(
+  extDir: string,
+  manifest: Record<string, unknown>,
+  cachedMessages?: Record<string, string>,
+): readonly ExtensionCommandDescriptor[] {
+  const cmds = manifest.commands as Record<string, Record<string, unknown>> | undefined;
+  if (!cmds || typeof cmds !== 'object' || Array.isArray(cmds)) {
+    return EMPTY_EXTENSION_COMMANDS;
+  }
+  const entries = Object.entries(cmds);
+  if (entries.length === 0) {
+    return EMPTY_EXTENSION_COMMANDS;
+  }
+
+  let messages = cachedMessages;
+  if (!messages) {
+    const needsI18n = entries.some(
+      ([, spec]) =>
+        spec &&
+        typeof spec === 'object' &&
+        typeof spec.description === 'string' &&
+        spec.description.includes('__MSG_'),
+    );
+    if (needsI18n) {
+      const defaultLocale =
+        typeof manifest.default_locale === 'string' ? manifest.default_locale.trim() : undefined;
+      messages = loadLocaleMessages(extDir, defaultLocale);
+    } else {
+      messages = {};
+    }
+  }
+
+  const out: ExtensionCommandDescriptor[] = [];
+  for (const [name, spec] of entries) {
+    if (!spec || typeof spec !== 'object') continue;
+    const suggested = spec.suggested_key as Record<string, unknown> | undefined;
+    const shortcut =
+      (process.platform === 'darwin' && typeof suggested?.mac === 'string'
+        ? suggested.mac
+        : undefined) ??
+      (typeof suggested?.default === 'string' ? suggested.default : '') ??
+      '';
+    out.push(
+      Object.freeze({
+        name,
+        description: resolveI18nText(spec.description, messages),
+        shortcut,
+      }),
+    );
+  }
+  return Object.freeze(out);
+}
+
+function readExtensionManifestMeta(extDir: string): {
+  permissions: ExtensionPermissionsSnapshot;
+  commands: readonly ExtensionCommandDescriptor[];
+} {
+  try {
+    const manifestPath = path.join(extDir, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) {
+      return {
+        permissions: EMPTY_EXTENSION_PERMISSIONS,
+        commands: EMPTY_EXTENSION_COMMANDS,
+      };
+    }
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+      return {
+        permissions: EMPTY_EXTENSION_PERMISSIONS,
+        commands: EMPTY_EXTENSION_COMMANDS,
+      };
+    }
+    return {
+      permissions: extractManifestPermissions(manifest),
+      commands: extractManifestCommands(extDir, manifest),
+    };
+  } catch {
+    return {
+      permissions: EMPTY_EXTENSION_PERMISSIONS,
+      commands: EMPTY_EXTENSION_COMMANDS,
+    };
+  }
+}
+
+function readExtensionSidePanelPath(extDir: string): string | undefined {
+  const manifestPath = path.join(extDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return undefined;
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return undefined;
+  }
+  const sidePanelObj = manifest.side_panel as Record<string, unknown> | undefined;
+  return resolveSafeRelativeExtensionFile(extDir, sidePanelObj?.default_path);
+}
+
+function readExtensionManifestWithMeta(extDir: string): {
+  manifest: ParsedExtensionManifest;
+  permissions: ExtensionPermissionsSnapshot;
+  commands: readonly ExtensionCommandDescriptor[];
+} {
   const manifestPath = path.join(extDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
     throw new Error('Extension directory is missing manifest.json');
@@ -948,7 +1113,22 @@ export function readExtensionManifest(extDir: string): ParsedExtensionManifest {
 
   const defaultLocale =
     typeof manifest.default_locale === 'string' ? manifest.default_locale.trim() : undefined;
-  const messages = loadLocaleMessages(extDir, defaultLocale);
+  const rawName = typeof manifest.name === 'string' ? manifest.name : '';
+  const rawDesc = typeof manifest.description === 'string' ? manifest.description : '';
+  const cmdsObj = manifest.commands as Record<string, Record<string, unknown>> | undefined;
+  const cmdsNeedI18n =
+    Boolean(cmdsObj && typeof cmdsObj === 'object' && !Array.isArray(cmdsObj)) &&
+    Object.values(cmdsObj!).some(
+      (spec) =>
+        spec &&
+        typeof spec === 'object' &&
+        typeof spec.description === 'string' &&
+        spec.description.includes('__MSG_'),
+    );
+  const messages =
+    rawName.includes('__MSG_') || rawDesc.includes('__MSG_') || cmdsNeedI18n
+      ? loadLocaleMessages(extDir, defaultLocale)
+      : {};
 
   const name = resolveI18nText(manifest.name, messages);
   if (!name) {
@@ -978,14 +1158,22 @@ export function readExtensionManifest(extDir: string): ParsedExtensionManifest {
     readBestIconDataUrl(extDir, actionObj?.default_icon);
 
   return {
-    name,
-    version,
-    description,
-    ...(iconDataUrl ? { iconDataUrl } : {}),
-    ...(defaultPopup ? { defaultPopup } : {}),
-    ...(sidePanelPath ? { sidePanelPath } : {}),
-    ...(optionsPage ? { optionsPage } : {}),
+    manifest: {
+      name,
+      version,
+      description,
+      ...(iconDataUrl ? { iconDataUrl } : {}),
+      ...(defaultPopup ? { defaultPopup } : {}),
+      ...(sidePanelPath ? { sidePanelPath } : {}),
+      ...(optionsPage ? { optionsPage } : {}),
+    },
+    permissions: extractManifestPermissions(manifest),
+    commands: extractManifestCommands(extDir, manifest, messages),
   };
+}
+
+export function readExtensionManifest(extDir: string): ParsedExtensionManifest {
+  return readExtensionManifestWithMeta(extDir).manifest;
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,6 +1384,8 @@ export class BrowserExtensionManager {
   private readonly now: () => string;
 
   private readonly records = new Map<string, BrowserExtensionRecord>();
+  private readonly runtimeIdIndex = new Map<string, string>();
+  private readonly manifestMetaCache = new Map<string, CachedExtensionManifestMeta>();
   private readonly attachedSessions = new Map<string, ExtensionSessionLike>();
   private readonly loadedBySession = new WeakMap<ExtensionSessionLike, Map<string, string>>();
   private readonly loadingPromises = new Map<string, Promise<void>>();
@@ -1319,17 +1509,8 @@ export class BrowserExtensionManager {
   }
 
   getExtension(id: string): BrowserExtensionRecord | undefined {
-    const trimmed = String(id ?? '').trim();
-    const rec = this.records.get(trimmed) ?? this.records.get(trimmed.toLowerCase());
-    if (rec) return { ...rec };
-    // Also allow lookup by runtimeId (used by chrome.sidePanel / chrome.commands IPCs).
-    const lower = trimmed.toLowerCase();
-    for (const candidate of this.records.values()) {
-      if (candidate.runtimeId && candidate.runtimeId.toLowerCase() === lower) {
-        return { ...candidate };
-      }
-    }
-    return undefined;
+    const rec = this.findRecord(id);
+    return rec ? { ...rec } : undefined;
   }
 
   onDeactivated(listener: (extensionId: string) => void): () => void {
@@ -1348,74 +1529,36 @@ export class BrowserExtensionManager {
     };
   }
 
+  invalidateExtensionCache(idOrRuntimeId?: string): void {
+    if (!idOrRuntimeId) {
+      this.manifestMetaCache.clear();
+      return;
+    }
+    const trimmed = String(idOrRuntimeId).trim();
+    if (!trimmed) return;
+    this.manifestMetaCache.delete(trimmed);
+    const lower = trimmed.toLowerCase();
+    this.manifestMetaCache.delete(lower);
+    const mappedId = this.runtimeIdIndex.get(lower);
+    if (mappedId) {
+      this.manifestMetaCache.delete(mappedId);
+    }
+  }
+
   getExtensionCommands(
     idOrRuntimeId: string,
-  ): Array<{ name: string; description: string; shortcut: string }> {
-    const record = this.getExtension(idOrRuntimeId);
-    if (!record) return [];
-    try {
-      const manifestPath = path.join(record.path, 'manifest.json');
-      if (!fs.existsSync(manifestPath)) return [];
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-      const cmds = manifest.commands as Record<string, Record<string, unknown>> | undefined;
-      if (!cmds || typeof cmds !== 'object') return [];
-      const defaultLocale =
-        typeof manifest.default_locale === 'string' ? manifest.default_locale.trim() : undefined;
-      const messages = loadLocaleMessages(record.path, defaultLocale);
-      const out: Array<{ name: string; description: string; shortcut: string }> = [];
-      for (const [name, spec] of Object.entries(cmds)) {
-        if (!spec || typeof spec !== 'object') continue;
-        const suggested = spec.suggested_key as Record<string, unknown> | undefined;
-        const shortcut =
-          (process.platform === 'darwin' && typeof suggested?.mac === 'string'
-            ? suggested.mac
-            : undefined) ??
-          (typeof suggested?.default === 'string' ? suggested.default : '') ??
-          '';
-        out.push({
-          name,
-          description: resolveI18nText(spec.description, messages),
-          shortcut,
-        });
-      }
-      return out;
-    } catch {
-      return [];
-    }
+  ): readonly ExtensionCommandDescriptor[] {
+    const record = this.findRecord(idOrRuntimeId);
+    if (!record) return EMPTY_EXTENSION_COMMANDS;
+    return this.getOrLoadManifestMeta(record).commands;
   }
 
   getExtensionPermissions(
     idOrRuntimeId: string,
-  ): { permissions: string[]; hostPermissions: string[] } {
-    const record = this.getExtension(idOrRuntimeId);
-    if (!record) return { permissions: [], hostPermissions: [] };
-    try {
-      const manifestPath = path.join(record.path, 'manifest.json');
-      if (!fs.existsSync(manifestPath)) return { permissions: [], hostPermissions: [] };
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-      const permissions: string[] = [];
-      const hostPermissions: string[] = [];
-      const rawPerms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
-      for (const item of rawPerms) {
-        if (typeof item !== 'string') continue;
-        const trimmed = item.trim();
-        if (!trimmed) continue;
-        if (trimmed === '<all_urls>' || trimmed.includes('://')) {
-          hostPermissions.push(trimmed);
-        } else {
-          permissions.push(trimmed);
-        }
-      }
-      const rawHostPerms = Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [];
-      for (const item of rawHostPerms) {
-        if (typeof item === 'string' && item.trim()) {
-          hostPermissions.push(item.trim());
-        }
-      }
-      return { permissions, hostPermissions };
-    } catch {
-      return { permissions: [], hostPermissions: [] };
-    }
+  ): ExtensionPermissionsSnapshot {
+    const record = this.findRecord(idOrRuntimeId);
+    if (!record) return EMPTY_EXTENSION_PERMISSIONS;
+    return this.getOrLoadManifestMeta(record).permissions;
   }
 
   resolvePopupTarget(
@@ -1486,7 +1629,8 @@ export class BrowserExtensionManager {
       throw new Error(`Extension directory not found: ${resolvedDir}`);
     }
 
-    const manifest = readExtensionManifest(resolvedDir);
+    const parsed = readExtensionManifestWithMeta(resolvedDir);
+    const manifest = parsed.manifest;
 
     // Reuse existing record ID if the same unpacked folder was already loaded.
     let id = '';
@@ -1503,7 +1647,9 @@ export class BrowserExtensionManager {
     const existing = this.records.get(id);
     if (existing) {
       this.unloadRecordFromAllSessions(existing);
+      this.removeRuntimeIdIndex(existing);
     }
+    this.invalidateExtensionCache(id);
 
     const record: BrowserExtensionRecord = {
       id,
@@ -1517,12 +1663,21 @@ export class BrowserExtensionManager {
       enabled: true,
       allowAiChat: existing ? existing.allowAiChat : false,
       ...(manifest.defaultPopup ? { defaultPopup: manifest.defaultPopup } : {}),
-      ...(manifest.sidePanelPath ? { sidePanelPath: manifest.sidePanelPath } : {}),
+      ...(manifest.sidePanelPath
+        ? { sidePanelPath: manifest.sidePanelPath }
+        : { sidePanelHydrated: true }),
       ...(manifest.optionsPage ? { optionsPage: manifest.optionsPage } : {}),
       installedAt: existing?.installedAt ?? this.now(),
     };
 
     this.records.set(id, record);
+    this.indexRecordRuntimeId(record);
+    this.manifestMetaCache.set(id, {
+      path: record.path,
+      version: record.version,
+      permissions: parsed.permissions,
+      commands: parsed.commands,
+    });
     await this.loadRecordIntoAllSessions(record);
     this.saveRegistryToDisk();
     this.notifyAllowedRuntimeIds();
@@ -1538,6 +1693,7 @@ export class BrowserExtensionManager {
     }
 
     record.enabled = nextEnabled;
+    this.invalidateExtensionCache(record.id);
     if (nextEnabled) {
       await this.loadRecordIntoAllSessions(record);
     } else {
@@ -1568,6 +1724,8 @@ export class BrowserExtensionManager {
     const record = this.requireRecord(id);
     this.unloadRecordFromAllSessions(record);
     this.records.delete(record.id);
+    this.removeRuntimeIdIndex(record);
+    this.invalidateExtensionCache(record.id);
     this.notifyExtensionDeactivated(record.id);
 
     // Delete managed extracted directory ONLY — NEVER delete a user's external unpacked folder!
@@ -1731,12 +1889,15 @@ export class BrowserExtensionManager {
       // Preserve the extension's exact Chrome Web Store ID by injecting the CRX
       // public key into manifest.json when not already present.
       injectManifestPublicKeyIfMissing(stagingDir, parsed.publicKeyBase64, extId);
-      const manifest = readExtensionManifest(stagingDir);
+      const parsedManifest = readExtensionManifestWithMeta(stagingDir);
+      const manifest = parsedManifest.manifest;
 
       const existing = this.records.get(extId);
       if (existing) {
         this.unloadRecordFromAllSessions(existing);
+        this.removeRuntimeIdIndex(existing);
       }
+      this.invalidateExtensionCache(extId);
 
       if (fs.existsSync(finalDir)) {
         fs.rmSync(finalDir, { recursive: true, force: true });
@@ -1756,7 +1917,9 @@ export class BrowserExtensionManager {
         enabled: true,
         allowAiChat: false, // Explicit human opt-in always defaults to false on fresh install!
         ...(manifest.defaultPopup ? { defaultPopup: manifest.defaultPopup } : {}),
-        ...(manifest.sidePanelPath ? { sidePanelPath: manifest.sidePanelPath } : {}),
+        ...(manifest.sidePanelPath
+          ? { sidePanelPath: manifest.sidePanelPath }
+          : { sidePanelHydrated: true }),
         ...(manifest.optionsPage ? { optionsPage: manifest.optionsPage } : {}),
         installedAt: existing?.installedAt ?? this.now(),
       };
@@ -1765,6 +1928,13 @@ export class BrowserExtensionManager {
       }
 
       this.records.set(extId, record);
+      this.indexRecordRuntimeId(record);
+      this.manifestMetaCache.set(extId, {
+        path: record.path,
+        version: record.version,
+        permissions: parsedManifest.permissions,
+        commands: parsedManifest.commands,
+      });
       await this.loadRecordIntoAllSessions(record);
       this.saveRegistryToDisk();
       this.notifyAllowedRuntimeIds();
@@ -1817,6 +1987,54 @@ export class BrowserExtensionManager {
       return id;
     }
     throw new Error(`Extension "${record.name}" is not loaded in a browser session yet.`);
+  }
+
+  private findRecord(idOrRuntimeId: string): BrowserExtensionRecord | undefined {
+    const trimmed = String(idOrRuntimeId ?? '').trim();
+    if (!trimmed) return undefined;
+    const direct = this.records.get(trimmed);
+    if (direct) return direct;
+    const lower = trimmed.toLowerCase();
+    const byLower = this.records.get(lower);
+    if (byLower) return byLower;
+    const mappedId = this.runtimeIdIndex.get(lower);
+    if (mappedId) {
+      const mapped = this.records.get(mappedId);
+      if (mapped && mapped.runtimeId.toLowerCase() === lower) {
+        return mapped;
+      }
+    }
+    return undefined;
+  }
+
+  private indexRecordRuntimeId(record: BrowserExtensionRecord): void {
+    const runtimeId = String(record.runtimeId || '').trim().toLowerCase();
+    if (runtimeId) {
+      this.runtimeIdIndex.set(runtimeId, record.id);
+    }
+  }
+
+  private removeRuntimeIdIndex(record: BrowserExtensionRecord): void {
+    const runtimeId = String(record.runtimeId || '').trim().toLowerCase();
+    if (runtimeId && this.runtimeIdIndex.get(runtimeId) === record.id) {
+      this.runtimeIdIndex.delete(runtimeId);
+    }
+  }
+
+  private getOrLoadManifestMeta(record: BrowserExtensionRecord): CachedExtensionManifestMeta {
+    const cached = this.manifestMetaCache.get(record.id);
+    if (cached && cached.path === record.path && cached.version === record.version) {
+      return cached;
+    }
+    const loaded = readExtensionManifestMeta(record.path);
+    const meta: CachedExtensionManifestMeta = {
+      path: record.path,
+      version: record.version,
+      permissions: loaded.permissions,
+      commands: loaded.commands,
+    };
+    this.manifestMetaCache.set(record.id, meta);
+    return meta;
   }
 
   private requireRecord(id: string): BrowserExtensionRecord {
@@ -1877,9 +2095,14 @@ export class BrowserExtensionManager {
       const runtimeId = String(loaded?.id ?? '').trim();
       loadedMap.set(record.id, runtimeId || record.runtimeId || record.id);
       if (runtimeId && record.runtimeId !== runtimeId) {
+        this.removeRuntimeIdIndex(record);
         record.runtimeId = runtimeId;
+        this.indexRecordRuntimeId(record);
         runtimeChanged = true;
       }
+      // Warm cached permissions, compiled host matchers, and commands once on load
+      // so subsequent cookies.onChanged / cookies.* calls incur zero fs syscalls.
+      this.getOrLoadManifestMeta(record);
     })();
 
     this.loadingPromises.set(lockKey, promise);
@@ -1930,6 +2153,7 @@ export class BrowserExtensionManager {
           ? raw.extensions
           : [];
 
+      let registryNeedsPersist = false;
       for (const item of list) {
         if (!item || typeof item !== 'object') continue;
         const id = String(item.id ?? '').trim();
@@ -1945,14 +2169,20 @@ export class BrowserExtensionManager {
           typeof item.sidePanelPath === 'string' && item.sidePanelPath
             ? item.sidePanelPath
             : undefined;
-        if (!sidePanelPath && fs.existsSync(path.join(extPath, 'manifest.json'))) {
+        let sidePanelHydrated =
+          item.sidePanelHydrated === true ||
+          item.sidePanelPath === null ||
+          Boolean(sidePanelPath);
+        if (!sidePanelHydrated && fs.existsSync(path.join(extPath, 'manifest.json'))) {
           try {
-            sidePanelPath = readExtensionManifest(extPath).sidePanelPath;
+            sidePanelPath = readExtensionSidePanelPath(extPath);
+            sidePanelHydrated = true;
+            registryNeedsPersist = true;
           } catch {
             // ignore unreadable manifest during startup hydration
           }
         }
-        this.records.set(id, {
+        const record: BrowserExtensionRecord = {
           id,
           runtimeId: typeof item.runtimeId === 'string' ? item.runtimeId.trim() : '',
           name,
@@ -1969,7 +2199,11 @@ export class BrowserExtensionManager {
           ...(typeof item.defaultPopup === 'string' && item.defaultPopup
             ? { defaultPopup: item.defaultPopup }
             : {}),
-          ...(sidePanelPath ? { sidePanelPath } : {}),
+          ...(sidePanelPath
+            ? { sidePanelPath }
+            : sidePanelHydrated
+              ? { sidePanelHydrated: true }
+              : {}),
           ...(typeof item.optionsPage === 'string' && item.optionsPage
             ? { optionsPage: item.optionsPage }
             : {}),
@@ -1977,7 +2211,12 @@ export class BrowserExtensionManager {
             typeof item.installedAt === 'string' && item.installedAt
               ? item.installedAt
               : this.now(),
-        });
+        };
+        this.records.set(id, record);
+        this.indexRecordRuntimeId(record);
+      }
+      if (registryNeedsPersist) {
+        this.saveRegistryToDisk();
       }
     } catch {
       // Corrupt or unreadable registry file: start clean without crashing startup.

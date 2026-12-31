@@ -1,8 +1,300 @@
+<script module lang="ts">
+  import type { BrowserViewportRect } from '../api/browser'
+
+  export const BROWSER_CUTOUT_SELECTOR = '[data-browser-cutout], .plugin-toast'
+  export const GO_BOUNDS_SYNC_DEBOUNCE_MS = 150
+
+  export interface CutoutElementLike {
+    isConnected?: boolean
+    childElementCount?: number
+    matches?(selector: string): boolean
+    contains?(node: Node | null): boolean
+    querySelectorAll?(selector: string): Iterable<CutoutElementLike>
+  }
+
+  export interface CutoutTracker {
+    readonly count: number
+    syncFromRoot: () => void
+    handleMutations: (mutations: readonly {
+      type?: string
+      target?: unknown
+      addedNodes?: Iterable<unknown>
+      removedNodes?: Iterable<unknown>
+    }[]) => boolean
+    getConnectedCutouts: <T extends CutoutElementLike = HTMLElement>() => readonly T[]
+    clear: () => void
+  }
+
+  const EMPTY_CUTOUTS: readonly never[] = Object.freeze([])
+
+  function isElementLike(node: unknown): node is CutoutElementLike {
+    return Boolean(node && typeof node === 'object' && typeof (node as CutoutElementLike).matches === 'function')
+  }
+
+  export function createCutoutTracker(
+    getRoot: () => CutoutElementLike | null | undefined,
+  ): CutoutTracker {
+    const cutouts = new Set<CutoutElementLike>()
+
+    const addSubtree = (node: unknown): boolean => {
+      if (!isElementLike(node)) return false
+      let changed = false
+      if (node.matches?.(BROWSER_CUTOUT_SELECTOR)) {
+        if (!cutouts.has(node)) {
+          cutouts.add(node)
+          changed = true
+        }
+      }
+      if ((node.childElementCount ?? 0) > 0 && typeof node.querySelectorAll === 'function') {
+        for (const el of node.querySelectorAll(BROWSER_CUTOUT_SELECTOR)) {
+          if (!cutouts.has(el)) {
+            cutouts.add(el)
+            changed = true
+          }
+        }
+      }
+      return changed
+    }
+
+    const removeSubtree = (node: unknown): boolean => {
+      if (cutouts.size === 0 || !isElementLike(node)) return false
+      let changed = false
+      if (cutouts.delete(node)) {
+        changed = true
+      }
+      if (cutouts.size > 0 && (node.childElementCount ?? 0) > 0 && typeof node.contains === 'function') {
+        for (const tracked of Array.from(cutouts)) {
+          if (node.contains(tracked as unknown as Node)) {
+            cutouts.delete(tracked)
+            changed = true
+          }
+        }
+      }
+      return changed
+    }
+
+    return {
+      get count(): number {
+        return cutouts.size
+      },
+      syncFromRoot(): void {
+        cutouts.clear()
+        const root = getRoot()
+        if (!root || typeof root.querySelectorAll !== 'function') return
+        if (typeof root.matches === 'function' && root.matches(BROWSER_CUTOUT_SELECTOR)) {
+          cutouts.add(root)
+        }
+        for (const el of root.querySelectorAll(BROWSER_CUTOUT_SELECTOR)) {
+          cutouts.add(el)
+        }
+      },
+      handleMutations(mutations): boolean {
+        let changed = false
+        for (const m of mutations) {
+          if (m.type === 'attributes') {
+            const target = m.target
+            if (!isElementLike(target)) continue
+            if (target.matches?.(BROWSER_CUTOUT_SELECTOR)) {
+              if (!cutouts.has(target)) {
+                cutouts.add(target)
+                changed = true
+              }
+            } else if (cutouts.delete(target)) {
+              changed = true
+            }
+          } else if (m.type === 'childList') {
+            if (m.addedNodes) {
+              for (const node of m.addedNodes) {
+                if (addSubtree(node)) changed = true
+              }
+            }
+            if (m.removedNodes && cutouts.size > 0) {
+              for (const node of m.removedNodes) {
+                if (removeSubtree(node)) changed = true
+              }
+            }
+          }
+        }
+        return changed
+      },
+      getConnectedCutouts<T extends CutoutElementLike = HTMLElement>(): readonly T[] {
+        if (cutouts.size === 0) return EMPTY_CUTOUTS
+        const out: T[] = []
+        for (const el of Array.from(cutouts)) {
+          if (el.isConnected === false) {
+            cutouts.delete(el)
+            continue
+          }
+          out.push(el as T)
+        }
+        return out
+      },
+      clear(): void {
+        cutouts.clear()
+      },
+    }
+  }
+
+  export function isRelevantBrowserScrollTarget(
+    target: unknown,
+    anchor: unknown,
+    cutouts: readonly CutoutElementLike[],
+    env: {
+      window?: unknown
+      document?: unknown
+      documentElement?: unknown
+      body?: unknown
+    } = {},
+  ): boolean {
+    if (!target) return false
+    if (
+      target === env.window ||
+      target === env.document ||
+      target === env.documentElement ||
+      target === env.body
+    ) {
+      return true
+    }
+    const container = target as { contains?: (node: unknown) => boolean }
+    if (typeof container.contains !== 'function') return false
+    if (anchor && (target === anchor || container.contains(anchor))) {
+      return true
+    }
+    for (const cutout of cutouts) {
+      if (cutout.isConnected !== false && (target === cutout || container.contains(cutout))) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function sameChromeCutouts(a?: number[][], b?: number[][]): boolean {
+    const aLen = a?.length ?? 0
+    const bLen = b?.length ?? 0
+    if (aLen !== bLen) return false
+    for (let i = 0; i < aLen; i++) {
+      const ar = a![i]!
+      const br = b![i]!
+      if (ar.length !== br.length) return false
+      for (let j = 0; j < ar.length; j++) {
+        if (ar[j] !== br[j]) return false
+      }
+    }
+    return true
+  }
+
+  function sameFullViewportRect(a: BrowserViewportRect | null, b: BrowserViewportRect): boolean {
+    return Boolean(
+      a &&
+      a.x === b.x &&
+      a.y === b.y &&
+      a.width === b.width &&
+      a.height === b.height &&
+      a.dpr === b.dpr &&
+      sameChromeCutouts(a.chrome, b.chrome),
+    )
+  }
+
+  export interface ViewportBoundsDispatcher {
+    push: (rect: BrowserViewportRect, visible: boolean) => void
+    markGoSynced: (rect: BrowserViewportRect | null) => void
+    invalidateDirectCache: () => void
+    dispose: () => void
+  }
+
+  export function createViewportBoundsDispatcher(options: {
+    getDirectSender: () =>
+      | ((
+          rect: { x: number; y: number; width: number; height: number; deviceScaleFactor?: number },
+          visible?: boolean,
+        ) => Promise<void> | void)
+      | undefined
+    syncGoBounds: (rect: BrowserViewportRect) => Promise<void> | void
+    goDebounceMs?: number
+  }): ViewportBoundsDispatcher {
+    const debounceMs = options.goDebounceMs ?? GO_BOUNDS_SYNC_DEBOUNCE_MS
+    let lastDirect: { x: number; y: number; width: number; height: number; visible: boolean } | null = null
+    let lastGoRect: BrowserViewportRect | null = null
+    let pendingGoRect: BrowserViewportRect | null = null
+    let goTimer: ReturnType<typeof setTimeout> | null = null
+
+    const clearGoTimer = () => {
+      if (goTimer !== null) {
+        clearTimeout(goTimer)
+        goTimer = null
+      }
+    }
+
+    return {
+      push(rect: BrowserViewportRect, visible: boolean): void {
+        const directSend = options.getDirectSender()
+        if (typeof directSend === 'function') {
+          if (
+            !lastDirect ||
+            lastDirect.x !== rect.x ||
+            lastDirect.y !== rect.y ||
+            lastDirect.width !== rect.width ||
+            lastDirect.height !== rect.height ||
+            lastDirect.visible !== visible
+          ) {
+            lastDirect = {
+              x: rect.x,
+              y: rect.y,
+              width: rect.width,
+              height: rect.height,
+              visible,
+            }
+            void directSend(
+              {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                deviceScaleFactor: rect.dpr,
+              },
+              visible,
+            )
+          }
+
+          if (sameFullViewportRect(lastGoRect, rect)) {
+            return
+          }
+          pendingGoRect = rect
+          clearGoTimer()
+          goTimer = setTimeout(() => {
+            goTimer = null
+            const next = pendingGoRect
+            pendingGoRect = null
+            if (!next || sameFullViewportRect(lastGoRect, next)) return
+            lastGoRect = next
+            void options.syncGoBounds(next)
+          }, debounceMs)
+          return
+        }
+
+        lastGoRect = rect
+        void options.syncGoBounds(rect)
+      },
+      markGoSynced(rect: BrowserViewportRect | null): void {
+        lastGoRect = rect
+      },
+      invalidateDirectCache(): void {
+        lastDirect = null
+      },
+      dispose(): void {
+        clearGoTimer()
+        pendingGoRect = null
+        lastDirect = null
+      },
+    }
+  }
+</script>
+
 <script lang="ts">
   import { Button } from '../ui'
   import { Globe, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
+  import type { BrowserViewportPreset } from '../api/browser'
   import {
     hasNativeBrowserBubblesOverlay,
     type BrowserBubblesOverlayAction,
@@ -51,6 +343,18 @@
   let resizeSettleTimer: ReturnType<typeof setTimeout> | null = null
   const activeTransitions = new Map<Element, Set<string>>()
   const observedLayoutEls = new Set<Element>()
+  let cutoutTracker: CutoutTracker | null = null
+
+  const boundsDispatcher = createViewportBoundsDispatcher({
+    getDirectSender: () => {
+      const bridge = getElectronBridge()
+      return typeof bridge?.setBrowserViewportBounds === 'function'
+        ? bridge.setBrowserViewportBounds
+        : undefined
+    },
+    syncGoBounds: (rect) => store.syncBounds(rect),
+    goDebounceMs: GO_BOUNDS_SYNC_DEBOUNCE_MS,
+  })
 
   type ClipAncestor = { el: Element; clipsX: boolean; clipsY: boolean }
   let clipCacheTarget: Element | null = null
@@ -185,7 +489,10 @@
     const cutoutRoot = typeof document !== 'undefined' && container?.isConnected ? document : container
     const chrome: number[][] = []
     if (width > 0 && height > 0) {
-      for (const el of cutoutRoot?.querySelectorAll<HTMLElement>('[data-browser-cutout], .plugin-toast') ?? []) {
+      const cutoutEls = cutoutTracker
+        ? cutoutTracker.getConnectedCutouts<HTMLElement>()
+        : (cutoutRoot?.querySelectorAll<HTMLElement>('[data-browser-cutout], .plugin-toast') ?? [])
+      for (const el of cutoutEls) {
         const box = el.getBoundingClientRect()
         if (box.width <= 0 || box.height <= 0) continue
         if (box.right <= x || box.left >= clippedRight || box.bottom <= y || box.top >= clippedBottom) continue
@@ -226,7 +533,7 @@
         }
         window.dispatchEvent(new Event('edzet:browser-bounds'))
       }
-      void store.syncBounds(rect)
+      boundsDispatcher.push(rect, store.viewportVisible)
     }
   }
 
@@ -376,8 +683,31 @@
   }
 
   onMount(() => {
+    const trackerRoot = typeof document !== 'undefined' && document.body ? document.body : container
+    if (typeof MutationObserver !== 'undefined' && trackerRoot) {
+      cutoutTracker = createCutoutTracker(() => trackerRoot)
+      cutoutTracker.syncFromRoot()
+    }
+
     const initial = measure()
+    boundsDispatcher.markGoSynced(initial)
     const detach = store.attachViewport(initial ?? undefined)
+
+    const cutoutMutationObserver = cutoutTracker && typeof MutationObserver !== 'undefined' && trackerRoot
+      ? new MutationObserver((mutations) => {
+          if (cutoutTracker?.handleMutations(mutations)) {
+            schedulePushBounds()
+          }
+        })
+      : null
+    if (cutoutMutationObserver && trackerRoot) {
+      cutoutMutationObserver.observe(trackerRoot, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-browser-cutout', 'class'],
+      })
+    }
 
     observedLayoutEls.clear()
     const observer = typeof ResizeObserver !== 'undefined'
@@ -446,9 +776,24 @@
     const onVisibilityChange = () => {
       if (!document.hidden) schedulePushBounds()
     }
+    const onWindowScroll = (event: Event) => {
+      if (!store.viewportVisible) return
+      const cutouts = cutoutTracker ? cutoutTracker.getConnectedCutouts<HTMLElement>() : []
+      if (
+        !isRelevantBrowserScrollTarget(event.target, nativeAnchor ?? container, cutouts, {
+          window,
+          document,
+          documentElement: document.documentElement,
+          body: document.body,
+        })
+      ) {
+        return
+      }
+      schedulePushBounds()
+    }
 
     window.addEventListener('resize', scheduleResizeSettle)
-    window.addEventListener('scroll', schedulePushBounds, { capture: true, passive: true })
+    window.addEventListener('scroll', onWindowScroll, { capture: true, passive: true })
     window.addEventListener('focus', schedulePushBounds)
     document.addEventListener('visibilitychange', onVisibilityChange)
     transitionHost.addEventListener('transitionrun', onLayoutTransitionRun as EventListener, true)
@@ -491,13 +836,17 @@
         clearTimeout(resizeSettleTimer)
         resizeSettleTimer = null
       }
+      boundsDispatcher.dispose()
       stopTransitionTracking()
       invalidateClipAncestors()
       observedLayoutEls.clear()
       observer?.disconnect()
       mutationObserver?.disconnect()
+      cutoutMutationObserver?.disconnect()
+      cutoutTracker?.clear()
+      cutoutTracker = null
       window.removeEventListener('resize', scheduleResizeSettle)
-      window.removeEventListener('scroll', schedulePushBounds, true)
+      window.removeEventListener('scroll', onWindowScroll, true)
       window.removeEventListener('focus', schedulePushBounds)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       transitionHost.removeEventListener('transitionrun', onLayoutTransitionRun as EventListener, true)
@@ -526,6 +875,7 @@
       store.findOpen, store.workspaceTrailOpen, store.sidePaneTrailOpen, store.commentsPanelOpen,
       store.extensionsPanelOpen, store.activeToolbarBar, store.viewportVisible, store.activeTabId,
       store.viewportPreset, activePreset, store.boundsSyncTick, nativeAnchor]
+    boundsDispatcher.invalidateDirectCache()
     schedulePushBounds()
   })
 

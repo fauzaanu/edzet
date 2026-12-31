@@ -106,6 +106,10 @@ export interface OpenBrowserExtensionOptionsResult {
 export interface DetachedElectronBridge {
   platform?: string
   setBrowserViewportPreset?: (preset: 'desktop' | 'tablet' | 'mobile') => void | Promise<unknown>
+  setBrowserViewportBounds?: (
+    rect: { x: number; y: number; width: number; height: number; deviceScaleFactor?: number },
+    visible?: boolean,
+  ) => Promise<void>
   openDetachedPanel?: (
     panelId: string,
     title?: string,

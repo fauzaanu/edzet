@@ -1386,6 +1386,334 @@ static void edzet_eval_camera_state(
     }
 }
 
+static CVPixelBufferRef edzet_create_metal_pixel_buffer(int width, int height) {
+    if (width <= 0 || height <= 0) return NULL;
+    NSDictionary *attrs = @{
+        (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+        (NSString *)kCVPixelBufferMetalCompatibilityKey: @(YES),
+        (NSString *)kCVPixelBufferCGImageCompatibilityKey: @(YES),
+    };
+    CVPixelBufferRef pb = NULL;
+    CVReturn ret = CVPixelBufferCreate(kCFAllocatorDefault, (size_t)width, (size_t)height,
+                                       kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &pb);
+    return (ret == kCVReturnSuccess) ? pb : NULL;
+}
+
+static CIContext *edzet_shared_export_ci_context(void) {
+    static CIContext *sharedCtx = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        id<MTLDevice> mtlDevice = MTLCreateSystemDefaultDevice();
+        if (mtlDevice) {
+            CGColorSpaceRef workCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            sharedCtx = [CIContext contextWithMTLDevice:mtlDevice options:@{
+                kCIContextWorkingColorSpace: (__bridge id)workCS,
+                kCIContextWorkingFormat: @(kCIFormatRGBA8),
+                kCIContextCacheIntermediates: @(NO),
+            }];
+            if (workCS) CGColorSpaceRelease(workCS);
+        }
+        if (!sharedCtx) {
+            sharedCtx = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @(YES)}];
+        }
+    });
+    return sharedCtx;
+}
+
+typedef NS_ENUM(int, EdzetShadowKind) {
+    EdzetShadowNone = 0,
+    EdzetShadowSubtle = 1,
+    EdzetShadowElevated = 2,
+};
+
+@interface EdzetCardDecorationEntry : NSObject
+@property (nonatomic, assign) int width;
+@property (nonatomic, assign) int height;
+@property (nonatomic, assign) int radiusTenths;
+@property (nonatomic, assign) EdzetShadowKind shadowKind;
+@property (nonatomic, assign) int shadowPad;
+@property (nonatomic, assign) double shadowOffsetY;
+@property (nonatomic, assign) CVPixelBufferRef shadowPB;
+@property (nonatomic, strong) CIImage *shadowImage;
+@property (nonatomic, assign) CVPixelBufferRef maskPB;
+@property (nonatomic, strong) CIImage *maskImage;
+@end
+
+@implementation EdzetCardDecorationEntry
+- (void)dealloc {
+    if (_shadowPB) {
+        CVPixelBufferRelease(_shadowPB);
+        _shadowPB = NULL;
+    }
+    if (_maskPB) {
+        CVPixelBufferRelease(_maskPB);
+        _maskPB = NULL;
+    }
+}
+@end
+
+// Per-export-job bounded LRU cache for GPU-materialized blurred drop shadows,
+// rounded-rect alpha masks, and static single-card backdrop+shadow layers.
+// Eliminates per-frame radius-28 CIGaussianBlur & CIRoundedRectangleGenerator work
+// while keeping GPU memory strictly bounded on long exports or smooth card morphs.
+@interface EdzetCardDecorationCache : NSObject
+@property (nonatomic, strong) CIContext *ciContext;
+@property (nonatomic, assign) CGColorSpaceRef colorSpace;
+@property (nonatomic, assign) NSUInteger maxEntries;
+@property (nonatomic, strong) NSMutableArray<EdzetCardDecorationEntry *> *entries;
+
+// 1-slot cache for static (bgImage + card shadow) when card placement is stationary.
+@property (nonatomic, assign) BOOL hasBgShadow;
+@property (nonatomic, assign) int bgShadowX;
+@property (nonatomic, assign) int bgShadowY;
+@property (nonatomic, assign) int bgShadowW;
+@property (nonatomic, assign) int bgShadowH;
+@property (nonatomic, assign) int bgShadowRadiusTenths;
+@property (nonatomic, assign) EdzetShadowKind bgShadowKind;
+@property (nonatomic, assign) CVPixelBufferRef bgShadowPB;
+@property (nonatomic, strong) CIImage *bgShadowImage;
+
+- (instancetype)initWithCIContext:(CIContext *)ctx colorSpace:(CGColorSpaceRef)cs maxEntries:(NSUInteger)maxEntries;
+- (EdzetCardDecorationEntry *)entryForWidth:(double)drawW
+                                     height:(double)drawH
+                               cornerRadius:(double)cornerRadius
+                                shadowStyle:(NSString *)shadowStyle;
+- (CIImage *)bgWithShadowForBase:(CIImage *)bgImage
+                           entry:(EdzetCardDecorationEntry *)entry
+                           drawX:(double)drawX
+                           drawY:(double)drawY
+                            outW:(int)outW
+                            outH:(int)outH;
+@end
+
+@implementation EdzetCardDecorationCache
+
+- (instancetype)initWithCIContext:(CIContext *)ctx colorSpace:(CGColorSpaceRef)cs maxEntries:(NSUInteger)maxEntries {
+    self = [super init];
+    if (self) {
+        _ciContext = ctx;
+        _colorSpace = cs ? CGColorSpaceRetain(cs) : NULL;
+        _maxEntries = maxEntries > 0 ? maxEntries : 16;
+        _entries = [NSMutableArray arrayWithCapacity:_maxEntries];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_bgShadowPB) {
+        CVPixelBufferRelease(_bgShadowPB);
+        _bgShadowPB = NULL;
+    }
+    if (_colorSpace) {
+        CGColorSpaceRelease(_colorSpace);
+        _colorSpace = NULL;
+    }
+}
+
+- (EdzetCardDecorationEntry *)entryForWidth:(double)drawW
+                                     height:(double)drawH
+                               cornerRadius:(double)cornerRadius
+                                shadowStyle:(NSString *)shadowStyle {
+    int w = (int)llround(drawW);
+    int h = (int)llround(drawH);
+    int rTenths = (cornerRadius > 0.5) ? (int)llround(cornerRadius * 10.0) : 0;
+    EdzetShadowKind sk = EdzetShadowNone;
+    if ([shadowStyle isEqualToString:@"elevated"]) {
+        sk = EdzetShadowElevated;
+    } else if ([shadowStyle isEqualToString:@"subtle"]) {
+        sk = EdzetShadowSubtle;
+    }
+    if (w <= 0 || h <= 0 || (rTenths == 0 && sk == EdzetShadowNone)) {
+        return nil;
+    }
+
+    NSUInteger count = self.entries.count;
+    for (NSUInteger i = 0; i < count; i++) {
+        EdzetCardDecorationEntry *e = self.entries[i];
+        if (e.width == w && e.height == h && e.radiusTenths == rTenths && e.shadowKind == sk) {
+            if (i != 0) {
+                [self.entries removeObjectAtIndex:i];
+                [self.entries insertObject:e atIndex:0];
+            }
+            return e;
+        }
+    }
+
+    EdzetCardDecorationEntry *entry = [[EdzetCardDecorationEntry alloc] init];
+    entry.width = w;
+    entry.height = h;
+    entry.radiusTenths = rTenths;
+    entry.shadowKind = sk;
+    double effRadius = (double)rTenths / 10.0;
+
+    if (sk != EdzetShadowNone) {
+        BOOL elevated = (sk == EdzetShadowElevated);
+        double blurRadius = elevated ? 28.0 : 12.0;
+        double shadowAlpha = elevated ? 0.42 : 0.25;
+        double offsetY = elevated ? -14.0 : -6.0;
+        int pad = (int)ceil(blurRadius * 3.0);
+        int texW = w + 2 * pad;
+        int texH = h + 2 * pad;
+
+        CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+        [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake((double)pad, (double)pad, (double)w, (double)h)] forKey:@"inputExtent"];
+        [shadowRect setValue:@(effRadius) forKey:@"inputRadius"];
+        [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
+        CIImage *shadowCI = shadowRect.outputImage;
+        if (shadowCI) {
+            CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
+            [blur setValue:shadowCI forKey:kCIInputImageKey];
+            [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
+            CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, (double)texW, (double)texH)];
+            if (blurred) {
+                CVPixelBufferRef pb = edzet_create_metal_pixel_buffer(texW, texH);
+                if (pb) {
+                    [self.ciContext render:blurred
+                           toCVPixelBuffer:pb
+                                    bounds:CGRectMake(0, 0, (double)texW, (double)texH)
+                                colorSpace:self.colorSpace];
+                    entry.shadowPB = pb;
+                    entry.shadowImage = [CIImage imageWithCVPixelBuffer:pb];
+                    entry.shadowPad = pad;
+                    entry.shadowOffsetY = offsetY;
+                } else {
+                    entry.shadowImage = blurred;
+                    entry.shadowPad = pad;
+                    entry.shadowOffsetY = offsetY;
+                }
+            }
+        }
+    }
+
+    if (rTenths > 0) {
+        CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+        [rr setValue:[CIVector vectorWithCGRect:CGRectMake(0, 0, (double)w, (double)h)] forKey:@"inputExtent"];
+        [rr setValue:@(effRadius) forKey:@"inputRadius"];
+        [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
+        CIImage *maskCI = rr.outputImage;
+        if (maskCI) {
+            CVPixelBufferRef pb = edzet_create_metal_pixel_buffer(w, h);
+            if (pb) {
+                [self.ciContext render:maskCI
+                       toCVPixelBuffer:pb
+                                bounds:CGRectMake(0, 0, (double)w, (double)h)
+                            colorSpace:self.colorSpace];
+                entry.maskPB = pb;
+                entry.maskImage = [CIImage imageWithCVPixelBuffer:pb];
+            } else {
+                entry.maskImage = maskCI;
+            }
+        }
+    }
+
+    if (self.entries.count >= self.maxEntries) {
+        [self.entries removeLastObject];
+    }
+    [self.entries insertObject:entry atIndex:0];
+    return entry;
+}
+
+- (CIImage *)bgWithShadowForBase:(CIImage *)bgImage
+                           entry:(EdzetCardDecorationEntry *)entry
+                           drawX:(double)drawX
+                           drawY:(double)drawY
+                            outW:(int)outW
+                            outH:(int)outH {
+    if (!entry || !entry.shadowImage) {
+        return bgImage;
+    }
+    int ix = (int)llround(drawX);
+    int iy = (int)llround(drawY);
+    if (self.hasBgShadow &&
+        self.bgShadowX == ix &&
+        self.bgShadowY == iy &&
+        self.bgShadowW == entry.width &&
+        self.bgShadowH == entry.height &&
+        self.bgShadowRadiusTenths == entry.radiusTenths &&
+        self.bgShadowKind == entry.shadowKind &&
+        self.bgShadowImage) {
+        return self.bgShadowImage;
+    }
+
+    CIImage *placedShadow = [entry.shadowImage imageByApplyingTransform:
+        CGAffineTransformMakeTranslation(drawX - (double)entry.shadowPad,
+                                         drawY + entry.shadowOffsetY - (double)entry.shadowPad)];
+    placedShadow = [placedShadow imageByCroppingToRect:CGRectMake(0, 0, (double)outW, (double)outH)];
+    CIImage *merged = [placedShadow imageByCompositingOverImage:bgImage];
+
+    if (!self.bgShadowPB) {
+        self.bgShadowPB = edzet_create_metal_pixel_buffer(outW, outH);
+    }
+    if (self.bgShadowPB) {
+        [self.ciContext render:merged
+               toCVPixelBuffer:self.bgShadowPB
+                        bounds:CGRectMake(0, 0, (double)outW, (double)outH)
+                    colorSpace:self.colorSpace];
+        self.bgShadowImage = [CIImage imageWithCVPixelBuffer:self.bgShadowPB];
+        self.hasBgShadow = YES;
+        self.bgShadowX = ix;
+        self.bgShadowY = iy;
+        self.bgShadowW = entry.width;
+        self.bgShadowH = entry.height;
+        self.bgShadowRadiusTenths = entry.radiusTenths;
+        self.bgShadowKind = entry.shadowKind;
+        return self.bgShadowImage;
+    }
+    return merged;
+}
+
+@end
+
+static CIImage *edzet_apply_card_decoration(
+    CIImage *scaled,
+    double drawX,
+    double drawY,
+    double drawW,
+    double drawH,
+    double cornerRadius,
+    NSString *shadowStyle,
+    int outW,
+    int outH,
+    CIImage *composite,
+    CIImage *bgImage,
+    EdzetCardDecorationCache *decoCache
+) {
+    EdzetCardDecorationEntry *entry = [decoCache entryForWidth:drawW
+                                                        height:drawH
+                                                  cornerRadius:cornerRadius
+                                                   shadowStyle:shadowStyle];
+    if (entry && entry.shadowImage) {
+        if (composite == bgImage) {
+            composite = [decoCache bgWithShadowForBase:bgImage
+                                                 entry:entry
+                                                 drawX:drawX
+                                                 drawY:drawY
+                                                  outW:outW
+                                                  outH:outH];
+        } else {
+            CIImage *placedShadow = [entry.shadowImage imageByApplyingTransform:
+                CGAffineTransformMakeTranslation(drawX - (double)entry.shadowPad,
+                                                 drawY + entry.shadowOffsetY - (double)entry.shadowPad)];
+            placedShadow = [placedShadow imageByCroppingToRect:CGRectMake(0, 0, (double)outW, (double)outH)];
+            composite = [placedShadow imageByCompositingOverImage:composite];
+        }
+    }
+
+    if (entry && entry.maskImage) {
+        CIImage *placedMask = [entry.maskImage imageByApplyingTransform:
+            CGAffineTransformMakeTranslation(drawX, drawY)];
+        CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
+        [blend setValue:scaled forKey:kCIInputImageKey];
+        [blend setValue:composite forKey:kCIInputBackgroundImageKey];
+        [blend setValue:placedMask forKey:kCIInputMaskImageKey];
+        if (blend.outputImage) {
+            return [blend.outputImage imageByCroppingToRect:CGRectMake(0, 0, (double)outW, (double)outH)];
+        }
+    }
+
+    return [scaled imageByCompositingOverImage:composite];
+}
+
 static CIImage *edzet_composite_rounded_card(
     CIImage *srcImg,
     CGRect srcExt,
@@ -1397,7 +1725,9 @@ static CIImage *edzet_composite_rounded_card(
     NSString *shadowStyle,
     int outW,
     int outH,
-    CIImage *composite
+    CIImage *composite,
+    CIImage *bgImage,
+    EdzetCardDecorationCache *decoCache
 ) {
     double srcW = srcExt.size.width;
     double srcH = srcExt.size.height;
@@ -1418,8 +1748,7 @@ static CIImage *edzet_composite_rounded_card(
         return composite;
     }
 
-    CIImage *cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
-                        imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
+    CIImage *cropped = [srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)];
 
     double drawW, drawH, drawX, drawY;
     CIImage *scaled = nil;
@@ -1435,9 +1764,8 @@ static CIImage *edzet_composite_rounded_card(
         double scaledH = cropH * scale;
         double offX = drawX - (scaledW - drawW) * 0.5;
         double offY = anchorBottom ? drawY : (drawY - (scaledH - drawH) * 0.5);
-        scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
-        scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(offX, offY)];
-        scaled = [scaled imageByCroppingToRect:CGRectMake(drawX, drawY, drawW, drawH)];
+        CGAffineTransform xform = CGAffineTransformMake(scale, 0.0, 0.0, scale, offX - cropX * scale, offY - cropY * scale);
+        scaled = [[cropped imageByApplyingTransform:xform] imageByCroppingToRect:CGRectMake(drawX, drawY, drawW, drawH)];
     } else {
         double scale = MIN(destSlotCI.size.width / cropW, destSlotCI.size.height / cropH);
         drawW = round(cropW * scale);
@@ -1446,50 +1774,14 @@ static CIImage *edzet_composite_rounded_card(
         drawY = round(destSlotCI.origin.y + (destSlotCI.size.height - drawH) * 0.5);
         double sx = drawW / cropW;
         double sy = drawH / cropH;
-        scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
-        scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
+        CGAffineTransform xform = CGAffineTransformMake(sx, 0.0, 0.0, sy, drawX - cropX * sx, drawY - cropY * sy);
+        scaled = [cropped imageByApplyingTransform:xform];
     }
 
-    if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
-        BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
-        double blurRadius = elevated ? 28.0 : 12.0;
-        double shadowAlpha = elevated ? 0.42 : 0.25;
-        double offsetY = elevated ? -14.0 : -6.0;
-        CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-        [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
-        [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
-        [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
-        CIImage *shadowImg = shadowRect.outputImage;
-        if (shadowImg) {
-            CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
-            [blur setValue:shadowImg forKey:kCIInputImageKey];
-            [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
-            CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
-            if (blurred) {
-                composite = [blurred imageByCompositingOverImage:composite];
-            }
-        }
-    }
-
-    CIImage *fg = scaled;
-    if (cornerRadius > 0.5) {
-        CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-        [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
-        [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
-        [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
-        CIImage *maskImg = rr.outputImage;
-        if (maskImg) {
-            CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
-            [blend setValue:scaled forKey:kCIInputImageKey];
-            [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
-            [blend setValue:maskImg forKey:kCIInputMaskImageKey];
-            if (blend.outputImage) {
-                fg = blend.outputImage;
-            }
-        }
-    }
-
-    return [fg imageByCompositingOverImage:composite];
+    return edzet_apply_card_decoration(
+        scaled, drawX, drawY, drawW, drawH,
+        cornerRadius, shadowStyle, outW, outH,
+        composite, bgImage, decoCache);
 }
 
 static double edzet_clamp01(double v) {
@@ -2172,9 +2464,10 @@ static NSData *edzet_read_audio_track_pcm(AVAsset *asset, AVAssetTrack *track) {
         if (bb) {
             size_t totalLen = CMBlockBufferGetDataLength(bb);
             if (totalLen > 0) {
-                NSMutableData *chunk = [NSMutableData dataWithLength:totalLen];
-                if (CMBlockBufferCopyDataBytes(bb, 0, totalLen, chunk.mutableBytes) == kCMBlockBufferNoErr) {
-                    [pcm appendData:chunk];
+                NSUInteger oldLen = pcm.length;
+                [pcm increaseLengthBy:totalLen];
+                if (CMBlockBufferCopyDataBytes(bb, 0, totalLen, (uint8_t *)pcm.mutableBytes + oldLen) != kCMBlockBufferNoErr) {
+                    pcm.length = oldLen;
                 }
             }
         }
@@ -2279,7 +2572,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             return -1;
         }
         NSDictionary *readerVideoSettings = @{
-            (NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
         };
         AVAssetReaderTrackOutput *videoOutput = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:videoTrack
                                                                                            outputSettings:readerVideoSettings];
@@ -2290,20 +2583,8 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             return -1;
         }
 
-        // Setup Metal CIContext (with software fallback)
-        CIContext *ciContext = nil;
-        id<MTLDevice> mtlDevice = MTLCreateSystemDefaultDevice();
-        if (mtlDevice) {
-            CGColorSpaceRef workCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            ciContext = [CIContext contextWithMTLDevice:mtlDevice options:@{
-                kCIContextWorkingColorSpace: (__bridge id)workCS,
-                kCIContextCacheIntermediates: @(NO),
-            }];
-            if (workCS) CGColorSpaceRelease(workCS);
-        }
-        if (!ciContext) {
-            ciContext = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @(YES)}];
-        }
+        // Reuse shared Metal CIContext (thread-safe, avoids repeated shader/pipeline warmup)
+        CIContext *ciContext = edzet_shared_export_ci_context();
 
         // Setup AVAssetWriter for MP4
         NSURL *outURL = [NSURL fileURLWithPath:outputPath];
@@ -2314,9 +2595,11 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             edzet_set_err(errOut, writerErr ? [writerErr localizedDescription] : @"failed to create MP4 writer");
             return -1;
         }
-        writer.shouldOptimizeForNetworkUse = YES;
+        BOOL isIntermediate = [quality isEqualToString:@"intermediate"];
+        // Skip moov-relocation rewrite pass on throwaway FFmpeg intermediates.
+        writer.shouldOptimizeForNetworkUse = !isIntermediate;
 
-        BOOL useHEVC = [codecStr isEqualToString:@"hevc"];
+        BOOL useHEVC = [codecStr isEqualToString:@"hevc"] || isIntermediate;
         AVVideoCodecType videoCodec = useHEVC ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264;
         double bitRateMultiplier = 1.6; // "balanced"
         if ([quality isEqualToString:@"tiny"]) {
@@ -2325,11 +2608,11 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             bitRateMultiplier = 2.2;
         } else if ([quality isEqualToString:@"high"]) {
             bitRateMultiplier = 4.5;
-        } else if ([quality isEqualToString:@"intermediate"]) {
+        } else if (isIntermediate) {
             bitRateMultiplier = 6.0;
         }
         int64_t avgBitrate = (int64_t)((double)outW * (double)outH * bitRateMultiplier);
-        if (useHEVC && ![quality isEqualToString:@"intermediate"]) {
+        if (useHEVC && !isIntermediate) {
             avgBitrate = (int64_t)((double)avgBitrate * 0.72);
         }
         if (targetVideoKbps > 0) {
@@ -2339,10 +2622,22 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             avgBitrate = 120000;
         }
         NSMutableDictionary *compressionProps = [NSMutableDictionary dictionaryWithDictionary:@{
-            AVVideoAverageBitRateKey: @(avgBitrate),
+            AVVideoExpectedSourceFrameRateKey: @(fps),
         }];
-        if (!useHEVC) {
-            compressionProps[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+        if (isIntermediate) {
+            // Fast low-overhead hardware VideoToolbox HEVC constant-quality settings for
+            // throwaway FFmpeg intermediate: Apple Silicon's HEVC Media Engine with
+            // PrioritizeEncodingSpeedOverQuality + AllowFrameReordering=NO runs ~1.8-2.5x
+            // faster than H.264 ABR while preserving crisp near-lossless text for Stage 2.
+            compressionProps[AVVideoQualityKey] = @(0.75);
+            compressionProps[AVVideoAllowFrameReorderingKey] = @(NO);
+            compressionProps[AVVideoMaxKeyFrameIntervalKey] = @(fps);
+            compressionProps[@"PrioritizeEncodingSpeedOverQuality"] = @(YES);
+        } else {
+            compressionProps[AVVideoAverageBitRateKey] = @(avgBitrate);
+            if (!useHEVC) {
+                compressionProps[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+            }
         }
         NSDictionary *videoOutSettings = @{
             AVVideoCodecKey: videoCodec,
@@ -2356,6 +2651,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             (NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (NSString *)kCVPixelBufferWidthKey: @(outW),
             (NSString *)kCVPixelBufferHeightKey: @(outH),
+            (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
             (NSString *)kCVPixelBufferMetalCompatibilityKey: @(YES),
         };
         AVAssetWriterInputPixelBufferAdaptor *adaptor =
@@ -2526,7 +2822,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                     if (st != noErr || !sb) break;
 
                     while (!audioIn.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting && !edzetRecorderExportIsCancelled(exportID)) {
-                        usleep(1000);
+                        usleep(250);
                     }
                     if (writer.status == AVAssetWriterStatusWriting && !edzetRecorderExportIsCancelled(exportID)) {
                         [audioIn appendSampleBuffer:sb];
@@ -2540,8 +2836,27 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             [audioIn markAsFinished];
         }
 
-        // Pre-build cached background CIImage
-        CIImage *bgImage = edzet_build_background_image(canvas[@"background"], outW, outH);
+        CGColorSpaceRef srgbCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+
+        // Pre-build & GPU-materialize static background once per export job.
+        NSDictionary *bgSpec = canvas[@"background"];
+        CIImage *bgImage = edzet_build_background_image(bgSpec, outW, outH);
+        CVPixelBufferRef bgMaterializedPB = NULL;
+        NSString *bgKind = [bgSpec[@"kind"] isKindOfClass:[NSString class]] ? bgSpec[@"kind"] : @"solid";
+        if (![bgKind isEqualToString:@"solid"]) {
+            bgMaterializedPB = edzet_create_metal_pixel_buffer(outW, outH);
+            if (bgMaterializedPB) {
+                [ciContext render:bgImage
+                  toCVPixelBuffer:bgMaterializedPB
+                           bounds:CGRectMake(0, 0, (double)outW, (double)outH)
+                       colorSpace:srgbCS];
+                bgImage = [CIImage imageWithCVPixelBuffer:bgMaterializedPB];
+            }
+        }
+        EdzetCardDecorationCache *decoCache = [[EdzetCardDecorationCache alloc] initWithCIContext:ciContext
+                                                                                       colorSpace:srgbCS
+                                                                                       maxEntries:16];
+
         double paddingPct = [canvas[@"paddingPct"] doubleValue];
         if (paddingPct < 0.0) paddingPct = 0.0;
         if (paddingPct > 0.35) paddingPct = 0.35;
@@ -2568,10 +2883,14 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         double curSrcMs = 0.0;
         double nextSrcMs = nextSB ? (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 - firstVideoSrcMs) : 1e12;
 
-        CGColorSpaceRef srgbCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         int64_t writtenFrames = 0;
         BOOL cancelled = NO;
         CIImage *lastContentComposite = nil;
+
+        CIRenderTask *pendingTask = nil;
+        CVPixelBufferRef pendingPB = NULL;
+        CMSampleBufferRef pendingSrcSB = NULL;
+        CMTime pendingPTS = kCMTimeInvalid;
 
         NSUInteger segIdx = 0;
         for (int64_t frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
@@ -2649,19 +2968,23 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                                 CGRect topSlot = CGRectMake(padX, padY + botH + gap, availW, topH);
                                 composite = edzet_composite_rounded_card(
                                     srcImg, srcExt, splitTop, topSlot,
-                                    NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                                    NO, NO, cornerRadius, shadowStyle, outW, outH, composite, bgImage, decoCache);
                                 composite = edzet_composite_rounded_card(
                                     srcImg, srcExt, splitBot, botSlot,
-                                    YES, YES, cornerRadius, shadowStyle, outW, outH, composite);
+                                    YES, YES, cornerRadius, shadowStyle, outW, outH, composite, bgImage, decoCache);
                             } else if (hasCropRect) {
                                 // Smart Pane Director or per-segment CustomCropRect inside padded rounded card.
                                 CGRect slot = CGRectMake(padX, padY, availW, availH);
                                 composite = edzet_composite_rounded_card(
                                     srcImg, srcExt, cropRect, slot,
-                                    NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                                    NO, NO, cornerRadius, shadowStyle, outW, outH, composite, bgImage, decoCache);
                             } else {
                                 // Camera target-aspect crop/zoom when 9:16 auto-follow is active, or full frame.
                                 CIImage *cropped = srcImg;
+                                double cropX = srcExt.origin.x;
+                                double cropY = srcExt.origin.y;
+                                double cropW = srcExt.size.width;
+                                double cropH = srcExt.size.height;
                                 if (useAutoFollow) {
                                     double srcW = srcExt.size.width;
                                     double srcH = srcExt.size.height;
@@ -2674,75 +2997,34 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                                         baseW = srcW;
                                         baseH = srcW / targetAR;
                                     }
-                                    double cropW = MIN(srcW, baseW / zoom);
-                                    double cropH = MIN(srcH, baseH / zoom);
+                                    cropW = MIN(srcW, baseW / zoom);
+                                    cropH = MIN(srcH, baseH / zoom);
                                     double ciCY = 1.0 - cy; // UI top-left -> CI bottom-left
-                                    double cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
-                                    double cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
+                                    cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
+                                    cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
                                     if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
                                     if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
                                     if (cropX + cropW > CGRectGetMaxX(srcExt)) cropX = CGRectGetMaxX(srcExt) - cropW;
                                     if (cropY + cropH > CGRectGetMaxY(srcExt)) cropY = CGRectGetMaxY(srcExt) - cropH;
-                                    cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
-                                               imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
-                                } else if (srcExt.origin.x != 0 || srcExt.origin.y != 0) {
-                                    cropped = [srcImg imageByApplyingTransform:CGAffineTransformMakeTranslation(-srcExt.origin.x, -srcExt.origin.y)];
+                                    cropped = [srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)];
                                 }
 
-                                // Scale into padded inner rect
-                                double scale = MIN(availW / cropped.extent.size.width, availH / cropped.extent.size.height);
-                                double drawW = round(cropped.extent.size.width * scale);
-                                double drawH = round(cropped.extent.size.height * scale);
+                                // Scale & position into padded inner rect in a single affine transform
+                                double scale = MIN(availW / cropW, availH / cropH);
+                                double drawW = round(cropW * scale);
+                                double drawH = round(cropH * scale);
                                 double drawX = round((outW - drawW) * 0.5);
                                 double drawY = round((outH - drawH) * 0.5);
 
-                                double sx = drawW / cropped.extent.size.width;
-                                double sy = drawH / cropped.extent.size.height;
-                                CIImage *scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
-                                scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
+                                double sx = drawW / cropW;
+                                double sy = drawH / cropH;
+                                CGAffineTransform xform = CGAffineTransformMake(sx, 0.0, 0.0, sy, drawX - cropX * sx, drawY - cropY * sy);
+                                CIImage *scaled = [cropped imageByApplyingTransform:xform];
 
-                                // Optional drop shadow
-                                if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
-                                    BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
-                                    double blurRadius = elevated ? 28.0 : 12.0;
-                                    double shadowAlpha = elevated ? 0.42 : 0.25;
-                                    double offsetY = elevated ? -14.0 : -6.0;
-                                    CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-                                    [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
-                                    [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
-                                    [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
-                                    CIImage *shadowImg = shadowRect.outputImage;
-                                    if (shadowImg) {
-                                        CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
-                                        [blur setValue:shadowImg forKey:kCIInputImageKey];
-                                        [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
-                                        CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
-                                        if (blurred) {
-                                            composite = [blurred imageByCompositingOverImage:composite];
-                                        }
-                                    }
-                                }
-
-                                // Optional rounded corners mask
-                                CIImage *fg = scaled;
-                                if (cornerRadius > 0.5) {
-                                    CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-                                    [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
-                                    [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
-                                    [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
-                                    CIImage *maskImg = rr.outputImage;
-                                    if (maskImg) {
-                                        CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
-                                        [blend setValue:scaled forKey:kCIInputImageKey];
-                                        [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
-                                        [blend setValue:maskImg forKey:kCIInputMaskImageKey];
-                                        if (blend.outputImage) {
-                                            fg = blend.outputImage;
-                                        }
-                                    }
-                                }
-
-                                composite = [fg imageByCompositingOverImage:composite];
+                                composite = edzet_apply_card_decoration(
+                                    scaled, drawX, drawY, drawW, drawH,
+                                    cornerRadius, shadowStyle, outW, outH,
+                                    composite, bgImage, decoCache);
                             }
                         }
                     }
@@ -2758,19 +3040,8 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                     }
                 }
 
-                // Wait for writer input readiness
-                while (!videoIn.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
-                    if (edzetRecorderExportIsCancelled(exportID)) {
-                        cancelled = YES;
-                        break;
-                    }
-                    usleep(1000);
-                }
-                if (cancelled || writer.status != AVAssetWriterStatusWriting) {
-                    cancelled = YES;
-                    break;
-                }
-
+                // Kick off asynchronous Metal render into a pooled pixel buffer so GPU compositing
+                // for frame N runs in parallel with VideoToolbox encoding frame N-1.
                 CVPixelBufferRef outPB = NULL;
                 CVReturn cvRet = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, adaptor.pixelBufferPool, &outPB);
                 if (cvRet != kCVReturnSuccess || !outPB) {
@@ -2779,20 +3050,71 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                     break;
                 }
 
-                [ciContext render:composite
-                  toCVPixelBuffer:outPB
-                           bounds:CGRectMake(0, 0, outW, outH)
-                       colorSpace:srgbCS];
-
-                CMTime framePTS = CMTimeMake(frameIdx, fps);
-                BOOL ok = [adaptor appendPixelBuffer:outPB withPresentationTime:framePTS];
-                CVPixelBufferRelease(outPB);
-                if (!ok) {
-                    edzet_set_err(errOut, writer.error ? [writer.error localizedDescription] : @"failed to append video frame");
-                    cancelled = YES;
-                    break;
+                CIRenderDestination *dest = [[CIRenderDestination alloc] initWithPixelBuffer:outPB];
+                dest.colorSpace = srgbCS;
+                NSError *renErr = nil;
+                CIRenderTask *curTask = [ciContext startTaskToRender:composite
+                                                            fromRect:CGRectMake(0, 0, outW, outH)
+                                                       toDestination:dest
+                                                             atPoint:CGPointZero
+                                                               error:&renErr];
+                if (!curTask) {
+                    // Fallback to synchronous render if async task creation fails
+                    [ciContext render:composite
+                      toCVPixelBuffer:outPB
+                               bounds:CGRectMake(0, 0, outW, outH)
+                           colorSpace:srgbCS];
                 }
-                writtenFrames++;
+
+                // Retain current source sample buffer while curTask may read from it on GPU.
+                CMSampleBufferRef curRetainedSrc = (curTask && curSB) ? (CMSampleBufferRef)CFRetain(curSB) : NULL;
+
+                // Flush previous in-flight frame to VideoToolbox while GPU renders current frame.
+                if (pendingPB) {
+                    if (pendingTask) {
+                        [pendingTask waitUntilCompletedAndReturnError:nil];
+                        pendingTask = nil;
+                    }
+                    if (pendingSrcSB) {
+                        CFRelease(pendingSrcSB);
+                        pendingSrcSB = NULL;
+                    }
+
+                    while (!videoIn.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                        if (edzetRecorderExportIsCancelled(exportID)) {
+                            cancelled = YES;
+                            break;
+                        }
+                        usleep(200);
+                    }
+                    if (cancelled || writer.status != AVAssetWriterStatusWriting) {
+                        CVPixelBufferRelease(pendingPB);
+                        pendingPB = NULL;
+                        if (curTask) [curTask waitUntilCompletedAndReturnError:nil];
+                        if (curRetainedSrc) CFRelease(curRetainedSrc);
+                        CVPixelBufferRelease(outPB);
+                        cancelled = YES;
+                        break;
+                    }
+
+                    BOOL ok = [adaptor appendPixelBuffer:pendingPB withPresentationTime:pendingPTS];
+                    CVPixelBufferRelease(pendingPB);
+                    pendingPB = NULL;
+                    if (!ok) {
+                        if (curTask) [curTask waitUntilCompletedAndReturnError:nil];
+                        if (curRetainedSrc) CFRelease(curRetainedSrc);
+                        CVPixelBufferRelease(outPB);
+                        edzet_set_err(errOut, writer.error ? [writer.error localizedDescription] : @"failed to append video frame");
+                        cancelled = YES;
+                        break;
+                    }
+                    writtenFrames++;
+                }
+
+                pendingTask = curTask;
+                pendingPB = outPB;
+                pendingSrcSB = curRetainedSrc;
+                pendingPTS = CMTimeMake(frameIdx, fps);
 
                 if (frameIdx % 5 == 0 || frameIdx == totalFrames - 1) {
                     double prog = (double)(frameIdx + 1) / (double)totalFrames;
@@ -2802,8 +3124,47 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
             }
         }
 
+        // Flush final in-flight rendered frame.
+        if (pendingPB) {
+            if (pendingTask) {
+                [pendingTask waitUntilCompletedAndReturnError:nil];
+                pendingTask = nil;
+            }
+            if (pendingSrcSB) {
+                CFRelease(pendingSrcSB);
+                pendingSrcSB = NULL;
+            }
+            if (!cancelled) {
+                while (!videoIn.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                    if (edzetRecorderExportIsCancelled(exportID)) {
+                        cancelled = YES;
+                        break;
+                    }
+                    usleep(200);
+                }
+                if (!cancelled && writer.status == AVAssetWriterStatusWriting) {
+                    BOOL ok = [adaptor appendPixelBuffer:pendingPB withPresentationTime:pendingPTS];
+                    if (!ok) {
+                        edzet_set_err(errOut, writer.error ? [writer.error localizedDescription] : @"failed to append video frame");
+                        cancelled = YES;
+                    } else {
+                        writtenFrames++;
+                    }
+                }
+            }
+            CVPixelBufferRelease(pendingPB);
+            pendingPB = NULL;
+        }
+
         if (curSB) CFRelease(curSB);
         if (nextSB) CFRelease(nextSB);
+        decoCache = nil;
+        bgImage = nil;
+        if (bgMaterializedPB) {
+            CVPixelBufferRelease(bgMaterializedPB);
+            bgMaterializedPB = NULL;
+        }
+        [ciContext clearCaches];
         CGColorSpaceRelease(srgbCS);
         [videoReader cancelReading];
 

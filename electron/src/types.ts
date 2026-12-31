@@ -288,6 +288,7 @@ export interface BrowserExtensionRecord {
   allowAiChat: boolean;
   defaultPopup?: string;
   sidePanelPath?: string;
+  sidePanelHydrated?: boolean;
   optionsPage?: string;
   installedAt: string;
 }

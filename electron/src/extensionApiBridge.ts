@@ -117,6 +117,39 @@ export interface ChromeContextMenuItem {
   targetUrlPatterns?: string[];
 }
 
+export interface CompiledPatternHostMatcher {
+  readonly kind: 'pattern';
+  readonly scheme: string;
+  readonly hostKind: 'any' | 'exact' | 'subdomain';
+  readonly host: string;
+  readonly dotSuffix: string;
+  readonly pathKind: 'any' | 'exact' | 'prefix' | 'regex';
+  readonly pathValue: string;
+  readonly pathRegex?: RegExp;
+}
+
+export interface CompiledLiteralHostMatcher {
+  readonly kind: 'literal';
+  readonly literal: string;
+}
+
+export type CompiledHostMatcher = CompiledPatternHostMatcher | CompiledLiteralHostMatcher;
+
+export interface CompiledHostPermissions {
+  // True when <all_urls> or *://*/* grants unrestricted HTTP/HTTPS access (O(1) cookie fast path).
+  readonly hasAllUrls: boolean;
+  // True specifically when <all_urls> is present (also matches file/ftp/chrome-extension URLs).
+  readonly hasLiteralAllUrls: boolean;
+  readonly matchers: readonly CompiledHostMatcher[];
+}
+
+export interface ExtensionPermissionsSnapshotLike {
+  readonly permissions: readonly string[];
+  readonly hostPermissions: readonly string[];
+  readonly permissionSet?: ReadonlySet<string>;
+  readonly compiledHostMatcher?: CompiledHostPermissions;
+}
+
 export interface ChromeExtensionApiBridgeHost {
   listManagedTabs: () => ChromeTabDescriptor[];
   getHostWindowDescriptor: () => ChromeWindowDescriptor;
@@ -131,10 +164,10 @@ export interface ChromeExtensionApiBridgeHost {
   openSidePanelOrPopup?: (extensionId: string, path?: string) => Promise<void>;
   getExtensionCommands?: (
     extensionRuntimeId: string,
-  ) => Array<{ name: string; description: string; shortcut: string }>;
+  ) => ReadonlyArray<{ name: string; description: string; shortcut: string }>;
   getExtensionPermissions?: (
     extensionRuntimeId: string,
-  ) => { permissions: string[]; hostPermissions: string[] };
+  ) => ExtensionPermissionsSnapshotLike;
   getExtensionSidePanelDefaultPath?: (extensionRuntimeId: string) => string | undefined;
   getSessionForExtension?: (extensionRuntimeId: string) => Session | null;
   isAllowedExtensionUrl: (rawUrl: string) => boolean;
@@ -151,6 +184,253 @@ export interface ExtensionApiCallerContext {
 
 const PRELOAD_REGISTERED_SESSIONS = new WeakSet<Session>();
 const REGISTERED_WORKERS = new WeakSet<ServiceWorkerMain>();
+const MATCH_PATTERN_RE = /^(\*|https?|file|ftp|chrome-extension):\/\/([^/]*)(\/.*)$/i;
+const ALL_URLS_SCHEME_RE = /^(https?|file|ftp|chrome-extension):\/\//i;
+const HTTP_HTTPS_SCHEME_RE = /^https?:\/\//i;
+
+const EMPTY_COMPILED_HOST_PERMISSIONS: CompiledHostPermissions = Object.freeze({
+  hasAllUrls: false,
+  hasLiteralAllUrls: false,
+  matchers: Object.freeze([]),
+});
+
+/**
+ * Pre-compiles Chrome MV3 `host_permissions` match patterns once so hot-path
+ * cookie and URL permission checks run with zero per-cookie `new URL()` or
+ * `new RegExp()` allocations.
+ */
+export function compileHostPermissions(
+  hostPermissions: readonly string[],
+): CompiledHostPermissions {
+  if (!Array.isArray(hostPermissions) || hostPermissions.length === 0) {
+    return EMPTY_COMPILED_HOST_PERMISSIONS;
+  }
+
+  let hasAllUrls = false;
+  let hasLiteralAllUrls = false;
+  const matchers: CompiledHostMatcher[] = [];
+
+  for (let i = 0; i < hostPermissions.length; i++) {
+    const pat = String(hostPermissions[i] ?? '').trim();
+    if (!pat) continue;
+    if (pat === '<all_urls>') {
+      hasAllUrls = true;
+      hasLiteralAllUrls = true;
+      continue;
+    }
+
+    const match = MATCH_PATTERN_RE.exec(pat);
+    if (!match) {
+      matchers.push(Object.freeze({ kind: 'literal' as const, literal: pat }));
+      continue;
+    }
+
+    const scheme = match[1].toLowerCase();
+    const rawHost = match[2].toLowerCase();
+    const rawPath = match[3];
+
+    let hostKind: 'any' | 'exact' | 'subdomain';
+    let host = '';
+    let dotSuffix = '';
+    if (rawHost === '*') {
+      hostKind = 'any';
+    } else if (rawHost.startsWith('*.')) {
+      const suffix = rawHost.slice(2);
+      if (!suffix) {
+        // Invalid wildcard host "*." without a domain suffix.
+        continue;
+      }
+      hostKind = 'subdomain';
+      host = suffix;
+      dotSuffix = `.${suffix}`;
+    } else {
+      hostKind = 'exact';
+      host = rawHost;
+    }
+
+    let pathKind: 'any' | 'exact' | 'prefix' | 'regex';
+    let pathValue = '';
+    let pathRegex: RegExp | undefined;
+    const firstStar = rawPath.indexOf('*');
+    if (rawPath === '/*') {
+      pathKind = 'any';
+    } else if (firstStar === -1) {
+      pathKind = 'exact';
+      pathValue = rawPath;
+    } else if (firstStar === rawPath.length - 1) {
+      pathKind = 'prefix';
+      pathValue = rawPath.slice(0, -1);
+    } else {
+      pathKind = 'regex';
+      const escapedPath = rawPath
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*');
+      pathRegex = new RegExp(`^${escapedPath}$`);
+    }
+
+    if (scheme === '*' && hostKind === 'any' && pathKind === 'any') {
+      hasAllUrls = true;
+    }
+
+    matchers.push(
+      Object.freeze({
+        kind: 'pattern' as const,
+        scheme,
+        hostKind,
+        host,
+        dotSuffix,
+        pathKind,
+        pathValue,
+        ...(pathRegex ? { pathRegex } : {}),
+      }),
+    );
+  }
+
+  return Object.freeze({
+    hasAllUrls,
+    hasLiteralAllUrls,
+    matchers: Object.freeze(matchers),
+  });
+}
+
+function matchesCompiledPath(m: CompiledPatternHostMatcher, candidatePath: string): boolean {
+  switch (m.pathKind) {
+    case 'any':
+      return candidatePath.charCodeAt(0) === 47; // '/'
+    case 'prefix':
+      return candidatePath.startsWith(m.pathValue);
+    case 'exact':
+      return candidatePath === m.pathValue;
+    case 'regex':
+      return m.pathRegex ? m.pathRegex.test(candidatePath) : false;
+  }
+}
+
+function normalizeCookieDomain(domain: string): string {
+  const trimmed = String(domain ?? '').trim().toLowerCase();
+  return trimmed.charCodeAt(0) === 46 ? trimmed.slice(1) : trimmed; // strip leading '.'
+}
+
+/**
+ * Matches a cookie `{ domain, path, secure }` directly against pre-compiled
+ * host permissions with zero `new URL()` and zero `new RegExp()` allocations.
+ *
+ * Chrome MV3 cookie security semantics:
+ * - `secure: true` cookies are only accessible via `https://`, `*://`, or `<all_urls>`.
+ * - `secure: false` cookies are accessible via `http://`, `https://`, `*://`, or `<all_urls>`.
+ * - Leading-dot cookie domains (`.facebook.com`) match `facebook.com` and `*.facebook.com`.
+ */
+export function cookieMatchesCompiledHostPermissions(
+  domain: string,
+  cookiePath: string,
+  secure: boolean,
+  compiled: CompiledHostPermissions,
+): boolean {
+  if (!compiled) return false;
+  const cleanHost = normalizeCookieDomain(domain);
+  if (!cleanHost) return false;
+
+  if (compiled.hasAllUrls) {
+    return true;
+  }
+
+  const matchers = compiled.matchers;
+  if (matchers.length === 0) {
+    return false;
+  }
+
+  const normalizedPath = cookiePath && cookiePath.charCodeAt(0) === 47 ? cookiePath : '/';
+
+  for (let i = 0; i < matchers.length; i++) {
+    const m = matchers[i];
+    if (m.kind !== 'pattern') continue;
+
+    if (secure) {
+      if (m.scheme !== 'https' && m.scheme !== '*') continue;
+    } else {
+      if (m.scheme !== 'http' && m.scheme !== 'https' && m.scheme !== '*') continue;
+    }
+
+    if (m.hostKind === 'exact') {
+      if (cleanHost !== m.host) continue;
+    } else if (m.hostKind === 'subdomain') {
+      if (cleanHost !== m.host && !cleanHost.endsWith(m.dotSuffix)) continue;
+    }
+
+    if (matchesCompiledPath(m, normalizedPath)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Matches an explicit URL (e.g. for `cookies.get`/`set`/`remove`) against
+ * pre-compiled host permissions.
+ */
+export function urlMatchesCompiledHostPermissions(
+  rawUrl: string,
+  compiled: CompiledHostPermissions,
+): boolean {
+  const url = String(rawUrl ?? '').trim();
+  if (!url || !compiled) return false;
+  if (compiled.hasLiteralAllUrls) {
+    return ALL_URLS_SCHEME_RE.test(url);
+  }
+  if (compiled.hasAllUrls && HTTP_HTTPS_SCHEME_RE.test(url)) {
+    return true;
+  }
+  const matchers = compiled.matchers;
+  if (matchers.length === 0) {
+    return false;
+  }
+
+  let parsedAttempted = false;
+  let parsedOk = false;
+  let urlScheme = '';
+  let urlHost = '';
+  let urlPath = '';
+
+  for (let i = 0; i < matchers.length; i++) {
+    const m = matchers[i];
+    if (m.kind === 'literal') {
+      if (m.literal === url) return true;
+      continue;
+    }
+    if (!parsedAttempted) {
+      parsedAttempted = true;
+      try {
+        const parsed = new URL(url);
+        urlScheme = parsed.protocol.slice(0, -1).toLowerCase();
+        urlHost = parsed.hostname.toLowerCase();
+        urlPath = `${parsed.pathname}${parsed.search}`;
+        parsedOk = true;
+      } catch {
+        parsedOk = false;
+      }
+    }
+    if (!parsedOk) continue;
+
+    if (m.scheme === '*') {
+      if (urlScheme !== 'http' && urlScheme !== 'https') continue;
+    } else if (m.scheme !== urlScheme) {
+      continue;
+    }
+
+    if (m.hostKind === 'exact') {
+      if (urlHost !== m.host) continue;
+    } else if (m.hostKind === 'subdomain') {
+      if (urlHost !== m.host && !urlHost.endsWith(m.dotSuffix)) continue;
+    }
+
+    if (matchesCompiledPath(m, urlPath)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /**
  * Matches a Chrome extension match pattern (e.g. "https://*.example.com/*", "<all_urls>")
@@ -201,16 +481,27 @@ export function matchesChromeUrlPattern(pattern: string, rawUrl: string): boolea
   return new RegExp(`^${escapedPath}$`).test(urlPath);
 }
 
+const CHROME_EXT_SCHEME_PREFIX = 'chrome-extension://';
+const CHROME_EXT_HOST_RE = /^[a-z0-9.-]+$/;
+
 export function extractExtensionIdFromUrl(rawUrl: string): string {
-  try {
-    const parsed = new URL(String(rawUrl ?? '').trim());
-    if (parsed.protocol.toLowerCase() !== 'chrome-extension:') {
-      return '';
-    }
-    return parsed.hostname.toLowerCase();
-  } catch {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (trimmed.length <= CHROME_EXT_SCHEME_PREFIX.length) {
     return '';
   }
+  if (trimmed.slice(0, CHROME_EXT_SCHEME_PREFIX.length).toLowerCase() !== CHROME_EXT_SCHEME_PREFIX) {
+    return '';
+  }
+  let end = trimmed.length;
+  for (let i = CHROME_EXT_SCHEME_PREFIX.length; i < trimmed.length; i++) {
+    const ch = trimmed.charCodeAt(i);
+    if (ch === 47 || ch === 63 || ch === 35 || ch === 58) {
+      end = i;
+      break;
+    }
+  }
+  const host = trimmed.slice(CHROME_EXT_SCHEME_PREFIX.length, end).toLowerCase();
+  return host && CHROME_EXT_HOST_RE.test(host) ? host : '';
 }
 
 /**
@@ -233,6 +524,10 @@ export class ChromeExtensionApiBridge {
   private readonly sessionStorageByExt = new Map<string, Map<string, unknown>>();
   private readonly tabGroups = new Map<number, ChromeTabGroupDescriptor>();
   private readonly tabIdToGroupId = new Map<number, number>();
+  private readonly compiledHostPermissionsCache = new WeakMap<
+    readonly string[],
+    CompiledHostPermissions
+  >();
   private readonly cookieSessionCleanup: Array<() => void> = [];
   private nextTabGroupId = 1;
   private ipcMainRegistered = false;
@@ -383,15 +678,22 @@ export class ChromeExtensionApiBridge {
         removed: boolean,
       ) => {
         if (!this.host.isManagedBrowserSession(ses)) return;
-        const chromeCookie = toChromeCookieDescriptor(cookie);
-        const changeInfo = {
-          removed: Boolean(removed),
-          cookie: chromeCookie,
-          cause: mapElectronCookieCause(cause),
-        };
         const candidateExtIds = this.collectActiveExtensionIds();
+        if (candidateExtIds.size === 0) return;
+        const rawDomain = String(cookie.domain ?? '');
+        const rawPath = String(cookie.path ?? '/');
+        const isSecure = Boolean(cookie.secure);
+        let changeInfo: { removed: boolean; cookie: ChromeCookieDescriptor; cause: string } | null =
+          null;
         for (const extId of candidateExtIds) {
-          if (this.canExtensionAccessCookie(extId, chromeCookie.domain, chromeCookie.path)) {
+          if (this.canExtensionAccessCookie(extId, rawDomain, rawPath, isSecure)) {
+            if (!changeInfo) {
+              changeInfo = {
+                removed: Boolean(removed),
+                cookie: toChromeCookieDescriptor(cookie),
+                cause: mapElectronCookieCause(cause),
+              };
+            }
             this.broadcastEvent('cookies.onChanged', [changeInfo], extId);
           }
         }
@@ -1340,27 +1642,59 @@ export class ChromeExtensionApiBridge {
   // chrome.cookies (strictly scoped to caller's isolated persist:edzet-* session)
   // -------------------------------------------------------------------------
 
+  private resolveCompiledHostPermissions(
+    perms: ExtensionPermissionsSnapshotLike,
+  ): CompiledHostPermissions {
+    if (perms.compiledHostMatcher) {
+      return perms.compiledHostMatcher;
+    }
+    const hostPerms = perms.hostPermissions;
+    if (!Array.isArray(hostPerms) || hostPerms.length === 0) {
+      return EMPTY_COMPILED_HOST_PERMISSIONS;
+    }
+    const cached = this.compiledHostPermissionsCache.get(hostPerms);
+    if (cached) {
+      return cached;
+    }
+    const compiled = compileHostPermissions(hostPerms);
+    this.compiledHostPermissionsCache.set(hostPerms, compiled);
+    return compiled;
+  }
+
   private requireCookiesSession(
     extId: string,
     caller: ExtensionApiCallerContext,
-  ): { ses: Session; hostPermissions: string[] } {
+  ): { ses: Session; compiledHostPermissions: CompiledHostPermissions } {
     const perms = this.host.getExtensionPermissions?.(extId);
-    if (!perms || !perms.permissions.includes('cookies')) {
+    if (!hasCookiesPermission(perms)) {
       throw new Error('Extension does not have the "cookies" permission.');
     }
     const ses = caller.session ?? this.host.getSessionForExtension?.(extId) ?? null;
     if (!ses || !this.host.isManagedBrowserSession(ses)) {
       throw new Error('Cookies API is only available on isolated Edzet browser sessions.');
     }
-    return { ses, hostPermissions: perms.hostPermissions };
+    return {
+      ses,
+      compiledHostPermissions: this.resolveCompiledHostPermissions(perms!),
+    };
   }
 
-  private canExtensionAccessCookie(extId: string, domain: string, cookiePath: string): boolean {
+  private canExtensionAccessCookie(
+    extId: string,
+    domain: string,
+    cookiePath: string,
+    secure = false,
+  ): boolean {
     const perms = this.host.getExtensionPermissions?.(extId);
-    if (!perms || !perms.permissions.includes('cookies')) {
+    if (!hasCookiesPermission(perms)) {
       return false;
     }
-    return cookieMatchesHostPermissions(domain, cookiePath, perms.hostPermissions);
+    return cookieMatchesCompiledHostPermissions(
+      domain,
+      cookiePath,
+      secure,
+      this.resolveCompiledHostPermissions(perms!),
+    );
   }
 
   private collectActiveExtensionIds(): Set<string> {
@@ -1386,13 +1720,13 @@ export class ChromeExtensionApiBridge {
     params: Record<string, unknown>,
     caller: ExtensionApiCallerContext,
   ): Promise<ChromeCookieDescriptor | null> {
-    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const { ses, compiledHostPermissions } = this.requireCookiesSession(extId, caller);
     const url = typeof params.url === 'string' ? params.url.trim() : '';
     const name = typeof params.name === 'string' ? params.name : '';
     if (!url || !name) {
       throw new Error('cookies.get requires url and name.');
     }
-    if (!urlMatchesHostPermissions(url, hostPermissions)) {
+    if (!urlMatchesCompiledHostPermissions(url, compiledHostPermissions)) {
       throw new Error(`No host permissions for cookies at URL: ${url}`);
     }
     if (typeof params.storeId === 'string' && params.storeId && params.storeId !== '0') {
@@ -1410,12 +1744,12 @@ export class ChromeExtensionApiBridge {
     params: Record<string, unknown>,
     caller: ExtensionApiCallerContext,
   ): Promise<ChromeCookieDescriptor[]> {
-    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const { ses, compiledHostPermissions } = this.requireCookiesSession(extId, caller);
     if (typeof params.storeId === 'string' && params.storeId && params.storeId !== '0') {
       return [];
     }
     const url = typeof params.url === 'string' ? params.url.trim() : '';
-    if (url && !urlMatchesHostPermissions(url, hostPermissions)) {
+    if (url && !urlMatchesCompiledHostPermissions(url, compiledHostPermissions)) {
       return [];
     }
 
@@ -1430,18 +1764,35 @@ export class ChromeExtensionApiBridge {
 
     const rawCookies = await ses.cookies.get(filter);
     const domainFilter =
-      typeof params.domain === 'string' ? params.domain.trim().toLowerCase().replace(/^\./, '') : '';
+      typeof params.domain === 'string' ? normalizeCookieDomain(params.domain) : '';
+    const dotDomainFilter = domainFilter ? `.${domainFilter}` : '';
 
     const out: ChromeCookieDescriptor[] = [];
-    for (const c of rawCookies) {
-      const desc = toChromeCookieDescriptor(c);
-      if (domainFilter && !chromeCookieDomainMatches(desc.domain, domainFilter)) {
+    for (let i = 0; i < rawCookies.length; i++) {
+      const c = rawCookies[i];
+      const rawDomain = String(c.domain ?? '');
+      if (domainFilter) {
+        const cleanCookie = normalizeCookieDomain(rawDomain);
+        if (
+          !cleanCookie ||
+          (cleanCookie !== domainFilter && !cleanCookie.endsWith(dotDomainFilter))
+        ) {
+          continue;
+        }
+      }
+      const rawPath = String(c.path ?? '/');
+      const isSecure = Boolean(c.secure);
+      if (
+        !cookieMatchesCompiledHostPermissions(
+          rawDomain,
+          rawPath,
+          isSecure,
+          compiledHostPermissions,
+        )
+      ) {
         continue;
       }
-      if (!cookieMatchesHostPermissions(desc.domain, desc.path, hostPermissions)) {
-        continue;
-      }
-      out.push(desc);
+      out.push(toChromeCookieDescriptor(c));
     }
     return out;
   }
@@ -1451,12 +1802,12 @@ export class ChromeExtensionApiBridge {
     params: Record<string, unknown>,
     caller: ExtensionApiCallerContext,
   ): Promise<ChromeCookieDescriptor | null> {
-    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const { ses, compiledHostPermissions } = this.requireCookiesSession(extId, caller);
     const url = typeof params.url === 'string' ? params.url.trim() : '';
     if (!url) {
       throw new Error('cookies.set requires url.');
     }
-    if (!urlMatchesHostPermissions(url, hostPermissions)) {
+    if (!urlMatchesCompiledHostPermissions(url, compiledHostPermissions)) {
       throw new Error(`No host permissions for cookies at URL: ${url}`);
     }
     const name = typeof params.name === 'string' ? params.name : '';
@@ -1485,13 +1836,13 @@ export class ChromeExtensionApiBridge {
     params: Record<string, unknown>,
     caller: ExtensionApiCallerContext,
   ): Promise<{ url: string; name: string; storeId: string } | null> {
-    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const { ses, compiledHostPermissions } = this.requireCookiesSession(extId, caller);
     const url = typeof params.url === 'string' ? params.url.trim() : '';
     const name = typeof params.name === 'string' ? params.name : '';
     if (!url || !name) {
       throw new Error('cookies.remove requires url and name.');
     }
-    if (!urlMatchesHostPermissions(url, hostPermissions)) {
+    if (!urlMatchesCompiledHostPermissions(url, compiledHostPermissions)) {
       throw new Error(`No host permissions for cookies at URL: ${url}`);
     }
     if (typeof params.storeId === 'string' && params.storeId && params.storeId !== '0') {
@@ -1509,7 +1860,7 @@ export class ChromeExtensionApiBridge {
     extId: string,
   ): Array<{ id: string; tabIds: number[] }> {
     const perms = this.host.getExtensionPermissions?.(extId);
-    if (!perms || !perms.permissions.includes('cookies')) {
+    if (!hasCookiesPermission(perms)) {
       throw new Error('Extension does not have the "cookies" permission.');
     }
     return [
@@ -1649,36 +2000,19 @@ export class ChromeExtensionApiBridge {
   }
 }
 
+function hasCookiesPermission(perms: ExtensionPermissionsSnapshotLike | undefined): boolean {
+  if (!perms) return false;
+  if (perms.permissionSet) {
+    return perms.permissionSet.has('cookies');
+  }
+  return Array.isArray(perms.permissions) && perms.permissions.includes('cookies');
+}
+
 export function chromeCookieDomainMatches(cookieDomain: string, filterDomain: string): boolean {
-  const cleanCookie = String(cookieDomain ?? '').trim().toLowerCase().replace(/^\./, '');
-  const cleanFilter = String(filterDomain ?? '').trim().toLowerCase().replace(/^\./, '');
+  const cleanCookie = normalizeCookieDomain(cookieDomain);
+  const cleanFilter = normalizeCookieDomain(filterDomain);
   if (!cleanCookie || !cleanFilter) return false;
   return cleanCookie === cleanFilter || cleanCookie.endsWith(`.${cleanFilter}`);
-}
-
-function urlMatchesHostPermissions(url: string, hostPermissions: string[]): boolean {
-  if (!url || !Array.isArray(hostPermissions) || hostPermissions.length === 0) {
-    return false;
-  }
-  return hostPermissions.some((pat) => matchesChromeUrlPattern(pat, url));
-}
-
-function cookieMatchesHostPermissions(
-  domain: string,
-  cookiePath: string,
-  hostPermissions: string[],
-): boolean {
-  if (!Array.isArray(hostPermissions) || hostPermissions.length === 0) {
-    return false;
-  }
-  const cleanHost = String(domain ?? '').trim().toLowerCase().replace(/^\./, '');
-  if (!cleanHost) return false;
-  const normalizedPath = cookiePath && cookiePath.startsWith('/') ? cookiePath : '/';
-  const httpsUrl = `https://${cleanHost}${normalizedPath}`;
-  const httpUrl = `http://${cleanHost}${normalizedPath}`;
-  return hostPermissions.some(
-    (pat) => matchesChromeUrlPattern(pat, httpsUrl) || matchesChromeUrlPattern(pat, httpUrl),
-  );
 }
 
 function toChromeCookieDescriptor(cookie: Electron.Cookie): ChromeCookieDescriptor {

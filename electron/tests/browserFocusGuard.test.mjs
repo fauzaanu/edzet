@@ -759,3 +759,115 @@ test('headless test mode never invokes native focus restoration calls', async ()
     manager.shutdownAll();
   }
 });
+
+test('20 rapid CDP Input.dispatchKeyEvent commands lease focus with 1 acquire + 1 delayed restore instead of 40 OS focus bounces', async () => {
+  const coordinator = createFocusCoordinator();
+  const mainWin = createFakeHostWindow(1, coordinator, { focused: true });
+  const bridge = new FakeBridge();
+  const sessions = new Map();
+  const tabFactory = createFakeTabFactory(coordinator);
+  let clock = 20_000;
+
+  const manager = new BrowserTabManager({
+    bridge,
+    getMainWindow: () => mainWin,
+    originPolicy: new OriginPolicy(),
+    isHeadlessTest: false,
+    cdpFocusLeaseIdleMs: 60,
+    createWebContentsView: tabFactory.createWebContentsView,
+    getSessionFromPartition: (partition) => {
+      if (!sessions.has(partition)) sessions.set(partition, createFakeSession());
+      return sessions.get(partition);
+    },
+    now: () => clock,
+  });
+  manager.registerHandlers();
+  manager.attachMainWindow(mainWin);
+
+  try {
+    await bridge.invoke('browser.openTab', {
+      tabId: 'tab-typing',
+      url: 'https://example.com',
+      visible: true,
+      bounds: { x: 400, y: 60, width: 600, height: 700 },
+    });
+    const view = tabFactory.createdViews[0];
+    const wc = view.webContents;
+    const cdpMethods = [];
+    wc.setCdpCommandHandler(async (method, params) => {
+      cdpMethods.push({ method, params });
+      return {};
+    });
+
+    assert.equal(mainWin.webContents.isFocused(), true);
+    const hostFocusBefore = mainWin.stats().hostFocusCalls;
+    const tabFocusBefore = view.stats().tabFocusCalls;
+
+    // Dispatch 20 rapid key events (typing a 20-char burst including keyUp pairs).
+    for (let i = 0; i < 20; i += 1) {
+      await bridge.invoke('browser.cdpSendCommand', {
+        tabId: 'tab-typing',
+        method: 'Input.dispatchKeyEvent',
+        params: { type: 'keyDown', key: 'a', text: 'a' },
+      });
+      await bridge.invoke('browser.cdpSendCommand', {
+        tabId: 'tab-typing',
+        method: 'Input.dispatchKeyEvent',
+        params: { type: 'keyUp', key: 'a' },
+      });
+    }
+
+    // Only 1 tab focus acquire and 0 premature host bounces during the burst!
+    assert.equal(
+      view.stats().tabFocusCalls - tabFocusBefore,
+      1,
+      '20 rapid CDP Input.dispatchKeyEvent commands must acquire tab focus once, not 20 times',
+    );
+    assert.equal(
+      mainWin.stats().hostFocusCalls - hostFocusBefore,
+      0,
+      'host Chat focus must not bounce mid-typing burst',
+    );
+    assert.ok(
+      cdpMethods.some(
+        (m) => m.method === 'Emulation.setFocusEmulationEnabled' && m.params?.enabled === true,
+      ),
+      'Emulation.setFocusEmulationEnabled(true) must remain active during CDP session',
+    );
+
+    // Wait for the short idle lease timer to expire -> exactly 1 delayed restore to Chat!
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    await flushImmediate();
+    assert.equal(mainWin.webContents.isFocused(), true, 'host Chat focus must be restored after idle lease expires');
+    assert.equal(wc.isFocused(), false);
+    assert.equal(
+      mainWin.stats().hostFocusCalls - hostFocusBefore,
+      1,
+      'expected exactly 1 delayed host focus restore after typing burst',
+    );
+
+    // Immediate restore on CDP detach during an active lease!
+    await bridge.invoke('browser.cdpSendCommand', {
+      tabId: 'tab-typing',
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'keyDown', key: 'b', text: 'b' },
+    });
+    assert.equal(wc.isFocused(), true, 'lease active immediately after keyDown');
+    await bridge.invoke('browser.cdpDetach', { tabId: 'tab-typing' });
+    assert.equal(mainWin.webContents.isFocused(), true, 'cdpDetach must immediately restore host Chat focus');
+    assert.equal(wc.isFocused(), false);
+
+    // Immediate restore on user pointer interaction in Chat during an active lease!
+    await bridge.invoke('browser.cdpSendCommand', {
+      tabId: 'tab-typing',
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'keyDown', key: 'c', text: 'c' },
+    });
+    assert.equal(wc.isFocused(), true, 'lease active immediately after keyDown');
+    mainWin.webContents.emit('before-mouse-event', {}, { type: 'mouseDown', button: 'left', x: 50, y: 780 });
+    assert.equal(mainWin.webContents.isFocused(), true, 'user pointer click in Chat must immediately revoke CDP lease and restore host focus');
+    assert.equal(wc.isFocused(), false);
+  } finally {
+    manager.shutdownAll();
+  }
+});

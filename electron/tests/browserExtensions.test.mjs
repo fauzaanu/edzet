@@ -24,8 +24,12 @@ const {
 const { BrowserTabManager } = require('../dist/browserTabs.js');
 const {
   ChromeExtensionApiBridge,
+  compileHostPermissions,
+  cookieMatchesCompiledHostPermissions,
   matchesChromeUrlPattern,
+  urlMatchesCompiledHostPermissions,
 } = require('../dist/extensionApiBridge.js');
+const cjsFs = require('fs');
 const {
   installChromeExtensionApiBridgeInMainWorld,
 } = require('../dist/extensionApiPreload.js');
@@ -2587,4 +2591,685 @@ test('handleCdpSendCommand enables focus emulation and focuses visible extension
   } finally {
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 8. Issue #173 Optimizations (#1 Permission/Command Cache, #3 Startup Hydration,
+//    #4 Pre-Compiled Host Matchers)
+// ---------------------------------------------------------------------------
+
+function spyFsCalls() {
+  const origReadFileSync = cjsFs.readFileSync;
+  const origExistsSync = cjsFs.existsSync;
+  const origLstatSync = cjsFs.lstatSync;
+  const reads = [];
+  const exists = [];
+  const lstats = [];
+
+  cjsFs.readFileSync = function (...args) {
+    reads.push(String(args[0] ?? ''));
+    return origReadFileSync.apply(this, args);
+  };
+  cjsFs.existsSync = function (...args) {
+    exists.push(String(args[0] ?? ''));
+    return origExistsSync.apply(this, args);
+  };
+  cjsFs.lstatSync = function (...args) {
+    lstats.push(String(args[0] ?? ''));
+    return origLstatSync.apply(this, args);
+  };
+
+  return {
+    reads,
+    exists,
+    lstats,
+    reset() {
+      reads.length = 0;
+      exists.length = 0;
+      lstats.length = 0;
+    },
+    restore() {
+      cjsFs.readFileSync = origReadFileSync;
+      cjsFs.existsSync = origExistsSync;
+      cjsFs.lstatSync = origLstatSync;
+    },
+  };
+}
+
+test('Issue #173 #1: extension permissions & commands cache performs 0 fs reads across 100 cookies.onChanged + 100 cookies.getAll checks and invalidates cleanly on reload/toggle/remove', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-cache-'));
+  const extDir = path.join(userDataDir, 'cookie-cache-ext');
+  fs.mkdirSync(path.join(extDir, '_locales', 'en'), { recursive: true });
+
+  const writeManifest = (manifestObj) => {
+    fs.writeFileSync(path.join(extDir, 'manifest.json'), JSON.stringify(manifestObj, null, 2));
+  };
+
+  writeManifest({
+    manifest_version: 3,
+    name: 'Cookie Cache Ext',
+    version: '1.0.0',
+    default_locale: 'en',
+    permissions: ['cookies'],
+    host_permissions: ['https://*.facebook.com/*'],
+    commands: {
+      toggle_panel: {
+        suggested_key: { default: 'Ctrl+Shift+Y', mac: 'Command+Shift+Y' },
+        description: '__MSG_toggleDesc__',
+      },
+    },
+  });
+  fs.writeFileSync(
+    path.join(extDir, '_locales', 'en', 'messages.json'),
+    JSON.stringify({ toggleDesc: { message: 'Toggle Cookie Panel' } }),
+  );
+
+  try {
+    const cookieEmitter = new EventEmitter();
+    const sessionCookies = [
+      {
+        name: 'c_user',
+        value: '42',
+        domain: '.facebook.com',
+        hostOnly: false,
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'lax',
+        session: false,
+      },
+      {
+        name: 'other_secret',
+        value: 'nope',
+        domain: 'unrelated.org',
+        hostOnly: true,
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'lax',
+        session: true,
+      },
+    ];
+    const baseSession = createFakeExtensionSession('cache-test');
+    const mockSession = Object.assign(baseSession, {
+      cookies: Object.assign(cookieEmitter, {
+        get: async () => sessionCookies,
+        set: async () => {},
+        remove: async () => {},
+      }),
+    });
+
+    const mgr = new BrowserExtensionManager({ userDataDir });
+    await mgr.attachSession('persist:edzet-default', mockSession);
+    const installed = await mgr.installUnpacked(extDir);
+
+    const bridge = new ChromeExtensionApiBridge({
+      listManagedTabs: () => [],
+      getHostWindowDescriptor: () => ({
+        id: 1,
+        focused: true,
+        top: 0,
+        left: 0,
+        width: 1280,
+        height: 800,
+        incognito: false,
+        type: 'normal',
+        state: 'normal',
+        alwaysOnTop: false,
+      }),
+      getExtensionCommands: (runtimeId) => mgr.getExtensionCommands(runtimeId),
+      getExtensionPermissions: (runtimeId) => mgr.getExtensionPermissions(runtimeId),
+      getSessionForExtension: () => mockSession,
+      isAllowedExtensionUrl: (u) => u.startsWith(`chrome-extension://${installed.runtimeId}/`),
+      isManagedBrowserSession: (s) => s === mockSession,
+      isHeadlessTest: true,
+    });
+    bridge.attachSession(mockSession);
+
+    const deliveredEvents = [];
+    const fakeExtWc = Object.assign(new EventEmitter(), {
+      id: 777,
+      isDestroyed: () => false,
+      getURL: () => `chrome-extension://${installed.runtimeId}/popup.html`,
+      send: (_channel, eventName, args) => {
+        deliveredEvents.push({ eventName, args });
+      },
+    });
+    bridge.trackExtensionWebContents(fakeExtWc);
+
+    // Hot path: 100 cookies.onChanged + 100 cookies.getAll + 20 commands.getAll -> ZERO fs syscalls!
+    const fsSpy = spyFsCalls();
+    try {
+      for (let i = 0; i < 100; i++) {
+        cookieEmitter.emit(
+          'changed',
+          {},
+          {
+            name: `fb_${i}`,
+            value: String(i),
+            domain: i % 2 === 0 ? '.facebook.com' : 'blocked.example.org',
+            hostOnly: false,
+            path: '/',
+            secure: true,
+            httpOnly: false,
+            sameSite: 'lax',
+            session: true,
+          },
+          'explicit',
+          false,
+        );
+      }
+
+      for (let i = 0; i < 100; i++) {
+        const cookies = await bridge.handleCall(
+          'cookies.getAll',
+          {},
+          { extensionId: installed.runtimeId, session: mockSession },
+        );
+        assert.equal(cookies.length, 1);
+        assert.equal(cookies[0].name, 'c_user');
+      }
+
+      for (let i = 0; i < 20; i++) {
+        const cmds = await bridge.handleCall(
+          'commands.getAll',
+          {},
+          { extensionId: installed.runtimeId, session: mockSession },
+        );
+        assert.equal(cmds.length, 1);
+        assert.equal(cmds[0].description, 'Toggle Cookie Panel');
+      }
+
+      assert.equal(fsSpy.reads.length, 0, `expected 0 fs.readFileSync calls on hot path, got: ${fsSpy.reads.join(', ')}`);
+      assert.equal(fsSpy.exists.length, 0, `expected 0 fs.existsSync calls on hot path, got: ${fsSpy.exists.join(', ')}`);
+      assert.equal(deliveredEvents.length, 50, 'only the 50 matching facebook.com cookie events must be delivered');
+    } finally {
+      fsSpy.restore();
+    }
+
+    // Fresh startup + attachSession warms cache once; subsequent 100 checks still do 0 fs reads!
+    const mgrRestart = new BrowserExtensionManager({ userDataDir });
+    const mockSession2 = Object.assign(createFakeExtensionSession('cache-test'), {
+      cookies: Object.assign(new EventEmitter(), {
+        get: async () => sessionCookies,
+      }),
+    });
+    await mgrRestart.attachSession('persist:edzet-default', mockSession2);
+    const restartedRec = mgrRestart.getExtension(installed.id);
+    const restartSpy = spyFsCalls();
+    try {
+      for (let i = 0; i < 100; i++) {
+        const perms = mgrRestart.getExtensionPermissions(restartedRec.runtimeId);
+        assert.equal(perms.permissionSet.has('cookies'), true);
+        assert.equal(perms.compiledHostMatcher.matchers.length, 1);
+        const cmds = mgrRestart.getExtensionCommands(restartedRec.runtimeId);
+        assert.equal(cmds[0].description, 'Toggle Cookie Panel');
+      }
+      assert.equal(restartSpy.reads.length, 0, 'expected 0 fs.readFileSync calls after startup attachSession');
+      assert.equal(restartSpy.exists.length, 0, 'expected 0 fs.existsSync calls after startup attachSession');
+    } finally {
+      restartSpy.restore();
+    }
+
+    // Cache invalidation on reinstall/reload (installUnpacked with modified manifest)
+    writeManifest({
+      manifest_version: 3,
+      name: 'Cookie Cache Ext',
+      version: '1.1.0',
+      default_locale: 'en',
+      permissions: ['cookies'],
+      host_permissions: ['https://example.com/*'],
+      commands: {
+        quick_sync: {
+          suggested_key: { default: 'Ctrl+Shift+S' },
+          description: 'Quick Sync',
+        },
+      },
+    });
+    const reloaded = await mgr.installUnpacked(extDir);
+    const reloadedPerms = mgr.getExtensionPermissions(reloaded.runtimeId);
+    assert.deepEqual(Array.from(reloadedPerms.hostPermissions), ['https://example.com/*']);
+    const reloadedCmds = mgr.getExtensionCommands(reloaded.runtimeId);
+    assert.equal(reloadedCmds.length, 1);
+    assert.equal(reloadedCmds[0].name, 'quick_sync');
+    assert.equal(reloadedCmds[0].description, 'Quick Sync');
+
+    // Cache invalidation on disable -> edit manifest -> re-enable
+    await mgr.setEnabled(installed.id, false);
+    writeManifest({
+      manifest_version: 3,
+      name: 'Cookie Cache Ext',
+      version: '1.1.0',
+      permissions: [],
+      host_permissions: ['https://example.com/*'],
+    });
+    await mgr.setEnabled(installed.id, true);
+    const reEnabledPerms = mgr.getExtensionPermissions(installed.runtimeId);
+    assert.equal(reEnabledPerms.permissionSet.has('cookies'), false);
+    await assert.rejects(
+      () =>
+        bridge.handleCall(
+          'cookies.getAll',
+          {},
+          { extensionId: installed.runtimeId, session: mockSession },
+        ),
+      /cookies/i,
+    );
+
+    // Cache invalidation on removeExtension -> 0 fs reads and empty permissions
+    await mgr.removeExtension(installed.id);
+    const removeSpy = spyFsCalls();
+    try {
+      const afterRemove = mgr.getExtensionPermissions(installed.runtimeId);
+      assert.equal(afterRemove.permissions.length, 0);
+      assert.equal(afterRemove.hostPermissions.length, 0);
+      assert.equal(removeSpy.reads.length, 0);
+      assert.equal(removeSpy.exists.length, 0);
+    } finally {
+      removeSpy.restore();
+    }
+
+    bridge.shutdown();
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #173 #3: startup loading of already-hydrated extension without side_panel performs 0 manifest/locale/icon reads and migrates legacy registry once', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-hydrate-'));
+  const extDir = path.join(userDataDir, 'no-sidepanel-ext');
+  fs.mkdirSync(path.join(extDir, '_locales', 'en'), { recursive: true });
+  fs.writeFileSync(path.join(extDir, 'icon48.png'), TINY_PNG);
+  fs.writeFileSync(
+    path.join(extDir, '_locales', 'en', 'messages.json'),
+    JSON.stringify({ extName: { message: 'No SidePanel Ext' } }),
+  );
+  fs.writeFileSync(
+    path.join(extDir, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: '__MSG_extName__',
+      version: '1.0.0',
+      default_locale: 'en',
+      icons: { 48: 'icon48.png' },
+      action: { default_popup: 'popup.html' },
+    }),
+  );
+  fs.writeFileSync(path.join(extDir, 'popup.html'), '<h1>Popup</h1>');
+
+  try {
+    const mgr1 = new BrowserExtensionManager({ userDataDir });
+    const installed = await mgr1.installUnpacked(extDir);
+    assert.equal(installed.sidePanelPath, undefined);
+    assert.equal(installed.sidePanelHydrated, true);
+
+    // 1. Fresh startup on already-hydrated extension -> 0 manifest.json, locale, or icon reads!
+    const startupSpy = spyFsCalls();
+    try {
+      const mgr2 = new BrowserExtensionManager({ userDataDir });
+      const loaded = mgr2.getExtension(installed.id);
+      assert.ok(loaded);
+      assert.equal(loaded.sidePanelPath, undefined);
+      assert.equal(loaded.sidePanelHydrated, true);
+
+      const nonRegistryReads = startupSpy.reads.filter((p) => !p.endsWith('registry.json'));
+      const nonRegistryExists = startupSpy.exists.filter((p) => !p.endsWith('registry.json'));
+      assert.equal(
+        startupSpy.reads.filter((p) => p.endsWith('registry.json')).length,
+        1,
+        'positive control: spy must observe the single registry.json read',
+      );
+      assert.deepEqual(nonRegistryReads, [], `unexpected startup reads: ${nonRegistryReads.join(', ')}`);
+      assert.deepEqual(nonRegistryExists, [], `unexpected startup exists checks: ${nonRegistryExists.join(', ')}`);
+      assert.deepEqual(startupSpy.lstats, [], `unexpected startup icon lstat calls: ${startupSpy.lstats.join(', ')}`);
+    } finally {
+      startupSpy.restore();
+    }
+
+    // 2. Legacy registry.json (without sidePanelHydrated) migrates once without reading icons/locales,
+    //    and subsequent startup performs 0 manifest/icon reads!
+    const regRaw = JSON.parse(fs.readFileSync(mgr1.getRegistryPath(), 'utf8'));
+    delete regRaw.extensions[0].sidePanelHydrated;
+    delete regRaw.extensions[0].sidePanelPath;
+    fs.writeFileSync(mgr1.getRegistryPath(), JSON.stringify(regRaw));
+
+    const legacyLaunch1Spy = spyFsCalls();
+    try {
+      const mgrLegacy1 = new BrowserExtensionManager({ userDataDir });
+      assert.equal(mgrLegacy1.getExtension(installed.id)?.sidePanelHydrated, true);
+      assert.equal(
+        legacyLaunch1Spy.reads.filter((p) => p.endsWith('manifest.json')).length,
+        1,
+        'positive control: legacy migration reads manifest.json once',
+      );
+      assert.equal(
+        legacyLaunch1Spy.reads.filter((p) => p.endsWith('icon48.png')).length,
+        0,
+        'legacy hydration must NOT base64-read icons',
+      );
+      assert.equal(
+        legacyLaunch1Spy.reads.filter((p) => p.endsWith('messages.json')).length,
+        0,
+        'legacy hydration must NOT read locale messages',
+      );
+      assert.equal(
+        legacyLaunch1Spy.lstats.length,
+        0,
+        'legacy hydration must NOT lstat icons',
+      );
+    } finally {
+      legacyLaunch1Spy.restore();
+    }
+
+    const legacyLaunch2Spy = spyFsCalls();
+    try {
+      const mgrLegacy2 = new BrowserExtensionManager({ userDataDir });
+      assert.equal(mgrLegacy2.getExtension(installed.id)?.sidePanelHydrated, true);
+      const nonRegistryReads = legacyLaunch2Spy.reads.filter((p) => !p.endsWith('registry.json'));
+      assert.deepEqual(nonRegistryReads, [], 'second launch after legacy migration must do 0 manifest reads');
+    } finally {
+      legacyLaunch2Spy.restore();
+    }
+
+    // 3. Reinstalling/upgrading to a version that adds side_panel refreshes sidePanelPath cleanly
+    fs.writeFileSync(path.join(extDir, 'panel.html'), '<h1>Panel</h1>');
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: '__MSG_extName__',
+        version: '2.0.0',
+        default_locale: 'en',
+        icons: { 48: 'icon48.png' },
+        side_panel: { default_path: 'panel.html' },
+      }),
+    );
+    const upgraded = await mgr1.installUnpacked(extDir);
+    assert.equal(upgraded.version, '2.0.0');
+    assert.equal(upgraded.sidePanelPath, 'panel.html');
+
+    const postUpgradeSpy = spyFsCalls();
+    try {
+      const mgr3 = new BrowserExtensionManager({ userDataDir });
+      assert.equal(mgr3.getExtension(installed.id)?.sidePanelPath, 'panel.html');
+      const nonRegistryReads = postUpgradeSpy.reads.filter((p) => !p.endsWith('registry.json'));
+      assert.deepEqual(nonRegistryReads, [], 'upgraded extension with sidePanelPath must do 0 manifest reads at startup');
+    } finally {
+      postUpgradeSpy.restore();
+    }
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #173 #4: pre-compiled host matchers preserve exact Chrome MV3 cookie security semantics with 0 per-cookie URL/RegExp allocations', async () => {
+  // 1. <all_urls> and *://*/* O(1) fast path
+  const allUrls = compileHostPermissions(['<all_urls>']);
+  assert.equal(allUrls.hasAllUrls, true);
+  assert.equal(allUrls.hasLiteralAllUrls, true);
+  assert.equal(cookieMatchesCompiledHostPermissions('.facebook.com', '/', true, allUrls), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('example.com', '/a', false, allUrls), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('', '/', false, allUrls), false);
+  assert.equal(urlMatchesCompiledHostPermissions('https://example.com/a', allUrls), true);
+  assert.equal(urlMatchesCompiledHostPermissions('file:///tmp/test.html', allUrls), true);
+
+  const starAll = compileHostPermissions(['*://*/*']);
+  assert.equal(starAll.hasAllUrls, true);
+  assert.equal(starAll.hasLiteralAllUrls, false);
+  assert.equal(cookieMatchesCompiledHostPermissions('.facebook.com', '/', true, starAll), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('example.com', '/', false, starAll), true);
+  assert.equal(urlMatchesCompiledHostPermissions('http://example.com/', starAll), true);
+  assert.equal(urlMatchesCompiledHostPermissions('https://example.com/', starAll), true);
+  assert.equal(urlMatchesCompiledHostPermissions('file:///tmp/test.html', starAll), false);
+
+  // 2. Subdomain wildcard https://*.facebook.com/*
+  const fbWildcard = compileHostPermissions(['https://*.facebook.com/*']);
+  assert.equal(fbWildcard.hasAllUrls, false);
+  assert.equal(cookieMatchesCompiledHostPermissions('facebook.com', '/', true, fbWildcard), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('.facebook.com', '/', true, fbWildcard), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('www.facebook.com', '/login', true, fbWildcard), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('.m.facebook.com', '/a/b', false, fbWildcard), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('evilfacebook.com', '/', true, fbWildcard), false);
+  assert.equal(cookieMatchesCompiledHostPermissions('facebook.com.evil.org', '/', true, fbWildcard), false);
+  assert.equal(urlMatchesCompiledHostPermissions('https://www.facebook.com/login', fbWildcard), true);
+  assert.equal(urlMatchesCompiledHostPermissions('http://www.facebook.com/login', fbWildcard), false);
+
+  // 3. Exact host https://example.com/* (must NOT match subdomains)
+  const exactHttps = compileHostPermissions(['https://example.com/*']);
+  assert.equal(cookieMatchesCompiledHostPermissions('example.com', '/', true, exactHttps), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('.example.com', '/', false, exactHttps), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('sub.example.com', '/', true, exactHttps), false);
+  assert.equal(cookieMatchesCompiledHostPermissions('.sub.example.com', '/', false, exactHttps), false);
+
+  // 4. HTTP-only host permission http://example.com/* MUST deny secure: true cookies!
+  const httpOnly = compileHostPermissions(['http://example.com/*']);
+  assert.equal(cookieMatchesCompiledHostPermissions('example.com', '/', false, httpOnly), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('.example.com', '/path', false, httpOnly), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('example.com', '/', true, httpOnly), false);
+  assert.equal(cookieMatchesCompiledHostPermissions('.example.com', '/', true, httpOnly), false);
+  assert.equal(cookieMatchesCompiledHostPermissions('sub.example.com', '/', false, httpOnly), false);
+
+  // 5. Path prefix, exact path, and mid-wildcard compiled regex
+  const pathScoped = compileHostPermissions([
+    'https://app.example.com/v1/*',
+    'https://exact.example.com/only',
+    'https://mid.example.com/u/*/prefs',
+  ]);
+  assert.equal(cookieMatchesCompiledHostPermissions('app.example.com', '/v1/token', true, pathScoped), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('app.example.com', '/v2/token', true, pathScoped), false);
+  assert.equal(cookieMatchesCompiledHostPermissions('exact.example.com', '/only', true, pathScoped), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('exact.example.com', '/only/more', true, pathScoped), false);
+  assert.equal(cookieMatchesCompiledHostPermissions('mid.example.com', '/u/42/prefs', true, pathScoped), true);
+  assert.equal(cookieMatchesCompiledHostPermissions('mid.example.com', '/u/42/other', true, pathScoped), false);
+
+  // 6. End-to-end cookies.getAll + cookies.onChanged: 0 new URL() & 0 new RegExp() allocations
+  //    plus strict HTTP-vs-HTTPS secure gating and missing "cookies" permission gating.
+  const fbExtId = 'a'.repeat(32);
+  const httpOnlyExtId = 'b'.repeat(32);
+  const noCookieExtId = 'c'.repeat(32);
+
+  const permsByExt = new Map([
+    [
+      fbExtId,
+      {
+        permissions: ['cookies'],
+        hostPermissions: ['https://*.facebook.com/*'],
+        permissionSet: new Set(['cookies']),
+        compiledHostMatcher: compileHostPermissions(['https://*.facebook.com/*']),
+      },
+    ],
+    [
+      httpOnlyExtId,
+      {
+        permissions: ['cookies'],
+        hostPermissions: ['http://example.com/*'],
+        permissionSet: new Set(['cookies']),
+        compiledHostMatcher: compileHostPermissions(['http://example.com/*']),
+      },
+    ],
+    [
+      noCookieExtId,
+      {
+        permissions: [],
+        hostPermissions: ['<all_urls>'],
+        permissionSet: new Set(),
+        compiledHostMatcher: compileHostPermissions(['<all_urls>']),
+      },
+    ],
+  ]);
+
+  const bulkCookies = [];
+  for (let i = 0; i < 1000; i++) {
+    const mod = i % 5;
+    bulkCookies.push({
+      name: `k_${i}`,
+      value: `v_${i}`,
+      domain:
+        mod === 0
+          ? '.facebook.com'
+          : mod === 1
+            ? 'www.facebook.com'
+            : mod === 2
+              ? 'example.com'
+              : mod === 3
+                ? 'example.com'
+                : 'other.org',
+      hostOnly: mod >= 2,
+      path: '/',
+      secure: mod !== 2, // mod 2 is http non-secure on example.com; mod 3 is https secure on example.com
+      httpOnly: false,
+      sameSite: 'lax',
+      session: true,
+    });
+  }
+
+  const cookieEmitter = new EventEmitter();
+  const mockSession = {
+    cookies: Object.assign(cookieEmitter, {
+      get: async () => bulkCookies,
+      set: async () => {},
+      remove: async () => {},
+    }),
+  };
+
+  const bridge = new ChromeExtensionApiBridge({
+    listManagedTabs: () => [],
+    getHostWindowDescriptor: () => ({
+      id: 1,
+      focused: true,
+      top: 0,
+      left: 0,
+      width: 1280,
+      height: 800,
+      incognito: false,
+      type: 'normal',
+      state: 'normal',
+      alwaysOnTop: false,
+    }),
+    getExtensionPermissions: (id) =>
+      permsByExt.get(id) ?? { permissions: [], hostPermissions: [] },
+    getSessionForExtension: () => mockSession,
+    isAllowedExtensionUrl: () => true,
+    isManagedBrowserSession: (s) => s === mockSession,
+    isHeadlessTest: true,
+  });
+  bridge.attachSession(mockSession);
+
+  const receivedByExt = new Map([
+    [fbExtId, []],
+    [httpOnlyExtId, []],
+    [noCookieExtId, []],
+  ]);
+  for (const extId of [fbExtId, httpOnlyExtId, noCookieExtId]) {
+    bridge.trackExtensionWebContents(
+      Object.assign(new EventEmitter(), {
+        id: extId.charCodeAt(0),
+        isDestroyed: () => false,
+        getURL: () => `chrome-extension://${extId}/popup.html`,
+        send: (_ch, ev, args) => {
+          if (ev === 'cookies.onChanged') receivedByExt.get(extId).push(args[0]);
+        },
+      }),
+    );
+  }
+
+  // Missing "cookies" permission MUST fail even with <all_urls>
+  await assert.rejects(
+    () =>
+      bridge.handleCall(
+        'cookies.getAll',
+        {},
+        { extensionId: noCookieExtId, session: mockSession },
+      ),
+    /cookies/i,
+  );
+
+  // Spy on URL and RegExp constructors across 1,000-cookie getAll + 100 onChanged events
+  const OrigURL = globalThis.URL;
+  const OrigRegExp = globalThis.RegExp;
+  let urlAllocations = 0;
+  let regExpAllocations = 0;
+
+  globalThis.URL = new Proxy(OrigURL, {
+    construct(target, args, newTarget) {
+      urlAllocations += 1;
+      return Reflect.construct(target, args, newTarget);
+    },
+  });
+  globalThis.RegExp = new Proxy(OrigRegExp, {
+    construct(target, args, newTarget) {
+      regExpAllocations += 1;
+      return Reflect.construct(target, args, newTarget);
+    },
+    apply(target, thisArg, args) {
+      regExpAllocations += 1;
+      return Reflect.apply(target, thisArg, args);
+    },
+  });
+
+  try {
+    const fbResult = await bridge.handleCall(
+      'cookies.getAll',
+      {},
+      { extensionId: fbExtId, session: mockSession },
+    );
+    assert.equal(fbResult.length, 400, 'facebook wildcard must match all 400 .facebook.com & www.facebook.com cookies');
+
+    const httpResult = await bridge.handleCall(
+      'cookies.getAll',
+      {},
+      { extensionId: httpOnlyExtId, session: mockSession },
+    );
+    assert.equal(httpResult.length, 200, 'http://example.com/* must match ONLY the 200 non-secure example.com cookies (denying the 200 secure cookies)');
+    assert.ok(httpResult.every((c) => c.secure === false));
+
+    for (let i = 0; i < 100; i++) {
+      cookieEmitter.emit(
+        'changed',
+        {},
+        {
+          name: `ev_${i}`,
+          value: 'x',
+          domain: 'example.com',
+          hostOnly: true,
+          path: '/',
+          secure: i % 2 === 0, // 50 secure, 50 non-secure
+          httpOnly: false,
+          sameSite: 'lax',
+          session: true,
+        },
+        'explicit',
+        false,
+      );
+    }
+
+    assert.equal(urlAllocations, 0, `expected 0 new URL() allocations during cookies.getAll & cookies.onChanged, got ${urlAllocations}`);
+    assert.equal(regExpAllocations, 0, `expected 0 new RegExp() allocations during cookies.getAll & cookies.onChanged, got ${regExpAllocations}`);
+  } finally {
+    globalThis.URL = OrigURL;
+    globalThis.RegExp = OrigRegExp;
+    bridge.shutdown();
+  }
+
+  assert.equal(receivedByExt.get(httpOnlyExtId).length, 50, 'http-only extension receives only non-secure cookie change events');
+  assert.equal(receivedByExt.get(fbExtId).length, 0, 'facebook extension receives 0 example.com events');
+  assert.equal(receivedByExt.get(noCookieExtId).length, 0, 'extension without cookies permission receives 0 events even with <all_urls>');
+
+  // 7. Micro-benchmark sanity check: 100,000 pre-compiled checks finish in well under 250ms
+  const multiCompiled = compileHostPermissions([
+    'https://*.facebook.com/*',
+    'https://example.com/api/*',
+    'http://localhost/*',
+    'https://mid.example.org/u/*/prefs',
+  ]);
+  const t0 = performance.now();
+  let matched = 0;
+  for (let i = 0; i < 100_000; i++) {
+    if (cookieMatchesCompiledHostPermissions('www.facebook.com', '/feed', true, multiCompiled)) {
+      matched += 1;
+    }
+  }
+  const elapsedMs = performance.now() - t0;
+  assert.equal(matched, 100_000);
+  assert.ok(elapsedMs < 250, `expected 100,000 compiled host checks to complete in <250ms, took ${elapsedMs.toFixed(2)}ms`);
 });

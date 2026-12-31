@@ -28,6 +28,7 @@ export interface EdzetElectronBridge {
   setBrowserViewportPreset: (
     preset: BrowserViewportPreset,
   ) => Promise<SetBrowserViewportPresetResponse>;
+  setBrowserViewportBounds: (rect: ViewportRect, visible?: boolean) => Promise<void>;
   listBrowserExtensions: () => Promise<BrowserExtensionRecord[]>;
   installBrowserExtensionFromStore: (idOrUrl: string) => Promise<BrowserExtensionRecord>;
   installBrowserExtensionUnpacked: () => Promise<BrowserExtensionRecord | null>;
@@ -86,6 +87,8 @@ const bridge: EdzetElectronBridge = {
     preset: BrowserViewportPreset,
   ): Promise<SetBrowserViewportPresetResponse> =>
     ipcRenderer.invoke('edzet:browser-set-viewport-preset', preset),
+  setBrowserViewportBounds: (rect: ViewportRect, visible?: boolean): Promise<void> =>
+    ipcRenderer.invoke('edzet:browser-set-bounds', rect, visible),
   listBrowserExtensions: (): Promise<BrowserExtensionRecord[]> =>
     ipcRenderer.invoke('edzet:browser-extensions-list'),
   installBrowserExtensionFromStore: (idOrUrl: string): Promise<BrowserExtensionRecord> =>

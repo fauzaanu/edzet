@@ -583,3 +583,204 @@ test('Electron 45 SIGSEGV regression: defers device emulation until renderer is 
   assert.deepEqual(stats2.enableCalls[0].screenSize, { width: 390, height: 844 });
   assert.equal(stats2.enableCalls[0].deviceScaleFactor, 3);
 });
+
+test('dirty-checked bounds, UA, device emulation, overlay z-order, and setViewportBoundsDirect eliminate resize churn', async () => {
+  const bridge = new FakeBridge();
+  const winEmitter = new EventEmitter();
+  const wcEmitter = new EventEmitter();
+  const childViews = [];
+  let addChildViewCalls = 0;
+  let contentSize = [1440, 1000];
+  const hostWin = Object.assign(winEmitter, {
+    webContents: Object.assign(wcEmitter, {
+      id: 1,
+      isDestroyed: () => false,
+      isFocused: () => true,
+      focus: () => {},
+      send: () => {},
+    }),
+    contentView: {
+      addChildView: (view) => {
+        addChildViewCalls += 1;
+        const idx = childViews.indexOf(view);
+        if (idx >= 0) childViews.splice(idx, 1);
+        childViews.push(view);
+      },
+      removeChildView: (view) => {
+        const idx = childViews.indexOf(view);
+        if (idx >= 0) childViews.splice(idx, 1);
+      },
+    },
+    isDestroyed: () => false,
+    isFocused: () => true,
+    getContentSize: () => [...contentSize],
+  });
+
+  let nextWcId = 600;
+  const createdViews = [];
+  const createWebContentsView = () => {
+    const wcId = nextWcId++;
+    const wcEm = new EventEmitter();
+    let destroyed = false;
+    let currentUA = 'Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36';
+    const uaCalls = [];
+    const enableCalls = [];
+    const boundsCalls = [];
+    let visible = false;
+
+    const wc = Object.assign(wcEm, {
+      id: wcId,
+      isDestroyed: () => destroyed,
+      isFocused: () => false,
+      focus: () => {},
+      send: () => {},
+      getUserAgent: () => currentUA,
+      setUserAgent: (ua) => {
+        currentUA = ua;
+        uaCalls.push(ua);
+      },
+      setZoomFactor: () => {},
+      setAudioMuted: () => {},
+      loadURL: async () => {},
+      getURL: () => 'https://example.com',
+      getTitle: () => 'Example',
+      navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+      setWindowOpenHandler: () => {},
+      enableDeviceEmulation: (params) => {
+        enableCalls.push(params);
+      },
+      disableDeviceEmulation: () => {},
+      close: () => {
+        destroyed = true;
+        wcEm.emit('destroyed');
+      },
+      debugger: Object.assign(new EventEmitter(), {
+        isAttached: () => false,
+        attach: () => {},
+        detach: () => {},
+        sendCommand: async () => ({}),
+      }),
+    });
+
+    const view = {
+      webContents: wc,
+      setBackgroundColor: () => {},
+      setVisible: (v) => {
+        visible = Boolean(v);
+      },
+      setBounds: (rect) => {
+        boundsCalls.push({ ...rect });
+      },
+      stats: () => ({
+        visible,
+        uaCalls: [...uaCalls],
+        enableCalls: [...enableCalls],
+        boundsCalls: [...boundsCalls],
+      }),
+    };
+    createdViews.push(view);
+    return view;
+  };
+
+  const fakeSession = createFakeSession();
+  const manager = new BrowserTabManager({
+    bridge,
+    getMainWindow: () => hostWin,
+    getAppUrl: () => 'http://127.0.0.1:41234/',
+    originPolicy: new OriginPolicy(),
+    isHeadlessTest: true,
+    resizeEmulationDebounceMs: 30,
+    createWebContentsView,
+    getSessionFromPartition: () => fakeSession,
+  });
+  manager.registerHandlers();
+  manager.attachMainWindow(hostWin);
+
+  try {
+    await bridge.invoke('browser.openTab', {
+      tabId: 'tab-perf',
+      url: 'https://example.com',
+      visible: true,
+      bounds: { x: 200, y: 44, width: 800, height: 700 },
+    });
+    const tabView = createdViews[0];
+
+    // Mount bubbles overlay above active webpage tab.
+    manager.updateBubblesOverlayState({
+      visible: true,
+      compact: false,
+      viewportRect: { x: 200, y: 44, width: 800, height: 700 },
+      activeNodeId: 'n1',
+      activeTabId: 'tab-perf',
+      canSavePage: true,
+      visibleItems: [],
+      flatItems: [],
+      theme: 'light',
+      accentLight: '#0f766e',
+      accentDark: '#2dd4bf',
+      accentFill: '#0f766e',
+      uiFont: 'system-ui',
+    });
+    manager.setBubblesOverlayBounds({ x: 210, y: 56, width: 220, height: 180 });
+    const overlayView = createdViews[1];
+
+    // Switch to mobile preset (1 UA set + 1 emulation enable).
+    manager.setViewportPreset('mobile');
+    assert.equal(tabView.stats().uaCalls.length, 1);
+    assert.equal(tabView.stats().enableCalls.length, 1);
+
+    const boundsBefore = tabView.stats().boundsCalls.length;
+    const overlayBoundsBefore = overlayView.stats().boundsCalls.length;
+    const addChildBefore = addChildViewCalls;
+    const uaBefore = tabView.stats().uaCalls.length;
+    const enableBefore = tabView.stats().enableCalls.length;
+
+    // 1. 25 repeated identical setBounds / setViewportBoundsDirect / resize events -> ZERO redundant native calls!
+    for (let i = 0; i < 25; i += 1) {
+      await bridge.invoke('browser.setBounds', {
+        tabId: 'tab-perf',
+        bounds: { x: 200, y: 44, width: 800, height: 700 },
+      });
+      manager.setViewportBoundsDirect({ x: 200, y: 44, width: 800, height: 700 }, true);
+      manager.setBubblesOverlayBounds({ x: 210, y: 56, width: 220, height: 180 });
+      hostWin.emit('resize');
+    }
+
+    assert.equal(tabView.stats().boundsCalls.length, boundsBefore, 'identical bounds must skip view.setBounds');
+    assert.equal(overlayView.stats().boundsCalls.length, overlayBoundsBefore, 'identical overlay bounds must skip view.setBounds');
+    assert.equal(addChildViewCalls, addChildBefore, 'z-order already top must skip contentView.addChildView');
+    assert.equal(tabView.stats().uaCalls.length, uaBefore, 'identical preset must never re-call wc.setUserAgent');
+    assert.equal(tabView.stats().enableCalls.length, enableBefore, 'identical dimensions must never re-call enableDeviceEmulation');
+
+    // 2. Rapid height changes via direct preload IPC coalesce device emulation into 1 debounced call and 0 UA calls!
+    for (let h = 710; h <= 850; h += 10) {
+      assert.equal(
+        manager.setViewportBoundsDirect({ x: 200, y: 44, width: 800, height: h }, true),
+        true,
+      );
+    }
+    assert.equal(tabView.stats().uaCalls.length, uaBefore, 'resize must never re-call wc.setUserAgent');
+    assert.equal(
+      tabView.stats().enableCalls.length,
+      enableBefore,
+      'rapid direct-IPC height drags must be coalesced before debounce settles',
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(
+      tabView.stats().enableCalls.length,
+      enableBefore + 1,
+      'coalesced mobile height update must call enableDeviceEmulation exactly once',
+    );
+    assert.deepEqual(tabView.stats().enableCalls.at(-1).screenSize, { width: 390, height: 850 });
+    assert.equal(tabView.stats().uaCalls.length, uaBefore, 'coalesced emulation flush must still never re-call setUserAgent');
+
+    // 3. Direct IPC visible: false hides the active tab view cleanly.
+    assert.equal(manager.setViewportBoundsDirect({ x: 200, y: 44, width: 800, height: 850 }, false), true);
+    assert.equal(tabView.stats().visible, false);
+    assert.equal(manager.setViewportBoundsDirect({ x: 200, y: 44, width: 800, height: 850 }, true), true);
+    assert.equal(tabView.stats().visible, true);
+  } finally {
+    manager.shutdownAll();
+  }
+});

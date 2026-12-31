@@ -588,6 +588,18 @@ export function loadWindowState(
   }
 }
 
+function normalizePersistedWindowState(state: PersistedWindowState): PersistedWindowState {
+  return {
+    ...(Number.isFinite(state.x) ? { x: Math.round(Number(state.x)) } : {}),
+    ...(Number.isFinite(state.y) ? { y: Math.round(Number(state.y)) } : {}),
+    width: Math.max(MIN_WINDOW_WIDTH, Math.round(state.width)),
+    height: Math.max(MIN_WINDOW_HEIGHT, Math.round(state.height)),
+    maximized: Boolean(state.maximized),
+  };
+}
+
+let windowStateTmpSeq = 0;
+
 export function saveWindowStateSync(
   statePath: string,
   state: PersistedWindowState,
@@ -596,13 +608,7 @@ export function saveWindowStateSync(
   if (isHeadlessTest || !statePath) {
     return false;
   }
-  const normalized: PersistedWindowState = {
-    ...(Number.isFinite(state.x) ? { x: Math.round(Number(state.x)) } : {}),
-    ...(Number.isFinite(state.y) ? { y: Math.round(Number(state.y)) } : {}),
-    width: Math.max(MIN_WINDOW_WIDTH, Math.round(state.width)),
-    height: Math.max(MIN_WINDOW_HEIGHT, Math.round(state.height)),
-    maximized: Boolean(state.maximized),
-  };
+  const normalized = normalizePersistedWindowState(state);
   try {
     let detachedPanels: unknown;
     try {
@@ -615,7 +621,7 @@ export function saveWindowStateSync(
     }
     const payload = detachedPanels ? { ...normalized, detachedPanels } : normalized;
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    const tmpPath = `${statePath}.${process.pid}.tmp`;
+    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++windowStateTmpSeq}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
@@ -625,6 +631,158 @@ export function saveWindowStateSync(
   } catch {
     return false;
   }
+}
+
+export async function saveWindowStateAsync(
+  statePath: string,
+  state: PersistedWindowState,
+  isHeadlessTest = false,
+  shouldCommit?: () => boolean,
+): Promise<boolean> {
+  if (isHeadlessTest || !statePath) {
+    return false;
+  }
+  const normalized = normalizePersistedWindowState(state);
+  let tmpPath = '';
+  try {
+    let detachedPanels: unknown;
+    try {
+      const rawText = await fs.promises.readFile(statePath, 'utf8');
+      const prev = JSON.parse(rawText) as { detachedPanels?: unknown };
+      if (prev && typeof prev === 'object' && prev.detachedPanels && typeof prev.detachedPanels === 'object') {
+        detachedPanels = prev.detachedPanels;
+      }
+    } catch {
+      // ignore missing/corrupt prior state
+    }
+    const payload = detachedPanels ? { ...normalized, detachedPanels } : normalized;
+    await fs.promises.mkdir(path.dirname(statePath), { recursive: true });
+    tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++windowStateTmpSeq}.tmp`;
+    await fs.promises.writeFile(tmpPath, JSON.stringify(payload, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    if (shouldCommit && !shouldCommit()) {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+      return false;
+    }
+    await fs.promises.rename(tmpPath, statePath);
+    return true;
+  } catch {
+    if (tmpPath) {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+    }
+    return false;
+  }
+}
+
+export interface DebouncedWindowStateSaver {
+  schedule: (state: PersistedWindowState) => void;
+  flushSync: (state?: PersistedWindowState) => boolean;
+  cancel: () => void;
+  waitForIdle: () => Promise<void>;
+}
+
+export function createDebouncedWindowStateSaver(options: {
+  statePath: string;
+  isHeadlessTest?: boolean;
+  debounceMs?: number;
+  writeAsync?: (
+    statePath: string,
+    state: PersistedWindowState,
+    isHeadlessTest: boolean,
+    shouldCommit?: () => boolean,
+  ) => Promise<boolean>;
+  writeSync?: (
+    statePath: string,
+    state: PersistedWindowState,
+    isHeadlessTest: boolean,
+  ) => boolean;
+}): DebouncedWindowStateSaver {
+  const isHeadlessTest = Boolean(options.isHeadlessTest);
+  const debounceMs =
+    typeof options.debounceMs === 'number' && Number.isFinite(options.debounceMs) && options.debounceMs >= 0
+      ? options.debounceMs
+      : WINDOW_STATE_SAVE_DEBOUNCE_MS;
+  const writeAsync = options.writeAsync ?? saveWindowStateAsync;
+  const writeSync = options.writeSync ?? saveWindowStateSync;
+
+  let timer: NodeJS.Timeout | null = null;
+  let latestState: PersistedWindowState | null = null;
+  let dirty = false;
+  let writeInFlight: Promise<void> | null = null;
+  let needsFollowUp = false;
+  let generation = 0;
+  let canceled = false;
+
+  const clearDebounceTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const startAsyncWrite = (): void => {
+    if (isHeadlessTest || canceled || !dirty || !latestState) return;
+    if (writeInFlight) {
+      needsFollowUp = true;
+      return;
+    }
+    const snapshot = { ...latestState };
+    const gen = ++generation;
+    dirty = false;
+    needsFollowUp = false;
+    writeInFlight = writeAsync(options.statePath, snapshot, isHeadlessTest, () => gen === generation)
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        writeInFlight = null;
+        if ((needsFollowUp || dirty) && timer === null && !canceled) {
+          needsFollowUp = false;
+          startAsyncWrite();
+        }
+      });
+  };
+
+  return {
+    schedule: (state: PersistedWindowState): void => {
+      if (isHeadlessTest || canceled) return;
+      latestState = { ...state };
+      dirty = true;
+      clearDebounceTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        startAsyncWrite();
+      }, debounceMs);
+      if (typeof timer.unref === 'function') {
+        timer.unref();
+      }
+    },
+    flushSync: (state?: PersistedWindowState): boolean => {
+      clearDebounceTimer();
+      if (isHeadlessTest) return false;
+      if (state) {
+        latestState = { ...state };
+        dirty = true;
+      }
+      if (!dirty || !latestState) return false;
+      generation += 1;
+      dirty = false;
+      needsFollowUp = false;
+      return writeSync(options.statePath, latestState, isHeadlessTest);
+    },
+    cancel: (): void => {
+      canceled = true;
+      clearDebounceTimer();
+      dirty = false;
+      needsFollowUp = false;
+    },
+    waitForIdle: async (): Promise<void> => {
+      while (writeInFlight) {
+        await writeInFlight;
+      }
+    },
+  };
 }
 
 export function normalizeFileFilters(rawFilters: FileFilterParam[]): FileFilter[] {
@@ -906,6 +1064,7 @@ const quitFinalizer = createQuitFinalizer({
   },
   flushWindowState: () => {
     flushMainWindowState?.();
+    detachedPanels?.flushPendingBoundsSync();
     detachedPanels?.closeAllForQuit();
   },
   clearCapability: () => {
@@ -1023,6 +1182,81 @@ function resolveEdzetDataDir(): string {
   return path.join(app.getPath('appData'), APP_DISPLAY_NAME);
 }
 
+/**
+ * Continuously drains post-handshake bytes from edzet-core's stdout pipe so
+ * >64 KB of later stdout output can never fill the OS pipe buffer and block
+ * the Go child process on write(1).
+ */
+export function drainCoreStdout(stdout: NodeJS.ReadableStream | null | undefined): void {
+  if (!stdout) return;
+  stdout.on('data', () => {
+    // Discard post-handshake stdout chunks to prevent OS pipe backpressure.
+  });
+  if (typeof stdout.resume === 'function') {
+    stdout.resume();
+  }
+}
+
+/**
+ * Reads the single-line JSON handshake from edzet-core's stdout and immediately
+ * switches stdout into continuous draining mode after closing readline.
+ */
+export function readCoreHandshakeFromStdout(
+  stdout: NodeJS.ReadableStream,
+  timeoutMs = 20_000,
+): { promise: Promise<CoreHandshake>; cancel: () => void } {
+  let settled = false;
+  let timeout: NodeJS.Timeout | null = null;
+  let rl: readline.Interface | null = null;
+
+  const cleanup = () => {
+    if (timeout !== null) {
+      clearTimeout(timeout);
+      timeout = null;
+    }
+    if (rl) {
+      rl.close();
+      rl = null;
+    }
+  };
+
+  const promise = new Promise<CoreHandshake>((resolve, reject) => {
+    timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Timed out waiting for edzet-core handshake on stdout'));
+    }, timeoutMs);
+
+    rl = readline.createInterface({ input: stdout });
+    rl.once('line', (line) => {
+      if (settled) return;
+      cleanup();
+      drainCoreStdout(stdout);
+      try {
+        const handshake = parseCoreHandshakeLine(line);
+        settled = true;
+        resolve(handshake);
+      } catch (err) {
+        settled = true;
+        reject(
+          new Error(
+            `Failed to parse edzet-core handshake: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      }
+    });
+  });
+
+  return {
+    promise,
+    cancel: () => {
+      settled = true;
+      cleanup();
+    },
+  };
+}
+
 function spawnEdzetCore(
   onSpawn?: (child: ChildProcess) => void,
 ): Promise<{ child: ChildProcess; handshake: CoreHandshake }> {
@@ -1043,53 +1277,36 @@ function spawnEdzetCore(
   const child = spawn(binPath, args, {
     stdio: ['ignore', 'pipe', 'inherit'],
     env,
+    windowsHide: true,
   });
   onSpawn?.(child);
 
   return new Promise((resolve, reject) => {
     let settled = false;
-    const timeout = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // ignore
-        }
-        reject(new Error('Timed out waiting for edzet-core handshake on stdout'));
-      }
-    }, 20_000);
+    const handshakeReader = readCoreHandshakeFromStdout(child.stdout!, 20_000);
 
-    const rl = readline.createInterface({ input: child.stdout! });
-
-    rl.once('line', (line) => {
-      if (settled) return;
-      rl.close();
-      clearTimeout(timeout);
-      try {
-        const handshake = parseCoreHandshakeLine(line);
+    handshakeReader.promise.then(
+      (handshake) => {
+        if (settled) return;
         settled = true;
         resolve({ child, handshake });
-      } catch (err) {
+      },
+      (err) => {
+        if (settled) return;
         settled = true;
         try {
           child.kill('SIGTERM');
         } catch {
           // ignore
         }
-        reject(
-          new Error(
-            `Failed to parse edzet-core handshake: ${err instanceof Error ? err.message : String(err)}`,
-          ),
-        );
-      }
-    });
+        reject(err);
+      },
+    );
 
     child.once('error', (err) => {
       if (!settled) {
         settled = true;
-        clearTimeout(timeout);
-        rl.close();
+        handshakeReader.cancel();
         reject(err);
       }
     });
@@ -1100,8 +1317,7 @@ function spawnEdzetCore(
       }
       if (!settled) {
         settled = true;
-        clearTimeout(timeout);
-        rl.close();
+        handshakeReader.cancel();
         reject(
           new Error(`edzet-core exited before handshake (code=${code}, signal=${signal})`),
         );
@@ -1172,6 +1388,15 @@ function registerPreloadIpc(
     const preset = normalizeBrowserViewportPreset(rawPreset);
     const applied = browserTabs ? browserTabs.setViewportPreset(preset) : preset;
     return { ok: true, preset: applied };
+  });
+
+  ipcMain.handle('edzet:browser-set-bounds', (event, rawRect: unknown, rawVisible?: unknown) => {
+    assertAuthorizedWindowSender(event);
+    if (!browserTabs || !rawRect || typeof rawRect !== 'object') {
+      return;
+    }
+    const visible = rawVisible === undefined ? undefined : Boolean(rawVisible);
+    browserTabs.setViewportBoundsDirect(rawRect as ViewportRect, visible);
   });
 
   ipcMain.handle('edzet:browser-extensions-list', (event) => {
@@ -1635,7 +1860,11 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
     width: initialState.width,
     height: initialState.height,
   };
-  let saveStateTimer: NodeJS.Timeout | null = null;
+  const windowStateSaver = createDebouncedWindowStateSaver({
+    statePath: windowStatePath,
+    isHeadlessTest: IS_HEADLESS_TEST,
+    debounceMs: WINDOW_STATE_SAVE_DEBOUNCE_MS,
+  });
 
   const captureWindowState = (): PersistedWindowState => {
     if (!win.isDestroyed() && !win.isMaximized() && !win.isMinimized() && !win.isFullScreen()) {
@@ -1654,12 +1883,8 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   };
 
   const flushWindowState = () => {
-    if (saveStateTimer) {
-      clearTimeout(saveStateTimer);
-      saveStateTimer = null;
-    }
     if (IS_HEADLESS_TEST || win.isDestroyed()) return;
-    saveWindowStateSync(windowStatePath, captureWindowState(), IS_HEADLESS_TEST);
+    windowStateSaver.flushSync(captureWindowState());
   };
   flushMainWindowState = flushWindowState;
 
@@ -1673,15 +1898,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
         lastNormalBounds = { ...current };
       }
     }
-    if (saveStateTimer) {
-      clearTimeout(saveStateTimer);
-    }
-    saveStateTimer = setTimeout(() => {
-      saveStateTimer = null;
-      if (!win.isDestroyed()) {
-        saveWindowStateSync(windowStatePath, captureWindowState(), IS_HEADLESS_TEST);
-      }
-    }, WINDOW_STATE_SAVE_DEBOUNCE_MS);
+    windowStateSaver.schedule(captureWindowState());
   };
 
   if (!IS_HEADLESS_TEST) {
@@ -1841,10 +2058,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   });
 
   win.on('closed', () => {
-    if (saveStateTimer) {
-      clearTimeout(saveStateTimer);
-      saveStateTimer = null;
-    }
+    windowStateSaver.cancel();
     if (mainWindow === win) {
       // Closing the main workspace closes all detached panel windows so macOS quit never hangs.
       detachedPanels?.closeAllForQuit();

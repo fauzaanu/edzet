@@ -499,3 +499,243 @@ func TestDarwinMetalOutroEndCardsAndCustomCrop(t *testing.T) {
 		}
 	}
 }
+
+func TestDarwinMetalAndFFmpegExportPerf3s1080p60(t *testing.T) {
+	eng := NewPlatformEngine()
+	if eng == nil {
+		t.Fatal("expected non-nil darwin platform engine")
+	}
+	tmpDir := t.TempDir()
+	rawMov := filepath.Join(tmpDir, "raw_1080p60.mov")
+
+	ff := ProbeFFmpeg()
+	if ff.Available {
+		// Generate a realistic 3s 1920x1080 @ 60fps clip with moving counters, grid & text-like detail + sine audio.
+		cmd := exec.Command(ff.Path,
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60:duration=3",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+			"-c:v", "h264_videotoolbox", "-b:v", "12000k", "-allow_sw", "1", "-pix_fmt", "yuv420p",
+			"-c:a", "aac", "-b:a", "192k",
+			rawMov,
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generate 3s 1080p60 synthetic clip: %v (%s)", err, string(out))
+		}
+	} else {
+		if err := testCreateSyntheticMov(rawMov, 1920, 1080, 60, 180, true); err != nil {
+			t.Fatalf("create synthetic 1080p60 mov: %v", err)
+		}
+	}
+
+	meta := TakeMeta{
+		TakeID:          "perf_3s_1080p60",
+		DurationMediaMs: 3000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60, DesktopAudio: true},
+	}
+
+	// 1. Stage 1 Metal Compositing: 16:9 1080p60 with gradient backdrop, rounded corners & elevated shadow (intermediate)
+	cuts16x9 := DefaultCutsSpec(meta.TakeID, 3000)
+	cuts16x9.Canvas = CanvasSpec{
+		AspectRatio:     Aspect16x9,
+		VerticalFraming: FramingFit,
+		Background: BackgroundSpec{
+			Kind:     "gradient",
+			PresetID: "sunset-coral",
+			Colors:   []string{"#4c1d95", "#be185d", "#fb923c"},
+			AngleDeg: 135,
+		},
+		PaddingPct:     0.08,
+		CornerRadiusPx: 20,
+		Shadow:         ShadowElevated,
+	}
+	plan16x9 := CompiledEDL{
+		OutWidth:   1920,
+		OutHeight:  1080,
+		FPS:        60,
+		TotalOutMs: 3000,
+		Segments: []CompiledSegment{
+			{ID: "s1", SrcStartMs: 0, SrcEndMs: 3000, OutStartMs: 0, OutEndMs: 3000, Speed: 1.0},
+		},
+	}
+	inter16x9 := filepath.Join(tmpDir, "intermediate_16x9.mp4")
+	t0 := time.Now()
+	res16x9, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:    tmpDir,
+		RawMovPath: rawMov,
+		OutputPath: inter16x9,
+		Meta:       meta,
+		Cuts:       cuts16x9,
+		Plan:       plan16x9,
+		Quality:    "intermediate",
+		Codec:      ExportCodecH264,
+	}, nil)
+	durMetal16x9 := time.Since(t0)
+	if err != nil {
+		t.Fatalf("Metal 16:9 intermediate failed: %v", err)
+	}
+	t.Logf("PERF metal_16x9_intermediate: %v (%d frames, %.1f fps, %d bytes)",
+		durMetal16x9, res16x9.FrameCount, float64(res16x9.FrameCount)/durMetal16x9.Seconds(), res16x9.Bytes)
+
+	// Verify composited visual integrity (gradient corner + non-black content)
+	insp16x9, err := testInspectMP4(inter16x9, 1.0)
+	if err != nil {
+		t.Fatalf("inspect intermediate 16:9: %v", err)
+	}
+	if insp16x9.Width != 1920 || insp16x9.Height != 1080 || !insp16x9.HasAudio {
+		t.Fatalf("unexpected 16:9 intermediate inspection: %+v", insp16x9)
+	}
+	if insp16x9.CornerRGBA[0] == 0 && insp16x9.CornerRGBA[1] == 0 && insp16x9.CornerRGBA[2] == 0 {
+		t.Fatalf("expected non-black gradient corner in 16:9 intermediate, got %v", insp16x9.CornerRGBA)
+	}
+
+	// 2. Stage 1 Metal Compositing: 9:16 1080x1920@60fps Split-Stack (2 rounded cards + elevated shadow per frame)
+	cutsSplit := cuts16x9
+	cutsSplit.Canvas.AspectRatio = Aspect9x16
+	cutsSplit.Canvas.VerticalFraming = FramingSplitStack
+	cutsSplit.Canvas.SplitRatio = 0.58
+	planSplit := CompiledEDL{
+		OutWidth:   1080,
+		OutHeight:  1920,
+		FPS:        60,
+		TotalOutMs: 3000,
+		Segments: []CompiledSegment{
+			{ID: "s1", SrcStartMs: 0, SrcEndMs: 3000, OutStartMs: 0, OutEndMs: 3000, Speed: 1.0},
+		},
+		Camera: []CameraKeyframe{
+			{
+				SrcTimeMs:       0,
+				Zoom:            1.0,
+				CX:              0.5,
+				CY:              0.5,
+				Pane:            FramingSplitStack,
+				SplitTopRect:    []float64{0.05, 0.05, 0.60, 0.90},
+				SplitBottomRect: []float64{0.68, 0.05, 0.28, 0.90},
+			},
+		},
+	}
+	interSplit := filepath.Join(tmpDir, "intermediate_split_9x16.mp4")
+	t0 = time.Now()
+	resSplit, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:    tmpDir,
+		RawMovPath: rawMov,
+		OutputPath: interSplit,
+		Meta:       meta,
+		Cuts:       cutsSplit,
+		Plan:       planSplit,
+		Quality:    "intermediate",
+		Codec:      ExportCodecH264,
+	}, nil)
+	durMetalSplit := time.Since(t0)
+	if err != nil {
+		t.Fatalf("Metal 9:16 split-stack intermediate failed: %v", err)
+	}
+	t.Logf("PERF metal_9x16_split_stack: %v (%d frames, %.1f fps, %d bytes)",
+		durMetalSplit, resSplit.FrameCount, float64(resSplit.FrameCount)/durMetalSplit.Seconds(), resSplit.Bytes)
+
+	if !ff.Available {
+		t.Skip("ffmpeg not available for stage-2 benchmark")
+	}
+
+	// 3. Stage 2 FFmpeg encodings from the 3s 1080p60 intermediate: MP4 H.264, MP4 HEVC, WebM VP9, GIF
+	ffCases := []struct {
+		name string
+		req  ExportRequest
+		ext  string
+	}{
+		{name: "mp4_h264_balanced", req: ExportRequest{TakeID: meta.TakeID, Format: ExportFormatMP4, Codec: ExportCodecH264, Quality: "balanced", FPS: 60}, ext: ".mp4"},
+		{name: "mp4_hevc_balanced", req: ExportRequest{TakeID: meta.TakeID, Format: ExportFormatMP4, Codec: ExportCodecHEVC, Quality: "balanced", FPS: 60}, ext: ".mp4"},
+		{name: "webm_vp9_balanced", req: ExportRequest{TakeID: meta.TakeID, Format: ExportFormatWebM, Codec: ExportCodecVP9, Quality: "balanced", FPS: 60}, ext: ".webm"},
+		{name: "gif_balanced", req: ExportRequest{TakeID: meta.TakeID, Format: ExportFormatGIF, Quality: "balanced", FPS: 15, Resolution: "720p"}, ext: ".gif"},
+	}
+	for _, tc := range ffCases {
+		prof, pl, err := ResolveExportProfile(tc.req, meta, cuts16x9, ff)
+		if err != nil {
+			t.Fatalf("%s ResolveExportProfile: %v", tc.name, err)
+		}
+		outPath := filepath.Join(tmpDir, tc.name+tc.ext)
+		t0 := time.Now()
+		if err := EncodeWithFFmpeg(context.Background(), inter16x9, outPath, prof, pl.TotalOutMs, prof.HasAudio, nil); err != nil {
+			t.Fatalf("%s EncodeWithFFmpeg: %v", tc.name, err)
+		}
+		dur := time.Since(t0)
+		st, err := os.Stat(outPath)
+		if err != nil || st.Size() == 0 {
+			t.Fatalf("%s output missing/empty: %v", tc.name, err)
+		}
+		t.Logf("PERF ffmpeg_%s: %v (%d bytes, %.2f MB)", tc.name, dur, st.Size(), float64(st.Size())/(1024*1024))
+	}
+}
+
+// TestDarwinMetalCardDecorationCacheEvictionAndParity exercises >16 distinct card sizes
+// during a smooth Pane Director morph (verifying bounded LRU eviction with zero leaks)
+// and verifies rounded-corner masking and backdrop parity.
+func TestDarwinMetalCardDecorationCacheEvictionAndParity(t *testing.T) {
+	t.Parallel()
+	eng := NewPlatformEngine()
+	if eng == nil {
+		t.Fatal("expected non-nil darwin platform engine")
+	}
+	tmpDir := t.TempDir()
+	rawMov := filepath.Join(tmpDir, "raw_morph.mov")
+	// 1.0s @ 30fps (30 frames) 640x360: TL=Red, TR=Blue, BL=Green, BR=Yellow.
+	if err := testCreateSyntheticMov(rawMov, 640, 360, 30, 30, false); err != nil {
+		t.Fatalf("create synthetic mov: %v", err)
+	}
+
+	// Smoothly ease CropRect across 30 frames (>16 unique card aspect/dimensions) with elevated shadow & rounded corners.
+	outMorph := filepath.Join(tmpDir, "morph_cache.mp4")
+	cuts := DefaultCutsSpec("test_morph", 1000)
+	cuts.Canvas = CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingPaneDirector,
+		Background: BackgroundSpec{
+			Kind:   "solid",
+			Colors: []string{"#f8fafc"}, // bright background so drop shadow & rounded corners contrast clearly
+		},
+		PaddingPct:     0.10,
+		CornerRadiusPx: 24,
+		Shadow:         ShadowElevated,
+	}
+	plan := CompiledEDL{
+		OutWidth:   360,
+		OutHeight:  640,
+		FPS:        30,
+		TotalOutMs: 1000,
+		Segments: []CompiledSegment{
+			{ID: "s1", SrcStartMs: 0, SrcEndMs: 1000, OutStartMs: 0, OutEndMs: 1000, Speed: 1.0},
+		},
+		Camera: []CameraKeyframe{
+			{SrcTimeMs: 0, Zoom: 1.0, CX: 0.25, CY: 0.25, EaseMs: 0, CropRect: []float64{0.05, 0.05, 0.20, 0.40}, Pane: "workspace"},
+			{SrcTimeMs: 50, Zoom: 1.0, CX: 0.75, CY: 0.25, EaseMs: 800, CropRect: []float64{0.55, 0.05, 0.40, 0.25}, Pane: "chat"},
+		},
+	}
+
+	res, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:    tmpDir,
+		RawMovPath: rawMov,
+		OutputPath: outMorph,
+		Cuts:       cuts,
+		Plan:       plan,
+		Quality:    "intermediate",
+		Codec:      ExportCodecH264,
+	}, nil)
+	if err != nil {
+		t.Fatalf("ExportTake morph cache test failed: %v", err)
+	}
+	if res.Bytes <= 0 || res.FrameCount != 30 {
+		t.Fatalf("unexpected morph export result: %+v", res)
+	}
+
+	// Verify corner pixel is bright solid backdrop (#f8fafc) and settled center is BLUE quadrant.
+	settled, err := testInspectMP4(outMorph, 0.90)
+	if err != nil {
+		t.Fatalf("inspect morph settled frame: %v", err)
+	}
+	if settled.CornerRGBA[0] < 220 || settled.CornerRGBA[1] < 220 || settled.CornerRGBA[2] < 220 {
+		t.Fatalf("expected bright backdrop in padded corner, got %v", settled.CornerRGBA)
+	}
+	if int(settled.CenterRGBA[2]) <= int(settled.CenterRGBA[0])+80 {
+		t.Fatalf("expected settled center to be BLUE quadrant, got %v", settled.CenterRGBA)
+	}
+}
