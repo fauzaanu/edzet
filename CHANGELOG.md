@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.2
+
+- **Native Grok Build CLI Harness & Provider Readiness (`#175`):** added native Grok Build CLI harness support with non-interactive auth readiness checks, updated `ModelPicker` to show only available AI providers, and added agent guidance for proactive parallel sub-agent delegation.
+- **Screen Recorder v2.1 & Full v2 MCP Control:** added source-aspect frameless video export, a **Hide recording bar** toggle, a dedicated `28px` bottom recording bar, live AI activity markers, the `demo` Auto-Trim preset, calibrated static-screen detection, `ExtractFrame` and `exportProfile` RPC support, and full v2 MCP tool coverage.
+- **Spreadsheet Readability Defaults:** widened default spreadsheet columns to `152px` and enabled default cell text wrapping while persisting explicit `wrap: false` overrides.
+- **Native Windows 11 & macOS Titlebar Polish:** added a modern Windows 11 integrated titlebar with theme synchronization and Windows PE icon/version stamping, along with macOS native titlebar theme synchronization.
+- **Opt-In Language & Writing-Style Plugins:** made the Dhivehi language and writing-styles plugins opt-in and refreshed the `edzet.com` landing page with live inline workspace recordings.
+- There is no schema change.
+
 ## 0.7.1
 
 - **Windows Electron 45 Packaging & Upgraded Self-Updater:** packaged full Electron 45 desktop bundles for Windows (`amd64` and `arm64` `.zip` archives and NSIS `-setup.exe` installers), hid the `edzet-core` subprocess console window on Windows (`windowsHide: true`), and upgraded `internal/updater` to safely verify, stage, swap, and relaunch full Electron application bundles with rollback protection.
