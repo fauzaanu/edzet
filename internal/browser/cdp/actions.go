@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -264,7 +265,7 @@ func (s *PageSession) resolveTarget(ctx context.Context, spec targetSpec, requir
 		sid := refTarget.SessionID
 		backendID := refTarget.BackendDOMNodeID
 
-		_ = s.client.Call(ctx, sid, "DOM.scrollIntoViewIfNeeded", map[string]any{
+		scrollErr := s.client.Call(ctx, sid, "DOM.scrollIntoViewIfNeeded", map[string]any{
 			"backendNodeId": backendID,
 		}, nil)
 
@@ -285,7 +286,7 @@ func (s *PageSession) resolveTarget(ctx context.Context, spec targetSpec, requir
 			objectID:         resolved.Object.ObjectID,
 		}
 		if requirePoint {
-			x, y, err := s.boxCenter(ctx, sid, map[string]any{"backendNodeId": backendID})
+			x, y, err := s.resolveElementPoint(ctx, sid, map[string]any{"backendNodeId": backendID}, res.objectID, scrollErr)
 			if err != nil {
 				return resolvedTarget{}, fmt.Errorf("cdp: box model for %s: %w", refTarget.Ref, err)
 			}
@@ -330,7 +331,7 @@ func (s *PageSession) resolveTarget(ctx context.Context, spec targetSpec, requir
 		"nodeId": queried.NodeID,
 	}, &described)
 
-	_ = s.client.Call(ctx, s.sessionID, "DOM.scrollIntoViewIfNeeded", map[string]any{
+	scrollErr := s.client.Call(ctx, s.sessionID, "DOM.scrollIntoViewIfNeeded", map[string]any{
 		"nodeId": queried.NodeID,
 	}, nil)
 
@@ -356,7 +357,7 @@ func (s *PageSession) resolveTarget(ctx context.Context, spec targetSpec, requir
 		if res.backendDOMNodeID > 0 {
 			boxParams = map[string]any{"backendNodeId": res.backendDOMNodeID}
 		}
-		x, y, err := s.boxCenter(ctx, s.sessionID, boxParams)
+		x, y, err := s.resolveElementPoint(ctx, s.sessionID, boxParams, res.objectID, scrollErr)
 		if err != nil {
 			return resolvedTarget{}, fmt.Errorf("cdp: box model for selector %q: %w", spec.selector, err)
 		}
@@ -367,6 +368,37 @@ func (s *PageSession) resolveTarget(ctx context.Context, spec targetSpec, requir
 	return res, nil
 }
 
+func quadCenter(quad []float64) (float64, float64, bool) {
+	if len(quad) < 8 {
+		return 0, 0, false
+	}
+	minX, maxX := quad[0], quad[0]
+	minY, maxY := quad[1], quad[1]
+	for i := 2; i < 8; i += 2 {
+		if quad[i] < minX {
+			minX = quad[i]
+		}
+		if quad[i] > maxX {
+			maxX = quad[i]
+		}
+		if quad[i+1] < minY {
+			minY = quad[i+1]
+		}
+		if quad[i+1] > maxY {
+			maxY = quad[i+1]
+		}
+	}
+	if maxX-minX <= 0 && maxY-minY <= 0 {
+		return 0, 0, false
+	}
+	x := (quad[0] + quad[2] + quad[4] + quad[6]) / 4
+	y := (quad[1] + quad[3] + quad[5] + quad[7]) / 4
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+		return 0, 0, false
+	}
+	return x, y, true
+}
+
 func (s *PageSession) boxCenter(ctx context.Context, sessionID string, params map[string]any) (float64, float64, error) {
 	var resp struct {
 		Model struct {
@@ -375,22 +407,144 @@ func (s *PageSession) boxCenter(ctx context.Context, sessionID string, params ma
 			Border  []float64 `json:"border"`
 		} `json:"model"`
 	}
-	if err := s.client.Call(ctx, sessionID, "DOM.getBoxModel", params, &resp); err != nil {
+	boxErr := s.client.Call(ctx, sessionID, "DOM.getBoxModel", params, &resp)
+	if boxErr == nil {
+		for _, quad := range [][]float64{resp.Model.Content, resp.Model.Padding, resp.Model.Border} {
+			if x, y, ok := quadCenter(quad); ok {
+				return x, y, nil
+			}
+		}
+		boxErr = errors.New("empty box model quad")
+	}
+
+	var quadsResp struct {
+		Quads [][]float64 `json:"quads"`
+	}
+	if qErr := s.client.Call(ctx, sessionID, "DOM.getContentQuads", params, &quadsResp); qErr == nil {
+		for _, quad := range quadsResp.Quads {
+			if x, y, ok := quadCenter(quad); ok {
+				return x, y, nil
+			}
+		}
+	}
+
+	return 0, 0, boxErr
+}
+
+func (s *PageSession) layoutViewportSize(ctx context.Context, sessionID string) (float64, float64) {
+	var metrics struct {
+		CSSVisualViewport struct {
+			ClientWidth  float64 `json:"clientWidth"`
+			ClientHeight float64 `json:"clientHeight"`
+		} `json:"cssVisualViewport"`
+		CSSLayoutViewport struct {
+			ClientWidth  float64 `json:"clientWidth"`
+			ClientHeight float64 `json:"clientHeight"`
+		} `json:"cssLayoutViewport"`
+		VisualViewport struct {
+			ClientWidth  float64 `json:"clientWidth"`
+			ClientHeight float64 `json:"clientHeight"`
+		} `json:"visualViewport"`
+		LayoutViewport struct {
+			ClientWidth  float64 `json:"clientWidth"`
+			ClientHeight float64 `json:"clientHeight"`
+		} `json:"layoutViewport"`
+	}
+	if err := s.client.Call(ctx, sessionID, "Page.getLayoutMetrics", nil, &metrics); err != nil {
+		return 0, 0
+	}
+	for _, vp := range [][2]float64{
+		{metrics.CSSVisualViewport.ClientWidth, metrics.CSSVisualViewport.ClientHeight},
+		{metrics.CSSLayoutViewport.ClientWidth, metrics.CSSLayoutViewport.ClientHeight},
+		{metrics.VisualViewport.ClientWidth, metrics.VisualViewport.ClientHeight},
+		{metrics.LayoutViewport.ClientWidth, metrics.LayoutViewport.ClientHeight},
+	} {
+		if vp[0] > 0 && vp[1] > 0 {
+			return vp[0], vp[1]
+		}
+	}
+	return 0, 0
+}
+
+func (s *PageSession) scrollAndRectCenter(ctx context.Context, sessionID, objectID string) (float64, float64, error) {
+	const scrollRectFn = `function() {
+		if (typeof this.scrollIntoView === 'function') {
+			try {
+				this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+			} catch (_) {
+				this.scrollIntoView(true);
+			}
+		}
+		var r = typeof this.getBoundingClientRect === 'function' ? this.getBoundingClientRect() : null;
+		if (!r || (r.width === 0 && r.height === 0)) {
+			return { ok: false };
+		}
+		return {
+			ok: true,
+			x: r.left + r.width / 2,
+			y: r.top + r.height / 2
+		};
+	}`
+
+	var resp struct {
+		Result struct {
+			Value struct {
+				OK bool    `json:"ok"`
+				X  float64 `json:"x"`
+				Y  float64 `json:"y"`
+			} `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := s.client.Call(ctx, sessionID, "Runtime.callFunctionOn", map[string]any{
+		"objectId":            objectID,
+		"functionDeclaration": scrollRectFn,
+		"returnByValue":       true,
+	}, &resp); err != nil {
 		return 0, 0, err
 	}
-	quad := resp.Model.Content
-	if len(quad) < 8 {
-		quad = resp.Model.Padding
+	if resp.ExceptionDetails != nil {
+		return 0, 0, errors.New(resp.ExceptionDetails.Text)
 	}
-	if len(quad) < 8 {
-		quad = resp.Model.Border
+	if !resp.Result.Value.OK {
+		return 0, 0, errors.New("empty bounding client rect")
 	}
-	if len(quad) < 8 {
-		return 0, 0, errors.New("empty box model quad")
+	x, y := resp.Result.Value.X, resp.Result.Value.Y
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+		return 0, 0, errors.New("non-finite bounding client rect")
 	}
-	x := (quad[0] + quad[2] + quad[4] + quad[6]) / 4
-	y := (quad[1] + quad[3] + quad[5] + quad[7]) / 4
 	return x, y, nil
+}
+
+func (s *PageSession) resolveElementPoint(
+	ctx context.Context,
+	sessionID string,
+	boxParams map[string]any,
+	objectID string,
+	scrollErr error,
+) (float64, float64, error) {
+	x, y, boxErr := s.boxCenter(ctx, sessionID, boxParams)
+	needJSFallback := scrollErr != nil || boxErr != nil || x < 0 || y < 0
+	if !needJSFallback && objectID != "" {
+		if vw, vh := s.layoutViewportSize(ctx, sessionID); vw > 0 && vh > 0 {
+			if x < 0 || y < 0 || x >= vw || y >= vh {
+				needJSFallback = true
+			}
+		}
+	}
+	if needJSFallback && objectID != "" {
+		if rx, ry, jsErr := s.scrollAndRectCenter(ctx, sessionID, objectID); jsErr == nil {
+			return rx, ry, nil
+		}
+		if boxErr != nil {
+			if bx, by, retryErr := s.boxCenter(ctx, sessionID, boxParams); retryErr == nil {
+				return bx, by, nil
+			}
+		}
+	}
+	return x, y, boxErr
 }
 
 func (s *PageSession) actClick(ctx context.Context, req ActionRequest) (ActionResult, error) {
@@ -522,7 +676,11 @@ func (s *PageSession) actType(ctx context.Context, req ActionRequest) (ActionRes
 				return ActionResult{}, err
 			}
 		} else {
-			if err := s.dispatchKeyPress(ctx, sessionID, "a", []string{"Control"}); err != nil {
+			selectAllMod := "Control"
+			if runtime.GOOS == "darwin" {
+				selectAllMod = "Meta"
+			}
+			if err := s.dispatchKeyPress(ctx, sessionID, "a", []string{selectAllMod}); err != nil {
 				return ActionResult{}, err
 			}
 			if err := s.dispatchKeyPress(ctx, sessionID, "Backspace", nil); err != nil {
@@ -944,33 +1102,169 @@ func resolveKeySpec(rawKey string) keySpec {
 	return keySpec{key: rawKey, code: rawKey}
 }
 
+func parseModifierToken(tok string) (int, bool) {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "alt", "option":
+		return 1, true
+	case "control", "ctrl":
+		return 2, true
+	case "meta", "command", "cmd":
+		return 4, true
+	case "shift":
+		return 8, true
+	default:
+		return 0, false
+	}
+}
+
 func parseModifiers(mods []string) (int, error) {
 	mask := 0
 	for _, m := range mods {
-		switch strings.ToLower(strings.TrimSpace(m)) {
-		case "":
+		if strings.TrimSpace(m) == "" {
 			continue
-		case "alt", "option":
-			mask |= 1
-		case "control", "ctrl":
-			mask |= 2
-		case "meta", "command", "cmd":
-			mask |= 4
-		case "shift":
-			mask |= 8
-		default:
+		}
+		bit, ok := parseModifierToken(m)
+		if !ok {
 			return 0, fmt.Errorf("%w: unsupported key modifier %q", ErrInvalidAction, m)
 		}
+		mask |= bit
 	}
 	return mask, nil
 }
 
-func (s *PageSession) dispatchKeyPress(ctx context.Context, sessionID, rawKey string, modifiers []string) error {
+func parseKeyChord(rawKey string, modifiers []string) (string, int, error) {
 	modMask, err := parseModifiers(modifiers)
+	if err != nil {
+		return "", 0, err
+	}
+	if rawKey == "+" || rawKey == " " || !strings.Contains(rawKey, "+") {
+		return rawKey, modMask, nil
+	}
+
+	// Support literal "+" as the final key in chords like "Ctrl++" or "Meta+Shift++".
+	if strings.HasSuffix(rawKey, "++") {
+		prefix := rawKey[:len(rawKey)-2]
+		if prefix != "" {
+			parts := strings.Split(prefix, "+")
+			chordMask := 0
+			allMods := true
+			for _, part := range parts {
+				bit, ok := parseModifierToken(part)
+				if !ok {
+					allMods = false
+					break
+				}
+				chordMask |= bit
+			}
+			if allMods {
+				return "+", modMask | chordMask, nil
+			}
+		}
+		return rawKey, modMask, nil
+	}
+
+	parts := strings.Split(rawKey, "+")
+	if len(parts) < 2 {
+		return rawKey, modMask, nil
+	}
+	last := parts[len(parts)-1]
+	if last == "" {
+		return rawKey, modMask, nil
+	}
+	chordMask := 0
+	for _, part := range parts[:len(parts)-1] {
+		bit, ok := parseModifierToken(part)
+		if !ok {
+			return rawKey, modMask, nil
+		}
+		chordMask |= bit
+	}
+	key := last
+	if key != " " {
+		key = strings.TrimSpace(key)
+	}
+	if key == "" {
+		return rawKey, modMask, nil
+	}
+	return key, modMask | chordMask, nil
+}
+
+func editingCommandsForKey(spec keySpec, modMask int, isDarwin bool) []string {
+	hasAlt := (modMask & 1) != 0
+	hasCtrl := (modMask & 2) != 0
+	hasMeta := (modMask & 4) != 0
+	hasShift := (modMask & 8) != 0
+	if hasAlt {
+		return nil
+	}
+
+	lowerKey := strings.ToLower(spec.key)
+	if hasMeta && !hasCtrl {
+		switch lowerKey {
+		case "v":
+			if !hasShift {
+				return []string{"paste"}
+			}
+		case "c":
+			if !hasShift {
+				return []string{"copy"}
+			}
+		case "x":
+			if !hasShift {
+				return []string{"cut"}
+			}
+		case "a":
+			if !hasShift {
+				return []string{"selectAll"}
+			}
+		case "z":
+			if hasShift {
+				return []string{"redo"}
+			}
+			return []string{"undo"}
+		}
+		return nil
+	}
+
+	if hasCtrl && !hasMeta && !isDarwin {
+		switch lowerKey {
+		case "v":
+			if !hasShift {
+				return []string{"paste"}
+			}
+		case "c":
+			if !hasShift {
+				return []string{"copy"}
+			}
+		case "x":
+			if !hasShift {
+				return []string{"cut"}
+			}
+		case "a":
+			if !hasShift {
+				return []string{"selectAll"}
+			}
+		case "z":
+			if hasShift {
+				return []string{"redo"}
+			}
+			return []string{"undo"}
+		case "y":
+			if !hasShift {
+				return []string{"redo"}
+			}
+		}
+	}
+
+	return nil
+}
+
+func (s *PageSession) dispatchKeyPress(ctx context.Context, sessionID, rawKey string, modifiers []string) error {
+	key, modMask, err := parseKeyChord(rawKey, modifiers)
 	if err != nil {
 		return err
 	}
-	spec := resolveKeySpec(rawKey)
+	spec := resolveKeySpec(key)
 
 	downType := "rawKeyDown"
 	text := ""
@@ -994,6 +1288,9 @@ func (s *PageSession) dispatchKeyPress(ctx context.Context, sessionID, rawKey st
 	if text != "" {
 		downParams["text"] = text
 		downParams["unmodifiedText"] = text
+	}
+	if cmds := editingCommandsForKey(spec, modMask, runtime.GOOS == "darwin"); len(cmds) > 0 {
+		downParams["commands"] = cmds
 	}
 
 	if err := s.client.Call(ctx, sessionID, "Input.dispatchKeyEvent", downParams, nil); err != nil {

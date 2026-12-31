@@ -105,6 +105,8 @@ interface ManagedTab {
   focusBounced: boolean;
   cdpInputInFlight: number;
   lastCdpInputEndedAt: number;
+  cdpTemporaryFocus: boolean;
+  cdpFocusEmulationActive: boolean;
   pendingFocusVerify?: NodeJS.Immediate;
   deviceEmulationEnabled: boolean;
   mobileUserAgentApplied: boolean;
@@ -141,6 +143,7 @@ interface ManagedExtensionPopup {
   viewVisible: boolean;
   attachedToWindow: boolean;
   fallbackEmulationActive: boolean;
+  cdpFocusEmulationActive: boolean;
   loaded: boolean;
   cdpMessageListener?: (
     event: Electron.Event,
@@ -225,6 +228,20 @@ export function isHostUserInteractionEventType(type: unknown): boolean {
 
 export function isCdpSyntheticInputMethod(method: string): boolean {
   return method.startsWith('Input.');
+}
+
+export function isCdpFocusRequiredCommand(method: string, cmdParams: unknown): boolean {
+  if (method === 'Page.bringToFront') {
+    return true;
+  }
+  if (method === 'Input.dispatchMouseEvent') {
+    return String(asRecord(cmdParams).type ?? '') === 'mousePressed';
+  }
+  if (method === 'Input.dispatchKeyEvent') {
+    const type = String(asRecord(cmdParams).type ?? '');
+    return type !== 'keyUp';
+  }
+  return false;
 }
 
 export class BrowserTabManager {
@@ -803,6 +820,7 @@ export class BrowserTabManager {
       viewVisible: false,
       attachedToWindow: false,
       fallbackEmulationActive: false,
+      cdpFocusEmulationActive: false,
       loaded: false,
       cdpNewDocumentScriptIds: new Set<string>(),
       cdpBindingNames: new Set<string>(),
@@ -2234,6 +2252,8 @@ export class BrowserTabManager {
       focusBounced: false,
       cdpInputInFlight: 0,
       lastCdpInputEndedAt: 0,
+      cdpTemporaryFocus: false,
+      cdpFocusEmulationActive: false,
       deviceEmulationEnabled: false,
       mobileUserAgentApplied: wantsMobileUA,
       cdpNewDocumentScriptIds: new Set<string>(),
@@ -2903,6 +2923,26 @@ export class BrowserTabManager {
     }
   }
 
+  private async ensureCdpFocusEmulation(target: {
+    webContents: WebContents;
+    cdpFocusEmulationActive: boolean;
+    closed: boolean;
+  }): Promise<void> {
+    if (target.closed || target.cdpFocusEmulationActive || target.webContents.isDestroyed()) {
+      return;
+    }
+    const dbg = target.webContents.debugger;
+    if (!dbg.isAttached()) {
+      return;
+    }
+    target.cdpFocusEmulationActive = true;
+    try {
+      await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    } catch {
+      target.cdpFocusEmulationActive = false;
+    }
+  }
+
   private async handleCdpSendCommand(rawParams: unknown): Promise<unknown> {
     const params = asRecord(rawParams);
     const tabId = requireTabId(params);
@@ -2919,11 +2959,32 @@ export class BrowserTabManager {
       typeof params.sessionId === 'string' && params.sessionId.trim()
         ? params.sessionId.trim()
         : undefined;
+    const needsFocus = isCdpFocusRequiredCommand(method, cmdParams);
 
     if (isExtensionPopupTabId(tabId)) {
       const popup = this.requireAiAuthorizedExtensionPopup(tabId);
       this.attachPopupDebugger(popup);
       await this.ensurePopupHiddenCdpViewport(popup);
+      if (needsFocus) {
+        await this.ensureCdpFocusEmulation(popup);
+        const hostWindow = this.getHostWindow();
+        if (
+          !popup.closed &&
+          popup.attachedToWindow &&
+          popup.viewVisible &&
+          !popup.webContents.isDestroyed() &&
+          hostWindow &&
+          !hostWindow.isDestroyed() &&
+          hostWindow.isFocused()
+        ) {
+          this.clearAllTabFocusAuthorizations();
+          try {
+            popup.webContents.focus();
+          } catch {
+            // ignore focus errors
+          }
+        }
+      }
       try {
         const dbg = popup.webContents.debugger;
         const result = sessionId
@@ -2945,7 +3006,33 @@ export class BrowserTabManager {
     if (isSyntheticInput) {
       tab.cdpInputInFlight += 1;
     }
+    let grantedTemporaryFocus = false;
     try {
+      if (needsFocus) {
+        await this.ensureCdpFocusEmulation(tab);
+        const hostWindow = this.getHostWindow();
+        if (
+          !this.isHeadlessTest &&
+          !tab.closed &&
+          tab.attachedToWindow &&
+          tab.viewVisible &&
+          !tab.webContents.isDestroyed() &&
+          hostWindow &&
+          !hostWindow.isDestroyed() &&
+          hostWindow.isFocused()
+        ) {
+          tab.cdpTemporaryFocus = true;
+          grantedTemporaryFocus = true;
+          this.authorizingTabFocus = true;
+          try {
+            tab.webContents.focus();
+          } catch {
+            // ignore focus errors
+          } finally {
+            this.authorizingTabFocus = false;
+          }
+        }
+      }
       const dbg = tab.webContents.debugger;
       const result = sessionId
         ? await dbg.sendCommand(method, cmdParams, sessionId)
@@ -2957,6 +3044,9 @@ export class BrowserTabManager {
     } catch (err) {
       return { cdpError: normalizeCdpCommandError(err) };
     } finally {
+      if (grantedTemporaryFocus) {
+        tab.cdpTemporaryFocus = false;
+      }
       if (isSyntheticInput) {
         tab.cdpInputInFlight = Math.max(0, tab.cdpInputInFlight - 1);
         tab.lastCdpInputEndedAt = this.now();
@@ -3041,6 +3131,7 @@ export class BrowserTabManager {
 
     if (!popup.cdpDetachListener) {
       const onDetach = (_ev: Electron.Event, reason: string) => {
+        popup.cdpFocusEmulationActive = false;
         popup.cdpNewDocumentScriptIds.clear();
         popup.cdpBindingNames.clear();
         this.removePopupDebuggerListeners(popup);
@@ -3084,6 +3175,8 @@ export class BrowserTabManager {
   private collectAndClearPopupCdpCleanupPromises(popup: ManagedExtensionPopup): Promise<unknown>[] {
     const scriptIds = Array.from(popup.cdpNewDocumentScriptIds);
     const bindingNames = Array.from(popup.cdpBindingNames);
+    const hadFocusEmulation = popup.cdpFocusEmulationActive;
+    popup.cdpFocusEmulationActive = false;
     popup.cdpNewDocumentScriptIds.clear();
     popup.cdpBindingNames.clear();
 
@@ -3092,6 +3185,16 @@ export class BrowserTabManager {
     }
     const dbg = popup.webContents.debugger;
     const promises: Promise<unknown>[] = [];
+    if (hadFocusEmulation) {
+      try {
+        const p = dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false });
+        if (p && typeof p.catch === 'function') {
+          promises.push(p.catch(() => undefined));
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
     for (const identifier of scriptIds) {
       try {
         const p = dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier });
@@ -3221,6 +3324,7 @@ export class BrowserTabManager {
 
     if (!tab.cdpDetachListener) {
       const onDetach = (_ev: Electron.Event, reason: string) => {
+        tab.cdpFocusEmulationActive = false;
         tab.cdpNewDocumentScriptIds.clear();
         tab.cdpBindingNames.clear();
         this.removeTabDebuggerListeners(tab);
@@ -3264,6 +3368,8 @@ export class BrowserTabManager {
   private collectAndClearCdpCleanupPromises(tab: ManagedTab): Promise<unknown>[] {
     const scriptIds = Array.from(tab.cdpNewDocumentScriptIds);
     const bindingNames = Array.from(tab.cdpBindingNames);
+    const hadFocusEmulation = tab.cdpFocusEmulationActive;
+    tab.cdpFocusEmulationActive = false;
     tab.cdpNewDocumentScriptIds.clear();
     tab.cdpBindingNames.clear();
 
@@ -3272,6 +3378,16 @@ export class BrowserTabManager {
     }
     const dbg = tab.webContents.debugger;
     const promises: Promise<unknown>[] = [];
+    if (hadFocusEmulation) {
+      try {
+        const p = dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false });
+        if (p && typeof p.catch === 'function') {
+          promises.push(p.catch(() => undefined));
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
     for (const identifier of scriptIds) {
       try {
         const p = dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier });
@@ -3765,7 +3881,7 @@ export class BrowserTabManager {
 
     wc.on('focus', () => {
       if (tab.closed || this.isHeadlessTest) return;
-      if (this.shouldAllowTabFocus(tab)) {
+      if (this.shouldAllowTabFocus(tab) || tab.cdpTemporaryFocus) {
         tab.focusBounced = false;
         this.clearPendingFocusVerify(tab);
         return;
@@ -3900,10 +4016,65 @@ export class BrowserTabManager {
     }
   }
 
+  private isAllowedEnabledExtensionOrigin(rawUrl: string): boolean {
+    if (!this.originPolicy.isAllowedExtensionUrl(rawUrl)) {
+      return false;
+    }
+    if (!this.extensionManager) {
+      return true;
+    }
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      const record = this.extensionManager.getExtension(host);
+      if (record) {
+        return record.enabled === true;
+      }
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  private evaluateBrowserSessionPermission(permission: string, rawOrigin: string): boolean {
+    const trimmedOrigin = String(rawOrigin ?? '').trim();
+    if (!trimmedOrigin) {
+      return false;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmedOrigin);
+    } catch {
+      return false;
+    }
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === 'chrome-extension:') {
+      if (!this.isAllowedEnabledExtensionOrigin(trimmedOrigin)) {
+        return false;
+      }
+      return (
+        permission === 'clipboard-sanitized-write' ||
+        permission === 'clipboard-read' ||
+        permission === 'fullscreen'
+      );
+    }
+    if (protocol === 'http:' || protocol === 'https:') {
+      if (this.originPolicy.isBlockedOrigin(trimmedOrigin)) {
+        return false;
+      }
+      return (
+        permission === 'clipboard-sanitized-write' ||
+        permission === 'fullscreen' ||
+        permission === 'mediaKeySystem' ||
+        permission === 'pointerLock'
+      );
+    }
+    return false;
+  }
+
   /**
-   * Installs session-wide webRequest, extension API preload/IPC, & will-download
-   * hooks once per partition session and routes each event to the owning
-   * ManagedTab via webContentsId.
+   * Installs session-wide webRequest, permission, extension API preload/IPC, &
+   * will-download hooks once per partition session and routes each event to the
+   * owning ManagedTab via webContentsId.
    */
   private ensureSessionHooks(partition: string, sess: Session): void {
     this.managedSessions.set(partition, sess);
@@ -3920,6 +4091,24 @@ export class BrowserTabManager {
       return;
     }
     this.configuredSessions.add(sess);
+
+    if (typeof sess.setPermissionRequestHandler === 'function') {
+      sess.setPermissionRequestHandler((webContents, permission, callback, details) => {
+        const requestingUrl =
+          details?.requestingUrl ||
+          (webContents && !webContents.isDestroyed() ? webContents.getURL() : '');
+        callback(this.evaluateBrowserSessionPermission(permission, requestingUrl));
+      });
+    }
+    if (typeof sess.setPermissionCheckHandler === 'function') {
+      sess.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+        const origin =
+          requestingOrigin ||
+          (details as { securityOrigin?: string } | undefined)?.securityOrigin ||
+          (webContents && !webContents.isDestroyed() ? webContents.getURL() : '');
+        return this.evaluateBrowserSessionPermission(permission, origin);
+      });
+    }
 
     // Do NOT call sess.setUserAgent(...) here: app.userAgentFallback already sets
     // the clean default Chromium UA across every partition and its Web Workers

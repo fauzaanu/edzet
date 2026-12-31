@@ -2196,3 +2196,395 @@ test('ChromeExtensionApiBridge provides chrome.cookies, chrome.tabGroups, tabs.g
     }
   }
 });
+
+// ---------------------------------------------------------------------------
+// 7. Browser Session Clipboard Permissions & CDP Focus Handling
+// ---------------------------------------------------------------------------
+
+test('persist:edzet-* session grants clipboard permissions to enabled chrome-extension origins, denies disabled/untrusted origins, and scopes webpage clipboard access', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-clipboard-perm-'));
+  const extDir = path.join(userDataDir, 'copy-ext');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(extDir, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Copy Helper',
+      version: '1.0.0',
+      action: { default_popup: 'popup.html' },
+      permissions: ['clipboardWrite', 'clipboardRead'],
+    }),
+  );
+  fs.writeFileSync(path.join(extDir, 'popup.html'), '<html><body>Copy</body></html>');
+
+  try {
+    const runtimeExtId = 'c'.repeat(32);
+    const originPolicy = new OriginPolicy();
+    originPolicy.blockOriginUrl('http://127.0.0.1:43210');
+
+    const extMgr = new BrowserExtensionManager({
+      userDataDir,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+
+    let permRequestHandler = null;
+    let permCheckHandler = null;
+    const fakeSession = Object.assign(new EventEmitter(), {
+      extensions: {
+        loadExtension: async () => ({ id: runtimeExtId }),
+        removeExtension: () => {},
+      },
+      webRequest: {
+        onBeforeRequest: () => {},
+        onBeforeSendHeaders: () => {},
+      },
+      setPermissionRequestHandler: (fn) => {
+        permRequestHandler = fn;
+      },
+      setPermissionCheckHandler: (fn) => {
+        permCheckHandler = fn;
+      },
+    });
+
+    const handlers = new Map();
+    const fakeBridge = {
+      handle: (m, fn) => handlers.set(m, fn),
+      notify: () => {},
+      isConnected: () => false,
+    };
+
+    const mainWin = Object.assign(new EventEmitter(), {
+      id: 1,
+      isDestroyed: () => false,
+      isFocused: () => true,
+      getContentSize: () => [1280, 800],
+      contentView: { addChildView: () => {}, removeChildView: () => {} },
+      webContents: Object.assign(new EventEmitter(), {
+        id: 1,
+        isDestroyed: () => false,
+        isFocused: () => true,
+        focus: () => {},
+      }),
+    });
+
+    const tabMgr = new BrowserTabManager({
+      bridge: fakeBridge,
+      getMainWindow: () => mainWin,
+      originPolicy,
+      isHeadlessTest: true,
+      extensionManager: extMgr,
+      getSessionFromPartition: () => fakeSession,
+    });
+    tabMgr.registerHandlers();
+
+    const installed = await extMgr.installUnpacked(extDir);
+    await tabMgr.ensureDefaultExtensionSession();
+
+    assert.equal(typeof permRequestHandler, 'function', 'setPermissionRequestHandler must be installed');
+    assert.equal(typeof permCheckHandler, 'function', 'setPermissionCheckHandler must be installed');
+
+    const askPerm = (permission, requestingUrl) => {
+      let decision = null;
+      const fakeWc = { isDestroyed: () => false, getURL: () => requestingUrl };
+      permRequestHandler(fakeWc, permission, (allowed) => {
+        decision = allowed;
+      }, { requestingUrl });
+      return decision;
+    };
+    const checkPerm = (permission, origin) => {
+      const fakeWc = { isDestroyed: () => false, getURL: () => origin };
+      return permCheckHandler(fakeWc, permission, origin, { securityOrigin: origin });
+    };
+
+    const enabledExtOrigin = `chrome-extension://${runtimeExtId}`;
+    const enabledExtUrl = `${enabledExtOrigin}/popup.html`;
+    assert.equal(askPerm('clipboard-sanitized-write', enabledExtUrl), true);
+    assert.equal(askPerm('clipboard-read', enabledExtUrl), true);
+    assert.equal(checkPerm('clipboard-sanitized-write', enabledExtOrigin), true);
+    assert.equal(checkPerm('clipboard-read', enabledExtOrigin), true);
+    assert.equal(askPerm('notifications', enabledExtUrl), false);
+
+    // Unknown/uninstalled extension origin is denied
+    const unknownExtUrl = `chrome-extension://${'d'.repeat(32)}/popup.html`;
+    assert.equal(askPerm('clipboard-sanitized-write', unknownExtUrl), false);
+    assert.equal(askPerm('clipboard-read', unknownExtUrl), false);
+    assert.equal(checkPerm('clipboard-sanitized-write', `chrome-extension://${'d'.repeat(32)}`), false);
+
+    // Standard https:// webpage can write to clipboard (on user gesture) but cannot silently read clipboard
+    assert.equal(askPerm('clipboard-sanitized-write', 'https://www.facebook.com/login'), true);
+    assert.equal(checkPerm('clipboard-sanitized-write', 'https://www.facebook.com'), true);
+    assert.equal(askPerm('clipboard-read', 'https://www.facebook.com/login'), false);
+    assert.equal(checkPerm('clipboard-read', 'https://www.facebook.com'), false);
+    assert.equal(askPerm('notifications', 'https://www.facebook.com/login'), false);
+
+    // Blocked internal loopback origin and file:// origin are denied
+    assert.equal(askPerm('clipboard-sanitized-write', 'http://127.0.0.1:43210/'), false);
+    assert.equal(askPerm('clipboard-sanitized-write', 'file:///etc/passwd'), false);
+
+    // Disabling the extension immediately revokes clipboard permissions for its chrome-extension:// origin
+    await extMgr.setEnabled(installed.id, false);
+    assert.equal(askPerm('clipboard-sanitized-write', enabledExtUrl), false);
+    assert.equal(askPerm('clipboard-read', enabledExtUrl), false);
+    assert.equal(checkPerm('clipboard-sanitized-write', enabledExtOrigin), false);
+    assert.equal(checkPerm('clipboard-read', enabledExtOrigin), false);
+
+    tabMgr.shutdownAll();
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('handleCdpSendCommand enables focus emulation and focuses visible extensionPopupView and webpage tab cleanly during Input.dispatchMouseEvent and Input.dispatchKeyEvent', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-cdp-focus-'));
+  const extDir = path.join(userDataDir, 'side-ext');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(extDir, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Focus Ext',
+      version: '1.0.0',
+      action: { default_popup: 'popup.html' },
+    }),
+  );
+  fs.writeFileSync(path.join(extDir, 'popup.html'), '<html><body>Panel</body></html>');
+
+  try {
+    const runtimeExtId = 'e'.repeat(32);
+    const originPolicy = new OriginPolicy();
+    const extMgr = new BrowserExtensionManager({
+      userDataDir,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+
+    const fakeSession = Object.assign(new EventEmitter(), {
+      extensions: {
+        loadExtension: async () => ({ id: runtimeExtId }),
+        removeExtension: () => {},
+      },
+      webRequest: {
+        onBeforeRequest: () => {},
+        onBeforeSendHeaders: () => {},
+      },
+      setPermissionRequestHandler: () => {},
+      setPermissionCheckHandler: () => {},
+    });
+
+    let activeOwner = null;
+    const setActiveOwner = (owner) => {
+      const prev = activeOwner;
+      activeOwner = owner;
+      if (prev && prev !== owner && prev._onBlur) prev._onBlur();
+      if (owner && prev !== owner && owner._onFocus) owner._onFocus();
+    };
+
+    const hostWc = Object.assign(new EventEmitter(), {
+      id: 1,
+      isDestroyed: () => false,
+      isFocused: () => activeOwner === hostWc,
+      focus: () => setActiveOwner(hostWc),
+      _onFocus: () => hostWc.emit('focus'),
+      _onBlur: () => hostWc.emit('blur'),
+    });
+    setActiveOwner(hostWc);
+
+    let winFocused = true;
+    const mainWin = Object.assign(new EventEmitter(), {
+      id: 1,
+      isDestroyed: () => false,
+      isFocused: () => winFocused,
+      getContentSize: () => [1280, 800],
+      contentView: { addChildView: () => {}, removeChildView: () => {} },
+      webContents: hostWc,
+    });
+
+    let nextId = 50;
+    const createdViews = [];
+    const createWebContentsView = () => {
+      const id = nextId++;
+      const wcEmitter = new EventEmitter();
+      const dbgEmitter = new EventEmitter();
+      let destroyed = false;
+      let attached = false;
+      let url = 'about:blank';
+      let focusCalls = 0;
+      const cdpLog = [];
+      let focusedDuringDispatch = false;
+
+      const wc = Object.assign(wcEmitter, {
+        id,
+        isDestroyed: () => destroyed,
+        isFocused: () => !destroyed && activeOwner === wc,
+        focus: () => {
+          focusCalls += 1;
+          if (!destroyed) setActiveOwner(wc);
+        },
+        _onFocus: () => wcEmitter.emit('focus'),
+        _onBlur: () => wcEmitter.emit('blur'),
+        setUserAgent: () => {},
+        setZoomFactor: () => {},
+        setAudioMuted: () => {},
+        loadURL: async (u) => {
+          url = u;
+        },
+        getURL: () => url,
+        getTitle: () => 'View',
+        isLoading: () => false,
+        navigationHistory: {
+          canGoBack: () => false,
+          canGoForward: () => false,
+          goBack: () => {},
+          goForward: () => {},
+        },
+        setWindowOpenHandler: () => {},
+        enableDeviceEmulation: () => {},
+        disableDeviceEmulation: () => {},
+        close: () => {
+          destroyed = true;
+          wcEmitter.emit('destroyed');
+        },
+        debugger: Object.assign(dbgEmitter, {
+          isAttached: () => attached,
+          attach: () => {
+            attached = true;
+          },
+          detach: () => {
+            attached = false;
+          },
+          sendCommand: async (method, params) => {
+            if (method === 'Input.dispatchKeyEvent' || method === 'Input.dispatchMouseEvent') {
+              focusedDuringDispatch = wc.isFocused();
+            }
+            cdpLog.push({ method, params, focused: wc.isFocused() });
+            return {};
+          },
+        }),
+        stats: () => ({ focusCalls, cdpLog: [...cdpLog], focusedDuringDispatch }),
+      });
+
+      const view = {
+        webContents: wc,
+        setVisible: () => {},
+        setBounds: () => {},
+      };
+      createdViews.push(view);
+      return view;
+    };
+
+    const handlers = new Map();
+    const fakeBridge = {
+      handle: (m, fn) => handlers.set(m, fn),
+      notify: () => {},
+      isConnected: () => false,
+    };
+
+    const tabMgr = new BrowserTabManager({
+      bridge: fakeBridge,
+      getMainWindow: () => mainWin,
+      originPolicy,
+      isHeadlessTest: false,
+      extensionManager: extMgr,
+      createWebContentsView,
+      getSessionFromPartition: () => fakeSession,
+    });
+    tabMgr.registerHandlers();
+
+    const installed = await extMgr.installUnpacked(extDir);
+    await tabMgr.ensureDefaultExtensionSession();
+    extMgr.setAllowAiChat(installed.id, true);
+
+    // Open webpage tab + docked extension popup
+    await handlers.get('browser.openTab')({
+      tabId: 'tab-login',
+      url: 'https://www.facebook.com/login',
+      visible: true,
+      bounds: { x: 0, y: 40, width: 800, height: 700 },
+    });
+    const pageWc = createdViews[0].webContents;
+
+    const popupState = await tabMgr.openExtensionPopup(installed.id, undefined, {
+      x: 800,
+      y: 40,
+      width: 380,
+      height: 700,
+    });
+    const popupWc = createdViews[1].webContents;
+    assert.equal(popupState.open, true);
+
+    // Return focus to mainWindow (Chat composer) before AI acts
+    hostWc.focus();
+    assert.equal(hostWc.isFocused(), true);
+    assert.equal(popupWc.isFocused(), false);
+    const popupFocusBefore = popupWc.stats().focusCalls;
+
+    // 1. Clicking Copy inside extensionPopupView via CDP enables focus emulation + focuses popupWc
+    await handlers.get('browser.cdpSendCommand')({
+      tabId: popupState.tabId,
+      method: 'Input.dispatchMouseEvent',
+      params: { type: 'mousePressed', x: 100, y: 300, button: 'left', buttons: 1, clickCount: 1 },
+    });
+    assert.equal(popupWc.stats().focusCalls, popupFocusBefore + 1);
+    assert.equal(popupWc.stats().focusedDuringDispatch, true);
+    assert.ok(
+      popupWc.stats().cdpLog.some(
+        (entry) =>
+          entry.method === 'Emulation.setFocusEmulationEnabled' && entry.params?.enabled === true,
+      ),
+      'expected Emulation.setFocusEmulationEnabled(true) on extensionPopupView',
+    );
+
+    // 2. Sending Meta+v paste to webpage tab transiently focuses pageWc during dispatch
+    //    and immediately restores Chat focus afterwards without authorizing focus theft!
+    hostWc.focus();
+    assert.equal(hostWc.isFocused(), true);
+    const pageFocusBefore = pageWc.stats().focusCalls;
+
+    await handlers.get('browser.cdpSendCommand')({
+      tabId: 'tab-login',
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, commands: ['paste'] },
+    });
+    assert.equal(pageWc.stats().focusCalls, pageFocusBefore + 1);
+    assert.equal(pageWc.stats().focusedDuringDispatch, true, 'pageWc must be focused during paste dispatch');
+    assert.equal(hostWc.isFocused(), true, 'Chat host focus must be restored right after CDP paste');
+    assert.equal(pageWc.isFocused(), false, 'webpage tab must not remain focused after CDP paste');
+    assert.ok(
+      pageWc.stats().cdpLog.some(
+        (entry) =>
+          entry.method === 'Emulation.setFocusEmulationEnabled' && entry.params?.enabled === true,
+      ),
+      'expected Emulation.setFocusEmulationEnabled(true) on webpage tab',
+    );
+
+    // 3. When hostWindow is NOT focused (another OS app active), CDP must NOT call native .focus()
+    winFocused = false;
+    const popupFocusWhenBlurred = popupWc.stats().focusCalls;
+    const pageFocusWhenBlurred = pageWc.stats().focusCalls;
+    await handlers.get('browser.cdpSendCommand')({
+      tabId: popupState.tabId,
+      method: 'Input.dispatchMouseEvent',
+      params: { type: 'mousePressed', x: 100, y: 300, button: 'left', buttons: 1, clickCount: 1 },
+    });
+    await handlers.get('browser.cdpSendCommand')({
+      tabId: 'tab-login',
+      method: 'Input.dispatchKeyEvent',
+      params: { type: 'rawKeyDown', key: 'v', code: 'KeyV', modifiers: 4, commands: ['paste'] },
+    });
+    assert.equal(popupWc.stats().focusCalls, popupFocusWhenBlurred, 'must not steal OS focus when window is unfocused');
+    assert.equal(pageWc.stats().focusCalls, pageFocusWhenBlurred, 'must not steal OS focus when window is unfocused');
+
+    // 4. Detaching CDP cleans up Emulation.setFocusEmulationEnabled(false)
+    await handlers.get('browser.cdpDetach')({ tabId: 'tab-login' });
+    assert.ok(
+      pageWc.stats().cdpLog.some(
+        (entry) =>
+          entry.method === 'Emulation.setFocusEmulationEnabled' && entry.params?.enabled === false,
+      ),
+      'expected Emulation.setFocusEmulationEnabled(false) on cdpDetach',
+    );
+
+    tabMgr.shutdownAll();
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});

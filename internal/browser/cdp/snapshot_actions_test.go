@@ -888,3 +888,287 @@ func TestDetectPDFPage(t *testing.T) {
 		t.Fatalf("regular HTML page falsely flagged as PDF: (%v, %q)", isPDF, target)
 	}
 }
+
+func TestPressEditingCommandsAndKeyChords(t *testing.T) {
+	srv := newMockCDPServer()
+	client := srv.attachChannel(t)
+	sess := NewPageSession(client, "", WithRefNamespace("k"))
+	defer sess.Close()
+
+	ctx := context.Background()
+
+	type keyEventParams struct {
+		Type      string   `json:"type"`
+		Key       string   `json:"key"`
+		Code      string   `json:"code"`
+		Modifiers int      `json:"modifiers"`
+		Commands  []string `json:"commands"`
+	}
+
+	metaCases := []struct {
+		name     string
+		key      string
+		mods     []string
+		wantKey  string
+		wantCode string
+		wantMask int
+		wantCmds []string
+	}{
+		{name: "Meta+v chord", key: "Meta+v", wantKey: "v", wantCode: "KeyV", wantMask: 4, wantCmds: []string{"paste"}},
+		{name: "Cmd+v chord", key: "Cmd+v", wantKey: "v", wantCode: "KeyV", wantMask: 4, wantCmds: []string{"paste"}},
+		{name: "Command+v chord", key: "Command+v", wantKey: "v", wantCode: "KeyV", wantMask: 4, wantCmds: []string{"paste"}},
+		{name: "Meta+v split modifiers", key: "v", mods: []string{"Meta"}, wantKey: "v", wantCode: "KeyV", wantMask: 4, wantCmds: []string{"paste"}},
+		{name: "Meta+c chord", key: "Meta+c", wantKey: "c", wantCode: "KeyC", wantMask: 4, wantCmds: []string{"copy"}},
+		{name: "Meta+x chord", key: "Meta+x", wantKey: "x", wantCode: "KeyX", wantMask: 4, wantCmds: []string{"cut"}},
+		{name: "Meta+a chord", key: "Meta+a", wantKey: "a", wantCode: "KeyA", wantMask: 4, wantCmds: []string{"selectAll"}},
+		{name: "Meta+z chord", key: "Meta+z", wantKey: "z", wantCode: "KeyZ", wantMask: 4, wantCmds: []string{"undo"}},
+		{name: "Meta+Shift+z chord", key: "Meta+Shift+z", wantKey: "z", wantCode: "KeyZ", wantMask: 12, wantCmds: []string{"redo"}},
+		{name: "Shift+Enter chord", key: "Shift+Enter", wantKey: "Enter", wantCode: "Enter", wantMask: 8, wantCmds: nil},
+		{name: "literal plus key", key: "+", wantKey: "+", wantCode: "", wantMask: 0, wantCmds: nil},
+		{name: "Ctrl++ chord", key: "Ctrl++", wantKey: "+", wantCode: "", wantMask: 2, wantCmds: nil},
+		{name: "merged chord and modifiers", key: "Shift+z", mods: []string{"Meta"}, wantKey: "z", wantCode: "KeyZ", wantMask: 12, wantCmds: []string{"redo"}},
+	}
+
+	for _, tc := range metaCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.ResetCalls()
+			if _, err := sess.Act(ctx, ActionRequest{
+				Action:    "press",
+				Key:       tc.key,
+				Modifiers: tc.mods,
+			}); err != nil {
+				t.Fatalf("Act(press %q, %v) failed: %v", tc.key, tc.mods, err)
+			}
+			calls := srv.CallsByMethod("Input.dispatchKeyEvent")
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 key events, got %d", len(calls))
+			}
+			var down, up keyEventParams
+			_ = json.Unmarshal(calls[0].Params, &down)
+			_ = json.Unmarshal(calls[1].Params, &up)
+
+			if down.Key != tc.wantKey || down.Code != tc.wantCode || down.Modifiers != tc.wantMask {
+				t.Fatalf("down event mismatch: got %+v, want key=%q code=%q mod=%d", down, tc.wantKey, tc.wantCode, tc.wantMask)
+			}
+			if len(down.Commands) != len(tc.wantCmds) || (len(tc.wantCmds) > 0 && down.Commands[0] != tc.wantCmds[0]) {
+				t.Fatalf("down commands mismatch: got %v, want %v", down.Commands, tc.wantCmds)
+			}
+			if len(up.Commands) != 0 {
+				t.Fatalf("expected no commands on keyUp, got %v", up.Commands)
+			}
+		})
+	}
+
+	// Verify OS-specific editing command mapping directly for both darwin and non-darwin.
+	if cmds := editingCommandsForKey(resolveKeySpec("v"), 2, false); len(cmds) != 1 || cmds[0] != "paste" {
+		t.Fatalf("non-darwin Control+v commands = %v, want [paste]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("c"), 2, false); len(cmds) != 1 || cmds[0] != "copy" {
+		t.Fatalf("non-darwin Control+c commands = %v, want [copy]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("x"), 2, false); len(cmds) != 1 || cmds[0] != "cut" {
+		t.Fatalf("non-darwin Control+x commands = %v, want [cut]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("a"), 2, false); len(cmds) != 1 || cmds[0] != "selectAll" {
+		t.Fatalf("non-darwin Control+a commands = %v, want [selectAll]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("z"), 2, false); len(cmds) != 1 || cmds[0] != "undo" {
+		t.Fatalf("non-darwin Control+z commands = %v, want [undo]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("z"), 2|8, false); len(cmds) != 1 || cmds[0] != "redo" {
+		t.Fatalf("non-darwin Control+Shift+z commands = %v, want [redo]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("y"), 2, false); len(cmds) != 1 || cmds[0] != "redo" {
+		t.Fatalf("non-darwin Control+y commands = %v, want [redo]", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("v"), 2, true); len(cmds) != 0 {
+		t.Fatalf("darwin Control+v should not emit paste commands, got %v", cmds)
+	}
+	if cmds := editingCommandsForKey(resolveKeySpec("v"), 4|1, true); len(cmds) != 0 {
+		t.Fatalf("Meta+Alt+v should not emit paste commands, got %v", cmds)
+	}
+}
+
+func TestClickBelowTheFoldScrollIntoViewAndFallbackRecovery(t *testing.T) {
+	t.Run("recovers when DOM.scrollIntoViewIfNeeded and DOM.getBoxModel fail", func(t *testing.T) {
+		srv := newMockCDPServer()
+		srv.Handle("DOM.scrollIntoViewIfNeeded", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return nil, &ProtocolError{Code: -32000, Message: "Node does not have a layout object"}
+		})
+		srv.Handle("DOM.resolveNode", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{"object": map[string]any{"objectId": "obj-copy-btn"}}, nil
+		})
+		srv.Handle("DOM.getBoxModel", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return nil, &ProtocolError{Code: -32000, Message: "Could not compute box model."}
+		})
+		srv.Handle("DOM.getContentQuads", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return nil, &ProtocolError{Code: -32000, Message: "Could not compute content quads."}
+		})
+		srv.Handle("Runtime.callFunctionOn", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{
+				"result": map[string]any{
+					"value": map[string]any{"ok": true, "x": 190.0, "y": 310.0},
+				},
+			}, nil
+		})
+
+		client := srv.attachChannel(t)
+		sess := NewPageSession(client, "", WithRefNamespace("sp"))
+		defer sess.Close()
+
+		copyRef := sess.RefStore().Register("", "main", 777, "button", "Copy username")
+		res, err := sess.Act(context.Background(), ActionRequest{Action: "click", Ref: copyRef})
+		if err != nil {
+			t.Fatalf("below-the-fold click fallback failed: %v", err)
+		}
+		if res.X != 190 || res.Y != 310 {
+			t.Fatalf("expected JS scroll+rect fallback coordinates (190,310), got (%v,%v)", res.X, res.Y)
+		}
+		if len(srv.CallsByMethod("Runtime.callFunctionOn")) != 1 {
+			t.Fatalf("expected 1 JS scroll+rect fallback call, got %d", len(srv.CallsByMethod("Runtime.callFunctionOn")))
+		}
+	})
+
+	t.Run("re-centers off-viewport box model in 380x600 side panel", func(t *testing.T) {
+		srv := newMockCDPServer()
+		srv.Handle("DOM.resolveNode", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{"object": map[string]any{"objectId": "obj-offscreen"}}, nil
+		})
+		srv.Handle("DOM.getBoxModel", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			// Below the 600px fold at y=850..890
+			return map[string]any{
+				"model": map[string]any{
+					"content": []float64{20, 850, 220, 850, 220, 890, 20, 890},
+				},
+			}, nil
+		})
+		srv.Handle("Page.getLayoutMetrics", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{
+				"cssVisualViewport": map[string]any{"clientWidth": 380, "clientHeight": 600},
+			}, nil
+		})
+		srv.Handle("Runtime.callFunctionOn", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{
+				"result": map[string]any{
+					"value": map[string]any{"ok": true, "x": 120.0, "y": 300.0},
+				},
+			}, nil
+		})
+
+		client := srv.attachChannel(t)
+		sess := NewPageSession(client, "", WithRefNamespace("sp"))
+		defer sess.Close()
+
+		copyRef := sess.RefStore().Register("", "main", 778, "button", "Copy username")
+		res, err := sess.Act(context.Background(), ActionRequest{Action: "click", Ref: copyRef})
+		if err != nil {
+			t.Fatalf("off-viewport click recovery failed: %v", err)
+		}
+		if res.X != 120 || res.Y != 300 {
+			t.Fatalf("expected re-centered viewport point (120,300), got (%v,%v)", res.X, res.Y)
+		}
+	})
+
+	t.Run("falls back to DOM.getContentQuads when DOM.getBoxModel fails", func(t *testing.T) {
+		srv := newMockCDPServer()
+		srv.Handle("DOM.resolveNode", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{"object": map[string]any{"objectId": "obj-quads"}}, nil
+		})
+		srv.Handle("DOM.getBoxModel", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return nil, &ProtocolError{Code: -32000, Message: "Could not compute box model."}
+		})
+		srv.Handle("DOM.getContentQuads", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+			return map[string]any{
+				"quads": [][]float64{{10, 20, 110, 20, 110, 60, 10, 60}},
+			}, nil
+		})
+
+		client := srv.attachChannel(t)
+		sess := NewPageSession(client, "", WithRefNamespace("sp"))
+		defer sess.Close()
+
+		btnRef := sess.RefStore().Register("", "main", 779, "button", "Copy")
+		res, err := sess.Act(context.Background(), ActionRequest{Action: "click", Ref: btnRef})
+		if err != nil {
+			t.Fatalf("getContentQuads fallback failed: %v", err)
+		}
+		if res.X != 60 || res.Y != 40 {
+			t.Fatalf("expected quad center (60,40), got (%v,%v)", res.X, res.Y)
+		}
+	})
+}
+
+func TestSnapshotExposesReadonlyTextInputAndFillAction(t *testing.T) {
+	srv := newMockCDPServer()
+	srv.Handle("Accessibility.getFullAXTree", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+		return map[string]any{
+			"nodes": []map[string]any{
+				{
+					"nodeId":   "1",
+					"role":     map[string]any{"type": "role", "value": "RootWebArea"},
+					"name":     map[string]any{"type": "computedString", "value": "Extension Panel"},
+					"childIds": []string{"2"},
+				},
+				{
+					"nodeId":           "2",
+					"role":             map[string]any{"type": "role", "value": "textbox"},
+					"name":             map[string]any{"type": "computedString", "value": "Username"},
+					"value":            map[string]any{"type": "string", "value": "stored-user@example.com"},
+					"backendDOMNodeId": 88,
+					"properties": []map[string]any{
+						{"name": "readonly", "value": map[string]any{"type": "boolean", "value": true}},
+						{"name": "focusable", "value": map[string]any{"type": "boolean", "value": true}},
+					},
+				},
+			},
+		}, nil
+	})
+	srv.Handle("Runtime.evaluate", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+		return map[string]any{
+			"result": map[string]any{
+				"value": map[string]any{"url": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sidepanel.html", "title": "Ingest Dev", "width": 380, "height": 600, "dpr": 1.0, "text": "Username"},
+			},
+		}, nil
+	})
+	srv.Handle("DOM.resolveNode", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+		return map[string]any{"object": map[string]any{"objectId": "obj-email"}}, nil
+	})
+	srv.Handle("DOM.getBoxModel", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+		return map[string]any{
+			"model": map[string]any{"content": []float64{10, 10, 210, 10, 210, 40, 10, 40}},
+		}, nil
+	})
+	srv.Handle("Runtime.callFunctionOn", func(ctx context.Context, call recordedCall) (any, *ProtocolError) {
+		return map[string]any{"result": map[string]any{"type": "undefined"}}, nil
+	})
+
+	client := srv.attachChannel(t)
+	sess := NewPageSession(client, "", WithRefNamespace("ext"))
+	defer sess.Close()
+
+	snap, err := sess.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil {
+		t.Fatalf("Snapshot failed: %v", err)
+	}
+	if !strings.Contains(snap.TreeText, `textbox "Username" value="stored-user@example.com"`) {
+		t.Fatalf("expected readonly textbox value in snapshot TreeText:\n%s", snap.TreeText)
+	}
+
+	// Verify fill clears and inserts text using Value fallback cleanly.
+	emailRef := sess.RefStore().Register("", "main", 89, "textbox", "Email")
+	srv.ResetCalls()
+	if _, err := sess.Act(context.Background(), ActionRequest{
+		Action: "fill",
+		Ref:    emailRef,
+		Value:  "stored-user@example.com",
+	}); err != nil {
+		t.Fatalf("fill action failed: %v", err)
+	}
+	if len(srv.CallsByMethod("Runtime.callFunctionOn")) != 1 {
+		t.Fatalf("expected fill to clear existing value")
+	}
+	inserts := srv.CallsByMethod("Input.insertText")
+	if len(inserts) != 1 || !strings.Contains(string(inserts[0].Params), `"stored-user@example.com"`) {
+		t.Fatalf("expected Input.insertText with filled value, got %+v", inserts)
+	}
+}

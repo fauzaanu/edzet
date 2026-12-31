@@ -140,7 +140,7 @@ type browserActInput struct {
 	Ref        string   `json:"ref,omitempty" jsonschema:"aria-ref identifier from edzet_browser_snapshot"`
 	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector target fallback"`
 	Text       string   `json:"text,omitempty" jsonschema:"Text to type or fill when action is type or fill"`
-	Key        string   `json:"key,omitempty" jsonschema:"Key name when action is press (e.g. Enter, Tab, Escape)"`
+	Key        string   `json:"key,omitempty" jsonschema:"Key name or chord when action is press (e.g. Enter, Tab, Escape, Meta+v or Cmd+v on macOS, Control+v on Windows/Linux, Shift+Enter)"`
 	Value      string   `json:"value,omitempty" jsonschema:"Option value when action is select (or text fallback when action is fill)"`
 	Values     []string `json:"values,omitempty" jsonschema:"Option values when action is select"`
 	X          *float64 `json:"x,omitempty" jsonschema:"Optional viewport X coordinate"`
