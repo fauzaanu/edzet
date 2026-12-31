@@ -1059,7 +1059,7 @@ export class BrowserTabManager {
       !popup.webContents.isDestroyed() &&
       (popup.webContents.debugger.isAttached() ||
         Boolean(popup.cdpMessageListener || popup.cdpDetachListener));
-    this.detachPopupDebugger(popup, false);
+    this.detachPopupDebugger(popup, false, 'popup_closed', true);
     popup.closed = true;
     if (wasAttached) {
       this.bridge.notify('browser.cdpDetached', {
@@ -1070,7 +1070,11 @@ export class BrowserTabManager {
 
     const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
     const wasFocused = !popup.webContents.isDestroyed() && popup.webContents.isFocused();
-    popup.view.setVisible(false);
+    try {
+      popup.view.setVisible(false);
+    } catch {
+      // ignore if native view already torn down
+    }
     popup.viewVisible = false;
 
     if (popup.attachedToWindow && hostWindow && !hostWindow.isDestroyed()) {
@@ -1874,6 +1878,9 @@ export class BrowserTabManager {
     }
 
     const onClosed = () => {
+      if (this.extensionPopup) {
+        this.closeExtensionPopupInternal(false);
+      }
       this.detachMainWindow();
     };
     win.once('closed', onClosed);
@@ -1910,6 +1917,13 @@ export class BrowserTabManager {
 
   /** Tears down all active WebContentsView tabs and extension popup (e.g. on app quit). */
   shutdownAll(): void {
+    this.closeExtensionPopupInternal(false);
+    this.destroyBubblesOverlay();
+    const ids = Array.from(this.tabs.keys());
+    for (const tabId of ids) {
+      this.destroyTab(tabId, false);
+    }
+    this.extensionApiBridge.shutdown();
     this.detachMainWindow();
     if (this.unsubscribeExtensionDeactivated) {
       this.unsubscribeExtensionDeactivated();
@@ -1918,13 +1932,6 @@ export class BrowserTabManager {
     if (this.unsubscribeAllowAiChatChanged) {
       this.unsubscribeAllowAiChatChanged();
       this.unsubscribeAllowAiChatChanged = null;
-    }
-    this.closeExtensionPopupInternal(false);
-    this.destroyBubblesOverlay();
-    this.extensionApiBridge.shutdown();
-    const ids = Array.from(this.tabs.keys());
-    for (const tabId of ids) {
-      this.destroyTab(tabId, false);
     }
   }
 
@@ -2942,11 +2949,12 @@ export class BrowserTabManager {
     popup: ManagedExtensionPopup,
     notifyGo = false,
     reason = 'detached',
+    skipCleanupCommands = false,
   ): void {
     const wasAttached =
       !popup.webContents.isDestroyed() && popup.webContents.debugger.isAttached();
     popup.fallbackEmulationActive = false;
-    if (wasAttached) {
+    if (wasAttached && !skipCleanupCommands) {
       void this.collectAndClearPopupCdpCleanupPromises(popup);
     } else {
       popup.cdpNewDocumentScriptIds.clear();
@@ -3115,9 +3123,14 @@ export class BrowserTabManager {
     }
   }
 
-  private detachTabDebugger(tab: ManagedTab, notifyGo = false, reason = 'detached'): void {
+  private detachTabDebugger(
+    tab: ManagedTab,
+    notifyGo = false,
+    reason = 'detached',
+    skipCleanupCommands = false,
+  ): void {
     const wasAttached = !tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached();
-    if (wasAttached) {
+    if (wasAttached && !skipCleanupCommands) {
       // Queue removal of any Page.addScriptToEvaluateOnNewDocument scripts and
       // Runtime bindings before synchronously detaching so auth navigations
       // commit with zero debugger attached and zero injected new-document scripts.
@@ -3951,14 +3964,18 @@ export class BrowserTabManager {
     tab.closed = true;
     this.clearPendingFocusVerify(tab);
     this.revokeTabFocusAuthorization(tab);
-    this.detachTabDebugger(tab);
+    this.detachTabDebugger(tab, false, 'tab_closed', true);
     this.tabs.delete(tabId);
     this.tabsByWebContentsId.delete(tab.webContents.id);
     this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
 
     const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
     const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
-    tab.view.setVisible(false);
+    try {
+      tab.view.setVisible(false);
+    } catch {
+      // ignore if native view already torn down
+    }
     tab.viewVisible = false;
     if (this.topVisibleTabId === tab.tabId) {
       this.topVisibleTabId = null;
