@@ -13,10 +13,65 @@ import {
   EXTENSION_EVENT_IPC_CHANNEL,
 } from './extensionApiPreload';
 
+export const TAB_GROUP_ID_NONE = -1;
+
+export type ChromeTabGroupColor =
+  | 'grey'
+  | 'blue'
+  | 'red'
+  | 'yellow'
+  | 'green'
+  | 'pink'
+  | 'purple'
+  | 'cyan'
+  | 'orange';
+
+const VALID_TAB_GROUP_COLORS = new Set<string>([
+  'grey',
+  'blue',
+  'red',
+  'yellow',
+  'green',
+  'pink',
+  'purple',
+  'cyan',
+  'orange',
+]);
+
+export interface ChromeTabGroupDescriptor {
+  id: number;
+  collapsed: boolean;
+  color: ChromeTabGroupColor;
+  title?: string;
+  windowId: number;
+  shared?: boolean;
+}
+
+export interface ChromeCookieDescriptor {
+  name: string;
+  value: string;
+  domain: string;
+  hostOnly: boolean;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  sameSite: 'no_restriction' | 'lax' | 'strict' | 'unspecified';
+  session: boolean;
+  expirationDate?: number;
+  storeId: string;
+}
+
+export interface ChromeSidePanelOptions {
+  tabId?: number;
+  path?: string;
+  enabled?: boolean;
+}
+
 export interface ChromeTabDescriptor {
   id: number;
   index: number;
   windowId: number;
+  groupId?: number;
   active: boolean;
   highlighted: boolean;
   selected: boolean;
@@ -70,12 +125,18 @@ export interface ChromeExtensionApiBridgeHost {
     tabId: number,
     props: { url?: string; active?: boolean; muted?: boolean },
   ) => Promise<ChromeTabDescriptor | null>;
+  reloadTab?: (tabId: number, bypassCache: boolean) => Promise<void>;
   removeTabs?: (tabIds: number[]) => Promise<void>;
   captureVisibleTab?: (options?: { format?: string; quality?: number }) => Promise<string>;
   openSidePanelOrPopup?: (extensionId: string, path?: string) => Promise<void>;
   getExtensionCommands?: (
     extensionRuntimeId: string,
   ) => Array<{ name: string; description: string; shortcut: string }>;
+  getExtensionPermissions?: (
+    extensionRuntimeId: string,
+  ) => { permissions: string[]; hostPermissions: string[] };
+  getExtensionSidePanelDefaultPath?: (extensionRuntimeId: string) => string | undefined;
+  getSessionForExtension?: (extensionRuntimeId: string) => Session | null;
   isAllowedExtensionUrl: (rawUrl: string) => boolean;
   isManagedBrowserSession: (ses: Session | null | undefined) => boolean;
   isHeadlessTest?: boolean;
@@ -85,6 +146,7 @@ export interface ExtensionApiCallerContext {
   extensionId: string;
   senderWebContentsId?: number;
   sourceUrl?: string;
+  session?: Session;
 }
 
 const PRELOAD_REGISTERED_SESSIONS = new WeakSet<Session>();
@@ -164,9 +226,15 @@ export class ChromeExtensionApiBridge {
   private readonly activeWorkers = new Set<ServiceWorkerMain>();
   private readonly activeExtensionWebContents = new Set<WebContents>();
   private readonly contextMenusByExt = new Map<string, Map<string, ChromeContextMenuItem>>();
-  private readonly sidePanelOptionsByExt = new Map<string, Record<string, unknown>>();
-  private readonly sidePanelBehaviorByExt = new Map<string, Record<string, unknown>>();
+  private readonly sidePanelDefaultOptionsByExt = new Map<string, ChromeSidePanelOptions>();
+  private readonly sidePanelTabOptionsByExt = new Map<string, Map<number, ChromeSidePanelOptions>>();
+  private readonly sidePanelBehaviorByExt = new Map<string, { openPanelOnActionClick: boolean }>();
   private readonly activeNotificationsByExt = new Map<string, Map<string, Notification | null>>();
+  private readonly sessionStorageByExt = new Map<string, Map<string, unknown>>();
+  private readonly tabGroups = new Map<number, ChromeTabGroupDescriptor>();
+  private readonly tabIdToGroupId = new Map<number, number>();
+  private readonly cookieSessionCleanup: Array<() => void> = [];
+  private nextTabGroupId = 1;
   private ipcMainRegistered = false;
 
   constructor(host: ChromeExtensionApiBridgeHost, preloadPathOverride?: string) {
@@ -211,6 +279,7 @@ export class ChromeExtensionApiBridge {
           extensionId,
           senderWebContentsId: senderWc?.id,
           sourceUrl: frameUrl,
+          session: senderWc?.session,
         },
       );
     });
@@ -276,7 +345,7 @@ export class ChromeExtensionApiBridge {
         if (typeof swManager.getWorkerFromVersionID !== 'function') return;
         const worker = swManager.getWorkerFromVersionID(versionId);
         if (!worker) return;
-        this.attachServiceWorker(worker);
+        this.attachServiceWorker(worker, ses);
       };
 
       swManager.on('running-status-changed', (details) => {
@@ -303,6 +372,39 @@ export class ChromeExtensionApiBridge {
         }
       }
     }
+
+    // Forward session cookie changes strictly to extensions on managed sessions
+    // that have declared "cookies" + matching host_permissions.
+    if (ses.cookies && typeof ses.cookies.on === 'function') {
+      const onCookieChanged = (
+        _event: Electron.Event,
+        cookie: Electron.Cookie,
+        cause: string,
+        removed: boolean,
+      ) => {
+        if (!this.host.isManagedBrowserSession(ses)) return;
+        const chromeCookie = toChromeCookieDescriptor(cookie);
+        const changeInfo = {
+          removed: Boolean(removed),
+          cookie: chromeCookie,
+          cause: mapElectronCookieCause(cause),
+        };
+        const candidateExtIds = this.collectActiveExtensionIds();
+        for (const extId of candidateExtIds) {
+          if (this.canExtensionAccessCookie(extId, chromeCookie.domain, chromeCookie.path)) {
+            this.broadcastEvent('cookies.onChanged', [changeInfo], extId);
+          }
+        }
+      };
+      ses.cookies.on('changed', onCookieChanged);
+      this.cookieSessionCleanup.push(() => {
+        try {
+          ses.cookies.off('changed', onCookieChanged);
+        } catch {
+          // ignore teardown errors
+        }
+      });
+    }
   }
 
   trackExtensionWebContents(wc: WebContents | null | undefined): void {
@@ -315,7 +417,7 @@ export class ChromeExtensionApiBridge {
     });
   }
 
-  private attachServiceWorker(worker: ServiceWorkerMain): void {
+  private attachServiceWorker(worker: ServiceWorkerMain, ses?: Session): void {
     const scope = String(worker.scope ?? '');
     if (!scope.startsWith('chrome-extension://')) {
       return;
@@ -335,6 +437,7 @@ export class ChromeExtensionApiBridge {
       this.handleCall(String(rawMethod ?? ''), rawParams, {
         extensionId,
         sourceUrl: worker.scriptURL || scope,
+        ...(ses ? { session: ses } : {}),
       }),
     );
   }
@@ -389,12 +492,106 @@ export class ChromeExtensionApiBridge {
     return all;
   }
 
+  getEffectiveSidePanelOptions(
+    extensionId: string,
+    tabId?: number,
+  ): { path?: string; enabled: boolean; tabId?: number } {
+    const key = String(extensionId ?? '').trim().toLowerCase();
+    const manifestDefault = this.host.getExtensionSidePanelDefaultPath?.(key);
+    const globalOpts = this.sidePanelDefaultOptionsByExt.get(key);
+    const tabOpts =
+      typeof tabId === 'number' && Number.isFinite(tabId)
+        ? this.sidePanelTabOptionsByExt.get(key)?.get(tabId)
+        : undefined;
+
+    const mergedPath =
+      (typeof tabOpts?.path === 'string' && tabOpts.path.trim() ? tabOpts.path.trim() : undefined) ??
+      (typeof globalOpts?.path === 'string' && globalOpts.path.trim()
+        ? globalOpts.path.trim()
+        : undefined) ??
+      manifestDefault;
+
+    let enabled: boolean;
+    if (typeof tabOpts?.enabled === 'boolean') {
+      enabled = tabOpts.enabled;
+    } else if (typeof globalOpts?.enabled === 'boolean') {
+      enabled = globalOpts.enabled;
+    } else {
+      enabled = Boolean(mergedPath);
+    }
+
+    return {
+      ...(typeof tabId === 'number' && Number.isFinite(tabId) ? { tabId } : {}),
+      ...(mergedPath ? { path: mergedPath } : {}),
+      enabled,
+    };
+  }
+
+  getSidePanelBehavior(extensionId: string): { openPanelOnActionClick: boolean } {
+    const key = String(extensionId ?? '').trim().toLowerCase();
+    return {
+      openPanelOnActionClick: Boolean(
+        this.sidePanelBehaviorByExt.get(key)?.openPanelOnActionClick,
+      ),
+    };
+  }
+
+  getTabGroupId(tabId: number): number {
+    return this.tabIdToGroupId.get(tabId) ?? TAB_GROUP_ID_NONE;
+  }
+
+  handleTabRemoved(tabId: number, isWindowClosing = false): void {
+    if (!Number.isFinite(tabId) || tabId <= 0) return;
+
+    // Clean up per-tab sidePanel overrides.
+    for (const tabMap of this.sidePanelTabOptionsByExt.values()) {
+      tabMap.delete(tabId);
+    }
+
+    // Remove from virtual tab group and discard empty groups (Chrome semantics).
+    const prevGroupId = this.tabIdToGroupId.get(tabId);
+    if (prevGroupId !== undefined) {
+      this.tabIdToGroupId.delete(tabId);
+      this.pruneEmptyTabGroup(prevGroupId);
+    }
+
+    const hostWin = this.host.getHostWindowDescriptor();
+    this.broadcastEvent('tabs.onRemoved', [
+      tabId,
+      { windowId: hostWin.id, isWindowClosing: Boolean(isWindowClosing) },
+    ]);
+  }
+
+  handleTabsReparented(newWindowId: number, tabIds: number[]): void {
+    if (!Number.isFinite(newWindowId) || newWindowId <= 0) return;
+    const touchedGroups = new Set<number>();
+    tabIds.forEach((tabId, index) => {
+      const groupId = this.tabIdToGroupId.get(tabId);
+      if (groupId !== undefined) {
+        touchedGroups.add(groupId);
+      }
+      this.broadcastEvent('tabs.onAttached', [
+        tabId,
+        { newWindowId, newPosition: index },
+      ]);
+    });
+    for (const groupId of touchedGroups) {
+      const group = this.tabGroups.get(groupId);
+      if (group && group.windowId !== newWindowId) {
+        group.windowId = newWindowId;
+        this.broadcastEvent('tabGroups.onUpdated', [{ ...group }]);
+      }
+    }
+  }
+
   clearExtensionState(extensionId: string): void {
     const key = String(extensionId ?? '').trim().toLowerCase();
     if (!key) return;
     this.contextMenusByExt.delete(key);
-    this.sidePanelOptionsByExt.delete(key);
+    this.sidePanelDefaultOptionsByExt.delete(key);
+    this.sidePanelTabOptionsByExt.delete(key);
     this.sidePanelBehaviorByExt.delete(key);
+    this.sessionStorageByExt.delete(key);
     const notifs = this.activeNotificationsByExt.get(key);
     if (notifs) {
       for (const n of notifs.values()) {
@@ -409,11 +606,22 @@ export class ChromeExtensionApiBridge {
   }
 
   shutdown(): void {
+    for (const dispose of this.cookieSessionCleanup.splice(0)) {
+      try {
+        dispose();
+      } catch {
+        // ignore
+      }
+    }
     this.activeWorkers.clear();
     this.activeExtensionWebContents.clear();
     this.contextMenusByExt.clear();
-    this.sidePanelOptionsByExt.clear();
+    this.sidePanelDefaultOptionsByExt.clear();
+    this.sidePanelTabOptionsByExt.clear();
     this.sidePanelBehaviorByExt.clear();
+    this.sessionStorageByExt.clear();
+    this.tabGroups.clear();
+    this.tabIdToGroupId.clear();
     for (const notifs of this.activeNotificationsByExt.values()) {
       for (const n of notifs.values()) {
         try {
@@ -444,12 +652,14 @@ export class ChromeExtensionApiBridge {
       case 'tabs.get': {
         const tabId = Number(params.tabId);
         if (!Number.isFinite(tabId)) return undefined;
-        return this.host.listManagedTabs().find((t) => t.id === tabId);
+        const found = this.host.listManagedTabs().find((t) => t.id === tabId);
+        return found ? this.enrichTabWithGroupId(found) : undefined;
       }
 
       case 'tabs.getCurrent': {
         if (caller.senderWebContentsId === undefined) return undefined;
-        return this.host.listManagedTabs().find((t) => t.id === caller.senderWebContentsId);
+        const found = this.host.listManagedTabs().find((t) => t.id === caller.senderWebContentsId);
+        return found ? this.enrichTabWithGroupId(found) : undefined;
       }
 
       case 'tabs.create': {
@@ -458,13 +668,14 @@ export class ChromeExtensionApiBridge {
         const active = params.active === undefined ? true : Boolean(params.active);
         if (this.host.createTab) {
           const created = await this.host.createTab(resolvedUrl, active);
-          if (created) return created;
+          if (created) return this.enrichTabWithGroupId(created);
         }
         const win = this.host.getHostWindowDescriptor();
         return {
           id: -1,
           index: this.host.listManagedTabs().length,
           windowId: win.id,
+          groupId: TAB_GROUP_ID_NONE,
           active,
           highlighted: active,
           selected: active,
@@ -497,9 +708,24 @@ export class ChromeExtensionApiBridge {
         const muted =
           updateProps.muted !== undefined ? Boolean(updateProps.muted) : undefined;
         if (this.host.updateTab) {
-          return this.host.updateTab(tabId, { url, active, muted });
+          const updated = await this.host.updateTab(tabId, { url, active, muted });
+          return updated ? this.enrichTabWithGroupId(updated) : undefined;
         }
-        return this.host.listManagedTabs().find((t) => t.id === tabId);
+        const found = this.host.listManagedTabs().find((t) => t.id === tabId);
+        return found ? this.enrichTabWithGroupId(found) : undefined;
+      }
+
+      case 'tabs.reload': {
+        const reloadProps = asRecord(params.reloadProperties);
+        let tabId = Number(params.tabId);
+        if (!Number.isFinite(tabId)) {
+          const activeTab = this.host.listManagedTabs().find((t) => t.active);
+          tabId = activeTab?.id ?? -1;
+        }
+        if (tabId > 0 && this.host.reloadTab) {
+          await this.host.reloadTab(tabId, Boolean(reloadProps.bypassCache));
+        }
+        return undefined;
       }
 
       case 'tabs.remove': {
@@ -511,6 +737,12 @@ export class ChromeExtensionApiBridge {
         return undefined;
       }
 
+      case 'tabs.group':
+        return this.handleTabsGroup(params);
+
+      case 'tabs.ungroup':
+        return this.handleTabsUngroup(params);
+
       case 'tabs.captureVisibleTab': {
         if (this.host.captureVisibleTab) {
           const opts = asRecord(params.options);
@@ -521,6 +753,93 @@ export class ChromeExtensionApiBridge {
         }
         return '';
       }
+
+      case 'tabGroups.get': {
+        const groupId = Number(params.groupId);
+        const group = Number.isFinite(groupId) ? this.tabGroups.get(groupId) : undefined;
+        if (!group) {
+          throw new Error(`No group with id: ${String(params.groupId)}.`);
+        }
+        return { ...group };
+      }
+
+      case 'tabGroups.query':
+        return this.queryTabGroups(params);
+
+      case 'tabGroups.update': {
+        const groupId = Number(params.groupId);
+        const group = Number.isFinite(groupId) ? this.tabGroups.get(groupId) : undefined;
+        if (!group) {
+          throw new Error(`No group with id: ${String(params.groupId)}.`);
+        }
+        const props = asRecord(params.updateProperties);
+        if (typeof props.collapsed === 'boolean') {
+          group.collapsed = props.collapsed;
+        }
+        if (typeof props.title === 'string') {
+          group.title = props.title;
+        }
+        if (typeof props.color === 'string' && VALID_TAB_GROUP_COLORS.has(props.color)) {
+          group.color = props.color as ChromeTabGroupColor;
+        }
+        const snapshot = { ...group };
+        this.broadcastEvent('tabGroups.onUpdated', [snapshot]);
+        return snapshot;
+      }
+
+      case 'tabGroups.move': {
+        const groupId = Number(params.groupId);
+        const group = Number.isFinite(groupId) ? this.tabGroups.get(groupId) : undefined;
+        if (!group) {
+          throw new Error(`No group with id: ${String(params.groupId)}.`);
+        }
+        const props = asRecord(params.moveProperties);
+        if (typeof props.windowId === 'number' && Number.isFinite(props.windowId) && props.windowId > 0) {
+          group.windowId = props.windowId;
+        }
+        const snapshot = { ...group };
+        this.broadcastEvent('tabGroups.onMoved', [snapshot]);
+        this.broadcastEvent('tabGroups.onUpdated', [snapshot]);
+        return snapshot;
+      }
+
+      case 'cookies.get':
+        return this.handleCookiesGet(extId, params, caller);
+
+      case 'cookies.getAll':
+        return this.handleCookiesGetAll(extId, params, caller);
+
+      case 'cookies.set':
+        return this.handleCookiesSet(extId, params, caller);
+
+      case 'cookies.remove':
+        return this.handleCookiesRemove(extId, params, caller);
+
+      case 'cookies.getAllCookieStores':
+        return this.handleCookiesGetAllStores(extId);
+
+      case 'storage.session.get':
+        return this.handleSessionStorageGet(extId, params.keys);
+
+      case 'storage.session.set':
+        return this.handleSessionStorageSet(extId, asRecord(params.items));
+
+      case 'storage.session.remove':
+        return this.handleSessionStorageRemove(extId, params.keys);
+
+      case 'storage.session.clear':
+        return this.handleSessionStorageClear(extId);
+
+      case 'storage.session.getKeys': {
+        const store = this.sessionStorageByExt.get(extId);
+        return store ? Array.from(store.keys()) : [];
+      }
+
+      case 'storage.session.getBytesInUse':
+        return this.handleSessionStorageGetBytesInUse(extId, params.keys);
+
+      case 'storage.session.setAccessLevel':
+        return undefined;
 
       case 'windows.get':
       case 'windows.getCurrent':
@@ -536,16 +855,30 @@ export class ChromeExtensionApiBridge {
       }
 
       case 'windows.create': {
-        const rawUrl = Array.isArray(params.url)
-          ? String(params.url[0] ?? '')
-          : typeof params.url === 'string'
-            ? params.url
-            : '';
-        if (rawUrl.trim() && this.host.createTab) {
-          const resolved = resolveExtensionRelativeUrl(rawUrl.trim(), extId);
-          await this.host.createTab(resolved, params.focused !== false);
+        const rawUrls: string[] = Array.isArray(params.url)
+          ? params.url.map((u) => String(u ?? '').trim()).filter(Boolean)
+          : typeof params.url === 'string' && params.url.trim()
+            ? [params.url.trim()]
+            : [];
+        const focused = params.focused !== false;
+        const createdTabs: ChromeTabDescriptor[] = [];
+        if (this.host.createTab) {
+          for (let i = 0; i < rawUrls.length; i++) {
+            const resolved = resolveExtensionRelativeUrl(rawUrls[i], extId);
+            const created = await this.host.createTab(resolved, focused && i === 0);
+            if (created) {
+              createdTabs.push(this.enrichTabWithGroupId(created));
+            }
+          }
         }
-        return this.buildWindowWithTabs(true);
+        const win = this.buildWindowWithTabs(true);
+        const winType = params.type === 'popup' ? 'popup' : win.type;
+        return {
+          ...win,
+          type: winType,
+          focused,
+          tabs: createdTabs.length > 0 ? createdTabs : win.tabs,
+        };
       }
 
       case 'windows.update':
@@ -647,36 +980,69 @@ export class ChromeExtensionApiBridge {
       }
 
       case 'sidePanel.open': {
+        const tabId =
+          typeof params.tabId === 'number' && Number.isFinite(params.tabId)
+            ? params.tabId
+            : undefined;
+        const effective = this.getEffectiveSidePanelOptions(extId, tabId);
+        if (!effective.enabled) {
+          throw new Error('Side panel is disabled for this target.');
+        }
         if (this.host.openSidePanelOrPopup) {
-          const saved = this.sidePanelOptionsByExt.get(extId);
-          const panelPath = typeof saved?.path === 'string' ? saved.path : undefined;
-          await this.host.openSidePanelOrPopup(extId, panelPath);
+          await this.host.openSidePanelOrPopup(extId, effective.path);
         }
         return undefined;
       }
 
       case 'sidePanel.setOptions': {
-        const prev = this.sidePanelOptionsByExt.get(extId) ?? {};
-        this.sidePanelOptionsByExt.set(extId, { ...prev, ...params });
+        const tabId =
+          typeof params.tabId === 'number' && Number.isFinite(params.tabId)
+            ? params.tabId
+            : undefined;
+        const patch: ChromeSidePanelOptions = {};
+        if (typeof params.path === 'string') {
+          patch.path = params.path.trim();
+        }
+        if (typeof params.enabled === 'boolean') {
+          patch.enabled = params.enabled;
+        }
+        if (tabId !== undefined) {
+          let tabMap = this.sidePanelTabOptionsByExt.get(extId);
+          if (!tabMap) {
+            tabMap = new Map();
+            this.sidePanelTabOptionsByExt.set(extId, tabMap);
+          }
+          const prev = tabMap.get(tabId) ?? {};
+          tabMap.set(tabId, { ...prev, ...patch, tabId });
+        } else {
+          const prev = this.sidePanelDefaultOptionsByExt.get(extId) ?? {};
+          this.sidePanelDefaultOptionsByExt.set(extId, { ...prev, ...patch });
+        }
         return undefined;
       }
 
       case 'sidePanel.getOptions': {
-        return this.sidePanelOptionsByExt.get(extId) ?? { enabled: false };
+        const tabId =
+          typeof params.tabId === 'number' && Number.isFinite(params.tabId)
+            ? params.tabId
+            : undefined;
+        return this.getEffectiveSidePanelOptions(extId, tabId);
       }
 
       case 'sidePanel.setPanelBehavior': {
-        const prev = this.sidePanelBehaviorByExt.get(extId) ?? {};
-        this.sidePanelBehaviorByExt.set(extId, { ...prev, ...params });
+        const prev = this.sidePanelBehaviorByExt.get(extId) ?? {
+          openPanelOnActionClick: false,
+        };
+        const nextOpen =
+          typeof params.openPanelOnActionClick === 'boolean'
+            ? params.openPanelOnActionClick
+            : prev.openPanelOnActionClick;
+        this.sidePanelBehaviorByExt.set(extId, { openPanelOnActionClick: nextOpen });
         return undefined;
       }
 
       case 'sidePanel.getPanelBehavior': {
-        return (
-          this.sidePanelBehaviorByExt.get(extId) ?? {
-            openPanelOnActionClick: false,
-          }
-        );
+        return this.getSidePanelBehavior(extId);
       }
 
       case 'notifications.create': {
@@ -746,19 +1112,26 @@ export class ChromeExtensionApiBridge {
     }
   }
 
+  private enrichTabWithGroupId(tab: ChromeTabDescriptor): ChromeTabDescriptor {
+    return {
+      ...tab,
+      groupId: this.tabIdToGroupId.get(tab.id) ?? TAB_GROUP_ID_NONE,
+    };
+  }
+
   private buildWindowWithTabs(populate: boolean): ChromeWindowDescriptor {
     const win = this.host.getHostWindowDescriptor();
     if (populate) {
       return {
         ...win,
-        tabs: this.host.listManagedTabs(),
+        tabs: this.host.listManagedTabs().map((t) => this.enrichTabWithGroupId(t)),
       };
     }
     return { ...win };
   }
 
   private queryTabs(queryInfo: Record<string, unknown>): ChromeTabDescriptor[] {
-    const tabs = this.host.listManagedTabs();
+    const tabs = this.host.listManagedTabs().map((t) => this.enrichTabWithGroupId(t));
     const hostWin = this.host.getHostWindowDescriptor();
 
     return tabs.filter((tab) => {
@@ -781,6 +1154,9 @@ export class ChromeExtensionApiBridge {
         return false;
       }
       if (typeof queryInfo.index === 'number' && tab.index !== queryInfo.index) {
+        return false;
+      }
+      if (typeof queryInfo.groupId === 'number' && tab.groupId !== queryInfo.groupId) {
         return false;
       }
       if (typeof queryInfo.windowId === 'number') {
@@ -806,6 +1182,570 @@ export class ChromeExtensionApiBridge {
       }
       return true;
     });
+  }
+
+  private handleTabsGroup(params: Record<string, unknown>): number {
+    const rawIds = Array.isArray(params.tabIds) ? params.tabIds : [params.tabIds];
+    const tabIds = Array.from(
+      new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)),
+    );
+    if (tabIds.length === 0) {
+      throw new Error('tabs.group requires at least one valid tabId.');
+    }
+
+    const managedTabs = this.host.listManagedTabs();
+    const tabsById = new Map(managedTabs.map((t) => [t.id, t]));
+    const hostWin = this.host.getHostWindowDescriptor();
+
+    const requestedGroupId =
+      typeof params.groupId === 'number' && Number.isFinite(params.groupId)
+        ? params.groupId
+        : undefined;
+
+    let targetGroup: ChromeTabGroupDescriptor;
+    let isNewGroup = false;
+
+    if (requestedGroupId !== undefined) {
+      const existing = this.tabGroups.get(requestedGroupId);
+      if (!existing) {
+        throw new Error(`No group with id: ${requestedGroupId}.`);
+      }
+      for (const tabId of tabIds) {
+        const tab = tabsById.get(tabId);
+        if (tab && tab.windowId !== existing.windowId) {
+          throw new Error('Tabs cannot be added to a group in a different window.');
+        }
+      }
+      targetGroup = existing;
+    } else {
+      const createProps = asRecord(params.createProperties);
+      const firstTab = tabsById.get(tabIds[0]);
+      const windowId =
+        typeof createProps.windowId === 'number' &&
+        Number.isFinite(createProps.windowId) &&
+        createProps.windowId > 0
+          ? createProps.windowId
+          : firstTab?.windowId ?? hostWin.id;
+      targetGroup = {
+        id: this.nextTabGroupId++,
+        collapsed: false,
+        color: 'grey',
+        title: '',
+        windowId,
+      };
+      this.tabGroups.set(targetGroup.id, targetGroup);
+      isNewGroup = true;
+    }
+
+    const emptiedCandidates = new Set<number>();
+    for (const tabId of tabIds) {
+      const prevGroupId = this.tabIdToGroupId.get(tabId);
+      if (prevGroupId !== undefined && prevGroupId !== targetGroup.id) {
+        emptiedCandidates.add(prevGroupId);
+      }
+      this.tabIdToGroupId.set(tabId, targetGroup.id);
+    }
+
+    for (const oldGroupId of emptiedCandidates) {
+      this.pruneEmptyTabGroup(oldGroupId);
+    }
+
+    if (isNewGroup) {
+      this.broadcastEvent('tabGroups.onCreated', [{ ...targetGroup }]);
+    } else {
+      this.broadcastEvent('tabGroups.onUpdated', [{ ...targetGroup }]);
+    }
+
+    for (const tabId of tabIds) {
+      const tab = tabsById.get(tabId);
+      if (tab) {
+        const enriched = this.enrichTabWithGroupId(tab);
+        this.broadcastEvent('tabs.onUpdated', [tabId, { groupId: targetGroup.id }, enriched]);
+      }
+    }
+
+    return targetGroup.id;
+  }
+
+  private handleTabsUngroup(params: Record<string, unknown>): undefined {
+    const rawIds = Array.isArray(params.tabIds) ? params.tabIds : [params.tabIds];
+    const tabIds = Array.from(
+      new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)),
+    );
+    const managedTabs = this.host.listManagedTabs();
+    const tabsById = new Map(managedTabs.map((t) => [t.id, t]));
+    const emptiedCandidates = new Set<number>();
+
+    for (const tabId of tabIds) {
+      const prevGroupId = this.tabIdToGroupId.get(tabId);
+      if (prevGroupId !== undefined) {
+        this.tabIdToGroupId.delete(tabId);
+        emptiedCandidates.add(prevGroupId);
+        const tab = tabsById.get(tabId);
+        if (tab) {
+          this.broadcastEvent('tabs.onUpdated', [
+            tabId,
+            { groupId: TAB_GROUP_ID_NONE },
+            this.enrichTabWithGroupId(tab),
+          ]);
+        }
+      }
+    }
+
+    for (const oldGroupId of emptiedCandidates) {
+      this.pruneEmptyTabGroup(oldGroupId);
+    }
+
+    return undefined;
+  }
+
+  private pruneEmptyTabGroup(groupId: number): void {
+    const group = this.tabGroups.get(groupId);
+    if (!group) return;
+    for (const assignedGroupId of this.tabIdToGroupId.values()) {
+      if (assignedGroupId === groupId) {
+        return;
+      }
+    }
+    this.tabGroups.delete(groupId);
+    this.broadcastEvent('tabGroups.onRemoved', [{ ...group }]);
+  }
+
+  private queryTabGroups(queryInfo: Record<string, unknown>): ChromeTabGroupDescriptor[] {
+    const hostWin = this.host.getHostWindowDescriptor();
+    const out: ChromeTabGroupDescriptor[] = [];
+    for (const group of this.tabGroups.values()) {
+      if (typeof queryInfo.collapsed === 'boolean' && group.collapsed !== queryInfo.collapsed) {
+        continue;
+      }
+      if (typeof queryInfo.color === 'string' && group.color !== queryInfo.color) {
+        continue;
+      }
+      if (typeof queryInfo.title === 'string' && (group.title ?? '') !== queryInfo.title) {
+        continue;
+      }
+      if (typeof queryInfo.shared === 'boolean' && Boolean(group.shared) !== queryInfo.shared) {
+        continue;
+      }
+      if (typeof queryInfo.windowId === 'number') {
+        const targetWinId = queryInfo.windowId === -2 ? hostWin.id : queryInfo.windowId;
+        if (group.windowId !== targetWinId) continue;
+      }
+      out.push({ ...group });
+    }
+    return out;
+  }
+
+  // -------------------------------------------------------------------------
+  // chrome.cookies (strictly scoped to caller's isolated persist:edzet-* session)
+  // -------------------------------------------------------------------------
+
+  private requireCookiesSession(
+    extId: string,
+    caller: ExtensionApiCallerContext,
+  ): { ses: Session; hostPermissions: string[] } {
+    const perms = this.host.getExtensionPermissions?.(extId);
+    if (!perms || !perms.permissions.includes('cookies')) {
+      throw new Error('Extension does not have the "cookies" permission.');
+    }
+    const ses = caller.session ?? this.host.getSessionForExtension?.(extId) ?? null;
+    if (!ses || !this.host.isManagedBrowserSession(ses)) {
+      throw new Error('Cookies API is only available on isolated Edzet browser sessions.');
+    }
+    return { ses, hostPermissions: perms.hostPermissions };
+  }
+
+  private canExtensionAccessCookie(extId: string, domain: string, cookiePath: string): boolean {
+    const perms = this.host.getExtensionPermissions?.(extId);
+    if (!perms || !perms.permissions.includes('cookies')) {
+      return false;
+    }
+    return cookieMatchesHostPermissions(domain, cookiePath, perms.hostPermissions);
+  }
+
+  private collectActiveExtensionIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const worker of this.activeWorkers) {
+      const id = extractExtensionIdFromUrl(worker.scope);
+      if (id) ids.add(id);
+    }
+    for (const wc of this.activeExtensionWebContents) {
+      if (wc.isDestroyed()) continue;
+      try {
+        const id = extractExtensionIdFromUrl(wc.getURL());
+        if (id) ids.add(id);
+      } catch {
+        // ignore
+      }
+    }
+    return ids;
+  }
+
+  private async handleCookiesGet(
+    extId: string,
+    params: Record<string, unknown>,
+    caller: ExtensionApiCallerContext,
+  ): Promise<ChromeCookieDescriptor | null> {
+    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const url = typeof params.url === 'string' ? params.url.trim() : '';
+    const name = typeof params.name === 'string' ? params.name : '';
+    if (!url || !name) {
+      throw new Error('cookies.get requires url and name.');
+    }
+    if (!urlMatchesHostPermissions(url, hostPermissions)) {
+      throw new Error(`No host permissions for cookies at URL: ${url}`);
+    }
+    if (typeof params.storeId === 'string' && params.storeId && params.storeId !== '0') {
+      return null;
+    }
+    const found = await ses.cookies.get({ url, name });
+    if (!Array.isArray(found) || found.length === 0) {
+      return null;
+    }
+    return toChromeCookieDescriptor(found[0]);
+  }
+
+  private async handleCookiesGetAll(
+    extId: string,
+    params: Record<string, unknown>,
+    caller: ExtensionApiCallerContext,
+  ): Promise<ChromeCookieDescriptor[]> {
+    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    if (typeof params.storeId === 'string' && params.storeId && params.storeId !== '0') {
+      return [];
+    }
+    const url = typeof params.url === 'string' ? params.url.trim() : '';
+    if (url && !urlMatchesHostPermissions(url, hostPermissions)) {
+      return [];
+    }
+
+    const filter: Electron.CookiesGetFilter = {};
+    if (url) filter.url = url;
+    if (typeof params.name === 'string') filter.name = params.name;
+    if (typeof params.path === 'string') filter.path = params.path;
+    if (typeof params.secure === 'boolean') filter.secure = params.secure;
+    if (typeof params.session === 'boolean') filter.session = params.session;
+    // Perform Chrome-spec domain matching ourselves below so `domain: "facebook.com"`
+    // reliably matches `facebook.com`, `.facebook.com`, and subdomains like `www.facebook.com`.
+
+    const rawCookies = await ses.cookies.get(filter);
+    const domainFilter =
+      typeof params.domain === 'string' ? params.domain.trim().toLowerCase().replace(/^\./, '') : '';
+
+    const out: ChromeCookieDescriptor[] = [];
+    for (const c of rawCookies) {
+      const desc = toChromeCookieDescriptor(c);
+      if (domainFilter && !chromeCookieDomainMatches(desc.domain, domainFilter)) {
+        continue;
+      }
+      if (!cookieMatchesHostPermissions(desc.domain, desc.path, hostPermissions)) {
+        continue;
+      }
+      out.push(desc);
+    }
+    return out;
+  }
+
+  private async handleCookiesSet(
+    extId: string,
+    params: Record<string, unknown>,
+    caller: ExtensionApiCallerContext,
+  ): Promise<ChromeCookieDescriptor | null> {
+    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const url = typeof params.url === 'string' ? params.url.trim() : '';
+    if (!url) {
+      throw new Error('cookies.set requires url.');
+    }
+    if (!urlMatchesHostPermissions(url, hostPermissions)) {
+      throw new Error(`No host permissions for cookies at URL: ${url}`);
+    }
+    const name = typeof params.name === 'string' ? params.name : '';
+    const details: Electron.CookiesSetDetails = {
+      url,
+      ...(name ? { name } : {}),
+      ...(typeof params.value === 'string' ? { value: params.value } : {}),
+      ...(typeof params.domain === 'string' ? { domain: params.domain } : {}),
+      ...(typeof params.path === 'string' ? { path: params.path } : {}),
+      ...(typeof params.secure === 'boolean' ? { secure: params.secure } : {}),
+      ...(typeof params.httpOnly === 'boolean' ? { httpOnly: params.httpOnly } : {}),
+      ...(typeof params.expirationDate === 'number'
+        ? { expirationDate: params.expirationDate }
+        : {}),
+      ...(typeof params.sameSite === 'string'
+        ? { sameSite: mapChromeSameSiteToElectron(params.sameSite) }
+        : {}),
+    };
+    await ses.cookies.set(details);
+    const found = await ses.cookies.get({ url, ...(name ? { name } : {}) });
+    return Array.isArray(found) && found.length > 0 ? toChromeCookieDescriptor(found[0]) : null;
+  }
+
+  private async handleCookiesRemove(
+    extId: string,
+    params: Record<string, unknown>,
+    caller: ExtensionApiCallerContext,
+  ): Promise<{ url: string; name: string; storeId: string } | null> {
+    const { ses, hostPermissions } = this.requireCookiesSession(extId, caller);
+    const url = typeof params.url === 'string' ? params.url.trim() : '';
+    const name = typeof params.name === 'string' ? params.name : '';
+    if (!url || !name) {
+      throw new Error('cookies.remove requires url and name.');
+    }
+    if (!urlMatchesHostPermissions(url, hostPermissions)) {
+      throw new Error(`No host permissions for cookies at URL: ${url}`);
+    }
+    if (typeof params.storeId === 'string' && params.storeId && params.storeId !== '0') {
+      return null;
+    }
+    await ses.cookies.remove(url, name);
+    return {
+      url,
+      name,
+      storeId: typeof params.storeId === 'string' && params.storeId ? params.storeId : '0',
+    };
+  }
+
+  private handleCookiesGetAllStores(
+    extId: string,
+  ): Array<{ id: string; tabIds: number[] }> {
+    const perms = this.host.getExtensionPermissions?.(extId);
+    if (!perms || !perms.permissions.includes('cookies')) {
+      throw new Error('Extension does not have the "cookies" permission.');
+    }
+    return [
+      {
+        id: '0',
+        tabIds: this.host.listManagedTabs().map((t) => t.id),
+      },
+    ];
+  }
+
+  // -------------------------------------------------------------------------
+  // chrome.storage.session (in-memory per-extension fallback)
+  // -------------------------------------------------------------------------
+
+  private getOrCreateSessionStore(extId: string): Map<string, unknown> {
+    let store = this.sessionStorageByExt.get(extId);
+    if (!store) {
+      store = new Map();
+      this.sessionStorageByExt.set(extId, store);
+    }
+    return store;
+  }
+
+  private handleSessionStorageGet(
+    extId: string,
+    keys: unknown,
+  ): Record<string, unknown> {
+    const store = this.sessionStorageByExt.get(extId);
+    const out: Record<string, unknown> = {};
+    if (keys === null || keys === undefined) {
+      if (store) {
+        for (const [k, v] of store.entries()) {
+          out[k] = cloneStorageValue(v);
+        }
+      }
+      return out;
+    }
+    if (typeof keys === 'string') {
+      if (store && store.has(keys)) {
+        out[keys] = cloneStorageValue(store.get(keys));
+      }
+      return out;
+    }
+    if (Array.isArray(keys)) {
+      for (const rawKey of keys) {
+        const k = String(rawKey);
+        if (store && store.has(k)) {
+          out[k] = cloneStorageValue(store.get(k));
+        }
+      }
+      return out;
+    }
+    if (typeof keys === 'object') {
+      const defaults = keys as Record<string, unknown>;
+      for (const [k, defaultVal] of Object.entries(defaults)) {
+        if (store && store.has(k)) {
+          out[k] = cloneStorageValue(store.get(k));
+        } else {
+          out[k] = cloneStorageValue(defaultVal);
+        }
+      }
+    }
+    return out;
+  }
+
+  private handleSessionStorageSet(
+    extId: string,
+    items: Record<string, unknown>,
+  ): undefined {
+    const store = this.getOrCreateSessionStore(extId);
+    const changes: Record<string, { oldValue?: unknown; newValue?: unknown }> = {};
+    let changed = false;
+    for (const [k, rawVal] of Object.entries(items)) {
+      if (rawVal === undefined) continue;
+      const nextVal = cloneStorageValue(rawVal);
+      const hadPrev = store.has(k);
+      const prevVal = hadPrev ? store.get(k) : undefined;
+      store.set(k, nextVal);
+      changes[k] = {
+        ...(hadPrev ? { oldValue: cloneStorageValue(prevVal) } : {}),
+        newValue: cloneStorageValue(nextVal),
+      };
+      changed = true;
+    }
+    if (changed) {
+      this.broadcastEvent('storage.session.onChanged', [changes], extId);
+      this.broadcastEvent('storage.onChanged', [changes, 'session'], extId);
+    }
+    return undefined;
+  }
+
+  private handleSessionStorageRemove(extId: string, rawKeys: unknown): undefined {
+    const store = this.sessionStorageByExt.get(extId);
+    if (!store) return undefined;
+    const keys =
+      typeof rawKeys === 'string'
+        ? [rawKeys]
+        : Array.isArray(rawKeys)
+          ? rawKeys.map(String)
+          : [];
+    const changes: Record<string, { oldValue?: unknown }> = {};
+    let changed = false;
+    for (const k of keys) {
+      if (store.has(k)) {
+        changes[k] = { oldValue: cloneStorageValue(store.get(k)) };
+        store.delete(k);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.broadcastEvent('storage.session.onChanged', [changes], extId);
+      this.broadcastEvent('storage.onChanged', [changes, 'session'], extId);
+    }
+    return undefined;
+  }
+
+  private handleSessionStorageClear(extId: string): undefined {
+    const store = this.sessionStorageByExt.get(extId);
+    if (!store || store.size === 0) return undefined;
+    const changes: Record<string, { oldValue?: unknown }> = {};
+    for (const [k, v] of store.entries()) {
+      changes[k] = { oldValue: cloneStorageValue(v) };
+    }
+    store.clear();
+    this.broadcastEvent('storage.session.onChanged', [changes], extId);
+    this.broadcastEvent('storage.onChanged', [changes, 'session'], extId);
+    return undefined;
+  }
+
+  private handleSessionStorageGetBytesInUse(extId: string, keys: unknown): number {
+    const selected = this.handleSessionStorageGet(extId, keys);
+    let bytes = 0;
+    for (const [k, v] of Object.entries(selected)) {
+      bytes += Buffer.byteLength(k, 'utf8') + Buffer.byteLength(JSON.stringify(v) ?? '', 'utf8');
+    }
+    return bytes;
+  }
+}
+
+export function chromeCookieDomainMatches(cookieDomain: string, filterDomain: string): boolean {
+  const cleanCookie = String(cookieDomain ?? '').trim().toLowerCase().replace(/^\./, '');
+  const cleanFilter = String(filterDomain ?? '').trim().toLowerCase().replace(/^\./, '');
+  if (!cleanCookie || !cleanFilter) return false;
+  return cleanCookie === cleanFilter || cleanCookie.endsWith(`.${cleanFilter}`);
+}
+
+function urlMatchesHostPermissions(url: string, hostPermissions: string[]): boolean {
+  if (!url || !Array.isArray(hostPermissions) || hostPermissions.length === 0) {
+    return false;
+  }
+  return hostPermissions.some((pat) => matchesChromeUrlPattern(pat, url));
+}
+
+function cookieMatchesHostPermissions(
+  domain: string,
+  cookiePath: string,
+  hostPermissions: string[],
+): boolean {
+  if (!Array.isArray(hostPermissions) || hostPermissions.length === 0) {
+    return false;
+  }
+  const cleanHost = String(domain ?? '').trim().toLowerCase().replace(/^\./, '');
+  if (!cleanHost) return false;
+  const normalizedPath = cookiePath && cookiePath.startsWith('/') ? cookiePath : '/';
+  const httpsUrl = `https://${cleanHost}${normalizedPath}`;
+  const httpUrl = `http://${cleanHost}${normalizedPath}`;
+  return hostPermissions.some(
+    (pat) => matchesChromeUrlPattern(pat, httpsUrl) || matchesChromeUrlPattern(pat, httpUrl),
+  );
+}
+
+function toChromeCookieDescriptor(cookie: Electron.Cookie): ChromeCookieDescriptor {
+  return {
+    name: String(cookie.name ?? ''),
+    value: String(cookie.value ?? ''),
+    domain: String(cookie.domain ?? ''),
+    hostOnly: Boolean(cookie.hostOnly),
+    path: String(cookie.path ?? '/'),
+    secure: Boolean(cookie.secure),
+    httpOnly: Boolean(cookie.httpOnly),
+    sameSite: mapElectronSameSiteToChrome(cookie.sameSite),
+    session: Boolean(cookie.session),
+    ...(typeof cookie.expirationDate === 'number' && Number.isFinite(cookie.expirationDate)
+      ? { expirationDate: cookie.expirationDate }
+      : {}),
+    storeId: '0',
+  };
+}
+
+function mapElectronSameSiteToChrome(
+  sameSite: string | undefined,
+): ChromeCookieDescriptor['sameSite'] {
+  switch (sameSite) {
+    case 'no_restriction':
+    case 'lax':
+    case 'strict':
+      return sameSite;
+    default:
+      return 'unspecified';
+  }
+}
+
+function mapChromeSameSiteToElectron(
+  sameSite: string,
+): 'unspecified' | 'no_restriction' | 'lax' | 'strict' {
+  switch (sameSite) {
+    case 'no_restriction':
+    case 'lax':
+    case 'strict':
+      return sameSite;
+    default:
+      return 'unspecified';
+  }
+}
+
+function mapElectronCookieCause(cause: string): string {
+  switch (cause) {
+    case 'explicit':
+    case 'overwrite':
+    case 'expired':
+    case 'evicted':
+    case 'expired-overwrite':
+      return cause === 'expired-overwrite' ? 'expired_overwrite' : cause;
+    default:
+      return 'explicit';
+  }
+}
+
+function cloneStorageValue<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return value;
   }
 }
 

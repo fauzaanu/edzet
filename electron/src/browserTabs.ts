@@ -264,6 +264,9 @@ export class BrowserTabManager {
   private hostWindowOverride: BrowserWindow | null = null;
   private attachedHostWindow: BrowserWindow | null = null;
   private topVisibleTabId: string | null = null;
+  private lastActivatedChromeTabId: number | null = null;
+  private pendingPopupOpen: { key: string; promise: Promise<ExtensionPopupState> } | null = null;
+  private readonly pendingExtensionCreatedTabWaiters = new Set<(tab: ManagedTab) => void>();
   private restoringHostFocus = false;
   private authorizingTabFocus = false;
   private viewportPreset: BrowserViewportPreset = 'desktop';
@@ -294,18 +297,30 @@ export class BrowserTabManager {
       getHostWindowDescriptor: () => describeElectronWindow(this.getHostWindow()),
       createTab: (url, active) => this.createTabFromExtensionApi(url, active),
       updateTab: (tabId, props) => this.updateTabFromExtensionApi(tabId, props),
+      reloadTab: (tabId, bypassCache) => this.reloadTabFromExtensionApi(tabId, bypassCache),
       removeTabs: (tabIds) => this.removeTabsFromExtensionApi(tabIds),
       captureVisibleTab: (opts) => this.captureVisibleTabFromExtensionApi(opts),
       openSidePanelOrPopup: async (extRuntimeId, panelPath) => {
         const rec = this.extensionManager?.getExtension(extRuntimeId);
         if (!rec || !rec.enabled) return;
         const runtimeId = rec.runtimeId || rec.id;
-        const rel = (panelPath || rec.defaultPopup || '').replace(/^\/+/, '');
+        const rel = (panelPath || rec.sidePanelPath || rec.defaultPopup || '').replace(/^\/+/, '');
         if (!rel) return;
         await this.openExtensionPopup(rec.id, `chrome-extension://${runtimeId}/${rel}`);
       },
       getExtensionCommands: (extRuntimeId) =>
         this.extensionManager?.getExtensionCommands(extRuntimeId) ?? [],
+      getExtensionPermissions: (extRuntimeId) =>
+        this.extensionManager?.getExtensionPermissions(extRuntimeId) ?? {
+          permissions: [],
+          hostPermissions: [],
+        },
+      getExtensionSidePanelDefaultPath: (extRuntimeId) =>
+        this.extensionManager?.getExtension(extRuntimeId)?.sidePanelPath,
+      getSessionForExtension: () => {
+        const partition = this.resolveActiveBrowserPartition();
+        return this.managedSessions.get(partition) ?? null;
+      },
       isAllowedExtensionUrl: (rawUrl) => this.originPolicy.isAllowedExtensionUrl(rawUrl),
       isManagedBrowserSession: (ses) => {
         if (!ses) return false;
@@ -425,31 +440,79 @@ export class BrowserTabManager {
 
     for (const tab of this.tabs.values()) {
       if (tab.closed || tab.webContents.isDestroyed()) continue;
-      const wc = tab.webContents;
-      const isActive = activeTab ? tab === activeTab : tab.visible;
-      const currentUrl = wc.getURL() || tab.url || 'about:blank';
-      const currentTitle = wc.getTitle() || tab.title || '';
-      out.push({
-        id: wc.id,
-        index: index++,
-        windowId: hostWin.id,
-        active: isActive,
-        highlighted: isActive,
-        selected: isActive,
-        pinned: false,
-        audible: typeof wc.isCurrentlyAudible === 'function' ? wc.isCurrentlyAudible() : false,
-        discarded: false,
-        autoDiscardable: true,
-        incognito: false,
-        url: currentUrl,
-        title: currentTitle,
-        ...(tab.faviconUrl ? { favIconUrl: tab.faviconUrl } : {}),
-        status: tab.status === 'loading' ? 'loading' : 'complete',
-        mutedInfo: { muted: tab.muted, reason: 'user' },
-        ...(tab.bounds ? { width: tab.bounds.width, height: tab.bounds.height } : {}),
-      });
+      out.push(this.describeChromeTab(tab, index++, hostWin.id, activeTab));
     }
     return out;
+  }
+
+  private describeChromeTab(
+    tab: ManagedTab,
+    indexOverride?: number,
+    windowIdOverride?: number,
+    activeTabOverride?: ManagedTab | null,
+  ): ChromeTabDescriptor {
+    const hostWinId = windowIdOverride ?? describeElectronWindow(this.getHostWindow()).id;
+    const activeTab = activeTabOverride !== undefined ? activeTabOverride : this.findActiveManagedTab();
+    let index = indexOverride ?? 0;
+    if (indexOverride === undefined) {
+      let i = 0;
+      for (const candidate of this.tabs.values()) {
+        if (candidate.closed || candidate.webContents.isDestroyed()) continue;
+        if (candidate === tab) {
+          index = i;
+          break;
+        }
+        i += 1;
+      }
+    }
+    const wc = tab.webContents;
+    const isActive = activeTab ? tab === activeTab : tab.visible;
+    const currentUrl = (!wc.isDestroyed() && wc.getURL()) || tab.url || 'about:blank';
+    const currentTitle = (!wc.isDestroyed() && wc.getTitle()) || tab.title || '';
+    return {
+      id: wc.id,
+      index,
+      windowId: hostWinId,
+      groupId: this.extensionApiBridge.getTabGroupId(wc.id),
+      active: isActive,
+      highlighted: isActive,
+      selected: isActive,
+      pinned: false,
+      audible: !wc.isDestroyed() && typeof wc.isCurrentlyAudible === 'function' ? wc.isCurrentlyAudible() : false,
+      discarded: false,
+      autoDiscardable: true,
+      incognito: false,
+      url: currentUrl,
+      title: currentTitle,
+      ...(tab.faviconUrl ? { favIconUrl: tab.faviconUrl } : {}),
+      status: tab.status === 'loading' ? 'loading' : 'complete',
+      mutedInfo: { muted: tab.muted, reason: 'user' },
+      ...(tab.bounds ? { width: tab.bounds.width, height: tab.bounds.height } : {}),
+    };
+  }
+
+  private emitChromeTabActivated(tab: ManagedTab): void {
+    if (tab.closed || tab.webContents.isDestroyed()) return;
+    const wcId = tab.webContents.id;
+    if (this.lastActivatedChromeTabId === wcId) return;
+    this.lastActivatedChromeTabId = wcId;
+    const hostWin = describeElectronWindow(this.getHostWindow());
+    this.extensionApiBridge.broadcastEvent('tabs.onActivated', [
+      { tabId: wcId, windowId: hostWin.id },
+    ]);
+  }
+
+  private emitChromeTabUpdated(
+    tab: ManagedTab,
+    changeInfo: Record<string, unknown>,
+  ): void {
+    if (tab.closed || tab.webContents.isDestroyed()) return;
+    const desc = this.describeChromeTab(tab);
+    this.extensionApiBridge.broadcastEvent('tabs.onUpdated', [
+      tab.webContents.id,
+      changeInfo,
+      desc,
+    ]);
   }
 
   private async createTabFromExtensionApi(
@@ -461,7 +524,13 @@ export class BrowserTabManager {
       return null;
     }
     if (this.originPolicy.isAllowedExtensionUrl(url)) {
-      await this.openExtensionTab(url);
+      const goTabId = await this.openExtensionTab(url);
+      if (goTabId) {
+        const created = this.tabs.get(goTabId);
+        if (created && !created.closed && !created.webContents.isDestroyed()) {
+          return this.describeChromeTab(created);
+        }
+      }
     } else if (this.bridge.isConnected()) {
       const activeTab = this.findActiveManagedTab();
       const popup: PopupRequest = {
@@ -473,13 +542,49 @@ export class BrowserTabManager {
         isOAuth: isLikelyOAuthUrl(url),
         preserveOpener: false,
       };
+      const waitForCreatedTab = new Promise<ManagedTab | null>((resolve) => {
+        let settled = false;
+        const onCreated = (tab: ManagedTab) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.pendingExtensionCreatedTabWaiters.delete(onCreated);
+          resolve(tab);
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          this.pendingExtensionCreatedTabWaiters.delete(onCreated);
+          resolve(null);
+        }, 1_500);
+        this.pendingExtensionCreatedTabWaiters.add(onCreated);
+      });
       this.bridge.notify('browser.popupRequested', popup);
+      const created = await waitForCreatedTab;
+      if (created && !created.closed && !created.webContents.isDestroyed()) {
+        return this.describeChromeTab(created);
+      }
+    } else {
+      const hostWindow = this.getHostWindow();
+      if (hostWindow && !hostWindow.isDestroyed()) {
+        const localTabId = `ext-tab-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        await this.handleOpenTab({
+          tabId: localTabId,
+          url,
+          visible: active,
+        });
+        const created = this.tabs.get(localTabId);
+        if (created && !created.closed && !created.webContents.isDestroyed()) {
+          return this.describeChromeTab(created);
+        }
+      }
     }
     const hostWin = describeElectronWindow(this.getHostWindow());
     return {
       id: -1,
       index: this.tabs.size,
       windowId: hostWin.id,
+      groupId: -1,
       active,
       highlighted: active,
       selected: active,
@@ -507,6 +612,11 @@ export class BrowserTabManager {
       tab.muted = props.muted;
       tab.webContents.setAudioMuted(props.muted);
     }
+    if (props.active === true) {
+      tab.visible = true;
+      this.applyTabVisibility(tab);
+      this.emitChromeTabActivated(tab);
+    }
     if (props.url && !this.originPolicy.isBlockedRequest(props.url, true)) {
       tab.url = props.url;
       tab.status = 'loading';
@@ -514,7 +624,23 @@ export class BrowserTabManager {
         // ignore aborted navigations
       });
     }
-    return this.listChromeTabDescriptors().find((t) => t.id === webContentsId) ?? null;
+    return this.describeChromeTab(tab);
+  }
+
+  private async reloadTabFromExtensionApi(
+    webContentsId: number,
+    bypassCache: boolean,
+  ): Promise<void> {
+    const tab = this.tabsByWebContentsId.get(webContentsId);
+    if (!tab || tab.closed || tab.webContents.isDestroyed()) {
+      return;
+    }
+    tab.hadLoadError = false;
+    if (bypassCache) {
+      tab.webContents.reloadIgnoringCache();
+    } else {
+      tab.webContents.reload();
+    }
   }
 
   private async removeTabsFromExtensionApi(webContentsIds: number[]): Promise<void> {
@@ -567,6 +693,27 @@ export class BrowserTabManager {
       throw new Error('openExtensionPopup requires extensionId');
     }
 
+    const dedupeKey = `${trimmedId}::${String(urlOverride ?? '').trim()}`;
+    if (this.pendingPopupOpen && this.pendingPopupOpen.key === dedupeKey) {
+      return this.pendingPopupOpen.promise;
+    }
+
+    const promise = this.openExtensionPopupInternal(trimmedId, urlOverride, bounds);
+    this.pendingPopupOpen = { key: dedupeKey, promise };
+    try {
+      return await promise;
+    } finally {
+      if (this.pendingPopupOpen?.promise === promise) {
+        this.pendingPopupOpen = null;
+      }
+    }
+  }
+
+  private async openExtensionPopupInternal(
+    trimmedId: string,
+    urlOverride?: string,
+    bounds?: ViewportRect,
+  ): Promise<ExtensionPopupState> {
     const hostWindow = this.getHostWindow();
     if (!hostWindow || hostWindow.isDestroyed()) {
       throw new Error('Main window is not available');
@@ -1511,22 +1658,54 @@ export class BrowserTabManager {
     };
   }
 
-  private async handleTriggerExtension(rawParams: unknown): Promise<TriggerBrowserExtensionResult> {
+  async triggerExtension(
+    id: string,
+    opts?: { fromAi?: boolean; openInTab?: boolean },
+  ): Promise<TriggerBrowserExtensionResult> {
     if (!this.extensionManager) {
       throw new Error('Browser extensions are not initialized');
     }
-    const params = asRecord(rawParams);
-    const id = String(params.id ?? params.extensionId ?? params.extension_id ?? '').trim();
-    if (!id) {
-      throw new Error('browser.triggerExtension requires extension id');
-    }
-    const openInTab = Boolean(params.openInTab ?? params.open_in_tab);
+    const openInTab = Boolean(opts?.openInTab);
     await this.ensureDefaultExtensionSession();
+    const activeTab = this.findActiveManagedTab();
+    const activeTabDesc: ChromeTabDescriptor = activeTab
+      ? this.describeChromeTab(activeTab)
+      : {
+          id: -1,
+          index: 0,
+          windowId: describeElectronWindow(this.getHostWindow()).id,
+          groupId: -1,
+          active: true,
+          highlighted: true,
+          selected: true,
+          pinned: false,
+          audible: false,
+          discarded: false,
+          autoDiscardable: true,
+          incognito: false,
+          url: 'about:blank',
+          title: '',
+          status: 'complete',
+          mutedInfo: { muted: false, reason: 'user' },
+        };
+
     const result = await this.extensionManager.triggerExtension(id, {
-      fromAi: true,
+      fromAi: Boolean(opts?.fromAi),
       openInTab,
       openPopup: async (rec, url) => this.openExtensionPopup(rec.id, url),
       openTabUrl: (url) => this.openExtensionTab(url),
+      resolveSidePanelPath: (rec) => {
+        const runtimeKey = (rec.runtimeId || rec.id).toLowerCase();
+        const effective = this.extensionApiBridge.getEffectiveSidePanelOptions(
+          runtimeKey,
+          activeTab ? activeTab.webContents.id : undefined,
+        );
+        return effective.enabled ? effective.path : undefined;
+      },
+      onActionClicked: (rec) => {
+        const targetExtId = (rec.runtimeId || rec.id).toLowerCase();
+        this.extensionApiBridge.broadcastEvent('action.onClicked', [activeTabDesc], targetExtId);
+      },
     });
     if (openInTab && this.extensionPopup?.extensionId === result.id) {
       this.closeExtensionPopup();
@@ -1552,6 +1731,19 @@ export class BrowserTabManager {
       }
     }
     return result;
+  }
+
+  private async handleTriggerExtension(rawParams: unknown): Promise<TriggerBrowserExtensionResult> {
+    if (!this.extensionManager) {
+      throw new Error('Browser extensions are not initialized');
+    }
+    const params = asRecord(rawParams);
+    const id = String(params.id ?? params.extensionId ?? params.extension_id ?? '').trim();
+    if (!id) {
+      throw new Error('browser.triggerExtension requires extension id');
+    }
+    const openInTab = Boolean(params.openInTab ?? params.open_in_tab);
+    return this.triggerExtension(id, { fromAi: true, openInTab });
   }
 
   getViewportPreset(): BrowserViewportPreset {
@@ -1674,6 +1866,7 @@ export class BrowserTabManager {
 
     this.detachMainWindow();
     this.topVisibleTabId = null;
+    const reparentedWcIds: number[] = [];
 
     for (const tab of this.tabs.values()) {
       if (tab.closed) continue;
@@ -1695,6 +1888,9 @@ export class BrowserTabManager {
           targetWin.contentView.addChildView(tab.view);
           tab.attachedToWindow = true;
           tab.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+          if (!tab.webContents.isDestroyed()) {
+            reparentedWcIds.push(tab.webContents.id);
+          }
           if (!this.isHeadlessTest) {
             this.restoreHostFocusIfStolen(tab, targetWin, targetHostWasFocused);
           }
@@ -1702,6 +1898,12 @@ export class BrowserTabManager {
           tab.attachedToWindow = false;
         }
       }
+    }
+    if (targetWin && !targetWin.isDestroyed() && reparentedWcIds.length > 0) {
+      this.extensionApiBridge.handleTabsReparented(
+        describeElectronWindow(targetWin).id,
+        reparentedWcIds,
+      );
     }
 
     // Reparent the transparent bubblesOverlayView cleanly alongside browser tabs (above webpage tabs).
@@ -2043,6 +2245,9 @@ export class BrowserTabManager {
 
     this.tabs.set(tabId, tab);
     this.tabsByWebContentsId.set(wc.id, tab);
+    for (const waiter of Array.from(this.pendingExtensionCreatedTabWaiters)) {
+      waiter(tab);
+    }
 
     this.wireTabEvents(tab);
 
@@ -2490,6 +2695,7 @@ export class BrowserTabManager {
       tab.view.setVisible(true);
       tab.viewVisible = true;
       this.topVisibleTabId = tab.tabId;
+      this.emitChromeTabActivated(tab);
     }
     this.restoreHostFocusIfStolen(tab, hostWindow, hostWasFocused);
   }
@@ -3167,6 +3373,7 @@ export class BrowserTabManager {
         status: 'loading',
         url: wc.getURL() || tab.url,
       });
+      this.emitChromeTabUpdated(tab, { status: 'loading' });
     });
 
     wc.on('did-stop-loading', () => {
@@ -3178,6 +3385,7 @@ export class BrowserTabManager {
         status: tab.status,
         url: tab.url,
       });
+      this.emitChromeTabUpdated(tab, { status: 'complete' });
     });
 
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
@@ -3204,6 +3412,7 @@ export class BrowserTabManager {
         kind: 'navigated',
         url,
       });
+      this.emitChromeTabUpdated(tab, { url });
       this.extensionApiBridge.broadcastEvent('webNavigation.onCommitted', [
         {
           tabId: wc.id,
@@ -3224,6 +3433,7 @@ export class BrowserTabManager {
         kind: 'navigated',
         url,
       });
+      this.emitChromeTabUpdated(tab, { url });
       this.maybeInjectChromeWebStoreBridge(tab, url);
       this.extensionApiBridge.broadcastEvent('webNavigation.onHistoryStateUpdated', [
         {
@@ -3245,6 +3455,7 @@ export class BrowserTabManager {
         kind: 'title',
         title,
       });
+      this.emitChromeTabUpdated(tab, { title });
     });
 
     wc.on('page-favicon-updated', (_event, favicons) => {
@@ -3255,6 +3466,7 @@ export class BrowserTabManager {
           kind: 'favicon',
           faviconUrl: tab.faviconUrl,
         });
+        this.emitChromeTabUpdated(tab, { favIconUrl: tab.faviconUrl });
       }
     });
 
@@ -3593,7 +3805,11 @@ export class BrowserTabManager {
       }
       if (!tab.closed) {
         tab.closed = true;
+        if (this.lastActivatedChromeTabId === wc.id) {
+          this.lastActivatedChromeTabId = null;
+        }
         this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
+        this.extensionApiBridge.handleTabRemoved(wc.id);
         this.emitTabEvent(tab, { kind: 'closed' });
       }
     });
@@ -3962,12 +4178,17 @@ export class BrowserTabManager {
     if (!tab) return;
 
     tab.closed = true;
+    const removedWcId = tab.webContents.id;
+    if (this.lastActivatedChromeTabId === removedWcId) {
+      this.lastActivatedChromeTabId = null;
+    }
     this.clearPendingFocusVerify(tab);
     this.revokeTabFocusAuthorization(tab);
     this.detachTabDebugger(tab, false, 'tab_closed', true);
     this.tabs.delete(tabId);
-    this.tabsByWebContentsId.delete(tab.webContents.id);
+    this.tabsByWebContentsId.delete(removedWcId);
     this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
+    this.extensionApiBridge.handleTabRemoved(removedWcId);
 
     const hostWindow = this.attachedHostWindow ?? this.getHostWindow();
     const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();

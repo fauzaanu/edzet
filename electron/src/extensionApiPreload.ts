@@ -86,6 +86,111 @@ export function installChromeExtensionApiBridgeInMainWorld(
     };
   }
 
+  function bridgeChromeEvent(
+    container: Record<string, unknown>,
+    propName: string,
+    eventName: string,
+    options?: { forwardToNative?: boolean },
+  ) {
+    const bridged = createChromeEvent(eventName);
+    const existing = container[propName] as
+      | {
+          addListener?: (fn: (...args: unknown[]) => void) => void;
+          removeListener?: (fn: (...args: unknown[]) => void) => void;
+          hasListener?: (fn: (...args: unknown[]) => void) => boolean;
+          hasListeners?: () => boolean;
+        }
+      | undefined;
+
+    if (!existing || typeof existing !== 'object') {
+      try {
+        Object.defineProperty(container, propName, {
+          value: bridged,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+      } catch {
+        container[propName] = bridged;
+      }
+      return bridged;
+    }
+
+    const forwardNative = Boolean(options?.forwardToNative);
+    const nativeAdd =
+      forwardNative && typeof existing.addListener === 'function'
+        ? existing.addListener.bind(existing)
+        : null;
+    const nativeRemove =
+      forwardNative && typeof existing.removeListener === 'function'
+        ? existing.removeListener.bind(existing)
+        : null;
+    const nativeHas =
+      forwardNative && typeof existing.hasListener === 'function'
+        ? existing.hasListener.bind(existing)
+        : null;
+    const nativeHasAny =
+      forwardNative && typeof existing.hasListeners === 'function'
+        ? existing.hasListeners.bind(existing)
+        : null;
+
+    const combined = {
+      addListener(fn: (...args: unknown[]) => void) {
+        bridged.addListener(fn);
+        if (nativeAdd) {
+          try {
+            nativeAdd(fn);
+          } catch {
+            // ignore native registration failure
+          }
+        }
+      },
+      removeListener(fn: (...args: unknown[]) => void) {
+        bridged.removeListener(fn);
+        if (nativeRemove) {
+          try {
+            nativeRemove(fn);
+          } catch {
+            // ignore
+          }
+        }
+      },
+      hasListener(fn: (...args: unknown[]) => void) {
+        return bridged.hasListener(fn) || (nativeHas ? Boolean(nativeHas(fn)) : false);
+      },
+      hasListeners() {
+        return bridged.hasListeners() || (nativeHasAny ? Boolean(nativeHasAny()) : false);
+      },
+      addRules: bridged.addRules,
+      getRules: bridged.getRules,
+      removeRules: bridged.removeRules,
+    };
+
+    try {
+      Object.defineProperty(container, propName, {
+        value: combined,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+      if (container[propName] === combined) {
+        return combined;
+      }
+    } catch {
+      // Fallback: patch event methods directly on the existing object.
+    }
+
+    try {
+      existing.addListener = combined.addListener;
+      existing.removeListener = combined.removeListener;
+      existing.hasListener = combined.hasListener;
+      existing.hasListeners = combined.hasListeners;
+    } catch {
+      // ignore read-only native event object
+    }
+    return existing;
+  }
+
   function dispatchEvent(eventName: string, args: unknown[]) {
     const listeners = eventRegistry.get(eventName);
     if (!listeners || listeners.size === 0) return;
@@ -388,9 +493,226 @@ export function installChromeExtensionApiBridgeInMainWorld(
   }
 
   // -------------------------------------------------------------------------
+  // chrome.action (bridge action.onClicked so Edzet UI / AI triggers invoke
+  // extension listeners in both MV3 service workers and extension frames)
+  // -------------------------------------------------------------------------
+  const actionObj = (
+    chromeObj.action && typeof chromeObj.action === 'object' ? chromeObj.action : {}
+  ) as Record<string, unknown>;
+  chromeObj.action = actionObj;
+  bridgeChromeEvent(actionObj, 'onClicked', 'action.onClicked');
+  if (typeof actionObj.setBadgeText !== 'function') {
+    actionObj.setBadgeText = (_details?: unknown, cb?: () => void) =>
+      resolveValue(undefined, cb);
+  }
+  if (typeof actionObj.getBadgeText !== 'function') {
+    actionObj.getBadgeText = (_details?: unknown, cb?: (text: string) => void) => {
+      const callback = typeof _details === 'function' ? (_details as (t: string) => void) : cb;
+      return resolveValue('', callback);
+    };
+  }
+  if (typeof actionObj.setBadgeBackgroundColor !== 'function') {
+    actionObj.setBadgeBackgroundColor = (_details?: unknown, cb?: () => void) =>
+      resolveValue(undefined, cb);
+  }
+  if (typeof actionObj.setTitle !== 'function') {
+    actionObj.setTitle = (_details?: unknown, cb?: () => void) =>
+      resolveValue(undefined, cb);
+  }
+  if (typeof actionObj.getTitle !== 'function') {
+    actionObj.getTitle = (_details?: unknown, cb?: (title: string) => void) => {
+      const callback = typeof _details === 'function' ? (_details as (t: string) => void) : cb;
+      return resolveValue('', callback);
+    };
+  }
+  if (typeof actionObj.setIcon !== 'function') {
+    actionObj.setIcon = (_details?: unknown, cb?: () => void) =>
+      resolveValue(undefined, cb);
+  }
+  if (typeof actionObj.enable !== 'function') {
+    actionObj.enable = (_tabId?: unknown, cb?: () => void) => {
+      const callback = typeof _tabId === 'function' ? (_tabId as () => void) : cb;
+      return resolveValue(undefined, callback);
+    };
+  }
+  if (typeof actionObj.disable !== 'function') {
+    actionObj.disable = (_tabId?: unknown, cb?: () => void) => {
+      const callback = typeof _tabId === 'function' ? (_tabId as () => void) : cb;
+      return resolveValue(undefined, callback);
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // chrome.cookies (missing in Electron 45 — backed strictly by the isolated
+  // persist:edzet-* browser session cookies, never app-shell cookies)
+  // -------------------------------------------------------------------------
+  if (!chromeObj.cookies) {
+    chromeObj.cookies = {
+      onChanged: createChromeEvent('cookies.onChanged'),
+      get(details: unknown, cb?: (cookie: unknown) => void) {
+        const opts = typeof details === 'object' && details ? details : {};
+        return callApi('cookies.get', opts, cb);
+      },
+      getAll(
+        details?: Record<string, unknown> | ((cookies: unknown[]) => void),
+        cb?: (cookies: unknown[]) => void,
+      ) {
+        const callback = typeof details === 'function' ? details : cb;
+        const opts = typeof details === 'object' && details ? details : {};
+        return callApi('cookies.getAll', opts, callback);
+      },
+      set(details: unknown, cb?: (cookie: unknown) => void) {
+        const opts = typeof details === 'object' && details ? details : {};
+        return callApi('cookies.set', opts, cb);
+      },
+      remove(details: unknown, cb?: (removed: unknown) => void) {
+        const opts = typeof details === 'object' && details ? details : {};
+        return callApi('cookies.remove', opts, cb);
+      },
+      getAllCookieStores(cb?: (stores: unknown[]) => void) {
+        return callApi('cookies.getAllCookieStores', {}, cb);
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // chrome.tabGroups (missing in Electron 45 — virtual per-partition groups)
+  // -------------------------------------------------------------------------
+  if (!chromeObj.tabGroups) {
+    chromeObj.tabGroups = {
+      TAB_GROUP_ID_NONE: -1,
+      Color: {
+        GREY: 'grey',
+        BLUE: 'blue',
+        RED: 'red',
+        YELLOW: 'yellow',
+        GREEN: 'green',
+        PINK: 'pink',
+        PURPLE: 'purple',
+        CYAN: 'cyan',
+        ORANGE: 'orange',
+      },
+      onCreated: createChromeEvent('tabGroups.onCreated'),
+      onUpdated: createChromeEvent('tabGroups.onUpdated'),
+      onRemoved: createChromeEvent('tabGroups.onRemoved'),
+      onMoved: createChromeEvent('tabGroups.onMoved'),
+      get(groupId: number, cb?: (group: unknown) => void) {
+        return callApi('tabGroups.get', { groupId }, cb);
+      },
+      query(
+        queryInfo?: Record<string, unknown> | ((groups: unknown[]) => void),
+        cb?: (groups: unknown[]) => void,
+      ) {
+        const callback = typeof queryInfo === 'function' ? queryInfo : cb;
+        const info = typeof queryInfo === 'object' && queryInfo ? queryInfo : {};
+        return callApi('tabGroups.query', info, callback);
+      },
+      update(groupId: number, updateProperties: unknown, cb?: (group: unknown) => void) {
+        const props =
+          updateProperties && typeof updateProperties === 'object' ? updateProperties : {};
+        return callApi('tabGroups.update', { groupId, updateProperties: props }, cb);
+      },
+      move(groupId: number, moveProperties: unknown, cb?: (group: unknown) => void) {
+        const props = moveProperties && typeof moveProperties === 'object' ? moveProperties : {};
+        return callApi('tabGroups.move', { groupId, moveProperties: props }, cb);
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // chrome.storage.session fallback & storage.local.getKeys polyfill
+  // -------------------------------------------------------------------------
+  const storageObj = (
+    chromeObj.storage && typeof chromeObj.storage === 'object' ? chromeObj.storage : {}
+  ) as Record<string, unknown>;
+  chromeObj.storage = storageObj;
+  bridgeChromeEvent(storageObj, 'onChanged', 'storage.onChanged', { forwardToNative: true });
+
+  const nativeSessionStorage = storageObj.session as Record<string, unknown> | undefined;
+  if (
+    !nativeSessionStorage ||
+    typeof nativeSessionStorage.get !== 'function' ||
+    typeof nativeSessionStorage.set !== 'function'
+  ) {
+    storageObj.session = {
+      QUOTA_BYTES: 10 * 1024 * 1024,
+      onChanged: createChromeEvent('storage.session.onChanged'),
+      get(
+        keys?: unknown,
+        cb?: (items: Record<string, unknown>) => void,
+      ) {
+        const callback =
+          typeof keys === 'function' ? (keys as (items: Record<string, unknown>) => void) : cb;
+        const reqKeys = typeof keys === 'function' ? null : keys;
+        return callApi('storage.session.get', { keys: reqKeys }, callback);
+      },
+      set(items: unknown, cb?: () => void) {
+        const payload = items && typeof items === 'object' ? items : {};
+        return callApi('storage.session.set', { items: payload }, cb);
+      },
+      remove(keys: unknown, cb?: () => void) {
+        return callApi('storage.session.remove', { keys }, cb);
+      },
+      clear(cb?: () => void) {
+        return callApi('storage.session.clear', {}, cb);
+      },
+      getKeys(cb?: (keys: string[]) => void) {
+        return callApi('storage.session.getKeys', {}, cb);
+      },
+      getBytesInUse(
+        keys?: unknown,
+        cb?: (bytesInUse: number) => void,
+      ) {
+        const callback =
+          typeof keys === 'function' ? (keys as (bytesInUse: number) => void) : cb;
+        const reqKeys = typeof keys === 'function' ? null : keys;
+        return callApi('storage.session.getBytesInUse', { keys: reqKeys }, callback);
+      },
+      setAccessLevel(accessOptions?: unknown, cb?: () => void) {
+        const callback = typeof accessOptions === 'function' ? (accessOptions as () => void) : cb;
+        const opts = accessOptions && typeof accessOptions === 'object' ? accessOptions : {};
+        return callApi('storage.session.setAccessLevel', opts, callback);
+      },
+    };
+  }
+
+  const localStorageArea = storageObj.local as Record<string, unknown> | undefined;
+  if (localStorageArea && typeof localStorageArea.get === 'function' && typeof localStorageArea.getKeys !== 'function') {
+    const localGet = localStorageArea.get.bind(localStorageArea) as (
+      keys: unknown,
+      cb?: (items: Record<string, unknown>) => void,
+    ) => Promise<Record<string, unknown>> | undefined;
+    localStorageArea.getKeys = function getKeys(cb?: (keys: string[]) => void) {
+      const promise = new Promise<string[]>((resolve, reject) => {
+        try {
+          const ret = localGet(null, (items) => {
+            resolve(items && typeof items === 'object' ? Object.keys(items) : []);
+          });
+          if (ret && typeof ret.then === 'function') {
+            ret.then(
+              (items) => resolve(items && typeof items === 'object' ? Object.keys(items) : []),
+              reject,
+            );
+          }
+        } catch (err) {
+          reject(err);
+        }
+      });
+      if (typeof cb === 'function') {
+        promise.then(
+          (keys) => cb(keys),
+          () => cb([]),
+        );
+        return undefined;
+      }
+      return promise;
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // chrome.tabs (augment Electron's native tabs API so active webpage tabs
   // are accurately reported while excluding the dedicated extensionPopupView,
-  // and missing create/remove/getCurrent/captureVisibleTab/TAB_ID_NONE work!)
+  // and create/remove/reload/group/ungroup/getCurrent/captureVisibleTab/events work!)
   // -------------------------------------------------------------------------
   const tabsObj = (
     chromeObj.tabs && typeof chromeObj.tabs === 'object' ? chromeObj.tabs : {}
@@ -400,6 +722,11 @@ export function installChromeExtensionApiBridgeInMainWorld(
   if (tabsObj.TAB_ID_NONE === undefined) {
     tabsObj.TAB_ID_NONE = -1;
   }
+
+  bridgeChromeEvent(tabsObj, 'onActivated', 'tabs.onActivated');
+  bridgeChromeEvent(tabsObj, 'onUpdated', 'tabs.onUpdated');
+  bridgeChromeEvent(tabsObj, 'onRemoved', 'tabs.onRemoved');
+  bridgeChromeEvent(tabsObj, 'onAttached', 'tabs.onAttached');
 
   // Route tabs.query through BrowserTabManager so active webpage tabs are
   // reported with active: true and real webContents.id, never returning the
@@ -449,17 +776,15 @@ export function installChromeExtensionApiBridgeInMainWorld(
     };
   }
 
-  if (!tabsObj.create) {
-    tabsObj.create = function create(
-      createProperties: Record<string, unknown> | ((tab: unknown) => void),
-      cb?: (tab: unknown) => void,
-    ) {
-      const callback = typeof createProperties === 'function' ? createProperties : cb;
-      const props =
-        typeof createProperties === 'object' && createProperties ? createProperties : {};
-      return callApi('tabs.create', props, callback);
-    };
-  }
+  tabsObj.create = function create(
+    createProperties: Record<string, unknown> | ((tab: unknown) => void),
+    cb?: (tab: unknown) => void,
+  ) {
+    const callback = typeof createProperties === 'function' ? createProperties : cb;
+    const props =
+      typeof createProperties === 'object' && createProperties ? createProperties : {};
+    return callApi('tabs.create', props, callback);
+  };
 
   tabsObj.update = function update(
     tabIdOrProps: number | Record<string, unknown>,
@@ -485,40 +810,75 @@ export function installChromeExtensionApiBridgeInMainWorld(
     return callApi('tabs.update', { tabId, updateProperties }, callback);
   };
 
-  if (!tabsObj.remove) {
-    tabsObj.remove = function remove(tabIds: number | number[], cb?: () => void) {
-      const ids = Array.isArray(tabIds) ? tabIds : [tabIds];
-      return callApi('tabs.remove', { tabIds: ids }, cb);
-    };
-  }
-
-  if (!tabsObj.captureVisibleTab) {
-    tabsObj.captureVisibleTab = function captureVisibleTab(
-      windowIdOrOpts?: number | Record<string, unknown> | ((dataUrl: string) => void),
-      optsOrCb?: Record<string, unknown> | ((dataUrl: string) => void),
-      cb?: (dataUrl: string) => void,
-    ) {
-      let windowId: number | undefined;
-      let options: Record<string, unknown> = {};
-      let callback = cb;
-      if (typeof windowIdOrOpts === 'function') {
-        callback = windowIdOrOpts;
-      } else if (typeof windowIdOrOpts === 'number') {
-        windowId = windowIdOrOpts;
-        if (typeof optsOrCb === 'function') {
-          callback = optsOrCb;
-        } else if (optsOrCb && typeof optsOrCb === 'object') {
-          options = optsOrCb;
-        }
-      } else if (windowIdOrOpts && typeof windowIdOrOpts === 'object') {
-        options = windowIdOrOpts;
-        if (typeof optsOrCb === 'function') {
-          callback = optsOrCb;
-        }
+  tabsObj.reload = function reload(
+    tabIdOrProps?: number | Record<string, unknown> | (() => void),
+    reloadPropsOrCb?: Record<string, unknown> | (() => void),
+    cb?: () => void,
+  ) {
+    let tabId: number | undefined;
+    let reloadProperties: Record<string, unknown> = {};
+    let callback = cb;
+    if (typeof tabIdOrProps === 'function') {
+      callback = tabIdOrProps;
+    } else if (typeof tabIdOrProps === 'number') {
+      tabId = tabIdOrProps;
+      if (typeof reloadPropsOrCb === 'function') {
+        callback = reloadPropsOrCb;
+      } else if (reloadPropsOrCb && typeof reloadPropsOrCb === 'object') {
+        reloadProperties = reloadPropsOrCb;
       }
-      return callApi('tabs.captureVisibleTab', { windowId, options }, callback);
-    };
-  }
+    } else if (tabIdOrProps && typeof tabIdOrProps === 'object') {
+      reloadProperties = tabIdOrProps;
+      if (typeof reloadPropsOrCb === 'function') {
+        callback = reloadPropsOrCb;
+      }
+    }
+    return callApi('tabs.reload', { tabId, reloadProperties }, callback);
+  };
+
+  tabsObj.remove = function remove(tabIds: number | number[], cb?: () => void) {
+    const ids = Array.isArray(tabIds) ? tabIds : [tabIds];
+    return callApi('tabs.remove', { tabIds: ids }, cb);
+  };
+
+  tabsObj.group = function group(
+    options: Record<string, unknown>,
+    cb?: (groupId: number) => void,
+  ) {
+    const opts = options && typeof options === 'object' ? options : {};
+    return callApi('tabs.group', opts, cb);
+  };
+
+  tabsObj.ungroup = function ungroup(tabIds: number | number[], cb?: () => void) {
+    const ids = Array.isArray(tabIds) ? tabIds : [tabIds];
+    return callApi('tabs.ungroup', { tabIds: ids }, cb);
+  };
+
+  tabsObj.captureVisibleTab = function captureVisibleTab(
+    windowIdOrOpts?: number | Record<string, unknown> | ((dataUrl: string) => void),
+    optsOrCb?: Record<string, unknown> | ((dataUrl: string) => void),
+    cb?: (dataUrl: string) => void,
+  ) {
+    let windowId: number | undefined;
+    let options: Record<string, unknown> = {};
+    let callback = cb;
+    if (typeof windowIdOrOpts === 'function') {
+      callback = windowIdOrOpts;
+    } else if (typeof windowIdOrOpts === 'number') {
+      windowId = windowIdOrOpts;
+      if (typeof optsOrCb === 'function') {
+        callback = optsOrCb;
+      } else if (optsOrCb && typeof optsOrCb === 'object') {
+        options = optsOrCb;
+      }
+    } else if (windowIdOrOpts && typeof windowIdOrOpts === 'object') {
+      options = windowIdOrOpts;
+      if (typeof optsOrCb === 'function') {
+        callback = optsOrCb;
+      }
+    }
+    return callApi('tabs.captureVisibleTab', { windowId, options }, callback);
+  };
 
   // -------------------------------------------------------------------------
   // chrome.extension.getViews (used by Bitwarden popup and legacy checks)

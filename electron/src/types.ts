@@ -287,6 +287,7 @@ export interface BrowserExtensionRecord {
   enabled: boolean;
   allowAiChat: boolean;
   defaultPopup?: string;
+  sidePanelPath?: string;
   optionsPage?: string;
   installedAt: string;
 }
@@ -299,6 +300,7 @@ export interface BrowserExtensionSummary {
   enabled: boolean;
   allowAiChat: boolean;
   hasPopup: boolean;
+  hasSidePanel: boolean;
   hasOptions: boolean;
 }
 

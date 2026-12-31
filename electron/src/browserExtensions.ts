@@ -68,6 +68,7 @@ export interface ParsedExtensionManifest {
   description: string;
   iconDataUrl?: string;
   defaultPopup?: string;
+  sidePanelPath?: string;
   optionsPage?: string;
 }
 
@@ -87,6 +88,8 @@ export interface TriggerExtensionOptions {
   openInTab?: boolean;
   openPopup?: (record: BrowserExtensionRecord, url: string) => Promise<ExtensionPopupState | void>;
   openTabUrl?: (url: string) => Promise<string | void>;
+  resolveSidePanelPath?: (record: BrowserExtensionRecord) => string | undefined;
+  onActionClicked?: (record: BrowserExtensionRecord) => void | Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -962,6 +965,9 @@ export function readExtensionManifest(extDir: string): ParsedExtensionManifest {
     | undefined;
   const defaultPopup = resolveSafeRelativeExtensionFile(extDir, actionObj?.default_popup);
 
+  const sidePanelObj = manifest.side_panel as Record<string, unknown> | undefined;
+  const sidePanelPath = resolveSafeRelativeExtensionFile(extDir, sidePanelObj?.default_path);
+
   const optionsUiObj = manifest.options_ui as Record<string, unknown> | undefined;
   const optionsPage =
     resolveSafeRelativeExtensionFile(extDir, optionsUiObj?.page) ??
@@ -977,6 +983,7 @@ export function readExtensionManifest(extDir: string): ParsedExtensionManifest {
     description,
     ...(iconDataUrl ? { iconDataUrl } : {}),
     ...(defaultPopup ? { defaultPopup } : {}),
+    ...(sidePanelPath ? { sidePanelPath } : {}),
     ...(optionsPage ? { optionsPage } : {}),
   };
 }
@@ -1306,6 +1313,7 @@ export class BrowserExtensionManager {
       enabled: rec.enabled,
       allowAiChat: rec.allowAiChat,
       hasPopup: Boolean(rec.defaultPopup),
+      hasSidePanel: Boolean(rec.sidePanelPath),
       hasOptions: Boolean(rec.optionsPage),
     }));
   }
@@ -1376,18 +1384,60 @@ export class BrowserExtensionManager {
     }
   }
 
-  resolvePopupTarget(id: string): { record: BrowserExtensionRecord; url: string } {
+  getExtensionPermissions(
+    idOrRuntimeId: string,
+  ): { permissions: string[]; hostPermissions: string[] } {
+    const record = this.getExtension(idOrRuntimeId);
+    if (!record) return { permissions: [], hostPermissions: [] };
+    try {
+      const manifestPath = path.join(record.path, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) return { permissions: [], hostPermissions: [] };
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      const permissions: string[] = [];
+      const hostPermissions: string[] = [];
+      const rawPerms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+      for (const item of rawPerms) {
+        if (typeof item !== 'string') continue;
+        const trimmed = item.trim();
+        if (!trimmed) continue;
+        if (trimmed === '<all_urls>' || trimmed.includes('://')) {
+          hostPermissions.push(trimmed);
+        } else {
+          permissions.push(trimmed);
+        }
+      }
+      const rawHostPerms = Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [];
+      for (const item of rawHostPerms) {
+        if (typeof item === 'string' && item.trim()) {
+          hostPermissions.push(item.trim());
+        }
+      }
+      return { permissions, hostPermissions };
+    } catch {
+      return { permissions: [], hostPermissions: [] };
+    }
+  }
+
+  resolvePopupTarget(
+    id: string,
+    pathOverride?: string,
+  ): { record: BrowserExtensionRecord; url: string } {
     const record = this.requireRecord(id);
     if (!record.enabled) {
       throw new Error(`Extension "${record.name}" is disabled. Enable it in Browser Extensions first.`);
     }
-    if (!record.defaultPopup) {
-      throw new Error(`Extension "${record.name}" does not define a popup.`);
+    const cleanOverride =
+      typeof pathOverride === 'string'
+        ? resolveSafeRelativeExtensionFile(record.path, pathOverride)
+        : undefined;
+    const relPath = cleanOverride ?? record.defaultPopup ?? record.sidePanelPath;
+    if (!relPath) {
+      throw new Error(`Extension "${record.name}" does not define a popup or side panel.`);
     }
     const effectiveRuntimeId = this.resolveRuntimeId(record);
     return {
       record: { ...record },
-      url: `chrome-extension://${effectiveRuntimeId}/${record.defaultPopup}`,
+      url: `chrome-extension://${effectiveRuntimeId}/${relPath}`,
     };
   }
 
@@ -1467,6 +1517,7 @@ export class BrowserExtensionManager {
       enabled: true,
       allowAiChat: existing ? existing.allowAiChat : false,
       ...(manifest.defaultPopup ? { defaultPopup: manifest.defaultPopup } : {}),
+      ...(manifest.sidePanelPath ? { sidePanelPath: manifest.sidePanelPath } : {}),
       ...(manifest.optionsPage ? { optionsPage: manifest.optionsPage } : {}),
       installedAt: existing?.installedAt ?? this.now(),
     };
@@ -1551,8 +1602,8 @@ export class BrowserExtensionManager {
 
     const effectiveRuntimeId = this.resolveRuntimeId(record);
 
-    if (record.defaultPopup) {
-      const url = `chrome-extension://${effectiveRuntimeId}/${record.defaultPopup}`;
+    const openPanelOrTab = async (relPath: string): Promise<TriggerBrowserExtensionResult> => {
+      const url = `chrome-extension://${effectiveRuntimeId}/${relPath}`;
       if (opts?.openPopup && !opts.openInTab) {
         const popup = (await opts.openPopup({ ...record }, url)) || undefined;
         const popupTabId =
@@ -1580,6 +1631,32 @@ export class BrowserExtensionManager {
         url,
         ...(tabId ? { tabId } : {}),
       };
+    };
+
+    if (record.defaultPopup) {
+      return openPanelOrTab(record.defaultPopup);
+    }
+
+    // Extensions without default_popup receive chrome.action.onClicked.
+    if (opts?.onActionClicked) {
+      try {
+        await opts.onActionClicked({ ...record });
+      } catch {
+        // Ignore action.onClicked dispatch errors so side panel fallback still runs.
+      }
+    }
+
+    const rawSidePanelOverride = opts?.resolveSidePanelPath
+      ? opts.resolveSidePanelPath({ ...record })
+      : undefined;
+    const safeSidePanelOverride =
+      typeof rawSidePanelOverride === 'string'
+        ? resolveSafeRelativeExtensionFile(record.path, rawSidePanelOverride)
+        : undefined;
+    const effectiveSidePanelPath = safeSidePanelOverride ?? record.sidePanelPath;
+
+    if (effectiveSidePanelPath) {
+      return openPanelOrTab(effectiveSidePanelPath);
     }
 
     if (record.optionsPage) {
@@ -1679,6 +1756,7 @@ export class BrowserExtensionManager {
         enabled: true,
         allowAiChat: false, // Explicit human opt-in always defaults to false on fresh install!
         ...(manifest.defaultPopup ? { defaultPopup: manifest.defaultPopup } : {}),
+        ...(manifest.sidePanelPath ? { sidePanelPath: manifest.sidePanelPath } : {}),
         ...(manifest.optionsPage ? { optionsPage: manifest.optionsPage } : {}),
         installedAt: existing?.installedAt ?? this.now(),
       };
@@ -1863,6 +1941,17 @@ export class BrowserExtensionManager {
           item.source === 'webstore' || item.source === 'crx' || item.source === 'unpacked'
             ? item.source
             : 'unpacked';
+        let sidePanelPath =
+          typeof item.sidePanelPath === 'string' && item.sidePanelPath
+            ? item.sidePanelPath
+            : undefined;
+        if (!sidePanelPath && fs.existsSync(path.join(extPath, 'manifest.json'))) {
+          try {
+            sidePanelPath = readExtensionManifest(extPath).sidePanelPath;
+          } catch {
+            // ignore unreadable manifest during startup hydration
+          }
+        }
         this.records.set(id, {
           id,
           runtimeId: typeof item.runtimeId === 'string' ? item.runtimeId.trim() : '',
@@ -1880,6 +1969,7 @@ export class BrowserExtensionManager {
           ...(typeof item.defaultPopup === 'string' && item.defaultPopup
             ? { defaultPopup: item.defaultPopup }
             : {}),
+          ...(sidePanelPath ? { sidePanelPath } : {}),
           ...(typeof item.optionsPage === 'string' && item.optionsPage
             ? { optionsPage: item.optionsPage }
             : {}),

@@ -1607,3 +1607,592 @@ test('BrowserTabManager exposes allowAiChat-gated ext-popup-* target ID, CDP rou
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
+
+test('MV3 side_panel.default_path parsing, action.onClicked dispatch, and extensionPopupView opening', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-ext-sidepanel-'));
+  const extDir = path.join(userDataDir, 'ingest-like-ext');
+  fs.mkdirSync(path.join(extDir, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(extDir, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Ingest SidePanel Fixture',
+      version: '0.8.40',
+      description: 'Side panel collection tool',
+      permissions: ['sidePanel', 'tabs', 'tabGroups', 'cookies', 'storage'],
+      host_permissions: ['https://*.facebook.com/*'],
+      side_panel: { default_path: 'src/sidepanel.html' },
+      action: { default_title: 'Ingest SidePanel Fixture' },
+      background: { service_worker: 'src/background.js', type: 'module' },
+    }),
+  );
+  fs.writeFileSync(path.join(extDir, 'src', 'sidepanel.html'), '<html><body>SidePanel</body></html>');
+  fs.writeFileSync(path.join(extDir, 'src', 'background.js'), '// sw');
+
+  try {
+    const runtimeExtId = 'b'.repeat(32);
+    const originPolicy = new OriginPolicy();
+    const extMgr = new BrowserExtensionManager({
+      userDataDir,
+      onAllowedRuntimeIdsChanged: (ids) => originPolicy.setAllowedExtensionIds(ids),
+    });
+
+    const loadedSession = Object.assign(new EventEmitter(), {
+      extensions: {
+        loadExtension: async () => ({ id: runtimeExtId }),
+        removeExtension: () => {},
+      },
+      webRequest: {
+        onBeforeRequest: () => {},
+        onBeforeSendHeaders: () => {},
+        onHeadersReceived: () => {},
+      },
+      setPermissionRequestHandler: () => {},
+      setPermissionCheckHandler: () => {},
+    });
+
+    const handlers = new Map();
+    const fakeBridge = {
+      handle: (m, fn) => handlers.set(m, fn),
+      notify: () => {},
+      isConnected: () => false,
+    };
+    const mainWin = new EventEmitter();
+    mainWin.id = 7;
+    mainWin.isDestroyed = () => false;
+    mainWin.isFocused = () => true;
+    mainWin.getBounds = () => ({ x: 0, y: 0, width: 1200, height: 800 });
+    mainWin.getContentSize = () => [1200, 800];
+    mainWin.contentView = {
+      addChildView: () => {},
+      removeChildView: () => {},
+    };
+    mainWin.webContents = { id: 1, isDestroyed: () => false, isFocused: () => true };
+
+    let nextWcId = 200;
+    const createdViews = [];
+    const createWebContentsView = () => {
+      const wcId = nextWcId++;
+      const wcEmitter = new EventEmitter();
+      let currentUrl = 'about:blank';
+      let currentTitle = '';
+      let loadCount = 0;
+      let destroyed = false;
+      const wc = Object.assign(wcEmitter, {
+        id: wcId,
+        session: loadedSession,
+        isDestroyed: () => destroyed,
+        isFocused: () => false,
+        isLoading: () => false,
+        focus: () => {},
+        reload: () => {},
+        reloadIgnoringCache: () => {},
+        getUserAgent: () => 'Chrome/140.0.0.0',
+        setUserAgent: () => {},
+        setZoomFactor: () => {},
+        setAudioMuted: () => {},
+        loadURL: async (u) => {
+          loadCount += 1;
+          currentUrl = u;
+          currentTitle = u.includes('sidepanel.html') ? 'Ingest SidePanel' : 'Web Page';
+        },
+        getURL: () => currentUrl,
+        getTitle: () => currentTitle,
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+        setWindowOpenHandler: () => {},
+        executeJavaScript: async () => undefined,
+        close: () => {
+          destroyed = true;
+          wcEmitter.emit('destroyed');
+        },
+        debugger: Object.assign(new EventEmitter(), {
+          isAttached: () => false,
+          attach: () => {},
+          detach: () => {},
+          sendCommand: async () => ({}),
+        }),
+        getLoadCount: () => loadCount,
+      });
+      const view = {
+        webContents: wc,
+        visible: false,
+        bounds: { x: 0, y: 0, width: 0, height: 0 },
+        setVisible: (v) => {
+          view.visible = Boolean(v);
+        },
+        setBounds: (b) => {
+          view.bounds = { ...b };
+        },
+      };
+      createdViews.push(view);
+      return view;
+    };
+
+    const tabMgr = new BrowserTabManager({
+      bridge: fakeBridge,
+      getMainWindow: () => mainWin,
+      originPolicy,
+      isHeadlessTest: true,
+      extensionManager: extMgr,
+      createWebContentsView,
+      getSessionFromPartition: () => loadedSession,
+    });
+    tabMgr.registerHandlers();
+    tabMgr.attachMainWindow(mainWin);
+
+    await tabMgr.ensureDefaultExtensionSession();
+    const rec = await extMgr.installUnpacked(extDir);
+    assert.equal(rec.defaultPopup, undefined);
+    assert.equal(rec.sidePanelPath, 'src/sidepanel.html');
+
+    const summary = extMgr.listExtensionSummaries().find((s) => s.id === rec.id);
+    assert.equal(summary.hasPopup, false);
+    assert.equal(summary.hasSidePanel, true);
+    assert.equal(summary.hasOptions, false);
+
+    // Permissions helper reads manifest permissions + host_permissions cleanly
+    const perms = extMgr.getExtensionPermissions(runtimeExtId);
+    assert.ok(perms.permissions.includes('cookies'));
+    assert.ok(perms.permissions.includes('sidePanel'));
+    assert.ok(perms.hostPermissions.includes('https://*.facebook.com/*'));
+
+    // Open a webpage tab so action.onClicked receives its real descriptor
+    await handlers.get('browser.openTab')({
+      tabId: 'tab-web-sp',
+      url: 'https://www.facebook.com/',
+      bounds: { x: 0, y: 40, width: 900, height: 760 },
+      visible: true,
+    });
+    const webWcId = createdViews[0].webContents.id;
+
+    // Track events broadcast to the extension's service worker
+    const apiBridge = tabMgr.getExtensionApiBridge();
+    const sentSwEvents = [];
+    const origBroadcast = apiBridge.broadcastEvent.bind(apiBridge);
+    apiBridge.broadcastEvent = (eventName, args, targetExtId) => {
+      sentSwEvents.push({ eventName, args, targetExtId });
+      origBroadcast(eventName, args, targetExtId);
+    };
+
+    // Triggering opens src/sidepanel.html inside extensionPopupView AND dispatches action.onClicked
+    const trig = await tabMgr.triggerExtension(rec.id, { fromAi: false });
+    assert.equal(trig.ok, true);
+    assert.equal(trig.action, 'opened_popup');
+    assert.equal(trig.popupOpen, true);
+    assert.equal(trig.tabId, `ext-popup-${rec.id}`);
+    assert.equal(trig.url, `chrome-extension://${runtimeExtId}/src/sidepanel.html`);
+
+    const clickedEv = sentSwEvents.find((e) => e.eventName === 'action.onClicked');
+    assert.ok(clickedEv, 'expected chrome.action.onClicked broadcast');
+    assert.equal(clickedEv.targetExtId, runtimeExtId);
+    assert.equal(clickedEv.args[0].id, webWcId);
+
+    // Re-calling chrome.sidePanel.open for the same path does NOT reload the already-open sidepanel
+    const panelView = createdViews[1];
+    assert.equal(panelView.webContents.getLoadCount(), 1);
+    await apiBridge.handleCall(
+      'sidePanel.open',
+      { tabId: webWcId },
+      { extensionId: runtimeExtId },
+    );
+    assert.equal(panelView.webContents.getLoadCount(), 1);
+
+    // Per-tab sidePanel.setOptions + getOptions + setPanelBehavior + getPanelBehavior
+    await apiBridge.handleCall(
+      'sidePanel.setOptions',
+      { tabId: webWcId, path: 'src/alt.html', enabled: true },
+      { extensionId: runtimeExtId },
+    );
+    const tabOpts = await apiBridge.handleCall(
+      'sidePanel.getOptions',
+      { tabId: webWcId },
+      { extensionId: runtimeExtId },
+    );
+    assert.deepEqual(tabOpts, { tabId: webWcId, path: 'src/alt.html', enabled: true });
+
+    const defaultOpts = await apiBridge.handleCall(
+      'sidePanel.getOptions',
+      {},
+      { extensionId: runtimeExtId },
+    );
+    assert.deepEqual(defaultOpts, { path: 'src/sidepanel.html', enabled: true });
+
+    await apiBridge.handleCall(
+      'sidePanel.setPanelBehavior',
+      { openPanelOnActionClick: true },
+      { extensionId: runtimeExtId },
+    );
+    const behavior = await apiBridge.handleCall(
+      'sidePanel.getPanelBehavior',
+      {},
+      { extensionId: runtimeExtId },
+    );
+    assert.deepEqual(behavior, { openPanelOnActionClick: true });
+
+    // AI gating inherits Part A cleanly on the open side panel!
+    assert.deepEqual(await handlers.get('browser.getAiExtensionPopup')(), { open: false });
+    extMgr.setAllowAiChat(rec.id, true);
+    const aiPopup = await handlers.get('browser.getAiExtensionPopup')();
+    assert.equal(aiPopup.open, true);
+    assert.equal(aiPopup.tabId, `ext-popup-${rec.id}`);
+
+    // Persisted registry hydrates sidePanelPath even if stripped from an older registry.json
+    const regRaw = JSON.parse(fs.readFileSync(extMgr.getRegistryPath(), 'utf8'));
+    delete regRaw.extensions[0].sidePanelPath;
+    fs.writeFileSync(extMgr.getRegistryPath(), JSON.stringify(regRaw));
+    const extMgrReloaded = new BrowserExtensionManager({ userDataDir });
+    assert.equal(extMgrReloaded.getExtension(rec.id)?.sidePanelPath, 'src/sidepanel.html');
+
+    tabMgr.shutdownAll();
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('ChromeExtensionApiBridge provides chrome.cookies, chrome.tabGroups, tabs.group/ungroup/reload, windows.create, storage.session, and events', async () => {
+  const cookieStore = [];
+  const cookieEmitter = new EventEmitter();
+  const mockBrowserSession = {
+    cookies: Object.assign(cookieEmitter, {
+      get: async (filter = {}) => {
+        return cookieStore.filter((c) => {
+          if (filter.name && c.name !== filter.name) return false;
+          if (filter.url) {
+            const u = new URL(filter.url);
+            const h = u.hostname.toLowerCase();
+            const d = c.domain.replace(/^\./, '').toLowerCase();
+            if (h !== d && !h.endsWith(`.${d}`)) return false;
+          }
+          return true;
+        });
+      },
+      set: async (details) => {
+        const u = new URL(details.url);
+        const entry = {
+          name: details.name || '',
+          value: details.value || '',
+          domain: details.domain || u.hostname,
+          hostOnly: !details.domain || !details.domain.startsWith('.'),
+          path: details.path || '/',
+          secure: Boolean(details.secure),
+          httpOnly: Boolean(details.httpOnly),
+          sameSite: details.sameSite || 'unspecified',
+          session: details.expirationDate === undefined,
+          ...(details.expirationDate !== undefined ? { expirationDate: details.expirationDate } : {}),
+        };
+        const idx = cookieStore.findIndex(
+          (c) => c.name === entry.name && c.domain === entry.domain && c.path === entry.path,
+        );
+        if (idx >= 0) cookieStore[idx] = entry;
+        else cookieStore.push(entry);
+        cookieEmitter.emit('changed', {}, entry, 'explicit', false);
+      },
+      remove: async (url, name) => {
+        const u = new URL(url);
+        const h = u.hostname.toLowerCase();
+        const idx = cookieStore.findIndex((c) => {
+          const d = c.domain.replace(/^\./, '').toLowerCase();
+          return c.name === name && (h === d || h.endsWith(`.${d}`));
+        });
+        if (idx >= 0) {
+          const [removed] = cookieStore.splice(idx, 1);
+          cookieEmitter.emit('changed', {}, removed, 'explicit', true);
+        }
+      },
+    }),
+  };
+
+  const allowedExtId = 'c'.repeat(32);
+  const noCookieExtId = 'd'.repeat(32);
+  const tabs = [
+    {
+      id: 301,
+      index: 0,
+      windowId: 11,
+      active: true,
+      highlighted: true,
+      selected: true,
+      pinned: false,
+      audible: false,
+      discarded: false,
+      autoDiscardable: true,
+      incognito: false,
+      url: 'https://www.facebook.com/feed',
+      title: 'Feed',
+      status: 'complete',
+      mutedInfo: { muted: false, reason: 'user' },
+    },
+    {
+      id: 302,
+      index: 1,
+      windowId: 11,
+      active: false,
+      highlighted: false,
+      selected: false,
+      pinned: false,
+      audible: false,
+      discarded: false,
+      autoDiscardable: true,
+      incognito: false,
+      url: 'https://m.facebook.com/post/1',
+      title: 'Post',
+      status: 'complete',
+      mutedInfo: { muted: false, reason: 'user' },
+    },
+  ];
+  const reloadedCalls = [];
+  const createdTabUrls = [];
+
+  const bridge = new ChromeExtensionApiBridge({
+    listManagedTabs: () => tabs.map((t) => ({ ...t })),
+    getHostWindowDescriptor: () => ({
+      id: 11,
+      focused: true,
+      top: 0,
+      left: 0,
+      width: 1280,
+      height: 800,
+      incognito: false,
+      type: 'normal',
+      state: 'normal',
+      alwaysOnTop: false,
+    }),
+    createTab: async (url, active) => {
+      createdTabUrls.push({ url, active });
+      const created = {
+        id: 300 + tabs.length + 1,
+        index: tabs.length,
+        windowId: 11,
+        active,
+        highlighted: active,
+        selected: active,
+        pinned: false,
+        audible: false,
+        discarded: false,
+        autoDiscardable: true,
+        incognito: false,
+        url,
+        title: '',
+        status: 'loading',
+        mutedInfo: { muted: false, reason: 'user' },
+      };
+      tabs.push(created);
+      return created;
+    },
+    reloadTab: async (tabId, bypassCache) => {
+      reloadedCalls.push({ tabId, bypassCache });
+    },
+    getExtensionPermissions: (extId) => {
+      if (extId === allowedExtId) {
+        return {
+          permissions: ['cookies', 'tabGroups', 'tabs', 'storage', 'sidePanel'],
+          hostPermissions: ['https://*.facebook.com/*'],
+        };
+      }
+      return { permissions: ['tabs'], hostPermissions: [] };
+    },
+    getSessionForExtension: () => mockBrowserSession,
+    isAllowedExtensionUrl: (u) => u.startsWith(`chrome-extension://${allowedExtId}/`),
+    isManagedBrowserSession: (s) => s === mockBrowserSession,
+    isHeadlessTest: true,
+  });
+
+  // Wire main-world installer into a clean sandboxed chrome global (with storage.session absent)
+  const eventListeners = new Set();
+  const fakeChrome = {
+    runtime: { id: allowedExtId },
+    storage: {
+      local: {
+        get: async () => ({ alpha: 1, beta: 2 }),
+      },
+    },
+  };
+  const origBroadcast = bridge.broadcastEvent.bind(bridge);
+  const broadcastLog = [];
+  bridge.broadcastEvent = (eventName, args, targetExtId) => {
+    broadcastLog.push({ eventName, args, targetExtId });
+    if (!targetExtId || targetExtId === allowedExtId) {
+      for (const fn of eventListeners) fn(eventName, args);
+    }
+    origBroadcast(eventName, args, targetExtId);
+  };
+
+  const prevChrome = globalThis.chrome;
+  try {
+    globalThis.chrome = fakeChrome;
+    const ok = installChromeExtensionApiBridgeInMainWorld({
+      invoke: (method, params) =>
+        bridge.handleCall(method, params, {
+          extensionId: allowedExtId,
+          session: mockBrowserSession,
+        }),
+      onEvent: (fn) => eventListeners.add(fn),
+    });
+    assert.equal(ok, true);
+
+    // 1. chrome.cookies: set -> get -> getAll (subdomain match) -> remove + permission isolation
+    await fakeChrome.cookies.set({
+      url: 'https://www.facebook.com/',
+      name: 'c_user',
+      value: '998877',
+      domain: '.facebook.com',
+      path: '/',
+      secure: true,
+    });
+    // Also inject an unrelated domain cookie directly in session -> MUST be filtered out!
+    cookieStore.push({
+      name: 'secret_other',
+      value: 'do-not-leak',
+      domain: 'other-site.org',
+      hostOnly: true,
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'lax',
+      session: true,
+    });
+
+    const single = await fakeChrome.cookies.get({
+      url: 'https://www.facebook.com/',
+      name: 'c_user',
+    });
+    assert.equal(single.value, '998877');
+    assert.equal(single.storeId, '0');
+
+    const fbCookies = await fakeChrome.cookies.getAll({ domain: 'facebook.com' });
+    assert.equal(fbCookies.length, 1);
+    assert.equal(fbCookies[0].name, 'c_user');
+
+    // Host permission check blocks cookies for unauthorized domains
+    await assert.rejects(
+      () => fakeChrome.cookies.get({ url: 'https://other-site.org/', name: 'secret_other' }),
+      /No host permissions/i,
+    );
+    // Extension without "cookies" permission is rejected
+    await assert.rejects(
+      () =>
+        bridge.handleCall(
+          'cookies.getAll',
+          { domain: 'facebook.com' },
+          { extensionId: noCookieExtId, session: mockBrowserSession },
+        ),
+      /cookies/i,
+    );
+    // Non-managed session is rejected
+    await assert.rejects(
+      () =>
+        bridge.handleCall(
+          'cookies.getAll',
+          { domain: 'facebook.com' },
+          { extensionId: allowedExtId, session: {} },
+        ),
+      /isolated Edzet browser sessions/i,
+    );
+
+    const removed = await fakeChrome.cookies.remove({
+      url: 'https://facebook.com/',
+      name: 'c_user',
+    });
+    assert.equal(removed.name, 'c_user');
+    assert.deepEqual(await fakeChrome.cookies.getAll({ domain: 'facebook.com' }), []);
+
+    // 2. chrome.tabGroups + chrome.tabs.group / ungroup + groupId on tabs.query/get
+    assert.equal(fakeChrome.tabGroups.TAB_GROUP_ID_NONE, -1);
+    const createdGroups = [];
+    const removedGroups = [];
+    fakeChrome.tabGroups.onCreated.addListener((g) => createdGroups.push(g));
+    fakeChrome.tabGroups.onRemoved.addListener((g) => removedGroups.push(g));
+
+    const initialTab = await fakeChrome.tabs.get(301);
+    assert.equal(initialTab.groupId, -1);
+
+    const groupId = await fakeChrome.tabs.group({ tabIds: [301] });
+    assert.equal(typeof groupId, 'number');
+    assert.equal(createdGroups.length, 1);
+    await fakeChrome.tabGroups.update(groupId, { title: 'Ingest Dev', color: 'blue', collapsed: true });
+    const grp = await fakeChrome.tabGroups.get(groupId);
+    assert.equal(grp.title, 'Ingest Dev');
+    assert.equal(grp.color, 'blue');
+    assert.equal(grp.collapsed, true);
+
+    const queried = await fakeChrome.tabGroups.query({ windowId: 11, title: 'Ingest Dev' });
+    assert.equal(queried.length, 1);
+    assert.equal(queried[0].id, groupId);
+
+    const tabInGroup = await fakeChrome.tabs.get(301);
+    assert.equal(tabInGroup.groupId, groupId);
+    const groupedTabs = await fakeChrome.tabs.query({ groupId });
+    assert.equal(groupedTabs.length, 1);
+    assert.equal(groupedTabs[0].id, 301);
+
+    // Add second tab to existing group, ungroup first, then close second -> auto-prunes group!
+    await fakeChrome.tabs.group({ tabIds: [302], groupId });
+    await fakeChrome.tabs.ungroup([301]);
+    assert.equal((await fakeChrome.tabs.get(301)).groupId, -1);
+    assert.equal((await fakeChrome.tabGroups.query({})).length, 1);
+
+    const removedTabIds = [];
+    fakeChrome.tabs.onRemoved.addListener((id) => removedTabIds.push(id));
+    bridge.handleTabRemoved(302);
+    assert.deepEqual(removedTabIds, [302]);
+    assert.equal(removedGroups.length, 1);
+    assert.equal(removedGroups[0].id, groupId);
+    await assert.rejects(() => fakeChrome.tabGroups.get(groupId), /No group with id/i);
+
+    // 3. chrome.tabs.reload (normal + bypassCache)
+    await fakeChrome.tabs.reload(301);
+    await fakeChrome.tabs.reload(301, { bypassCache: true });
+    assert.deepEqual(reloadedCalls, [
+      { tabId: 301, bypassCache: false },
+      { tabId: 301, bypassCache: true },
+    ]);
+
+    // 4. chrome.windows.create (multiple URLs -> creates managed tabs and returns Window)
+    const createdWin = await fakeChrome.windows.create({
+      url: ['https://example.com/a', 'https://example.com/b'],
+      focused: false,
+    });
+    assert.equal(createdWin.id, 11);
+    assert.equal(createdWin.tabs.length, 2);
+    assert.equal(createdTabUrls.length, 2);
+    assert.equal(createdTabUrls[0].url, 'https://example.com/a');
+    assert.equal(createdTabUrls[1].url, 'https://example.com/b');
+
+    // 5. chrome.storage.session fallback + storage.local.getKeys polyfill + storage.onChanged
+    const storageChanges = [];
+    fakeChrome.storage.onChanged.addListener((changes, area) => {
+      storageChanges.push({ changes, area });
+    });
+    await fakeChrome.storage.session.set({ owner: 'sess-1', count: 3 });
+    assert.deepEqual(await fakeChrome.storage.session.get('owner'), { owner: 'sess-1' });
+    assert.deepEqual(await fakeChrome.storage.session.get({ owner: 'x', missing: 'fallback' }), {
+      owner: 'sess-1',
+      missing: 'fallback',
+    });
+    assert.deepEqual(await fakeChrome.storage.session.getKeys(), ['owner', 'count']);
+    assert.ok((await fakeChrome.storage.session.getBytesInUse(null)) > 0);
+    await fakeChrome.storage.session.remove('count');
+    assert.deepEqual(await fakeChrome.storage.session.get(null), { owner: 'sess-1' });
+    await fakeChrome.storage.session.clear();
+    assert.deepEqual(await fakeChrome.storage.session.get(null), {});
+    assert.equal(storageChanges.length, 3);
+    assert.equal(storageChanges[0].area, 'session');
+
+    // storage.local.getKeys polyfill
+    assert.deepEqual(await fakeChrome.storage.local.getKeys(), ['alpha', 'beta']);
+
+    // 6. tabs.onAttached via handleTabsReparented
+    const attachedEvents = [];
+    fakeChrome.tabs.onAttached.addListener((tabId, info) => attachedEvents.push({ tabId, info }));
+    bridge.handleTabsReparented(99, [301]);
+    assert.deepEqual(attachedEvents, [{ tabId: 301, info: { newWindowId: 99, newPosition: 0 } }]);
+
+    bridge.shutdown();
+  } finally {
+    if (prevChrome === undefined) {
+      delete globalThis.chrome;
+    } else {
+      globalThis.chrome = prevChrome;
+    }
+  }
+});

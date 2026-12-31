@@ -421,9 +421,10 @@ type ExtensionSummary struct {
 	Version     string `json:"version"`
 	Description string `json:"description"`
 	Enabled     bool   `json:"enabled"`
-	AllowAIChat bool   `json:"allowAiChat"`
-	HasPopup    bool   `json:"hasPopup"`
-	HasOptions  bool   `json:"hasOptions"`
+	AllowAIChat  bool   `json:"allowAiChat"`
+	HasPopup     bool   `json:"hasPopup"`
+	HasSidePanel bool   `json:"hasSidePanel,omitempty"`
+	HasOptions   bool   `json:"hasOptions"`
 }
 
 // ExtensionPopupInfo describes the currently open Chrome extension popup when

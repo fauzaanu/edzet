@@ -1242,18 +1242,16 @@ function registerPreloadIpc(
     const opts =
       rawOpts && typeof rawOpts === 'object' ? (rawOpts as { openInTab?: unknown }) : {};
     const openInTab = Boolean(opts.openInTab);
-    await browserTabs?.ensureDefaultExtensionSession();
-    const result = await browserExtensions.triggerExtension(String(id ?? ''), {
+    if (browserTabs) {
+      return browserTabs.triggerExtension(String(id ?? ''), {
+        fromAi: false,
+        openInTab,
+      });
+    }
+    return browserExtensions.triggerExtension(String(id ?? ''), {
       fromAi: false,
       openInTab,
-      openPopup: async (rec, url) =>
-        browserTabs ? browserTabs.openExtensionPopup(rec.id, url) : undefined,
-      openTabUrl: (url) => (browserTabs ? browserTabs.openExtensionTab(url) : Promise.resolve('')),
     });
-    if (openInTab && browserTabs?.getExtensionPopupState().extensionId === result.id) {
-      browserTabs.closeExtensionPopup();
-    }
-    return result;
   });
 
   ipcMain.handle('edzet:browser-extensions-open-options', async (event, id: unknown) => {
