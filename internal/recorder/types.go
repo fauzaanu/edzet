@@ -40,8 +40,28 @@ const (
 	Aspect4x3  = "4:3"
 
 	// VerticalFraming values.
-	FramingAutoFollow = "auto-follow"
-	FramingFit        = "fit"
+	FramingAutoFollow   = "auto-follow"
+	FramingFit          = "fit"
+	FramingPaneDirector = "pane-director"
+	FramingSplitStack   = "split-stack"
+
+	// Export format values.
+	ExportFormatMP4  = "mp4"
+	ExportFormatWebM = "webm"
+	ExportFormatGIF  = "gif"
+	ExportFormatWebP = "webp"
+
+	// Export codec values.
+	ExportCodecH264 = "h264"
+	ExportCodecHEVC = "hevc"
+	ExportCodecVP9  = "vp9"
+	ExportCodecGIF  = "gif"
+	ExportCodecWebP = "webp"
+
+	// Export stage values.
+	ExportStageCompositing = "compositing"
+	ExportStageEncoding    = "encoding"
+	ExportStageDone        = "done"
 
 	// Shadow presets.
 	ShadowNone     = "none"
@@ -66,13 +86,16 @@ const (
 
 // Capabilities reports what the current platform build supports.
 type Capabilities struct {
-	Supported            bool   `json:"supported"`
-	Platform             string `json:"platform"`
-	OSVersion            string `json:"osVersion,omitempty"`
-	Reason               string `json:"reason,omitempty"`
-	SupportsDesktopAudio bool   `json:"supportsDesktopAudio"`
-	SupportsMicrophone   bool   `json:"supportsMicrophone"`
-	IsAdHocSigned        bool   `json:"isAdHocSigned"`
+	Supported            bool     `json:"supported"`
+	Platform             string   `json:"platform"`
+	OSVersion            string   `json:"osVersion,omitempty"`
+	Reason               string   `json:"reason,omitempty"`
+	SupportsDesktopAudio bool     `json:"supportsDesktopAudio"`
+	SupportsMicrophone   bool     `json:"supportsMicrophone"`
+	IsAdHocSigned        bool     `json:"isAdHocSigned"`
+	FFmpegAvailable      bool     `json:"ffmpegAvailable"`
+	FFmpegVersion        string   `json:"ffmpegVersion,omitempty"`
+	ExportFormats        []string `json:"exportFormats,omitempty"`
 }
 
 // PermissionStatus reports macOS TCC screen recording and microphone readiness.
@@ -208,32 +231,36 @@ type TakeDetail struct {
 
 // Marker is one line in markers.jsonl (game-recorder style event marker).
 type Marker struct {
-	Seq   int64     `json:"seq"`
-	TMs   int64     `json:"tMs"`
-	Src   string    `json:"src"` // "fe" | "go"
-	Type  string    `json:"type"`
-	Zone  string    `json:"zone,omitempty"` // "workspace" | "chat" | "sidebar"
-	Rect  []float64 `json:"rect,omitempty"` // normalized [x, y, w, h] in 0..1
-	X     *float64  `json:"x,omitempty"`    // normalized click x in 0..1
-	Y     *float64  `json:"y,omitempty"`    // normalized click y in 0..1
-	RunID string    `json:"runId,omitempty"`
-	Tool  string    `json:"tool,omitempty"`
-	Label string    `json:"label,omitempty"`
+	Seq         int64                 `json:"seq"`
+	TMs         int64                 `json:"tMs"`
+	Src         string                `json:"src"` // "fe" | "go"
+	Type        string                `json:"type"`
+	Zone        string                `json:"zone,omitempty"` // "workspace" | "chat" | "sidebar"
+	Pane        string                `json:"pane,omitempty"` // "projects" | "workspace" | "extension" | "chat" | "composer" | "usage"
+	Rect        []float64             `json:"rect,omitempty"` // normalized [x, y, w, h] in 0..1
+	LayoutRects map[string][4]float64 `json:"layoutRects,omitempty"`
+	X           *float64              `json:"x,omitempty"` // normalized click x in 0..1
+	Y           *float64              `json:"y,omitempty"` // normalized click y in 0..1
+	RunID       string                `json:"runId,omitempty"`
+	Tool        string                `json:"tool,omitempty"`
+	Label       string                `json:"label,omitempty"`
 }
 
 // MarkerInput is sent by frontend telemetry or Go taps to record a marker.
 type MarkerInput struct {
-	HostTimeNs int64     `json:"hostTimeNs,omitempty"`
-	TMs        *int64    `json:"tMs,omitempty"`
-	Src        string    `json:"src,omitempty"`
-	Type       string    `json:"type"`
-	Zone       string    `json:"zone,omitempty"`
-	Rect       []float64 `json:"rect,omitempty"`
-	X          *float64  `json:"x,omitempty"`
-	Y          *float64  `json:"y,omitempty"`
-	RunID      string    `json:"runId,omitempty"`
-	Tool       string    `json:"tool,omitempty"`
-	Label      string    `json:"label,omitempty"`
+	HostTimeNs  int64                 `json:"hostTimeNs,omitempty"`
+	TMs         *int64                `json:"tMs,omitempty"`
+	Src         string                `json:"src,omitempty"`
+	Type        string                `json:"type"`
+	Zone        string                `json:"zone,omitempty"`
+	Pane        string                `json:"pane,omitempty"`
+	Rect        []float64             `json:"rect,omitempty"`
+	LayoutRects map[string][4]float64 `json:"layoutRects,omitempty"`
+	X           *float64              `json:"x,omitempty"`
+	Y           *float64              `json:"y,omitempty"`
+	RunID       string                `json:"runId,omitempty"`
+	Tool        string                `json:"tool,omitempty"`
+	Label       string                `json:"label,omitempty"`
 }
 
 // FrameIndexEntry is one line in frames.idx describing a captured VFR video frame.
@@ -277,11 +304,15 @@ func BackgroundPresets() []BackgroundPreset {
 // CanvasSpec configures output framing, background, padding, rounded corners, and shadow.
 type CanvasSpec struct {
 	AspectRatio     string         `json:"aspectRatio"`               // "16:9" | "9:16" | "1:1" | "4:3"
-	VerticalFraming string         `json:"verticalFraming,omitempty"` // "auto-follow" | "fit"
+	VerticalFraming string         `json:"verticalFraming,omitempty"` // "auto-follow" | "fit" | "pane-director" | "split-stack"
 	Background      BackgroundSpec `json:"background"`
 	PaddingPct      float64        `json:"paddingPct"`
 	CornerRadiusPx  float64        `json:"cornerRadiusPx"`
 	Shadow          string         `json:"shadow"` // "none" | "subtle" | "elevated"
+	SplitTopPane    string         `json:"splitTopPane,omitempty"`
+	SplitBottomPane string         `json:"splitBottomPane,omitempty"`
+	SplitRatio      float64        `json:"splitRatio,omitempty"`     // 0.30..0.75, default 0.58
+	DirectorHoldMs  int64          `json:"directorHoldMs,omitempty"` // default 1500
 }
 
 // AudioMixSpec configures export audio balance and speedup muting.
@@ -293,21 +324,26 @@ type AudioMixSpec struct {
 
 // CutSegment describes one contiguous source time span in cuts.json.
 type CutSegment struct {
-	ID         string  `json:"id"`
-	SrcStartMs int64   `json:"srcStartMs"`
-	SrcEndMs   int64   `json:"srcEndMs"`
-	Action     string  `json:"action"` // "keep" | "cut" | "speed"
-	Speed      float64 `json:"speed"`  // 1.0..10.0
-	Reason     string  `json:"reason,omitempty"`
+	ID           string  `json:"id"`
+	SrcStartMs   int64   `json:"srcStartMs"`
+	SrcEndMs     int64   `json:"srcEndMs"`
+	Action       string  `json:"action"` // "keep" | "cut" | "speed"
+	Speed        float64 `json:"speed"`  // 1.0..10.0
+	Reason       string  `json:"reason,omitempty"`
+	PaneOverride string  `json:"paneOverride,omitempty"` // "" | "chat" | "workspace" | "extension" | "projects" | "full" | "split-stack"
 }
 
-// CameraKeyframe describes an eased zoom/pan target in normalized source space.
+// CameraKeyframe describes an eased zoom/pan target or exact pane crop in normalized source space.
 type CameraKeyframe struct {
-	SrcTimeMs int64   `json:"srcTimeMs"`
-	Zoom      float64 `json:"zoom"`
-	CX        float64 `json:"cx"`
-	CY        float64 `json:"cy"`
-	EaseMs    int64   `json:"easeMs"`
+	SrcTimeMs       int64     `json:"srcTimeMs"`
+	Zoom            float64   `json:"zoom"`
+	CX              float64   `json:"cx"`
+	CY              float64   `json:"cy"`
+	EaseMs          int64     `json:"easeMs"`
+	CropRect        []float64 `json:"cropRect,omitempty"`
+	Pane            string    `json:"pane,omitempty"`
+	SplitTopRect    []float64 `json:"splitTopRect,omitempty"`
+	SplitBottomRect []float64 `json:"splitBottomRect,omitempty"`
 }
 
 // CutsSpec is persisted as cuts.json and shared verbatim by Studio Preview and Metal Export.
@@ -364,32 +400,89 @@ func DefaultCutsSpec(takeID string, durationMs int64) CutsSpec {
 	}
 }
 
-// AutoTrimOptions controls 1-click Auto-Trim heuristics over markers.jsonl.
-type AutoTrimOptions struct {
-	Preset           string  `json:"preset,omitempty"` // "balanced" | "tight" | "gentle"
-	CutIdleMs        int64   `json:"cutIdleMs,omitempty"`
-	SpeedTyping      float64 `json:"speedTyping,omitempty"`
-	SpeedAIThinking  float64 `json:"speedAiThinking,omitempty"`
-	RegenerateCamera bool    `json:"regenerateCamera,omitempty"`
+// StaticSpan marks a visually frozen/static time interval detected in raw.mov.
+type StaticSpan struct {
+	StartMs int64 `json:"startMs"`
+	EndMs   int64 `json:"endMs"`
 }
 
-// ExportRequest asks the recorder to render a take to an MP4 file.
+// TakeActivityAnalysis summarizes visual zero-activity detection for a take.
+type TakeActivityAnalysis struct {
+	TakeID          string       `json:"takeId"`
+	StaticSpans     []StaticSpan `json:"staticSpans"`
+	TotalStaticMs   int64        `json:"totalStaticMs"`
+	Cached          bool         `json:"cached"`
+	FFmpegAvailable bool         `json:"ffmpegAvailable"`
+}
+
+// AutoTrimRule configures per-category trim behavior.
+type AutoTrimRule struct {
+	Action      string  `json:"action,omitempty"`      // "keep" | "speed" | "cut"
+	Speed       float64 `json:"speed,omitempty"`       // 1.25..10.0 when Action == "speed"
+	MinMs       int64   `json:"minMs,omitempty"`       // minimum span duration to act on
+	BufferMs    int64   `json:"bufferMs,omitempty"`    // lead-in/lead-out buffer (for idle/unfocused)
+	EndBufferMs int64   `json:"endBufferMs,omitempty"` // tail beat kept before typing_end / ai_thinking_end
+	Scope       string  `json:"scope,omitempty"`       // for typing: "all" | "chat" | "workspace"
+}
+
+// AutoTrimOptions controls 1-click Auto-Trim heuristics over markers.jsonl and visual static spans.
+type AutoTrimOptions struct {
+	Preset           string        `json:"preset,omitempty"` // "punchy" | "balanced" | "tutorial" | "tight" | "gentle" | "raw"
+	CutIdleMs        int64         `json:"cutIdleMs,omitempty"`
+	SpeedTyping      float64       `json:"speedTyping,omitempty"`
+	SpeedAIThinking  float64       `json:"speedAiThinking,omitempty"`
+	RegenerateCamera bool          `json:"regenerateCamera,omitempty"`
+	Typing           *AutoTrimRule `json:"typing,omitempty"`
+	AIThinking       *AutoTrimRule `json:"aiThinking,omitempty"`
+	Idle             *AutoTrimRule `json:"idle,omitempty"`
+	Unfocused        *AutoTrimRule `json:"unfocused,omitempty"`
+	UseVisualStatic  *bool         `json:"useVisualStatic,omitempty"`
+}
+
+// ExportRequest asks the recorder to render a take to a media file.
 type ExportRequest struct {
-	TakeID      string `json:"takeId"`
-	OutputPath  string `json:"outputPath,omitempty"`
-	AspectRatio string `json:"aspectRatio,omitempty"` // optional override of cuts.canvas.aspectRatio
-	Quality     string `json:"quality,omitempty"`     // "standard" | "high"
-	FPS         int    `json:"fps,omitempty"`         // 30 or 60 (default: source fps, capped at 60)
+	TakeID       string  `json:"takeId"`
+	OutputPath   string  `json:"outputPath,omitempty"`
+	AspectRatio  string  `json:"aspectRatio,omitempty"`  // optional override of cuts.canvas.aspectRatio
+	Format       string  `json:"format,omitempty"`       // "mp4" | "webm" | "gif" | "webp" (default "mp4")
+	Codec        string  `json:"codec,omitempty"`        // "h264" | "hevc" | "vp9" | "gif" | "webp" (default "h264")
+	Quality      string  `json:"quality,omitempty"`      // "tiny" | "balanced" | "standard" | "high" | "custom" | "target_size"
+	CRF          int     `json:"crf,omitempty"`          // 14..36 when quality == "custom"
+	TargetSizeMB float64 `json:"targetSizeMb,omitempty"` // when quality == "target_size"
+	Resolution   string  `json:"resolution,omitempty"`   // "original" | "1080p" | "720p"
+	Encoder      string  `json:"encoder,omitempty"`      // "auto" | "ffmpeg" | "videotoolbox"
+	FPS          int     `json:"fps,omitempty"`          // 10..60 (default: source fps, capped at 60)
+}
+
+// ExportEstimate predicts output dimensions, bitrates, and calibrated file size.
+type ExportEstimate struct {
+	EstimatedBytes    int64  `json:"estimatedBytes"`
+	EstimatedMinBytes int64  `json:"estimatedMinBytes"`
+	EstimatedMaxBytes int64  `json:"estimatedMaxBytes"`
+	OutWidth          int    `json:"outWidth"`
+	OutHeight         int    `json:"outHeight"`
+	FPS               int    `json:"fps"`
+	DurationMs        int64  `json:"durationMs"`
+	VideoKbps         int    `json:"videoKbps"`
+	AudioKbps         int    `json:"audioKbps"`
+	Encoder           string `json:"encoder"` // "ffmpeg" | "videotoolbox"
+	Format            string `json:"format"`
+	Codec             string `json:"codec"`
+	RawBytes          int64  `json:"rawBytes"`
 }
 
 // ExportJob describes a running or completed export job.
 type ExportJob struct {
-	JobID      string  `json:"jobId"`
-	TakeID     string  `json:"takeId"`
-	Status     string  `json:"status"`
-	Progress   float64 `json:"progress"`
-	OutputPath string  `json:"outputPath,omitempty"`
-	Error      string  `json:"error,omitempty"`
+	JobID       string  `json:"jobId"`
+	TakeID      string  `json:"takeId"`
+	Status      string  `json:"status"`
+	Stage       string  `json:"stage,omitempty"` // "compositing" | "encoding" | "done"
+	Progress    float64 `json:"progress"`
+	OutputPath  string  `json:"outputPath,omitempty"`
+	OutputBytes int64   `json:"outputBytes,omitempty"`
+	RawBytes    int64   `json:"rawBytes,omitempty"`
+	Encoder     string  `json:"encoder,omitempty"`
+	Error       string  `json:"error,omitempty"`
 }
 
 // ExportProgressEvent is emitted over desktop events as recorder:export_progress.
@@ -464,14 +557,16 @@ type CaptureSession interface {
 
 // EngineExportRequest specifies inputs for native Metal export rendering.
 type EngineExportRequest struct {
-	TakeDir    string
-	RawMovPath string
-	FramesIdx  string
-	OutputPath string
-	Meta       TakeMeta
-	Cuts       CutsSpec
-	Plan       CompiledEDL
-	Quality    string
+	TakeDir         string
+	RawMovPath      string
+	FramesIdx       string
+	OutputPath      string
+	Meta            TakeMeta
+	Cuts            CutsSpec
+	Plan            CompiledEDL
+	Quality         string
+	Codec           string // "h264" | "hevc"
+	TargetVideoKbps int
 }
 
 // EngineExportResult holds final exported MP4 metrics.

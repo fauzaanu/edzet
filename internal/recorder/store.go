@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	metaFileName      = "meta.json"
-	markersFileName   = "markers.jsonl"
-	cutsFileName      = "cuts.json"
-	rawMovFileName    = "raw.mov"
-	framesIdxFileName = "frames.idx"
+	metaFileName        = "meta.json"
+	markersFileName     = "markers.jsonl"
+	cutsFileName        = "cuts.json"
+	rawMovFileName      = "raw.mov"
+	framesIdxFileName   = "frames.idx"
+	staticSpansFileName = "static_spans.json"
 )
 
 var validTakeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,64}$`)
@@ -350,6 +351,24 @@ func (s *Store) DeleteTake(takeID string) error {
 	}
 	defer takesRoot.Close()
 	return takesRoot.RemoveAll(takeID)
+}
+
+// LoadStaticSpansCache reads static_spans.json from the take directory if present.
+func (s *Store) LoadStaticSpansCache(takeID string) ([]byte, error) {
+	root, err := s.openTakeRoot(takeID)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(staticSpansFileName)
+}
+
+// SaveStaticSpansCache atomically writes static_spans.json inside the take directory.
+func (s *Store) SaveStaticSpansCache(takeID string, value any) error {
+	if err := ValidateTakeID(takeID); err != nil {
+		return err
+	}
+	return s.writeJSONAtomic(takeID, staticSpansFileName, value)
 }
 
 func (s *Store) writeJSONAtomic(takeID, filename string, value any) error {

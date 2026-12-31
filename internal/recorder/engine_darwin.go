@@ -102,10 +102,14 @@ type darwinEngine struct {
 	windowProvider func() uintptr
 }
 
+func (e *darwinEngine) isNativeCompositor() bool {
+	return true
+}
+
 func (e *darwinEngine) Capabilities() Capabilities {
 	var cCaps C.EdzetRecorderCapabilities
 	C.edzet_recorder_get_capabilities(&cCaps)
-	return Capabilities{
+	caps := Capabilities{
 		Supported:            cCaps.supported != 0,
 		Platform:             "darwin",
 		OSVersion:            C.GoString(&cCaps.osVersion[0]),
@@ -114,6 +118,7 @@ func (e *darwinEngine) Capabilities() Capabilities {
 		SupportsMicrophone:   cCaps.supportsMicrophone != 0,
 		IsAdHocSigned:        cCaps.isAdHocSigned != 0,
 	}
+	return enrichCapabilitiesWithFFmpeg(caps)
 }
 
 func (e *darwinEngine) CheckPermissions(_ context.Context) (PermissionStatus, error) {
@@ -310,12 +315,14 @@ func (s *darwinCaptureSession) Cancel() error {
 }
 
 type darwinExportSpec struct {
-	RawMovPath  string      `json:"rawMovPath"`
-	OutputPath  string      `json:"outputPath"`
-	Quality     string      `json:"quality"`
-	AudioTracks []string    `json:"audioTracks,omitempty"`
-	Cuts        CutsSpec    `json:"cuts"`
-	Plan        CompiledEDL `json:"plan"`
+	RawMovPath      string      `json:"rawMovPath"`
+	OutputPath      string      `json:"outputPath"`
+	Quality         string      `json:"quality"`
+	Codec           string      `json:"codec,omitempty"`
+	TargetVideoKbps int         `json:"targetVideoKbps,omitempty"`
+	AudioTracks     []string    `json:"audioTracks,omitempty"`
+	Cuts            CutsSpec    `json:"cuts"`
+	Plan            CompiledEDL `json:"plan"`
 }
 
 func (e *darwinEngine) ExportTake(ctx context.Context, req EngineExportRequest, onProgress func(float64)) (EngineExportResult, error) {
@@ -327,12 +334,14 @@ func (e *darwinEngine) ExportTake(ctx context.Context, req EngineExportRequest, 
 		audioTracks = append(audioTracks, "mic")
 	}
 	spec := darwinExportSpec{
-		RawMovPath:  req.RawMovPath,
-		OutputPath:  req.OutputPath,
-		Quality:     req.Quality,
-		AudioTracks: audioTracks,
-		Cuts:        req.Cuts,
-		Plan:        req.Plan,
+		RawMovPath:      req.RawMovPath,
+		OutputPath:      req.OutputPath,
+		Quality:         req.Quality,
+		Codec:           req.Codec,
+		TargetVideoKbps: req.TargetVideoKbps,
+		AudioTracks:     audioTracks,
+		Cuts:            req.Cuts,
+		Plan:            req.Plan,
 	}
 	rawJSON, err := json.Marshal(spec)
 	if err != nil {

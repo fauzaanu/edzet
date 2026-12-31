@@ -24,6 +24,38 @@ func OutputDimensions(aspectRatio string) (width, height int, err error) {
 	}
 }
 
+// OutputDimensionsForResolution scales OutputDimensions for "original", "1080p", or "720p".
+func OutputDimensionsForResolution(aspectRatio, resolution string) (width, height int, err error) {
+	w, h, err := OutputDimensions(aspectRatio)
+	if err != nil {
+		return 0, 0, err
+	}
+	switch resolution {
+	case "", "original", "1080p":
+		return w, h, nil
+	case "720p":
+		shortSide := w
+		if h < shortSide {
+			shortSide = h
+		}
+		if shortSide <= 720 {
+			return w, h, nil
+		}
+		scale := 720.0 / float64(shortSide)
+		nw := int(math.Round(float64(w)*scale/2.0)) * 2
+		nh := int(math.Round(float64(h)*scale/2.0)) * 2
+		if nw < 2 {
+			nw = 2
+		}
+		if nh < 2 {
+			nh = 2
+		}
+		return nw, nh, nil
+	default:
+		return 0, 0, fmt.Errorf("unsupported resolution %q", resolution)
+	}
+}
+
 // ValidateAndNormalizeCuts validates and normalizes a CutsSpec for a take of durationMs.
 func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error) {
 	if durationMs < 0 {
@@ -43,9 +75,25 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 		out.Canvas.VerticalFraming = FramingAutoFollow
 	}
 	switch out.Canvas.VerticalFraming {
-	case FramingAutoFollow, FramingFit:
+	case FramingAutoFollow, FramingFit, FramingPaneDirector, FramingSplitStack:
 	default:
 		return CutsSpec{}, fmt.Errorf("unsupported vertical framing %q", out.Canvas.VerticalFraming)
+	}
+	if out.Canvas.SplitRatio > 0 {
+		out.Canvas.SplitRatio = clampFloat(out.Canvas.SplitRatio, 0.30, 0.75)
+	} else if out.Canvas.VerticalFraming == FramingSplitStack {
+		out.Canvas.SplitRatio = defaultSplitRatio
+	}
+	if out.Canvas.DirectorHoldMs < 0 {
+		out.Canvas.DirectorHoldMs = defaultDirectorHoldMs
+	}
+	if out.Canvas.VerticalFraming == FramingSplitStack {
+		if out.Canvas.SplitTopPane == "" {
+			out.Canvas.SplitTopPane = defaultSplitTopPane
+		}
+		if out.Canvas.SplitBottomPane == "" {
+			out.Canvas.SplitBottomPane = defaultSplitBottomPane
+		}
 	}
 	if out.Canvas.Shadow == "" {
 		out.Canvas.Shadow = ShadowElevated
@@ -117,13 +165,15 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 				action = ActionKeep
 				speed = 1.0
 			}
+			paneOverride := normalizePaneOverride(seg.PaneOverride)
 			normalizedSegs = append(normalizedSegs, CutSegment{
-				ID:         seg.ID,
-				SrcStartMs: start,
-				SrcEndMs:   end,
-				Action:     action,
-				Speed:      speed,
-				Reason:     seg.Reason,
+				ID:           seg.ID,
+				SrcStartMs:   start,
+				SrcEndMs:     end,
+				Action:       action,
+				Speed:        speed,
+				Reason:       seg.Reason,
+				PaneOverride: paneOverride,
 			})
 			cursor = end
 		}
@@ -160,6 +210,9 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 			if cams[i].EaseMs < 0 {
 				cams[i].EaseMs = 450
 			}
+			cams[i].CropRect = normalizeCropSlice(cams[i].CropRect)
+			cams[i].SplitTopRect = normalizeCropSlice(cams[i].SplitTopRect)
+			cams[i].SplitBottomRect = normalizeCropSlice(cams[i].SplitBottomRect)
 		}
 		out.Camera = cams
 	}
@@ -234,23 +287,47 @@ func CompileEDL(cuts CutsSpec, meta TakeMeta, overrideAspect string, overrideFPS
 		}
 	}
 
+	camera := norm.Camera
+	if aspect == Aspect9x16 && hasAnyPaneOverride(norm.Segments) {
+		srcW := float64(meta.Capture.Width)
+		srcH := float64(meta.Capture.Height)
+		camera = applySegmentPaneOverrides(camera, norm.Segments, nil, norm.Canvas, srcW, srcH)
+	}
+
 	return CompiledEDL{
 		OutWidth:   outW,
 		OutHeight:  outH,
 		FPS:        fps,
 		TotalOutMs: outCursor,
 		Segments:   compiled,
-		Camera:     norm.Camera,
+		Camera:     camera,
 	}, nil
 }
 
 // EvalCamera evaluates the eased, edge-clamped camera state at srcTimeMs.
 func EvalCamera(keyframes []CameraKeyframe, srcTimeMs int64) (zoom, cx, cy float64) {
+	st := EvalCameraState(keyframes, srcTimeMs)
+	return st.Zoom, st.CX, st.CY
+}
+
+// EvalCameraState evaluates the full eased camera state at srcTimeMs, including
+// optional CropRect, SplitTopRect, SplitBottomRect, and active Pane label.
+func EvalCameraState(keyframes []CameraKeyframe, srcTimeMs int64) CameraKeyframe {
 	if len(keyframes) == 0 {
-		return 1.0, 0.5, 0.5
+		return CameraKeyframe{SrcTimeMs: srcTimeMs, Zoom: 1.0, CX: 0.5, CY: 0.5}
 	}
 	if len(keyframes) == 1 || srcTimeMs <= keyframes[0].SrcTimeMs {
-		return clampCamera(keyframes[0].Zoom, keyframes[0].CX, keyframes[0].CY)
+		z, cx, cy := clampCamera(keyframes[0].Zoom, keyframes[0].CX, keyframes[0].CY)
+		return CameraKeyframe{
+			SrcTimeMs:       srcTimeMs,
+			Zoom:            z,
+			CX:              cx,
+			CY:              cy,
+			CropRect:        normalizeCropSlice(keyframes[0].CropRect),
+			Pane:            keyframes[0].Pane,
+			SplitTopRect:    normalizeCropSlice(keyframes[0].SplitTopRect),
+			SplitBottomRect: normalizeCropSlice(keyframes[0].SplitBottomRect),
+		}
 	}
 
 	// Find the last keyframe with SrcTimeMs <= srcTimeMs.
@@ -263,27 +340,76 @@ func EvalCamera(keyframes []CameraKeyframe, srcTimeMs int64) (zoom, cx, cy float
 		}
 	}
 	if idx == 0 {
-		return clampCamera(keyframes[0].Zoom, keyframes[0].CX, keyframes[0].CY)
+		z, cx, cy := clampCamera(keyframes[0].Zoom, keyframes[0].CX, keyframes[0].CY)
+		return CameraKeyframe{
+			SrcTimeMs:       srcTimeMs,
+			Zoom:            z,
+			CX:              cx,
+			CY:              cy,
+			CropRect:        normalizeCropSlice(keyframes[0].CropRect),
+			Pane:            keyframes[0].Pane,
+			SplitTopRect:    normalizeCropSlice(keyframes[0].SplitTopRect),
+			SplitBottomRect: normalizeCropSlice(keyframes[0].SplitBottomRect),
+		}
 	}
 
 	prev := keyframes[idx-1]
 	cur := keyframes[idx]
 	easeMs := cur.EaseMs
-	if easeMs <= 0 {
-		return clampCamera(cur.Zoom, cur.CX, cur.CY)
-	}
 	elapsed := srcTimeMs - cur.SrcTimeMs
-	if elapsed >= easeMs {
-		return clampCamera(cur.Zoom, cur.CX, cur.CY)
+	if easeMs <= 0 || elapsed >= easeMs {
+		z, cx, cy := clampCamera(cur.Zoom, cur.CX, cur.CY)
+		return CameraKeyframe{
+			SrcTimeMs:       srcTimeMs,
+			Zoom:            z,
+			CX:              cx,
+			CY:              cy,
+			CropRect:        normalizeCropSlice(cur.CropRect),
+			Pane:            cur.Pane,
+			SplitTopRect:    normalizeCropSlice(cur.SplitTopRect),
+			SplitBottomRect: normalizeCropSlice(cur.SplitBottomRect),
+		}
 	}
+
 	t := float64(elapsed) / float64(easeMs)
 	e := easeInOutCubic(t)
 	pz, px, py := clampCamera(prev.Zoom, prev.CX, prev.CY)
 	cz, cx2, cy2 := clampCamera(cur.Zoom, cur.CX, cur.CY)
-	z := pz + (cz-pz)*e
-	x := px + (cx2-px)*e
-	y := py + (cy2-py)*e
-	return clampCamera(z, x, y)
+	z, x, y := clampCamera(pz+(cz-pz)*e, px+(cx2-px)*e, py+(cy2-py)*e)
+
+	out := CameraKeyframe{
+		SrcTimeMs: srcTimeMs,
+		Zoom:      z,
+		CX:        x,
+		CY:        y,
+		Pane:      cur.Pane,
+	}
+	if len(cur.CropRect) == 4 {
+		if len(prev.CropRect) == 4 {
+			out.CropRect = lerpRect4(prev.CropRect, cur.CropRect, e)
+		} else {
+			out.CropRect = normalizeCropSlice(cur.CropRect)
+		}
+	}
+	if len(cur.SplitTopRect) == 4 && len(cur.SplitBottomRect) == 4 {
+		if len(prev.SplitTopRect) == 4 && len(prev.SplitBottomRect) == 4 {
+			out.SplitTopRect = lerpRect4(prev.SplitTopRect, cur.SplitTopRect, e)
+			out.SplitBottomRect = lerpRect4(prev.SplitBottomRect, cur.SplitBottomRect, e)
+		} else {
+			out.SplitTopRect = normalizeCropSlice(cur.SplitTopRect)
+			out.SplitBottomRect = normalizeCropSlice(cur.SplitBottomRect)
+		}
+	}
+	return out
+}
+
+func lerpRect4(a, b []float64, t float64) []float64 {
+	return normalizeCropSlice([]float64{
+		a[0] + (b[0]-a[0])*t,
+		a[1] + (b[1]-a[1])*t,
+		a[2] + (b[2]-a[2])*t,
+		a[3] + (b[3]-a[3])*t,
+	})
 }
 
 func easeInOutCubic(t float64) float64 {

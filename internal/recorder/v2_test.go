@@ -1,0 +1,560 @@
+package recorder
+
+import (
+	"context"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func boolPtr(b bool) *bool { return &b }
+
+func TestAutoTrimLeakedUnclosedSpansStillCutIdle(t *testing.T) {
+	t.Parallel()
+	// Simulate a 60-second recording where typing_start at 1s NEVER gets typing_end,
+	// and ai_thinking_start at 20s NEVER gets ai_thinking_end.
+	// Previously these stretched to dur=60000 and silently blocked EVERY idle cut.
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_leak",
+		DurationMediaMs: 60000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "typing_start", Zone: "chat"},
+		// Unclosed typing_start! Dead silence from 4000ms to 20000ms (16 seconds).
+		{Seq: 2, TMs: 20000, Type: "ai_thinking_start", Zone: "chat"},
+		// Unclosed ai_thinking_start! Dead silence from 28000ms to 60000ms (32 seconds).
+	}
+
+	base := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	trimmed := AutoTrim(meta, markers, base, AutoTrimOptions{Preset: "balanced"})
+
+	var cutMs int64
+	var idleCuts int
+	for _, seg := range trimmed.Segments {
+		if seg.Action == ActionCut && seg.Reason == "idle" {
+			idleCuts++
+			cutMs += seg.SrcEndMs - seg.SrcStartMs
+		}
+		if seg.Action == ActionSpeed && seg.SrcEndMs-seg.SrcStartMs > 10000 {
+			t.Fatalf("leaked speed span stretched across dead silence: %+v", seg)
+		}
+	}
+	if idleCuts < 2 {
+		t.Fatalf("expected >= 2 idle cuts after unclosed typing/thinking spans, got %d (%+v)", idleCuts, trimmed.Segments)
+	}
+	if cutMs < 35000 {
+		t.Fatalf("expected >= 35000ms of dead silence cut, got %dms (%+v)", cutMs, trimmed.Segments)
+	}
+}
+
+func TestAutoTrimDoubleTypingStartClosesCleanly(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_dbl",
+		DurationMediaMs: 20000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "typing_start", Zone: "chat"},
+		// No typing_end before next typing_start at 12000ms (11s gap).
+		{Seq: 2, TMs: 12000, Type: "typing_start", Zone: "chat"},
+		{Seq: 3, TMs: 15000, Type: "typing_end", Zone: "chat"},
+	}
+	trimmed := AutoTrim(meta, markers, DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs), AutoTrimOptions{Preset: "balanced"})
+
+	hasIdleBetween := false
+	for _, seg := range trimmed.Segments {
+		if seg.Action == ActionCut && seg.Reason == "idle" && seg.SrcStartMs >= 4000 && seg.SrcEndMs <= 12000 {
+			hasIdleBetween = true
+		}
+	}
+	if !hasIdleBetween {
+		t.Fatalf("expected idle cut between capped first typing_start and second typing_start, got %+v", trimmed.Segments)
+	}
+}
+
+func TestAutoTrimGranularRulesAndPresets(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_rules",
+		DurationMediaMs: 30000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "typing_start", Zone: "chat"},
+		{Seq: 2, TMs: 4000, Type: "typing_end", Zone: "chat"},
+		{Seq: 3, TMs: 5000, Type: "ai_thinking_start", Zone: "chat"},
+		{Seq: 4, TMs: 9000, Type: "ai_thinking_end", Zone: "chat"},
+		{Seq: 5, TMs: 10000, Type: "typing_start", Zone: "workspace"},
+		{Seq: 6, TMs: 14000, Type: "typing_end", Zone: "workspace"},
+		{Seq: 7, TMs: 16000, Type: "app_blur"},
+		{Seq: 8, TMs: 22000, Type: "app_focus"},
+		// Trailing idle gap 22000..30000 (8s).
+	}
+	base := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+
+	// 1. Typing cut with endBufferMs=250 (keeps 250ms tail beat before typing_end) & scope="chat".
+	chatCut := AutoTrim(meta, markers, base, AutoTrimOptions{
+		Preset:     "balanced",
+		Typing:     &AutoTrimRule{Action: ActionCut, MinMs: 800, EndBufferMs: 250, Scope: "chat"},
+		AIThinking: &AutoTrimRule{Action: ActionCut, MinMs: 800, EndBufferMs: 200},
+		Unfocused:  &AutoTrimRule{Action: ActionCut, MinMs: 1000, BufferMs: 200},
+	})
+	foundChatCut := false
+	foundWorkspaceTypingEdit := false
+	foundAICut := false
+	foundUnfocusedCut := false
+	for _, seg := range chatCut.Segments {
+		if seg.Reason == "typing" && seg.Action == ActionCut && seg.SrcStartMs == 1100 && seg.SrcEndMs == 3750 {
+			foundChatCut = true
+		}
+		if seg.Reason == "typing" && seg.SrcStartMs >= 10000 && seg.SrcEndMs <= 14000 {
+			foundWorkspaceTypingEdit = true
+		}
+		if seg.Reason == "ai_thinking" && seg.Action == ActionCut && seg.SrcStartMs == 5100 && seg.SrcEndMs == 8800 {
+			foundAICut = true
+		}
+		if seg.Reason == "unfocused" && seg.Action == ActionCut && seg.SrcStartMs == 16200 && seg.SrcEndMs == 21800 {
+			foundUnfocusedCut = true
+		}
+	}
+	if !foundChatCut || foundWorkspaceTypingEdit || !foundAICut || !foundUnfocusedCut {
+		t.Fatalf("unexpected granular rules output (chatCut=%v wsEdit=%v aiCut=%v unfocus=%v): %+v",
+			foundChatCut, foundWorkspaceTypingEdit, foundAICut, foundUnfocusedCut, chatCut.Segments)
+	}
+
+	// 2. Typing cut with endBufferMs=0 hard-cuts right to typing_end (4000ms), scope="workspace" targets only workspace.
+	wsHardCut := AutoTrim(meta, markers, base, AutoTrimOptions{
+		Preset: "balanced",
+		Typing: &AutoTrimRule{Action: ActionCut, MinMs: 800, EndBufferMs: 0, Scope: "workspace"},
+	})
+	foundWSHardCut := false
+	foundChatEdit := false
+	for _, seg := range wsHardCut.Segments {
+		if seg.Reason == "typing" && seg.Action == ActionCut && seg.SrcStartMs == 10100 && seg.SrcEndMs == 14000 {
+			foundWSHardCut = true
+		}
+		if seg.Reason == "typing" && seg.SrcEndMs <= 4000 {
+			foundChatEdit = true
+		}
+	}
+	if !foundWSHardCut || foundChatEdit {
+		t.Fatalf("expected workspace hard-cut [10100..14000] and no chat typing edit, got %+v", wsHardCut.Segments)
+	}
+
+	// 3. Typing keep + speed 2x check.
+	keepTyping := AutoTrim(meta, markers, base, AutoTrimOptions{
+		Preset: "balanced",
+		Typing: &AutoTrimRule{Action: ActionKeep},
+	})
+	for _, seg := range keepTyping.Segments {
+		if seg.Reason == "typing" {
+			t.Fatalf("expected no typing edits when Action=keep, got %+v", seg)
+		}
+	}
+
+	// 4. Presets: punchy, tutorial, raw.
+	punchy := AutoTrim(meta, markers, base, AutoTrimOptions{Preset: "punchy"})
+	punchyHasTypingCut := false
+	punchyHasAICut := false
+	for _, seg := range punchy.Segments {
+		if seg.Reason == "typing" && seg.Action == ActionCut {
+			punchyHasTypingCut = true
+		}
+		if seg.Reason == "ai_thinking" && seg.Action == ActionCut {
+			punchyHasAICut = true
+		}
+	}
+	if !punchyHasTypingCut || !punchyHasAICut {
+		t.Fatalf("expected punchy preset to cut typing & ai_thinking, got %+v", punchy.Segments)
+	}
+
+	tutorial := AutoTrim(meta, markers, base, AutoTrimOptions{Preset: "tutorial"})
+	tutHas2x := false
+	for _, seg := range tutorial.Segments {
+		if seg.Reason == "typing" && seg.Action == ActionSpeed && seg.Speed == 2.0 {
+			tutHas2x = true
+		}
+	}
+	if !tutHas2x {
+		t.Fatalf("expected tutorial preset typing speed 2.0x, got %+v", tutorial.Segments)
+	}
+
+	raw := AutoTrim(meta, markers, base, AutoTrimOptions{Preset: "raw"})
+	if len(raw.Segments) != 1 || raw.Segments[0].Action != ActionKeep || raw.Segments[0].SrcEndMs != meta.DurationMediaMs {
+		t.Fatalf("expected raw preset to keep entire take untouched, got %+v", raw.Segments)
+	}
+}
+
+func TestAutoTrimVisualStaticSpansMergingAndManualMarkerProtection(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_static",
+		DurationMediaMs: 25000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "click", Zone: "workspace"},
+		{Seq: 2, TMs: 12000, Type: "manual_marker", Zone: "workspace", Label: "Keep me"},
+		{Seq: 3, TMs: 24000, Type: "click", Zone: "workspace"},
+	}
+	staticSpans := []StaticSpan{
+		{StartMs: 2000, EndMs: 22000},
+	}
+
+	base := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	trimmed := AutoTrimWithStaticSpans(meta, markers, base, AutoTrimOptions{
+		Preset:          "balanced",
+		UseVisualStatic: boolPtr(true),
+	}, staticSpans)
+
+	hasCutBefore := false
+	hasCutAfter := false
+	for _, seg := range trimmed.Segments {
+		if seg.Action == ActionCut {
+			if seg.SrcStartMs < 12500 && seg.SrcEndMs > 11500 {
+				t.Fatalf("cut encroached on manual_marker window [11500..12500]: %+v", seg)
+			}
+			if seg.SrcEndMs <= 11500 {
+				hasCutBefore = true
+			}
+			if seg.SrcStartMs >= 12500 {
+				hasCutAfter = true
+			}
+		}
+	}
+	if !hasCutBefore || !hasCutAfter {
+		t.Fatalf("expected static/idle cuts both before and after manual_marker, got %+v", trimmed.Segments)
+	}
+}
+
+func TestParseFreezeDetectOutputAndRealFFmpegDetection(t *testing.T) {
+	t.Parallel()
+	sampleStderr := `
+[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_start: 1.5
+[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_duration: 2.5
+[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_end: 4.0
+[freezedetect @ 0x600001234] lavfi.freezedetect.freeze_start: 7.25
+`
+	spans := ParseFreezeDetectOutput(sampleStderr, 10000, 1200)
+	if len(spans) != 2 || spans[0].StartMs != 1500 || spans[0].EndMs != 4000 || spans[1].StartMs != 7250 || spans[1].EndMs != 10000 {
+		t.Fatalf("unexpected parsed static spans: %+v", spans)
+	}
+
+	ff := ProbeFFmpeg()
+	if !ff.Available {
+		t.Skip("ffmpeg not available")
+	}
+
+	// Synthesize a 4s clip: 1s moving testsrc2 + 3s solid static color.
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir)
+	takeID := "rec_20261231_000000_frz1"
+	if _, err := store.CreateTake(takeID, TakeMeta{
+		TakeID:          takeID,
+		DurationMediaMs: 4000,
+		Status:          TakeStatusReady,
+	}); err != nil {
+		t.Fatalf("CreateTake: %v", err)
+	}
+	rawPath, _ := store.RawMovPath(takeID)
+
+	cmd := exec.Command(ff.Path,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=1",
+		"-f", "lavfi", "-i", "color=c=0x1e3a5f:s=320x180:r=15:d=3",
+		"-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+		"-map", "[v]",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		rawPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate synthetic freeze clip: %v (%s)", err, string(out))
+	}
+
+	analysis1, err := DetectStaticSpans(context.Background(), store, takeID, 4000, 1200)
+	if err != nil {
+		t.Fatalf("DetectStaticSpans pass 1: %v", err)
+	}
+	if analysis1.Cached || len(analysis1.StaticSpans) == 0 || analysis1.TotalStaticMs < 1500 {
+		t.Fatalf("expected uncached static span >= 1500ms, got %+v", analysis1)
+	}
+
+	// Second call must hit static_spans.json cache instantaneously.
+	analysis2, err := DetectStaticSpans(context.Background(), store, takeID, 4000, 1200)
+	if err != nil {
+		t.Fatalf("DetectStaticSpans pass 2: %v", err)
+	}
+	if !analysis2.Cached || len(analysis2.StaticSpans) != len(analysis1.StaticSpans) {
+		t.Fatalf("expected cached hit with matching spans, got %+v", analysis2)
+	}
+}
+
+func TestCameraPaneDirectorHysteresisOverridesAndSplitStack(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_cam2",
+		DurationMediaMs: 12000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	layout := map[string][4]float64{
+		"projects":  {0.00, 0.00, 0.20, 1.00},
+		"workspace": {0.20, 0.00, 0.45, 1.00},
+		"extension": {0.65, 0.00, 0.15, 1.00},
+		"chat":      {0.80, 0.00, 0.20, 1.00},
+	}
+
+	markers := []Marker{
+		{Seq: 1, TMs: 0, Type: "layout_rects", LayoutRects: layout},
+		{Seq: 2, TMs: 200, Type: "click", X: ptrFloat(0.40), Y: ptrFloat(0.50)}, // workspace
+		// Brief cursor crossing into chat (should NOT switch due to hysteresis/dwell!)
+		{Seq: 3, TMs: 600, Type: "cursor", X: ptrFloat(0.90), Y: ptrFloat(0.50)},
+		{Seq: 4, TMs: 850, Type: "cursor", X: ptrFloat(0.42), Y: ptrFloat(0.50)},
+		// Explicit typing in chat -> immediate switch to chat!
+		{Seq: 5, TMs: 1200, Type: "typing_start", Zone: "chat", X: ptrFloat(0.88), Y: ptrFloat(0.80)},
+		// Explicit click in extension -> switch to extension!
+		{Seq: 6, TMs: 4000, Type: "click", X: ptrFloat(0.72), Y: ptrFloat(0.50)},
+		// Explicit click back in workspace
+		{Seq: 7, TMs: 7000, Type: "click", X: ptrFloat(0.35), Y: ptrFloat(0.40)},
+	}
+
+	canvas := CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingPaneDirector,
+		DirectorHoldMs:  1500,
+	}
+	kfs := GenerateCameraWithCanvas(meta, markers, canvas, nil)
+	if len(kfs) < 4 {
+		t.Fatalf("expected >= 4 pane-director keyframes, got %+v", kfs)
+	}
+	if kfs[0].Pane != "workspace" || len(kfs[0].CropRect) != 4 {
+		t.Fatalf("expected initial pane=workspace with cropRect, got %+v", kfs[0])
+	}
+	// Verify brief cursor crossing at 600ms did NOT switch away from workspace.
+	stAt700 := EvalCameraState(kfs, 700)
+	if stAt700.Pane != "workspace" {
+		t.Fatalf("brief cursor crossing caused unwanted camera switch to %q at 700ms (kfs=%+v)", stAt700.Pane, kfs)
+	}
+	// Verify explicit switches to chat (1200ms) and extension (4000ms) and workspace (7000ms).
+	if st := EvalCameraState(kfs, 1600); st.Pane != "chat" || len(st.CropRect) != 4 || st.CropRect[0] < 0.78 {
+		t.Fatalf("expected chat crop at 1600ms, got %+v", st)
+	}
+	if st := EvalCameraState(kfs, 4500); st.Pane != "extension" || len(st.CropRect) != 4 || math.Abs(st.CropRect[0]-0.65) > 0.02 {
+		t.Fatalf("expected extension crop at 4500ms, got %+v", st)
+	}
+	if st := EvalCameraState(kfs, 7500); st.Pane != "workspace" {
+		t.Fatalf("expected workspace pane at 7500ms, got %+v", st)
+	}
+
+	// Segment PaneOverride forces "full" during [8000..10000].
+	segs := []CutSegment{
+		{ID: "s1", SrcStartMs: 0, SrcEndMs: 8000, Action: ActionKeep, Speed: 1.0},
+		{ID: "s2", SrcStartMs: 8000, SrcEndMs: 10000, Action: ActionKeep, Speed: 1.0, PaneOverride: "full"},
+		{ID: "s3", SrcStartMs: 10000, SrcEndMs: 12000, Action: ActionKeep, Speed: 1.0},
+	}
+	kfsOv := GenerateCameraWithCanvas(meta, markers, canvas, segs)
+	stFull := EvalCameraState(kfsOv, 8500)
+	if stFull.Pane != "full" || len(stFull.CropRect) != 4 || stFull.CropRect[2] < 0.99 {
+		t.Fatalf("expected PaneOverride='full' at 8500ms, got %+v", stFull)
+	}
+
+	// Fallback for old takes WITHOUT layout_rects (only Zone).
+	oldMarkers := []Marker{
+		{Seq: 1, TMs: 100, Type: "click", Zone: "workspace"},
+		{Seq: 2, TMs: 3000, Type: "typing_start", Zone: "chat"},
+	}
+	kfsOld := GenerateCamera(meta, oldMarkers, Aspect9x16, FramingPaneDirector)
+	if len(kfsOld) < 2 || kfsOld[0].Pane != "workspace" || kfsOld[len(kfsOld)-1].Pane != "chat" {
+		t.Fatalf("expected graceful zone fallback without layout_rects, got %+v", kfsOld)
+	}
+
+	// Split-Stack emits SplitTopRect and SplitBottomRect and reacts to layout resizes.
+	layout2 := map[string][4]float64{
+		"projects":  {0.00, 0.00, 0.15, 1.00},
+		"workspace": {0.15, 0.00, 0.50, 1.00},
+		"chat":      {0.65, 0.00, 0.35, 1.00},
+	}
+	splitMarkers := []Marker{
+		{Seq: 1, TMs: 0, Type: "layout_rects", LayoutRects: layout},
+		{Seq: 2, TMs: 5000, Type: "layout_rects", LayoutRects: layout2},
+	}
+	splitCanvas := CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingSplitStack,
+		SplitTopPane:    "workspace",
+		SplitBottomPane: "chat",
+		SplitRatio:      0.60,
+	}
+	splitKFs := GenerateCameraWithCanvas(meta, splitMarkers, splitCanvas, nil)
+	if len(splitKFs) != 2 {
+		t.Fatalf("expected 2 split-stack keyframes on layout resize, got %+v", splitKFs)
+	}
+	if len(splitKFs[0].SplitTopRect) != 4 || len(splitKFs[0].SplitBottomRect) != 4 {
+		t.Fatalf("missing split rects on keyframe 0: %+v", splitKFs[0])
+	}
+	if math.Abs(splitKFs[1].SplitBottomRect[2]-0.35) > 0.01 {
+		t.Fatalf("expected resized chat split width 0.35, got %+v", splitKFs[1].SplitBottomRect)
+	}
+}
+
+func TestEstimateExportAndFFmpegCompressionEndToEnd(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_est",
+		DurationMediaMs: 60000, // 60 seconds
+		RawBytes:        120 * 1024 * 1024,
+		Capture: CaptureMeta{
+			Width:        1920,
+			Height:       1080,
+			FPS:          60,
+			DesktopAudio: true,
+		},
+	}
+	cuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	mockFF := FFmpegInfo{
+		Available: true,
+		Path:      "/opt/homebrew/bin/ffmpeg",
+		Version:   "9.0.2",
+		Encoders: map[string]bool{
+			"libx264":    true,
+			"libx265":    true,
+			"libvpx-vp9": true,
+			"gif":        true,
+			"libwebp":    true,
+			"aac":        true,
+			"libopus":    true,
+		},
+		Formats: []string{"mp4", "webm", "gif", "webp"},
+	}
+
+	estHigh, err := EstimateExportForTake(meta, cuts, ExportRequest{TakeID: meta.TakeID, Format: "mp4", Codec: "h264", Quality: "high"}, mockFF)
+	if err != nil {
+		t.Fatalf("EstimateExport high: %v", err)
+	}
+	estTiny, err := EstimateExportForTake(meta, cuts, ExportRequest{TakeID: meta.TakeID, Format: "mp4", Codec: "h264", Quality: "tiny", Resolution: "720p"}, mockFF)
+	if err != nil {
+		t.Fatalf("EstimateExport tiny 720p: %v", err)
+	}
+	estHEVC, err := EstimateExportForTake(meta, cuts, ExportRequest{TakeID: meta.TakeID, Format: "mp4", Codec: "hevc", Quality: "balanced"}, mockFF)
+	if err != nil {
+		t.Fatalf("EstimateExport hevc: %v", err)
+	}
+	estH264Bal, err := EstimateExportForTake(meta, cuts, ExportRequest{TakeID: meta.TakeID, Format: "mp4", Codec: "h264", Quality: "balanced"}, mockFF)
+	if err != nil {
+		t.Fatalf("EstimateExport h264 balanced: %v", err)
+	}
+	estTarget, err := EstimateExportForTake(meta, cuts, ExportRequest{TakeID: meta.TakeID, Format: "mp4", Quality: "target_size", TargetSizeMB: 8}, mockFF)
+	if err != nil {
+		t.Fatalf("EstimateExport target_size: %v", err)
+	}
+
+	if estTiny.OutWidth != 1280 || estTiny.OutHeight != 720 {
+		t.Fatalf("expected 720p -> 1280x720, got %dx%d", estTiny.OutWidth, estTiny.OutHeight)
+	}
+	if estTiny.EstimatedBytes >= estHigh.EstimatedBytes {
+		t.Fatalf("expected tiny 720p (%d) < high 1080p (%d)", estTiny.EstimatedBytes, estHigh.EstimatedBytes)
+	}
+	if estHEVC.EstimatedBytes >= estH264Bal.EstimatedBytes {
+		t.Fatalf("expected HEVC (%d) < H.264 balanced (%d)", estHEVC.EstimatedBytes, estH264Bal.EstimatedBytes)
+	}
+	if estTarget.EstimatedBytes > 8*1024*1024 {
+		t.Fatalf("expected target_size 8MB estimate <= 8MB, got %d", estTarget.EstimatedBytes)
+	}
+
+	// Real end-to-end FFmpeg encode test if ffmpeg is installed.
+	ff := ProbeFFmpeg()
+	if !ff.Available {
+		t.Skip("ffmpeg not available")
+	}
+
+	tmpDir := t.TempDir()
+	// Create a fat high-bitrate 2s synthetic MP4 (~12 Mbps) simulating a raw intermediate.
+	rawIn := filepath.Join(tmpDir, "intermediate.mp4")
+	genCmd := exec.Command(ff.Path,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=2",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-c:v", "libx264", "-b:v", "12000k", "-minrate", "10000k", "-maxrate", "14000k", "-bufsize", "12000k",
+		"-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-b:a", "192k",
+		rawIn,
+	)
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate synthetic intermediate: %v (%s)", err, string(out))
+	}
+	inInfo, err := os.Stat(rawIn)
+	if err != nil {
+		t.Fatalf("stat intermediate: %v", err)
+	}
+
+	synMeta := TakeMeta{
+		TakeID:          "rec_20261231_000000_ff",
+		DurationMediaMs: 2000,
+		RawBytes:        inInfo.Size(),
+		Capture:         CaptureMeta{Width: 640, Height: 360, FPS: 30, DesktopAudio: true},
+	}
+	synCuts := DefaultCutsSpec(synMeta.TakeID, 2000)
+
+	cases := []struct {
+		name    string
+		req     ExportRequest
+		ext     string
+		maxSize int64 // if > 0, assert output size <= maxSize
+	}{
+		{
+			name: "h264_balanced",
+			req:  ExportRequest{TakeID: synMeta.TakeID, Format: "mp4", Codec: "h264", Quality: "balanced", FPS: 30},
+			ext:  ".mp4",
+		},
+		{
+			name: "hevc_balanced",
+			req:  ExportRequest{TakeID: synMeta.TakeID, Format: "mp4", Codec: "hevc", Quality: "balanced", FPS: 30},
+			ext:  ".mp4",
+		},
+		{
+			name: "webm_vp9",
+			req:  ExportRequest{TakeID: synMeta.TakeID, Format: "webm", Codec: "vp9", Quality: "balanced", FPS: 30},
+			ext:  ".webm",
+		},
+		{
+			name: "gif_2pass",
+			req:  ExportRequest{TakeID: synMeta.TakeID, Format: "gif", Quality: "balanced", FPS: 10, Resolution: "720p"},
+			ext:  ".gif",
+		},
+		{
+			name:    "target_size_0.5mb",
+			req:     ExportRequest{TakeID: synMeta.TakeID, Format: "mp4", Codec: "h264", Quality: "target_size", TargetSizeMB: 0.5, FPS: 30},
+			ext:     ".mp4",
+			maxSize: 512 * 1024, // strictly <= 0.5 MB
+		},
+	}
+
+	for _, tc := range cases {
+		profile, plan, err := ResolveExportProfile(tc.req, synMeta, synCuts, ff)
+		if err != nil {
+			t.Fatalf("%s ResolveExportProfile: %v", tc.name, err)
+		}
+		// Keep GIF small for fast test runtime.
+		if tc.req.Format == "gif" {
+			profile.OutWidth = 320
+		}
+		outPath := filepath.Join(tmpDir, tc.name+tc.ext)
+		var lastProg float64
+		if err := EncodeWithFFmpeg(context.Background(), rawIn, outPath, profile, plan.TotalOutMs, profile.HasAudio, func(p float64) {
+			if p > lastProg {
+				lastProg = p
+			}
+		}); err != nil {
+			t.Fatalf("%s EncodeWithFFmpeg: %v", tc.name, err)
+		}
+		st, err := os.Stat(outPath)
+		if err != nil || st.Size() == 0 {
+			t.Fatalf("%s expected non-empty output file, stat=(%v, %v)", tc.name, st, err)
+		}
+		if tc.req.Format != "gif" && tc.req.Quality != "target_size" && st.Size() >= inInfo.Size()/2 {
+			t.Fatalf("%s expected significant size reduction vs %dB raw intermediate, got %dB", tc.name, inInfo.Size(), st.Size())
+		}
+		if tc.maxSize > 0 && st.Size() > tc.maxSize {
+			t.Fatalf("%s exceeded target size cap: got %dB > %dB", tc.name, st.Size(), tc.maxSize)
+		}
+	}
+}

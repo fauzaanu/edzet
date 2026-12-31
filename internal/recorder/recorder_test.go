@@ -186,10 +186,10 @@ func TestAutoTrimAndCameraHysteresis(t *testing.T) {
 	hasThinkingSpeed := false
 	hasIdleCut := false
 	for _, seg := range trimmed.Segments {
-		if seg.Action == ActionSpeed && seg.Reason == "typing" && seg.Speed == 4.0 {
+		if seg.Action == ActionSpeed && seg.Reason == "typing" && seg.Speed == 3.0 {
 			hasTypingSpeed = true
 		}
-		if seg.Action == ActionSpeed && seg.Reason == "ai_thinking" && seg.Speed == 6.0 {
+		if seg.Action == ActionSpeed && seg.Reason == "ai_thinking" && seg.Speed == 5.0 {
 			hasThinkingSpeed = true
 		}
 		if seg.Action == ActionCut && seg.Reason == "idle" {

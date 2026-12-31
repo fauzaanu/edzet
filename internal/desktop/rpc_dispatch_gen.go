@@ -3606,12 +3606,22 @@ func RegisterPresentationServiceTyped(d *rpc.Dispatcher, s *PresentationService)
 	})
 }
 
-// RegisterRecorderServiceTyped registers all 24 exported RPC methods of *RecorderService without runtime reflection.
+// RegisterRecorderServiceTyped registers all 26 exported RPC methods of *RecorderService without runtime reflection.
 func RegisterRecorderServiceTyped(d *rpc.Dispatcher, s *RecorderService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
 	}
 	return d.RegisterTypedService("RecorderService", map[string]rpc.TypedHandler{
+		"AnalyzeTakeActivity": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "RecorderService", "AnalyzeTakeActivity"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "RecorderService", "AnalyzeTakeActivity")
+			if err != nil {
+				return nil, err
+			}
+			return s.AnalyzeTakeActivity(ctx, a0)
+		},
 		"AutoTrim": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 2, "RecorderService", "AutoTrim"); err != nil {
 				return nil, err
@@ -3667,6 +3677,16 @@ func RegisterRecorderServiceTyped(d *rpc.Dispatcher, s *RecorderService) error {
 				return nil, err
 			}
 			return nil, s.DropManualMarker(ctx, a0)
+		},
+		"EstimateExport": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "RecorderService", "EstimateExport"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[recorder.ExportRequest](args, 0, "RecorderService", "EstimateExport")
+			if err != nil {
+				return nil, err
+			}
+			return s.EstimateExport(ctx, a0)
 		},
 		"GenerateCamera": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 3, "RecorderService", "GenerateCamera"); err != nil {

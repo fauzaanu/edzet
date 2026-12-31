@@ -1258,8 +1258,49 @@ static CIImage *edzet_build_background_image(NSDictionary *bgDict, int outW, int
     return [ciImg imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
 }
 
-static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, double *outZoom, double *outCX, double *outCY) {
+static BOOL edzet_parse_rect4(id val, double outRect[4]) {
+    if (![val isKindOfClass:[NSArray class]]) return NO;
+    NSArray *arr = (NSArray *)val;
+    if (arr.count != 4) return NO;
+    double x = [arr[0] doubleValue];
+    double y = [arr[1] doubleValue];
+    double w = [arr[2] doubleValue];
+    double h = [arr[3] doubleValue];
+    if (isnan(x) || isnan(y) || isnan(w) || isnan(h)) return NO;
+    if (x < 0.0) x = 0.0;
+    if (x > 0.95) x = 0.95;
+    if (y < 0.0) y = 0.0;
+    if (y > 0.95) y = 0.95;
+    if (w < 0.05) w = 0.05;
+    if (x + w > 1.0) w = 1.0 - x;
+    if (h < 0.05) h = 0.05;
+    if (y + h > 1.0) h = 1.0 - y;
+    outRect[0] = x;
+    outRect[1] = y;
+    outRect[2] = w;
+    outRect[3] = h;
+    return YES;
+}
+
+static void edzet_eval_camera_state(
+    NSArray<NSDictionary *> *keyframes,
+    double srcMs,
+    double *outZoom,
+    double *outCX,
+    double *outCY,
+    BOOL *outHasCrop,
+    double outCrop[4],
+    BOOL *outHasSplit,
+    double outSplitTop[4],
+    double outSplitBot[4]
+) {
     double zoom = 1.0, cx = 0.5, cy = 0.5;
+    BOOL hasCrop = NO;
+    BOOL hasSplit = NO;
+    double crop[4] = {0, 0, 1, 1};
+    double sTop[4] = {0, 0, 1, 1};
+    double sBot[4] = {0, 0, 1, 1};
+
     if (keyframes && keyframes.count > 0) {
         NSInteger activeIdx = -1;
         for (NSInteger i = 0; i < (NSInteger)keyframes.count; i++) {
@@ -1270,19 +1311,19 @@ static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, 
                 break;
             }
         }
-        if (activeIdx < 0) {
-            NSDictionary *first = keyframes[0];
-            zoom = [first[@"zoom"] doubleValue];
-            cx = [first[@"cx"] doubleValue];
-            cy = [first[@"cy"] doubleValue];
-        } else {
-            NSDictionary *cur = keyframes[activeIdx];
-            zoom = [cur[@"zoom"] doubleValue];
-            cx = [cur[@"cx"] doubleValue];
-            cy = [cur[@"cy"] doubleValue];
+        NSDictionary *cur = (activeIdx < 0) ? keyframes[0] : keyframes[activeIdx];
+        zoom = [cur[@"zoom"] doubleValue];
+        cx = [cur[@"cx"] doubleValue];
+        cy = [cur[@"cy"] doubleValue];
+        hasCrop = edzet_parse_rect4(cur[@"cropRect"], crop);
+        BOOL curTopOK = edzet_parse_rect4(cur[@"splitTopRect"], sTop);
+        BOOL curBotOK = edzet_parse_rect4(cur[@"splitBottomRect"], sBot);
+        hasSplit = curTopOK && curBotOK;
+
+        if (activeIdx > 0) {
             double curT = [cur[@"srcTimeMs"] doubleValue];
             double easeMs = [cur[@"easeMs"] doubleValue];
-            if (activeIdx > 0 && easeMs > 0 && srcMs < curT + easeMs) {
+            if (easeMs > 0 && srcMs < curT + easeMs) {
                 NSDictionary *prev = keyframes[activeIdx - 1];
                 double pZoom = [prev[@"zoom"] doubleValue];
                 double pCX = [prev[@"cx"] doubleValue];
@@ -1295,6 +1336,20 @@ static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, 
                 zoom = pZoom + (zoom - pZoom) * e;
                 cx = pCX + (cx - pCX) * e;
                 cy = pCY + (cy - pCY) * e;
+
+                double pCrop[4];
+                if (hasCrop && edzet_parse_rect4(prev[@"cropRect"], pCrop)) {
+                    for (int k = 0; k < 4; k++) {
+                        crop[k] = pCrop[k] + (crop[k] - pCrop[k]) * e;
+                    }
+                }
+                double pTop[4], pBot[4];
+                if (hasSplit && edzet_parse_rect4(prev[@"splitTopRect"], pTop) && edzet_parse_rect4(prev[@"splitBottomRect"], pBot)) {
+                    for (int k = 0; k < 4; k++) {
+                        sTop[k] = pTop[k] + (sTop[k] - pTop[k]) * e;
+                        sBot[k] = pBot[k] + (sBot[k] - pBot[k]) * e;
+                    }
+                }
             }
         }
     }
@@ -1308,6 +1363,119 @@ static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, 
     *outZoom = zoom;
     *outCX = cx;
     *outCY = cy;
+    *outHasCrop = hasCrop;
+    *outHasSplit = hasSplit;
+    for (int k = 0; k < 4; k++) {
+        outCrop[k] = crop[k];
+        outSplitTop[k] = sTop[k];
+        outSplitBot[k] = sBot[k];
+    }
+}
+
+static CIImage *edzet_composite_rounded_card(
+    CIImage *srcImg,
+    CGRect srcExt,
+    const double normRectTopLeft[4],
+    CGRect destSlotCI,
+    BOOL aspectFill,
+    BOOL anchorBottom,
+    double cornerRadius,
+    NSString *shadowStyle,
+    int outW,
+    int outH,
+    CIImage *composite
+) {
+    double srcW = srcExt.size.width;
+    double srcH = srcExt.size.height;
+    if (srcW <= 1.0 || srcH <= 1.0 || destSlotCI.size.width <= 1.0 || destSlotCI.size.height <= 1.0) {
+        return composite;
+    }
+
+    // Convert normalized UI top-left rect [x, y, w, h] into CoreImage bottom-left pixel rect.
+    double cropX = srcExt.origin.x + normRectTopLeft[0] * srcW;
+    double cropW = normRectTopLeft[2] * srcW;
+    double cropH = normRectTopLeft[3] * srcH;
+    double cropY = srcExt.origin.y + (1.0 - (normRectTopLeft[1] + normRectTopLeft[3])) * srcH;
+    if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
+    if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
+    if (cropX + cropW > CGRectGetMaxX(srcExt)) cropW = CGRectGetMaxX(srcExt) - cropX;
+    if (cropY + cropH > CGRectGetMaxY(srcExt)) cropH = CGRectGetMaxY(srcExt) - cropY;
+    if (cropW <= 1.0 || cropH <= 1.0) {
+        return composite;
+    }
+
+    CIImage *cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
+                        imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
+
+    double drawW, drawH, drawX, drawY;
+    CIImage *scaled = nil;
+    if (aspectFill) {
+        // Aspect-fill the exact destination card rect (center-cropped horizontally;
+        // bottom-anchored for tall chat panes in bottom split card so latest messages stay visible).
+        drawW = round(destSlotCI.size.width);
+        drawH = round(destSlotCI.size.height);
+        drawX = round(destSlotCI.origin.x);
+        drawY = round(destSlotCI.origin.y);
+        double scale = MAX(drawW / cropW, drawH / cropH);
+        double scaledW = cropW * scale;
+        double scaledH = cropH * scale;
+        double offX = drawX - (scaledW - drawW) * 0.5;
+        double offY = anchorBottom ? drawY : (drawY - (scaledH - drawH) * 0.5);
+        scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+        scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(offX, offY)];
+        scaled = [scaled imageByCroppingToRect:CGRectMake(drawX, drawY, drawW, drawH)];
+    } else {
+        double scale = MIN(destSlotCI.size.width / cropW, destSlotCI.size.height / cropH);
+        drawW = round(cropW * scale);
+        drawH = round(cropH * scale);
+        drawX = round(destSlotCI.origin.x + (destSlotCI.size.width - drawW) * 0.5);
+        drawY = round(destSlotCI.origin.y + (destSlotCI.size.height - drawH) * 0.5);
+        double sx = drawW / cropW;
+        double sy = drawH / cropH;
+        scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
+        scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
+    }
+
+    if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
+        BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
+        double blurRadius = elevated ? 28.0 : 12.0;
+        double shadowAlpha = elevated ? 0.42 : 0.25;
+        double offsetY = elevated ? -14.0 : -6.0;
+        CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+        [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
+        [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
+        [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
+        CIImage *shadowImg = shadowRect.outputImage;
+        if (shadowImg) {
+            CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
+            [blur setValue:shadowImg forKey:kCIInputImageKey];
+            [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
+            CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
+            if (blurred) {
+                composite = [blurred imageByCompositingOverImage:composite];
+            }
+        }
+    }
+
+    CIImage *fg = scaled;
+    if (cornerRadius > 0.5) {
+        CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+        [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
+        [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
+        [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
+        CIImage *maskImg = rr.outputImage;
+        if (maskImg) {
+            CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
+            [blend setValue:scaled forKey:kCIInputImageKey];
+            [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
+            [blend setValue:maskImg forKey:kCIInputMaskImageKey];
+            if (blend.outputImage) {
+                fg = blend.outputImage;
+            }
+        }
+    }
+
+    return [fg imageByCompositingOverImage:composite];
 }
 
 static NSData *edzet_read_audio_track_pcm(AVAsset *asset, AVAssetTrack *track) {
@@ -1366,7 +1534,9 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
 
         NSString *rawMovPath = spec[@"rawMovPath"];
         NSString *outputPath = spec[@"outputPath"];
-        NSString *quality = spec[@"quality"] ?: @"high";
+        NSString *quality = spec[@"quality"] ?: @"balanced";
+        NSString *codecStr = [spec[@"codec"] isKindOfClass:[NSString class]] ? spec[@"codec"] : @"h264";
+        int targetVideoKbps = [spec[@"targetVideoKbps"] intValue];
         NSArray<NSString *> *audioTrackRoles = [spec[@"audioTracks"] isKindOfClass:[NSArray class]] ? spec[@"audioTracks"] : nil;
         NSDictionary *cuts = spec[@"cuts"];
         NSDictionary *plan = spec[@"plan"];
@@ -1455,15 +1625,39 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         }
         writer.shouldOptimizeForNetworkUse = YES;
 
-        double bitRateMultiplier = [quality isEqualToString:@"standard"] ? 4.0 : 8.0;
+        BOOL useHEVC = [codecStr isEqualToString:@"hevc"];
+        AVVideoCodecType videoCodec = useHEVC ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264;
+        double bitRateMultiplier = 1.6; // "balanced"
+        if ([quality isEqualToString:@"tiny"]) {
+            bitRateMultiplier = 0.9;
+        } else if ([quality isEqualToString:@"standard"]) {
+            bitRateMultiplier = 2.2;
+        } else if ([quality isEqualToString:@"high"]) {
+            bitRateMultiplier = 4.5;
+        } else if ([quality isEqualToString:@"intermediate"]) {
+            bitRateMultiplier = 6.0;
+        }
+        int64_t avgBitrate = (int64_t)((double)outW * (double)outH * bitRateMultiplier);
+        if (useHEVC && ![quality isEqualToString:@"intermediate"]) {
+            avgBitrate = (int64_t)((double)avgBitrate * 0.72);
+        }
+        if (targetVideoKbps > 0) {
+            avgBitrate = (int64_t)targetVideoKbps * 1000;
+        }
+        if (avgBitrate < 120000) {
+            avgBitrate = 120000;
+        }
+        NSMutableDictionary *compressionProps = [NSMutableDictionary dictionaryWithDictionary:@{
+            AVVideoAverageBitRateKey: @(avgBitrate),
+        }];
+        if (!useHEVC) {
+            compressionProps[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+        }
         NSDictionary *videoOutSettings = @{
-            AVVideoCodecKey: AVVideoCodecTypeH264,
+            AVVideoCodecKey: videoCodec,
             AVVideoWidthKey: @(outW),
             AVVideoHeightKey: @(outH),
-            AVVideoCompressionPropertiesKey: @{
-                AVVideoAverageBitRateKey: @((int64_t)(outW * outH * bitRateMultiplier)),
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            },
+            AVVideoCompressionPropertiesKey: compressionProps,
         };
         AVAssetWriterInput *videoIn = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:videoOutSettings];
         videoIn.expectsMediaDataInRealTime = NO;
@@ -1663,6 +1857,11 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         NSString *aspectRatio = canvas[@"aspectRatio"] ?: @"16:9";
         NSString *verticalFraming = canvas[@"verticalFraming"] ?: @"auto-follow";
         BOOL useAutoFollow = [aspectRatio isEqualToString:@"9:16"] && [verticalFraming isEqualToString:@"auto-follow"];
+        BOOL useVerticalCamera = [aspectRatio isEqualToString:@"9:16"] && ![verticalFraming isEqualToString:@"fit"];
+        double splitRatio = [canvas[@"splitRatio"] doubleValue];
+        if (splitRatio < 0.30 || splitRatio > 0.75) {
+            splitRatio = 0.58;
+        }
 
         int64_t totalFrames = (int64_t)llround(((double)totalOutMs / 1000.0) * (double)fps);
         if (totalFrames < 1) totalFrames = 1;
@@ -1718,93 +1917,119 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                         double availW = MAX(16.0, outW - 2.0 * padX);
                         double availH = MAX(16.0, outH - 2.0 * padY);
 
-                        // Camera target-aspect crop/zoom when 9:16 auto-follow is active
-                        CIImage *cropped = srcImg;
-                        if (useAutoFollow) {
-                            double zoom = 1.0, cx = 0.5, cy = 0.5;
-                            if (camera.count > 0) {
-                                edzet_eval_camera(camera, targetSrcMs, &zoom, &cx, &cy);
-                            }
-                            double srcW = srcExt.size.width;
-                            double srcH = srcExt.size.height;
-                            double targetAR = availW / availH;
-                            double baseW, baseH;
-                            if (srcW / srcH > targetAR) {
-                                baseH = srcH;
-                                baseW = srcH * targetAR;
-                            } else {
-                                baseW = srcW;
-                                baseH = srcW / targetAR;
-                            }
-                            double cropW = MIN(srcW, baseW / zoom);
-                            double cropH = MIN(srcH, baseH / zoom);
-                            double ciCY = 1.0 - cy; // UI top-left -> CI bottom-left
-                            double cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
-                            double cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
-                            if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
-                            if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
-                            if (cropX + cropW > CGRectGetMaxX(srcExt)) cropX = CGRectGetMaxX(srcExt) - cropW;
-                            if (cropY + cropH > CGRectGetMaxY(srcExt)) cropY = CGRectGetMaxY(srcExt) - cropH;
-                            cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
-                                       imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
-                        } else if (srcExt.origin.x != 0 || srcExt.origin.y != 0) {
-                            cropped = [srcImg imageByApplyingTransform:CGAffineTransformMakeTranslation(-srcExt.origin.x, -srcExt.origin.y)];
+                        double zoom = 1.0, cx = 0.5, cy = 0.5;
+                        BOOL hasCropRect = NO, hasSplit = NO;
+                        double cropRect[4] = {0, 0, 1, 1};
+                        double splitTop[4] = {0, 0, 1, 1};
+                        double splitBot[4] = {0, 0, 1, 1};
+                        if (useVerticalCamera && camera.count > 0) {
+                            edzet_eval_camera_state(camera, targetSrcMs, &zoom, &cx, &cy, &hasCropRect, cropRect, &hasSplit, splitTop, splitBot);
                         }
 
-                        // Scale into padded inner rect
-                        double scale = MIN(availW / cropped.extent.size.width, availH / cropped.extent.size.height);
-                        double drawW = round(cropped.extent.size.width * scale);
-                        double drawH = round(cropped.extent.size.height * scale);
-                        double drawX = round((outW - drawW) * 0.5);
-                        double drawY = round((outH - drawH) * 0.5);
+                        if (hasSplit) {
+                            // Vertical 2-Pane Split-Stack: composite top & bottom rounded cards over backdrop.
+                            double gap = MAX(12.0, round((double)outH * 0.018));
+                            double topH = round((availH - gap) * splitRatio);
+                            double botH = MAX(16.0, availH - gap - topH);
+                            CGRect botSlot = CGRectMake(padX, padY, availW, botH);
+                            CGRect topSlot = CGRectMake(padX, padY + botH + gap, availW, topH);
+                            composite = edzet_composite_rounded_card(
+                                srcImg, srcExt, splitTop, topSlot,
+                                YES, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                            composite = edzet_composite_rounded_card(
+                                srcImg, srcExt, splitBot, botSlot,
+                                YES, YES, cornerRadius, shadowStyle, outW, outH, composite);
+                        } else if (hasCropRect) {
+                            // Smart Pane Director exact normalized crop rect inside padded rounded card.
+                            CGRect slot = CGRectMake(padX, padY, availW, availH);
+                            composite = edzet_composite_rounded_card(
+                                srcImg, srcExt, cropRect, slot,
+                                NO, NO, cornerRadius, shadowStyle, outW, outH, composite);
+                        } else {
+                            // Camera target-aspect crop/zoom when 9:16 auto-follow is active, or full frame.
+                            CIImage *cropped = srcImg;
+                            if (useAutoFollow) {
+                                double srcW = srcExt.size.width;
+                                double srcH = srcExt.size.height;
+                                double targetAR = availW / availH;
+                                double baseW, baseH;
+                                if (srcW / srcH > targetAR) {
+                                    baseH = srcH;
+                                    baseW = srcH * targetAR;
+                                } else {
+                                    baseW = srcW;
+                                    baseH = srcW / targetAR;
+                                }
+                                double cropW = MIN(srcW, baseW / zoom);
+                                double cropH = MIN(srcH, baseH / zoom);
+                                double ciCY = 1.0 - cy; // UI top-left -> CI bottom-left
+                                double cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
+                                double cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
+                                if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
+                                if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
+                                if (cropX + cropW > CGRectGetMaxX(srcExt)) cropX = CGRectGetMaxX(srcExt) - cropW;
+                                if (cropY + cropH > CGRectGetMaxY(srcExt)) cropY = CGRectGetMaxY(srcExt) - cropH;
+                                cropped = [[srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)]
+                                           imageByApplyingTransform:CGAffineTransformMakeTranslation(-cropX, -cropY)];
+                            } else if (srcExt.origin.x != 0 || srcExt.origin.y != 0) {
+                                cropped = [srcImg imageByApplyingTransform:CGAffineTransformMakeTranslation(-srcExt.origin.x, -srcExt.origin.y)];
+                            }
 
-                        double sx = drawW / cropped.extent.size.width;
-                        double sy = drawH / cropped.extent.size.height;
-                        CIImage *scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
-                        scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
+                            // Scale into padded inner rect
+                            double scale = MIN(availW / cropped.extent.size.width, availH / cropped.extent.size.height);
+                            double drawW = round(cropped.extent.size.width * scale);
+                            double drawH = round(cropped.extent.size.height * scale);
+                            double drawX = round((outW - drawW) * 0.5);
+                            double drawY = round((outH - drawH) * 0.5);
 
-                        // Optional drop shadow
-                        if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
-                            BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
-                            double blurRadius = elevated ? 28.0 : 12.0;
-                            double shadowAlpha = elevated ? 0.42 : 0.25;
-                            double offsetY = elevated ? -14.0 : -6.0;
-                            CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-                            [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
-                            [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
-                            [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
-                            CIImage *shadowImg = shadowRect.outputImage;
-                            if (shadowImg) {
-                                CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
-                                [blur setValue:shadowImg forKey:kCIInputImageKey];
-                                [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
-                                CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
-                                if (blurred) {
-                                    composite = [blurred imageByCompositingOverImage:composite];
+                            double sx = drawW / cropped.extent.size.width;
+                            double sy = drawH / cropped.extent.size.height;
+                            CIImage *scaled = [cropped imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
+                            scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(drawX, drawY)];
+
+                            // Optional drop shadow
+                            if ([shadowStyle isEqualToString:@"subtle"] || [shadowStyle isEqualToString:@"elevated"]) {
+                                BOOL elevated = [shadowStyle isEqualToString:@"elevated"];
+                                double blurRadius = elevated ? 28.0 : 12.0;
+                                double shadowAlpha = elevated ? 0.42 : 0.25;
+                                double offsetY = elevated ? -14.0 : -6.0;
+                                CIFilter *shadowRect = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+                                [shadowRect setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY + offsetY, drawW, drawH)] forKey:@"inputExtent"];
+                                [shadowRect setValue:@(cornerRadius) forKey:@"inputRadius"];
+                                [shadowRect setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:shadowAlpha] forKey:@"inputColor"];
+                                CIImage *shadowImg = shadowRect.outputImage;
+                                if (shadowImg) {
+                                    CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
+                                    [blur setValue:shadowImg forKey:kCIInputImageKey];
+                                    [blur setValue:@(blurRadius) forKey:kCIInputRadiusKey];
+                                    CIImage *blurred = [blur.outputImage imageByCroppingToRect:CGRectMake(0, 0, outW, outH)];
+                                    if (blurred) {
+                                        composite = [blurred imageByCompositingOverImage:composite];
+                                    }
                                 }
                             }
-                        }
 
-                        // Optional rounded corners mask
-                        CIImage *fg = scaled;
-                        if (cornerRadius > 0.5) {
-                            CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
-                            [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
-                            [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
-                            [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
-                            CIImage *maskImg = rr.outputImage;
-                            if (maskImg) {
-                                CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
-                                [blend setValue:scaled forKey:kCIInputImageKey];
-                                [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
-                                [blend setValue:maskImg forKey:kCIInputMaskImageKey];
-                                if (blend.outputImage) {
-                                    fg = blend.outputImage;
+                            // Optional rounded corners mask
+                            CIImage *fg = scaled;
+                            if (cornerRadius > 0.5) {
+                                CIFilter *rr = [CIFilter filterWithName:@"CIRoundedRectangleGenerator"];
+                                [rr setValue:[CIVector vectorWithCGRect:CGRectMake(drawX, drawY, drawW, drawH)] forKey:@"inputExtent"];
+                                [rr setValue:@(cornerRadius) forKey:@"inputRadius"];
+                                [rr setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor"];
+                                CIImage *maskImg = rr.outputImage;
+                                if (maskImg) {
+                                    CIFilter *blend = [CIFilter filterWithName:@"CIBlendWithAlphaMask"];
+                                    [blend setValue:scaled forKey:kCIInputImageKey];
+                                    [blend setValue:[CIImage emptyImage] forKey:kCIInputBackgroundImageKey];
+                                    [blend setValue:maskImg forKey:kCIInputMaskImageKey];
+                                    if (blend.outputImage) {
+                                        fg = blend.outputImage;
+                                    }
                                 }
                             }
-                        }
 
-                        composite = [fg imageByCompositingOverImage:composite];
+                            composite = [fg imageByCompositingOverImage:composite];
+                        }
                     }
                 }
 

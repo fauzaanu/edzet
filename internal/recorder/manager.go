@@ -6,10 +6,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// nativeCompositorEngine is optionally implemented by real platform engines
+// (such as darwinEngine) that produce real video intermediates for Stage 2
+// FFmpeg compression. Test mocks that write placeholder bytes omit it.
+type nativeCompositorEngine interface {
+	isNativeCompositor() bool
+}
 
 type activeExport struct {
 	job    ExportJob
@@ -132,15 +141,15 @@ func (m *Manager) State() RecorderState {
 	return st
 }
 
-// Capabilities reports platform capture/export capabilities.
+// Capabilities reports platform capture/export capabilities including FFmpeg support.
 func (m *Manager) Capabilities() Capabilities {
 	if m.engine == nil {
-		return Capabilities{
+		return enrichCapabilitiesWithFFmpeg(Capabilities{
 			Supported: false,
 			Reason:    "no platform recorder engine registered",
-		}
+		})
 	}
-	return m.engine.Capabilities()
+	return enrichCapabilitiesWithFFmpeg(m.engine.Capabilities())
 }
 
 // CheckPermissions probes OS screen-recording and microphone permissions.
@@ -727,17 +736,19 @@ func (m *Manager) IngestMarkers(takeID string, batch []MarkerInput) error {
 			src = "fe"
 		}
 		out = append(out, Marker{
-			Seq:   seq,
-			TMs:   tMs,
-			Src:   src,
-			Type:  in.Type,
-			Zone:  in.Zone,
-			Rect:  in.Rect,
-			X:     in.X,
-			Y:     in.Y,
-			RunID: in.RunID,
-			Tool:  in.Tool,
-			Label: in.Label,
+			Seq:         seq,
+			TMs:         tMs,
+			Src:         src,
+			Type:        in.Type,
+			Zone:        in.Zone,
+			Pane:        in.Pane,
+			Rect:        in.Rect,
+			LayoutRects: cloneLayoutRectsInput(in.LayoutRects),
+			X:           in.X,
+			Y:           in.Y,
+			RunID:       in.RunID,
+			Tool:        in.Tool,
+			Label:       in.Label,
 		})
 	}
 	return m.store.AppendMarkers(takeID, out)
@@ -793,8 +804,23 @@ func (m *Manager) SaveCuts(takeID string, cuts CutsSpec) (CutsSpec, error) {
 	return norm, nil
 }
 
+// AnalyzeTakeActivity runs (or returns cached) visual zero-activity / static-screen detection.
+func (m *Manager) AnalyzeTakeActivity(ctx context.Context, takeID string) (TakeActivityAnalysis, error) {
+	meta, err := m.store.LoadMeta(takeID)
+	if err != nil {
+		return TakeActivityAnalysis{}, err
+	}
+	return DetectStaticSpans(ctx, m.store, takeID, meta.DurationMediaMs, defaultStaticDetectMinMs)
+}
+
 // AutoTrim computes and saves non-destructive cuts for takeID.
 func (m *Manager) AutoTrim(takeID string, opts AutoTrimOptions) (CutsSpec, error) {
+	return m.AutoTrimContext(context.Background(), takeID, opts)
+}
+
+// AutoTrimContext computes and saves non-destructive cuts for takeID, optionally
+// incorporating cached or freshly detected visual static spans via ffmpeg.
+func (m *Manager) AutoTrimContext(ctx context.Context, takeID string, opts AutoTrimOptions) (CutsSpec, error) {
 	meta, err := m.store.LoadMeta(takeID)
 	if err != nil {
 		return CutsSpec{}, err
@@ -807,7 +833,25 @@ func (m *Manager) AutoTrim(takeID string, opts AutoTrimOptions) (CutsSpec, error
 	if err != nil {
 		return CutsSpec{}, err
 	}
-	updated := AutoTrim(meta, markers, current, opts)
+
+	var staticSpans []StaticSpan
+	useVisual := opts.UseVisualStatic == nil || *opts.UseVisualStatic
+	if useVisual && opts.Preset != "raw" {
+		rules := resolveAutoTrimRules(opts)
+		if rules.idle.Action != ActionKeep {
+			minMs := rules.idle.MinMs
+			if minMs <= 0 {
+				minMs = defaultStaticDetectMinMs
+			}
+			detectCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			if analysis, dErr := DetectStaticSpans(detectCtx, m.store, takeID, meta.DurationMediaMs, minMs); dErr == nil {
+				staticSpans = analysis.StaticSpans
+			}
+			cancel()
+		}
+	}
+
+	updated := AutoTrimWithStaticSpans(meta, markers, current, opts, staticSpans)
 	if err := m.store.SaveCuts(updated); err != nil {
 		return CutsSpec{}, err
 	}
@@ -834,7 +878,7 @@ func (m *Manager) GenerateCamera(takeID string, aspectRatio, mode string) ([]Cam
 	if mode != "" {
 		cuts.Canvas.VerticalFraming = mode
 	}
-	keyframes := GenerateCamera(meta, markers, cuts.Canvas.AspectRatio, cuts.Canvas.VerticalFraming)
+	keyframes := GenerateCameraWithCanvas(meta, markers, cuts.Canvas, cuts.Segments)
 	cuts.Camera = keyframes
 	norm, err := ValidateAndNormalizeCuts(cuts, meta.DurationMediaMs)
 	if err != nil {
@@ -846,7 +890,21 @@ func (m *Manager) GenerateCamera(takeID string, aspectRatio, mode string) ([]Cam
 	return norm.Camera, nil
 }
 
-// StartExport compiles the EDL and runs the native export asynchronously.
+// EstimateExport computes calibrated output dimensions, bitrates, and size estimates.
+func (m *Manager) EstimateExport(_ context.Context, req ExportRequest) (ExportEstimate, error) {
+	meta, err := m.store.LoadMeta(req.TakeID)
+	if err != nil {
+		return ExportEstimate{}, err
+	}
+	cuts, err := m.store.LoadCuts(req.TakeID)
+	if err != nil {
+		return ExportEstimate{}, err
+	}
+	return EstimateExportForTake(meta, cuts, req, ProbeFFmpeg())
+}
+
+// StartExport compiles the EDL and runs the export asynchronously (hybrid Metal
+// composite -> FFmpeg compression when available, or tuned VideoToolbox fallback).
 func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob, error) {
 	if m.engine == nil {
 		return ExportJob{}, errors.New("screen recorder engine is unavailable")
@@ -869,7 +927,7 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 	if err != nil {
 		return ExportJob{}, err
 	}
-	plan, err := CompileEDL(cuts, meta, req.AspectRatio, req.FPS)
+	profile, plan, err := ResolveExportProfile(req, meta, cuts, ProbeFFmpeg())
 	if err != nil {
 		return ExportJob{}, err
 	}
@@ -886,9 +944,21 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 		return ExportJob{}, err
 	}
 
-	quality := req.Quality
-	if quality != "standard" && quality != "high" {
-		quality = "high"
+	// Only run the 2-stage intermediate -> FFmpeg pipeline when backed by a real
+	// native compositor engine (or when encoder:"ffmpeg" is explicitly forced).
+	isNative := false
+	if nc, ok := m.engine.(nativeCompositorEngine); ok && nc.isNativeCompositor() {
+		isNative = true
+	}
+	useTwoStageFFmpeg := profile.Encoder == "ffmpeg" && (isNative || req.Encoder == "ffmpeg")
+	effectiveEncoder := profile.Encoder
+	if !useTwoStageFFmpeg && profile.Format == ExportFormatMP4 {
+		effectiveEncoder = "videotoolbox"
+	}
+
+	initialStage := ExportStageEncoding
+	if useTwoStageFFmpeg {
+		initialStage = ExportStageCompositing
 	}
 
 	jobID := generateJobID()
@@ -896,8 +966,11 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 		JobID:      jobID,
 		TakeID:     req.TakeID,
 		Status:     ExportStatusRunning,
+		Stage:      initialStage,
 		Progress:   0,
 		OutputPath: req.OutputPath,
+		RawBytes:   meta.RawBytes,
+		Encoder:    effectiveEncoder,
 	}
 
 	exportCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -907,31 +980,78 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 
 	m.emit(EventExportProgress, job)
 
-	engineReq := EngineExportRequest{
-		TakeDir:    takeDir,
-		RawMovPath: rawPath,
-		FramesIdx:  framesPath,
-		OutputPath: req.OutputPath,
-		Meta:       meta,
-		Cuts:       cuts,
-		Plan:       plan,
-		Quality:    quality,
+	updateProgress := func(stage string, progress float64) {
+		progress = clampFloat(progress, 0, 1)
+		m.exportsMu.Lock()
+		if exp, ok := m.exports[jobID]; ok {
+			if stage != "" {
+				exp.job.Stage = stage
+			}
+			exp.job.Progress = progress
+			ev := exp.job
+			m.exportsMu.Unlock()
+			m.emit(EventExportProgress, ev)
+			return
+		}
+		m.exportsMu.Unlock()
 	}
 
 	go func() {
 		defer cancel()
-		_, runErr := m.engine.ExportTake(exportCtx, engineReq, func(progress float64) {
-			progress = clampFloat(progress, 0, 1)
-			m.exportsMu.Lock()
-			if exp, ok := m.exports[jobID]; ok {
-				exp.job.Progress = progress
-				ev := exp.job
-				m.exportsMu.Unlock()
-				m.emit(EventExportProgress, ev)
-				return
+		var runErr error
+
+		if useTwoStageFFmpeg {
+			intermediatePath := filepath.Join(os.TempDir(), fmt.Sprintf("edzet-intermediate-%s.mp4", jobID))
+			defer os.Remove(intermediatePath)
+
+			stage1Req := EngineExportRequest{
+				TakeDir:    takeDir,
+				RawMovPath: rawPath,
+				FramesIdx:  framesPath,
+				OutputPath: intermediatePath,
+				Meta:       meta,
+				Cuts:       cuts,
+				Plan:       plan,
+				Quality:    "intermediate",
+				Codec:      ExportCodecH264,
 			}
-			m.exportsMu.Unlock()
-		})
+			_, runErr = m.engine.ExportTake(exportCtx, stage1Req, func(p float64) {
+				updateProgress(ExportStageCompositing, clampFloat(p, 0, 1)*0.55)
+			})
+			if runErr == nil && exportCtx.Err() == nil {
+				updateProgress(ExportStageEncoding, 0.55)
+				runErr = EncodeWithFFmpeg(exportCtx, intermediatePath, req.OutputPath, profile, plan.TotalOutMs, profile.HasAudio, func(p float64) {
+					updateProgress(ExportStageEncoding, 0.55+clampFloat(p, 0, 1)*0.44)
+				})
+			}
+		} else {
+			vtTargetKbps := 0
+			if profile.Quality == "target_size" {
+				vtTargetKbps = profile.VideoKbps
+			}
+			engineReq := EngineExportRequest{
+				TakeDir:         takeDir,
+				RawMovPath:      rawPath,
+				FramesIdx:       framesPath,
+				OutputPath:      req.OutputPath,
+				Meta:            meta,
+				Cuts:            cuts,
+				Plan:            plan,
+				Quality:         profile.Quality,
+				Codec:           profile.Codec,
+				TargetVideoKbps: vtTargetKbps,
+			}
+			_, runErr = m.engine.ExportTake(exportCtx, engineReq, func(p float64) {
+				updateProgress(ExportStageEncoding, clampFloat(p, 0, 1)*0.99)
+			})
+		}
+
+		var outBytes int64
+		if runErr == nil {
+			if st, sErr := os.Stat(req.OutputPath); sErr == nil {
+				outBytes = st.Size()
+			}
+		}
 
 		m.exportsMu.Lock()
 		exp, ok := m.exports[jobID]
@@ -945,7 +1065,9 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 				exp.job.Error = runErr.Error()
 			default:
 				exp.job.Status = ExportStatusDone
+				exp.job.Stage = ExportStageDone
 				exp.job.Progress = 1.0
+				exp.job.OutputBytes = outBytes
 				exp.job.Error = ""
 			}
 			finalEv := exp.job
@@ -1020,18 +1142,31 @@ func (m *Manager) materializeMarkerLocked(seq int64, in MarkerInput) Marker {
 		src = "fe"
 	}
 	return Marker{
-		Seq:   seq,
-		TMs:   tMs,
-		Src:   src,
-		Type:  in.Type,
-		Zone:  in.Zone,
-		Rect:  in.Rect,
-		X:     in.X,
-		Y:     in.Y,
-		RunID: in.RunID,
-		Tool:  in.Tool,
-		Label: in.Label,
+		Seq:         seq,
+		TMs:         tMs,
+		Src:         src,
+		Type:        in.Type,
+		Zone:        in.Zone,
+		Pane:        in.Pane,
+		Rect:        in.Rect,
+		LayoutRects: cloneLayoutRectsInput(in.LayoutRects),
+		X:           in.X,
+		Y:           in.Y,
+		RunID:       in.RunID,
+		Tool:        in.Tool,
+		Label:       in.Label,
 	}
+}
+
+func cloneLayoutRectsInput(in map[string][4]float64) map[string][4]float64 {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string][4]float64, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 func (m *Manager) elapsedSinceLocked(originHostNs, hostNs int64) int64 {

@@ -630,7 +630,32 @@ func (s *RecorderService) AutoTrim(ctx context.Context, takeID string, opts reco
 	if err != nil {
 		return recorder.CutsSpec{}, err
 	}
-	return mgr.AutoTrim(takeID, opts)
+	return mgr.AutoTrimContext(ctx, takeID, opts)
+}
+
+func (s *RecorderService) AnalyzeTakeActivity(ctx context.Context, takeID string) (recorder.TakeActivityAnalysis, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.TakeActivityAnalysis{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.TakeActivityAnalysis{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.TakeActivityAnalysis{}, err
+	}
+	return mgr.AnalyzeTakeActivity(ctx, takeID)
+}
+
+func (s *RecorderService) EstimateExport(ctx context.Context, req recorder.ExportRequest) (recorder.ExportEstimate, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.ExportEstimate{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.ExportEstimate{}, err
+	}
+	return mgr.EstimateExport(ctx, req)
 }
 
 func (s *RecorderService) GenerateCamera(ctx context.Context, takeID string, aspectRatio string, mode string) ([]recorder.CameraKeyframe, error) {
@@ -665,16 +690,14 @@ func (s *RecorderService) StartExport(ctx context.Context, req recorder.ExportRe
 		if s.choose == nil {
 			return recorder.ExportJob{}, &model.Error{Code: model.ErrUnavailable, Message: "save dialog is unavailable"}
 		}
-		defaultName := "recording.mp4"
+		fmtInfo := recorderExportFormatInfo(req.Format)
+		defaultName := "recording" + fmtInfo.Extension
 		if detail, dErr := mgr.GetTake(req.TakeID); dErr == nil {
 			if name := sanitizeRecorderFilename(detail.Meta.Title); name != "" {
-				defaultName = name + ".mp4"
+				defaultName = name + fmtInfo.Extension
 			}
 		}
-		picked, err := s.choose(defaultName, export.FormatInfo{
-			Extension: ".mp4",
-			MediaType: "video/mp4",
-		})
+		picked, err := s.choose(defaultName, fmtInfo)
 		if err != nil {
 			return recorder.ExportJob{}, err
 		}
@@ -758,6 +781,19 @@ func (s *RecorderService) RevealFile(ctx context.Context, path string) error {
 		return s.revealFn(clean)
 	}
 	return openExport(clean, true)
+}
+
+func recorderExportFormatInfo(format string) export.FormatInfo {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case recorder.ExportFormatWebM:
+		return export.FormatInfo{Extension: ".webm", MediaType: "video/webm"}
+	case recorder.ExportFormatGIF:
+		return export.FormatInfo{Extension: ".gif", MediaType: "image/gif"}
+	case recorder.ExportFormatWebP:
+		return export.FormatInfo{Extension: ".webp", MediaType: "image/webp"}
+	default:
+		return export.FormatInfo{Extension: ".mp4", MediaType: "video/mp4"}
+	}
 }
 
 func isWindowsReservedDeviceName(name string) bool {

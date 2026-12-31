@@ -45,6 +45,111 @@ func TestDarwinCapabilities(t *testing.T) {
 	if !caps.SupportsDesktopAudio || !caps.SupportsMicrophone {
 		t.Fatalf("expected desktopAudio and microphone support, got %+v", caps)
 	}
+	if len(caps.ExportFormats) == 0 {
+		t.Fatalf("expected non-empty ExportFormats, got %+v", caps)
+	}
+}
+
+func TestDarwinMetalPaneDirectorSplitStackAndHEVC(t *testing.T) {
+	eng := NewPlatformEngine()
+	if eng == nil {
+		t.Fatal("expected non-nil darwin platform engine")
+	}
+	tmpDir := t.TempDir()
+	rawMov := filepath.Join(tmpDir, "raw.mov")
+	// 1.5s @ 30fps (45 frames) 640x360: TL=Red, TR=Blue, BL=Green, BR=Yellow.
+	if err := testCreateSyntheticMov(rawMov, 640, 360, 30, 45, false); err != nil {
+		t.Fatalf("create synthetic mov: %v", err)
+	}
+
+	// 1. Pane Director exact CropRect targeting top-right BLUE quadrant, then bottom-left GREEN quadrant.
+	outPD := filepath.Join(tmpDir, "pane_director.mp4")
+	cutsPD := DefaultCutsSpec("test_pd", 1500)
+	cutsPD.Canvas.AspectRatio = Aspect9x16
+	cutsPD.Canvas.VerticalFraming = FramingPaneDirector
+	cutsPD.Canvas.PaddingPct = 0.04
+	planPD := CompiledEDL{
+		OutWidth:   360,
+		OutHeight:  640,
+		FPS:        30,
+		TotalOutMs: 1500,
+		Segments: []CompiledSegment{
+			{ID: "s1", SrcStartMs: 0, SrcEndMs: 1500, OutStartMs: 0, OutEndMs: 1500, Speed: 1.0},
+		},
+		Camera: []CameraKeyframe{
+			{SrcTimeMs: 0, Zoom: 1.0, CX: 0.75, CY: 0.25, EaseMs: 0, CropRect: []float64{0.55, 0.05, 0.40, 0.40}, Pane: "chat"},
+			{SrcTimeMs: 700, Zoom: 1.0, CX: 0.25, CY: 0.75, EaseMs: 150, CropRect: []float64{0.05, 0.55, 0.40, 0.40}, Pane: "workspace"},
+		},
+	}
+	if _, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:    tmpDir,
+		RawMovPath: rawMov,
+		OutputPath: outPD,
+		Cuts:       cutsPD,
+		Plan:       planPD,
+		Quality:    "balanced",
+		Codec:      ExportCodecHEVC,
+	}, nil); err != nil {
+		t.Fatalf("ExportTake pane-director HEVC failed: %v", err)
+	}
+
+	earlyPD, err := testInspectMP4(outPD, 0.20)
+	if err != nil {
+		t.Fatalf("inspect pane-director early: %v", err)
+	}
+	latePD, err := testInspectMP4(outPD, 1.10)
+	if err != nil {
+		t.Fatalf("inspect pane-director late: %v", err)
+	}
+	if int(earlyPD.CenterRGBA[2]) <= int(earlyPD.CenterRGBA[0])+80 {
+		t.Fatalf("expected early pane-director center to be BLUE, got %v", earlyPD.CenterRGBA)
+	}
+	if int(latePD.CenterRGBA[1]) <= int(latePD.CenterRGBA[2])+80 {
+		t.Fatalf("expected late pane-director center to be GREEN, got %v", latePD.CenterRGBA)
+	}
+
+	// 2. Vertical 2-Pane Split-Stack (top=TL Red, bottom=TR Blue).
+	outSplit := filepath.Join(tmpDir, "split_stack.mp4")
+	cutsSplit := DefaultCutsSpec("test_split", 1500)
+	cutsSplit.Canvas.AspectRatio = Aspect9x16
+	cutsSplit.Canvas.VerticalFraming = FramingSplitStack
+	cutsSplit.Canvas.SplitRatio = 0.55
+	cutsSplit.Canvas.PaddingPct = 0.05
+	planSplit := CompiledEDL{
+		OutWidth:   360,
+		OutHeight:  640,
+		FPS:        30,
+		TotalOutMs: 1500,
+		Segments: []CompiledSegment{
+			{ID: "s1", SrcStartMs: 0, SrcEndMs: 1500, OutStartMs: 0, OutEndMs: 1500, Speed: 1.0},
+		},
+		Camera: []CameraKeyframe{
+			{
+				SrcTimeMs:       0,
+				Zoom:            1.0,
+				CX:              0.5,
+				CY:              0.5,
+				Pane:            FramingSplitStack,
+				SplitTopRect:    []float64{0.05, 0.05, 0.40, 0.40}, // Red
+				SplitBottomRect: []float64{0.55, 0.05, 0.40, 0.40}, // Blue
+			},
+		},
+	}
+	resSplit, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:    tmpDir,
+		RawMovPath: rawMov,
+		OutputPath: outSplit,
+		Cuts:       cutsSplit,
+		Plan:       planSplit,
+		Quality:    "tiny",
+		Codec:      ExportCodecH264,
+	}, nil)
+	if err != nil {
+		t.Fatalf("ExportTake split-stack failed: %v", err)
+	}
+	if resSplit.Bytes <= 0 || resSplit.Width != 360 || resSplit.Height != 640 {
+		t.Fatalf("unexpected split-stack result: %+v", resSplit)
+	}
 }
 
 func TestDarwinMetalExport16x9And9x16Camera(t *testing.T) {

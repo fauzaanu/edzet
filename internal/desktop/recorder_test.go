@@ -182,6 +182,8 @@ func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"GetPreviewURL",
 		"SaveCuts",
 		"AutoTrim",
+		"AnalyzeTakeActivity",
+		"EstimateExport",
 		"GenerateCamera",
 		"StartExport",
 		"CancelExport",
@@ -286,6 +288,9 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	if _, err := svc.AutoTrim(ctx, "rec_1", recorder.AutoTrimOptions{}); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("AutoTrim disabled = %v, want ErrUnavailable", err)
 	}
+	if _, err := svc.AnalyzeTakeActivity(ctx, "rec_1"); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("AnalyzeTakeActivity disabled = %v, want ErrUnavailable", err)
+	}
 	if _, err := svc.GenerateCamera(ctx, "rec_1", "9:16", "follow"); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("GenerateCamera disabled = %v, want ErrUnavailable", err)
 	}
@@ -365,6 +370,18 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	}
 
 	// Accepted save dialog starts export and records path in RevealFile allowlist.
+	est, err := svc.EstimateExport(ctx, recorder.ExportRequest{TakeID: summary.TakeID, Format: "mp4", Quality: "balanced"})
+	if err != nil || est.EstimatedBytes <= 0 || est.OutWidth != 1920 || est.OutHeight != 1080 {
+		t.Fatalf("EstimateExport = (%+v, %v)", est, err)
+	}
+	activity, actErr := svc.AnalyzeTakeActivity(ctx, summary.TakeID)
+	if activity.TakeID != summary.TakeID {
+		t.Fatalf("AnalyzeTakeActivity TakeID = %q, want %q (err=%v)", activity.TakeID, summary.TakeID, actErr)
+	}
+	if !activity.FFmpegAvailable && actErr != nil {
+		t.Fatalf("AnalyzeTakeActivity without ffmpeg returned unexpected error: %v", actErr)
+	}
+
 	dialogPicked = filepath.Join(dir, "out.mp4")
 	job, err := svc.StartExport(ctx, recorder.ExportRequest{TakeID: summary.TakeID})
 	if err != nil || job.JobID == "" || job.OutputPath != dialogPicked {
