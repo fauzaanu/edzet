@@ -9,7 +9,7 @@
   import ToolbarTabs from '../components/ToolbarTabs.svelte'
   import type { ToolbarTab } from '../components/toolbarTabs'
   import type { SheetController } from './controller.svelte'
-  import { CURRENCIES, NUMBER_FORMATS, presetBorder, type BorderLine, type BorderPreset } from './format'
+  import { CURRENCIES, NUMBER_FORMATS, presetBorder, wrapsText, type BorderLine, type BorderPreset } from './format'
   import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
@@ -32,7 +32,7 @@
     void ctl.revision
     return ctl.sheet?.styles?.[cellRef(ctl.selection.active)] ?? {}
   })
-  const swatches = $derived(displayStyle(ctl.style(ctl.selection.active)))
+  const activeStyle = $derived(displayStyle(ctl.style(ctl.selection.active)))
   const disabled = $derived(ctl.locked)
   let borderLine = $state<BorderLine>('thin')
 
@@ -106,14 +106,14 @@
       <IconButton title="Bold (⌘B)" label="Bold" aria-pressed={!!current.bold} {disabled} onclick={() => ctl.toggle('bold')}><Bold size={15} strokeWidth={1.75} /></IconButton>
       <IconButton title="Italic (⌘I)" label="Italic" aria-pressed={!!current.italic} {disabled} onclick={() => ctl.toggle('italic')}><Italic size={15} strokeWidth={1.75} /></IconButton>
       <IconButton title="Underline (⌘U)" label="Underline" aria-pressed={!!current.underline} {disabled} onclick={() => ctl.toggle('underline')}><Underline size={15} strokeWidth={1.75} /></IconButton>
-      <label class="color" style:--swatch={swatches?.color || 'var(--ink)'} title="Text colour">
+      <label class="color" style:--swatch={activeStyle?.color || 'var(--ink)'} title="Text colour">
         <Baseline size={15} strokeWidth={1.75} aria-hidden="true" />
-        <ColorInput aria-label="Text colour" {disabled} value={swatches?.color || '#000000'}
+        <ColorInput aria-label="Text colour" {disabled} value={activeStyle?.color || '#000000'}
           onchange={event => { const color = event.currentTarget.value; ctl.format(style => ({ ...style, color })) }} />
       </label>
-      <label class="color" style:--swatch={swatches?.fill || 'var(--paper)'} title="Fill colour">
+      <label class="color" style:--swatch={activeStyle?.fill || 'var(--paper)'} title="Fill colour">
         <PaintBucket size={15} strokeWidth={1.75} aria-hidden="true" />
-        <ColorInput aria-label="Fill colour" {disabled} value={swatches?.fill || '#ffffff'}
+        <ColorInput aria-label="Fill colour" {disabled} value={activeStyle?.fill || '#ffffff'}
           onchange={event => { const fill = event.currentTarget.value; ctl.format(style => ({ ...style, fill })) }} />
       </label>
       <IconButton title="Clear colours" label="Clear colours" {disabled}
@@ -122,7 +122,7 @@
       <IconButton title="Align to the start" label="Align to the start" aria-pressed={current.align === startAlign} {disabled} onclick={() => align(startAlign)}><TextAlignStart size={15} strokeWidth={1.75} /></IconButton>
       <IconButton title="Align centre" label="Align centre" aria-pressed={current.align === 'center'} {disabled} onclick={() => align('center')}><TextAlignCenter size={15} strokeWidth={1.75} /></IconButton>
       <IconButton title="Align to the end" label="Align to the end" aria-pressed={current.align === endAlign} {disabled} onclick={() => align(endAlign)}><TextAlignEnd size={15} strokeWidth={1.75} /></IconButton>
-      <IconButton title="Wrap text" label="Wrap text" aria-pressed={!!current.wrap} {disabled} onclick={() => ctl.toggle('wrap')}><WrapText size={15} strokeWidth={1.75} /></IconButton>
+      <IconButton title="Wrap text" label="Wrap text" aria-pressed={wrapsText(activeStyle)} {disabled} onclick={() => ctl.toggle('wrap')}><WrapText size={15} strokeWidth={1.75} /></IconButton>
       <Popover label="Borders" title="Borders" triggerClass="icon ghost" {disabled} width="16rem">
         {#snippet trigger()}<Grid3x3 size={15} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}

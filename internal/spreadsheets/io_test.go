@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func sampleWorkbook() *Workbook {
@@ -508,4 +510,84 @@ func TestXLSXDate1904RoundTrip(t *testing.T) {
 	if back.Sheets[0].Cells["A1"] != "2024-03-15" || back.Sheets[0].Cells["A2"] != "1904-01-01" || back.Sheets[0].Cells["B1"] != "42" {
 		t.Fatalf("date1904 cells = %#v", back.Sheets[0].Cells)
 	}
+}
+
+func TestStyleWrapPersistence(t *testing.T) {
+	t.Parallel()
+	wrapFalse := false
+	wrapTrue := true
+
+	wb := NewWorkbook("Wrap", false)
+	wb.Sheets[0].Cells = map[string]string{
+		"A1": "Default omitted wrap",
+		"B1": "Explicit wrap off",
+		"C1": "Explicit wrap on",
+		"D1": "Bold with wrap off",
+	}
+	wb.Sheets[0].Styles = map[string]Style{
+		"A1": {Bold: true},
+		"B1": {Wrap: &wrapFalse},
+		"C1": {Wrap: &wrapTrue},
+		"D1": {Bold: true, Wrap: &wrapFalse},
+	}
+
+	assertWrapStates := func(t *testing.T, label string, styles map[string]Style) {
+		t.Helper()
+		if got := styles["A1"]; !got.Bold || got.Wrap != nil {
+			t.Fatalf("%s: A1 style = %+v, want bold=true wrap=nil", label, got)
+		}
+		if got := styles["B1"]; got.Wrap == nil || *got.Wrap != false {
+			t.Fatalf("%s: B1 style = %+v, want wrap=&false", label, got)
+		}
+		if got := styles["C1"]; got.Wrap == nil || *got.Wrap != true {
+			t.Fatalf("%s: C1 style = %+v, want wrap=&true", label, got)
+		}
+		if got := styles["D1"]; !got.Bold || got.Wrap == nil || *got.Wrap != false {
+			t.Fatalf("%s: D1 style = %+v, want bold=true wrap=&false", label, got)
+		}
+	}
+
+	// 1. Stored JSON header round-trip.
+	stored, err := Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := strings.SplitN(stored, "\n", 2)[0]
+	if !strings.Contains(header, `"B1":{"wrap":false}`) {
+		t.Fatalf("stored JSON dropped explicit wrap:false: %s", header)
+	}
+	if !strings.Contains(header, `"C1":{"wrap":true}`) {
+		t.Fatalf("stored JSON missing explicit wrap:true: %s", header)
+	}
+	if strings.Contains(header, `"A1":{"bold":true,"wrap"`) {
+		t.Fatalf("stored JSON should omit nil wrap on A1: %s", header)
+	}
+	assertWrapStates(t, "Stored/FromStored", FromStored(stored).Sheets[0].Styles)
+
+	// 2. Vault YAML frontmatter round-trip.
+	meta, body := Encode(wb)
+	rawYAML, err := yaml.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlText := string(rawYAML)
+	if !strings.Contains(yamlText, "wrap: false") || !strings.Contains(yamlText, "wrap: true") {
+		t.Fatalf("YAML missing explicit wrap values:\n%s", yamlText)
+	}
+	var decodedMeta Meta
+	if err := yaml.Unmarshal(rawYAML, &decodedMeta); err != nil {
+		t.Fatal(err)
+	}
+	assertWrapStates(t, "YAML Encode/Decode", Decode(decodedMeta, body).Sheets[0].Styles)
+
+	// 3. XLSX export/import round-trip.
+	var xlsx bytes.Buffer
+	if err := WriteXLSX(&xlsx, wb); err != nil {
+		t.Fatal(err)
+	}
+	fromXLSX, err := ReadXLSX(xlsx.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertWrapStates(t, "XLSX Write/Read", fromXLSX.Sheets[0].Styles)
 }

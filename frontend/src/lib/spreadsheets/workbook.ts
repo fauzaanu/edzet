@@ -114,6 +114,7 @@ function setStyle(sheet: Sheet, ref: string, style: Style | undefined) {
 
 export function isEmptyStyle(style: Style | undefined): boolean {
   if (!style) return true
+  if (style.wrap === false) return false
   return !Object.entries(style).some(([, value]) => value !== undefined && value !== null && value !== false && value !== '')
 }
 

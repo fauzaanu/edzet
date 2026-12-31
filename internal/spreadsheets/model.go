@@ -72,7 +72,7 @@ type Style struct {
 	Color     string  `json:"color,omitempty" yaml:"color,omitempty"`
 	Fill      string  `json:"fill,omitempty" yaml:"fill,omitempty"`
 	Align     string  `json:"align,omitempty" yaml:"align,omitempty"` // left, center, right
-	Wrap      bool    `json:"wrap,omitempty" yaml:"wrap,omitempty"`
+	Wrap      *bool   `json:"wrap,omitempty" yaml:"wrap,omitempty"`
 	Format    string  `json:"format,omitempty" yaml:"format,omitempty"` // general, number, percent, currency, date
 	Decimals  *int    `json:"decimals,omitempty" yaml:"decimals,omitempty"`
 	Currency  string  `json:"currency,omitempty" yaml:"currency,omitempty"` // MVR, USD, or a symbol

@@ -3,13 +3,26 @@
 // inline direction, so an RTL sheet uses the same numbers from the right.
 import { MAX_COLUMNS, MAX_ROWS, columnName, parseCell } from './refs'
 
-export const DEFAULT_COL_WIDTH = 104
+export const DEFAULT_COL_WIDTH = 152
 export const DEFAULT_ROW_HEIGHT = 26
+export const MAX_AUTO_ROW_HEIGHT = 130 // Seven lines plus padding at the default text size.
 export const HEADER_WIDTH = 52
 export const HEADER_HEIGHT = 26
 export const MIN_SIZE = 16
 export const MAX_COL_WIDTH = 1200
 export const MAX_ROW_HEIGHT = 600
+
+/** Keep only expanded rows. Saved sizes and filtered rows take precedence in the grid. */
+export function autoRowHeights(measured: ReadonlyMap<string, number>) {
+  const heights: Record<string, number> = {}
+  for (const [ref, height] of measured) {
+    const cell = parseCell(ref)
+    if (!cell || height <= DEFAULT_ROW_HEIGHT) continue
+    const key = rowKey(cell.row)
+    heights[key] = Math.max(heights[key] ?? 0, Math.min(MAX_AUTO_ROW_HEIGHT, Math.ceil(height)))
+  }
+  return heights
+}
 
 /** One axis (rows or columns): sizes and offsets in pixels. */
 export class Axis {

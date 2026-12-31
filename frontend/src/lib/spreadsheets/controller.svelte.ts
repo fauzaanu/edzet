@@ -15,9 +15,9 @@ import {
 
 export { detectWorkbookScripts }
 export type { ScriptLanguage, WorkbookScriptDetection }
-import { compileConditionals, formatValue, effectiveStyle, validateInput, validationFor } from './format'
+import { compileConditionals, formatValue, effectiveStyle, validateInput, validationFor, wrapsText } from './format'
 import { History } from './history'
-import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, MAX_COL_WIDTH, MAX_ROW_HEIGHT, MIN_SIZE, columnKey, rowKey } from './layout'
+import { MAX_COL_WIDTH, MAX_ROW_HEIGHT, MIN_SIZE, columnKey, rowKey } from './layout'
 import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
 import type { PluginSheet, SheetsBridge } from '../plugins/editorBridge'
 import { at, selectionRange, type Selection } from './selection'
@@ -395,8 +395,9 @@ export class SheetController {
   }
 
   toggle(key: 'bold' | 'italic' | 'underline' | 'wrap') {
-    const current = !!this.sheet.styles?.[cellRef(this.selection.active)]?.[key]
-    this.format(style => ({ ...style, [key]: !current || undefined }))
+    const current = this.sheet.styles?.[cellRef(this.selection.active)]
+    const next = key === 'wrap' ? !wrapsText(this.style(this.selection.active)) : !current?.[key] || undefined
+    this.format(style => ({ ...style, [key]: next }))
   }
 
   // ------------------------------------------------------------ structure
@@ -424,15 +425,13 @@ export class SheetController {
     this.selection = { anchor: { ...r.start }, active: { ...r.start } }
   }
 
-  resize(axis: 'row' | 'col', index: number, size: number) {
+  resize(axis: 'row' | 'col', index: number, size?: number) {
     const limit = axis === 'row' ? MAX_ROW_HEIGHT : MAX_COL_WIDTH
-    const value = Math.round(Math.min(limit, Math.max(MIN_SIZE, size)))
-    const fallback = axis === 'row' ? DEFAULT_ROW_HEIGHT : DEFAULT_COL_WIDTH
     const key = axis === 'row' ? rowKey(index) : columnKey(index)
     this.changeMeta(axis === 'row' ? 'rows' : 'cols', current => {
       const sizes = { ...(current ?? {}) }
-      if (value === fallback) delete sizes[key]
-      else sizes[key] = value
+      if (size === undefined) delete sizes[key]
+      else sizes[key] = Math.round(Math.min(limit, Math.max(MIN_SIZE, size)))
       return sizes
     })
   }

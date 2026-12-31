@@ -170,7 +170,9 @@ export function effectiveStyle(
 }
 
 function stripEmpty(style: Style): Style {
-  return Object.fromEntries(Object.entries(style ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== false)) as Style
+  return Object.fromEntries(Object.entries(style ?? {}).filter(([key, v]) =>
+    v !== undefined && v !== null && v !== '' && (v !== false || key === 'wrap')
+  )) as Style
 }
 
 // ---------------------------------------------------------- data validation
@@ -211,6 +213,10 @@ export function validateInput(rule: Validation | undefined, raw: string): string
 
 const BORDER_WIDTH: Record<string, string> = { thin: '1px solid', medium: '2px solid', dashed: '1px dashed' }
 
+export function wrapsText(style?: Style): boolean {
+  return style?.wrap !== false
+}
+
 /** Inline CSS for a cell style. In an RTL sheet, left and right borders swap with the layout. */
 export function styleCss(style: Style | undefined, rtl: boolean): string {
   if (!style) return ''
@@ -220,7 +226,6 @@ export function styleCss(style: Style | undefined, rtl: boolean): string {
   if (style.underline) css.push('text-decoration:underline')
   if (style.color && safeColor(style.color)) css.push('color:' + style.color)
   if (style.fill && safeColor(style.fill)) css.push('background:' + style.fill)
-  if (style.wrap) css.push('white-space:pre-wrap', 'overflow-wrap:anywhere')
   const border = style.border
   if (border) {
     const side = (name: 'top' | 'right' | 'bottom' | 'left', value?: string) => {

@@ -239,7 +239,7 @@ test('SS-FE-03: Axis O(1) size / O(log K) offset & indexAt, cellAtPoint, and com
   assert.ok(axisMs < 50, `Axis operations took ${axisMs.toFixed(2)}ms`)
 
   // cellAtPoint handles headers, frozen panes, scroll, and RTL inlineOffset cleanly.
-  const cols = new L.Axis({ A: 100, B: 120 }, 104, 50, false)
+  const cols = new L.Axis({ A: 100, B: 120 }, L.DEFAULT_COL_WIDTH, 50, false)
   const rows = new L.Axis({}, 26, 200, true)
   const frozen = { rows: 1, cols: 1 }
   const scroll = { x: 200, y: 130 } // scrolled ~2 cols, 5 rows
@@ -250,7 +250,7 @@ test('SS-FE-03: Axis O(1) size / O(log K) offset & indexAt, cellAtPoint, and com
   // Scrolled main pane (just past frozen col A and frozen row 0)
   const mainPt = L.cellAtPoint(cols, rows, L.HEADER_WIDTH + 100 + 5, L.HEADER_HEIGHT + 26 + 5, scroll, frozen)
   assert.equal(mainPt.row, 6) // offset 26 + 130 + 5 = 161 -> row 6 (156..182)
-  assert.equal(mainPt.col, 2) // offset 100 + 200 + 5 = 305 -> A(0..100), B(100..220), C(220..324) -> col 2
+  assert.equal(mainPt.col, 2) // offset 100 + 200 + 5 = 305 -> A(0..100), B(100..220), C(220..372) -> col 2
 
   // Compiled conditionals match effectiveStyle and run fast.
   const sheet = W.newSheet('Cond')

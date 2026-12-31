@@ -409,12 +409,13 @@ func escapeXML(text string) string {
 }
 
 type styleKey struct {
-	bold, italic, underline, wrap bool
-	hasDecimals                   bool
-	decimals                      int
-	color, fill, align            string
-	format, currency              string
-	border                        Border
+	bold, italic, underline bool
+	hasWrap, wrap           bool
+	hasDecimals             bool
+	decimals                int
+	color, fill, align      string
+	format, currency        string
+	border                  Border
 }
 
 // styleTable collects the distinct cell styles of a workbook as XLSX
@@ -511,10 +512,14 @@ func (t *styleTable) index(style Style) int {
 		return 0
 	}
 	key := styleKey{
-		bold: style.Bold, italic: style.Italic, underline: style.Underline, wrap: style.Wrap,
+		bold: style.Bold, italic: style.Italic, underline: style.Underline,
 		color: style.Color, fill: style.Fill, align: style.Align,
 		format: style.Format, currency: style.Currency,
 		border: derefBorder(style.Border),
+	}
+	if style.Wrap != nil {
+		key.hasWrap = true
+		key.wrap = *style.Wrap
 	}
 	if style.Decimals != nil {
 		key.hasDecimals = true
@@ -587,14 +592,18 @@ func (t *styleTable) index(style Style) int {
 	if borderID > 0 {
 		xf.WriteString(` applyBorder="1"`)
 	}
-	if style.Align != "" || style.Wrap {
+	if style.Align != "" || style.Wrap != nil {
 		xf.WriteString(` applyAlignment="1"><alignment`)
 		switch style.Align {
 		case "left", "center", "right":
 			xf.WriteString(` horizontal="` + style.Align + `"`)
 		}
-		if style.Wrap {
-			xf.WriteString(` wrapText="1"`)
+		if style.Wrap != nil {
+			if *style.Wrap {
+				xf.WriteString(` wrapText="1"`)
+			} else {
+				xf.WriteString(` wrapText="0"`)
+			}
 		}
 		xf.WriteString(`/></xf>`)
 	} else {

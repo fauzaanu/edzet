@@ -443,7 +443,14 @@ func readStyles(present bool, open func() (io.ReadCloser, error)) ([]Style, []St
 			case "left", "center", "right":
 				style.Align = a.Horizontal
 			}
-			style.Wrap = a.Wrap == "1" || a.Wrap == "true"
+			switch a.Wrap {
+			case "1", "true":
+				wrap := true
+				style.Wrap = &wrap
+			case "0", "false":
+				wrap := false
+				style.Wrap = &wrap
+			}
 		}
 		applyNumberFormat(&style, xf.NumFmtID, codes[xf.NumFmtID])
 		result[i] = style

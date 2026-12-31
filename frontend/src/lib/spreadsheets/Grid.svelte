@@ -29,11 +29,12 @@
   import { Button, Checkbox, IconButton, Input, Select, Textarea } from '../ui'
   import { Funnel } from '@lucide/svelte'
   import { tick } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
   import type { SheetController } from './controller.svelte'
-  import { alignCss, formatValue, styleCss, validationFor } from './format'
+  import { alignCss, formatValue, styleCss, validationFor, wrapsText } from './format'
   import { isFormula } from './formula'
   import Sparkline from './Sparkline.svelte'
-  import { Axis, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, HEADER_HEIGHT, HEADER_WIDTH, cellAtPoint, cellBox, inlineOffset } from './layout'
+  import { Axis, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, HEADER_HEIGHT, HEADER_WIDTH, autoRowHeights, cellAtPoint, cellBox, inlineOffset } from './layout'
   import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, rangeContains, type Cell } from './refs'
   import { at, isWholeColumns, isWholeRows, moveSelection, selectAll, selectColumns, selectRows } from './selection'
   import { columnValues, fill, parseTSV, sheetsOf } from './workbook'
@@ -77,10 +78,52 @@
     if (resizing?.axis === 'col') sizes[columnName(resizing.index)] = resizing.current
     return new Axis(sizes, DEFAULT_COL_WIDTH, extentCols, false)
   })
+  const CELL_PADDING = 3
+  // Measure the browser's actual line breaks (including loaded fonts, RTL,
+  // formatted results and filter buttons). Keep tall cells when virtualized
+  // out of view so scrolling doesn't collapse rows we've already measured.
+  // A live reload replaces the sheet object. Retain offscreen measurements
+  // across those reloads so the scroll position stays anchored.
+  const sheetName = $derived(sheet?.name)
+  const measured = $derived.by(() => {
+    void sheetName
+    return new SvelteMap<string, number>()
+  })
+  let observer: ResizeObserver | undefined
+  function measureText(entries: ResizeObserverEntry[]) {
+    const wasVisible = box.block >= HEADER_HEIGHT + frozenHeight && box.block + box.height <= viewHeight
+    for (const entry of entries) {
+      const cell = entry.target.parentElement
+      const ref = cell?.dataset.ref
+      if (!cell || !ref) continue
+      const borders = cell.offsetHeight - cell.clientHeight
+      const height = entry.contentRect.height + 2 * CELL_PADDING + borders
+      if (height > DEFAULT_ROW_HEIGHT) measured.set(ref, height)
+      else measured.delete(ref)
+    }
+    // A live update can push the followed cell below the viewport after
+    // reveal() has run. Only follow it if it was already fully in view.
+    if (wasVisible && !resizing && box.block + box.height > viewHeight) {
+      void tick().then(() => revealRow(active.row))
+    }
+  }
+  function trackHeight(node: HTMLElement, ref: string, wrap: boolean) {
+    // Reobserve reused spans when switching sheets, even at the same size.
+    const heights = measured
+    const text = wrap && node.querySelector('.cell-text')
+    if (!text) {
+      heights.delete(ref)
+      return
+    }
+    observer ??= new ResizeObserver(measureText)
+    observer.observe(text)
+    return () => observer?.unobserve(text)
+  }
+  const autoHeights = $derived(autoRowHeights(measured))
   const rows = $derived.by(() => {
     void ctl.layoutRevision
     const s = sheetsOf(ctl.wb)[ctl.activeSheet]
-    const sizes: Record<string, number | undefined> = { ...(s?.rows ?? {}) }
+    const sizes: Record<string, number | undefined> = { ...autoHeights, ...s?.rows }
     for (const row of ctl.hiddenRows) sizes[String(row + 1)] = 0
     if (resizing?.axis === 'row') sizes[String(resizing.index + 1)] = resizing.current
     return new Axis(sizes, DEFAULT_ROW_HEIGHT, extentRows, true)
@@ -154,9 +197,14 @@
       else if (end > next + mainWidth) next = end - mainWidth
       if (next !== scroll.x) scroller.scrollLeft = rtl ? -next : next
     }
-    if (cell.row >= frozen.rows) {
-      const start = rows.offset(cell.row) - frozenHeight
-      const end = start + rows.size(cell.row)
+    revealRow(cell.row)
+  }
+
+  function revealRow(row: number) {
+    if (!scroller) return
+    if (row >= frozen.rows) {
+      const start = rows.offset(row) - frozenHeight
+      const end = start + rows.size(row)
       let next = scroll.y
       if (start < next) next = start
       else if (end > next + mainHeight) next = end - mainHeight
@@ -177,7 +225,7 @@
       input.style.blockSize = ''
       return
     }
-    const maxInline = Math.max(box.width, Math.floor(viewWidth * 0.6))
+    const maxInline = wrapEditor ? box.width : Math.max(box.width, Math.floor(viewWidth * 0.6))
     input.style.inlineSize = box.width + 'px'
     input.style.blockSize = box.height + 'px'
     const nextWidth = Math.min(maxInline, Math.max(box.width, input.scrollWidth))
@@ -487,10 +535,6 @@
     scroller?.setPointerCapture(event.pointerId)
   }
 
-  function autoFit(axis: 'row' | 'col', index: number) {
-    ctl.resize(axis, index, axis === 'col' ? DEFAULT_COL_WIDTH : DEFAULT_ROW_HEIGHT)
-  }
-
   function dblclick(event: MouseEvent) {
     if (!(event.target instanceof Element) || event.target.closest('.resize, .filter-button, .filter-menu, .list-pick, .fill-handle')) return
     const cell = cellFrom(event)
@@ -538,6 +582,7 @@
   }
 
   const editStyle = $derived(editing ? displayStyle(ctl.style(active)) : undefined)
+  const wrapEditor = $derived(!!editing && wrapsText(editStyle) && !isFormula(editing.value))
   const preview = $derived(fillEnd ? { start: range.start, end: fillEnd } : range)
   const selected = (cell: Cell) => rangeContains(preview, cell)
   const inputDir = $derived(editing && isFormula(editing.value) ? 'ltr' : 'auto')
@@ -551,10 +596,12 @@
   {@const value = evalVal && evalVal.kind !== 'empty' ? evalVal : null}
   {@const baseStyle = ctl.sheet.styles?.[ref]}
   {@const style = value || baseStyle ? displayStyle(ctl.style({ row, col }, value ?? undefined)) : undefined}
+  {@const wrap = wrapsText(style)}
   {@const isActive = row === active.row && col === active.col}
   {@const inRange = selected({ row, col })}
   {@const cellErrorTooltip = cellErrors?.get(ref)}
-  <div class="cell" class:selected={inRange} class:active={isActive} class:wrap={style?.wrap}
+  <div class="cell" class:selected={inRange} class:active={isActive} class:wrap
+    data-ref={ref} {@attach node => trackHeight(node, ref, wrap && !!value)}
     class:error={value?.kind === 'error'} data-row={row} data-col={col} role="gridcell" aria-selected={inRange}
     title={cellErrorTooltip || undefined}
     style:inset-inline-start={x(col) + 'px'} style:top={rowTop + 'px'} style:inline-size={cols.size(col) + 'px'} style:block-size={rowHeight + 'px'}
@@ -564,8 +611,7 @@
     {/if}
     {#if value}
       {#if value.kind === 'text' && value.sparkline}<Sparkline data={value.sparkline} summary={value.text} />
-      {:else if value.kind === 'number'}<span dir="ltr">{formatValue(value, baseStyle)}</span>
-      {:else}<span dir="auto">{formatValue(value, baseStyle)}</span>{/if}
+      {:else}<span class="cell-text" dir={value.kind === 'number' ? 'ltr' : 'auto'}>{formatValue(value, baseStyle)}</span>{/if}
     {/if}
     {#if filter && row === filter.range.start.row && col >= filter.range.start.col && col <= filter.range.end.col}
       <IconButton class={['filter-button', filter.columns.some(c => c.col === col) && 'on']}
@@ -597,7 +643,7 @@
         <span dir="ltr">{columnName(col)}</span>
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="resize" title="Drag to resize; double-click for the default width" onpointerdown={event => startResize(event, 'col', col)}
-          ondblclick={() => autoFit('col', col)}></div>
+          ondblclick={() => ctl.resize('col', col)}></div>
       </div>
     {/each}
   </div>
@@ -610,8 +656,8 @@
         data-row={row} data-col="-1" role="rowheader" style:top={y(row) + 'px'} style:block-size={rows.size(row) + 'px'}>
         <span dir="ltr">{row + 1}</span>
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="resize" title="Drag to resize; double-click for the default height" onpointerdown={event => startResize(event, 'row', row)}
-          ondblclick={() => autoFit('row', row)}></div>
+        <div class="resize" title="Drag to resize; double-click for automatic height" onpointerdown={event => startResize(event, 'row', row)}
+          ondblclick={() => ctl.resize('row', row)}></div>
       </div>
     {/each}
   </div>
@@ -619,7 +665,7 @@
 
 <svelte:window onblur={clearPointerState} />
 
-<div class="grid" dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked}>
+<div class="grid" style:--cell-padding={CELL_PADDING + 'px'} dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked}>
   <div class="scroller" bind:this={scroller} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight} {onscroll} role="grid" tabindex="-1" aria-label={(sheet?.name ?? 'Sheet') + ' grid'}
     aria-rowcount={extentRows} aria-colcount={extentCols} aria-multiselectable="true"
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={pointerup} onlostpointercapture={lostpointercapture} ondblclick={dblclick}>
@@ -638,7 +684,7 @@
         {#if frozen.cols}<div class="freeze-line cols" style:inset-inline-start={HEADER_WIDTH + frozenWidth + 'px'}></div>{/if}
 
         <!-- The sheet anchors the editor independently of the typed text direction. -->
-        <div class="editor-anchor" style:inset-inline-start={box.inline + 'px'} style:inset-block-start={box.block + 'px'}
+        <div class="editor-anchor" class:wrapped={wrapEditor} style:inset-inline-start={box.inline + 'px'} style:inset-block-start={box.block + 'px'}
           style:--cell-width={box.width + 'px'} style:--cell-height={box.height + 'px'}>
           <Textarea class={['cell-input', !!editing && 'open']} bind:ref={input} dir={inputDir} spellcheck="false" autocomplete="off"
             aria-label={'Cell ' + cellRef(active) + (editing ? ', editing' : '')} readonly={ctl.locked}
@@ -718,16 +764,16 @@
     border-inline-end: 1px solid var(--sheet-line);
     border-block-end: 1px solid var(--sheet-line);
     overflow: hidden;
-    white-space: pre;
+    white-space: nowrap;
     text-overflow: ellipsis;
     line-height: 1.35;
     font-variant-numeric: tabular-nums;
     letter-spacing: 0;
     user-select: none;
   }
-  .cell > span:not(.fill-handle) { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: inherit; }
-  .cell.wrap { align-items: flex-start; padding-block: 3px; }
-  .cell.wrap > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cell-text { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: inherit; }
+  .cell.wrap { align-items: safe center; padding-block: var(--cell-padding); }
+  .cell.wrap .cell-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .cell.error { color: var(--danger); }
   .cell.selected:not(.active)::before { content: ''; position: absolute; inset: 0; background: var(--selection); pointer-events: none; }
   .cell.active { outline: 2px solid var(--accent-solid); outline-offset: -2px; }
@@ -792,7 +838,7 @@
     min-block-size: var(--cell-height);
     max-inline-size: 100%;
     margin: 0;
-    padding: 3px 6px;
+    padding: var(--cell-padding) 6px;
     border: 0;
     border-radius: 0;
     resize: none;
@@ -809,6 +855,11 @@
     field-sizing: content;
     transition: none;
     outline: none;
+  }
+  .editor-anchor.wrapped :global(.cell-input) {
+    max-inline-size: var(--cell-width);
+    padding-inline-end: 7px;
+    overflow-wrap: anywhere;
   }
   .editor-anchor :global(.cell-input.open) { opacity: 1; pointer-events: auto; outline: 2px solid var(--accent-solid); outline-offset: -2px; box-shadow: var(--raise-1); }
   @supports not (field-sizing: content) {

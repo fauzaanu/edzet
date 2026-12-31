@@ -312,7 +312,9 @@ func evaluateWorkbook(ctx context.Context, d model.Document) (*evaluatedWorkbook
 					style.Bold = style.Bold || overlay.Bold
 					style.Italic = style.Italic || overlay.Italic
 					style.Underline = style.Underline || overlay.Underline
-					style.Wrap = style.Wrap || overlay.Wrap
+					if rule.rule.Style.Wrap != nil {
+						style.Wrap = *rule.rule.Style.Wrap
+					}
 					style.Fill = cmp.Or(overlay.Fill, style.Fill)
 					style.Color = cmp.Or(overlay.Color, style.Color)
 					style.Align = cmp.Or(overlay.Align, style.Align)
@@ -380,7 +382,7 @@ func displayStyle(s spreadsheets.Style) workbookStyle {
 		}
 		return ""
 	}
-	style := workbookStyle{Bold: s.Bold, Italic: s.Italic, Underline: s.Underline, Wrap: s.Wrap, Fill: color(s.Fill), Color: color(s.Color)}
+	style := workbookStyle{Bold: s.Bold, Italic: s.Italic, Underline: s.Underline, Wrap: s.Wrap != nil && *s.Wrap, Fill: color(s.Fill), Color: color(s.Color)}
 	switch s.Align {
 	case "left", "right", "center":
 		style.Align = s.Align
