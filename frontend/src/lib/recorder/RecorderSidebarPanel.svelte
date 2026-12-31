@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, SegmentedControl, Switch } from '../ui'
   import { onMount, tick } from 'svelte'
-  import { CircleDot, Flag, Mic, Monitor, Pause, Play, Square, Video } from '@lucide/svelte'
+  import { CircleDot, EyeOff, Flag, Mic, Monitor, Pause, Play, Square, Video } from '@lucide/svelte'
   import { clock } from './PreviewStage.svelte'
   import { recorderStore as store } from './store.svelte'
 
@@ -148,6 +148,12 @@
       <SegmentedControl label="Frame rate" value={String(prefs.fps)}
         options={[60, 30].map(fps => ({ id: String(fps), label: fps + ' fps', title: fps + ' frames per second' }))}
         onchange={fps => store.setPreferences({ fps: fps === '60' ? 60 : 30 })} />
+    </div>
+    <div class="row toggle-row">
+      <span><EyeOff size={15}/>Hide recording bar</span>
+      <Switch label="Hide recording bar" title="Stop from the menu bar or press Cmd+Shift+R."
+        checked={prefs.hideFloatingHud} disabled={store.starting}
+        onchange={hideFloatingHud => store.setPreferences({ hideFloatingHud })} />
     </div>
     {#if !preferencesOnly}
       <Button variant="primary" size="lg" disabled={store.controlling} onclick={() => store.startRecording()}>

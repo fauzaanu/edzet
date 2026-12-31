@@ -7,7 +7,7 @@ import type {
   PermissionStatus, RecorderState, StartOptions, TakeDetail, TakeSummary,
 } from './types'
 
-type Preferences = Required<Pick<StartOptions, 'desktopAudio' | 'desktopAudioScope' | 'microphone' | 'fps'>>
+type Preferences = Required<Pick<StartOptions, 'desktopAudio' | 'desktopAudioScope' | 'microphone' | 'fps' | 'hideFloatingHud'>>
 const preferenceKey = 'edzet.recorder.preferences'
 
 function readPreferences(): Preferences {
@@ -18,6 +18,7 @@ function readPreferences(): Preferences {
     desktopAudio: saved.desktopAudio !== false,
     desktopAudioScope: saved.desktopAudioScope === 'all' ? 'all' : 'edzet',
     microphone: saved.microphone === true,
+    hideFloatingHud: saved.hideFloatingHud === true,
     fps: saved.fps === 30 ? 30 : 60,
   }
 }
@@ -309,7 +310,7 @@ class RecorderStore {
         if (current() && this.state.state === 'idle') {
           if (revision !== this.revision) await this.syncState()
           else this.transition({ ...idle, state: 'recording', takeId: take.takeId, desktopAudio: take.desktopAudio,
-            desktopAudioScope: take.desktopAudioScope, microphone: take.microphone })
+            desktopAudioScope: take.desktopAudioScope, microphone: take.microphone, hideFloatingHud: options.hideFloatingHud })
         }
         return take
       } finally { if (current()) this.starting = false }

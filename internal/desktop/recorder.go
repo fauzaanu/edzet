@@ -216,37 +216,174 @@ func SyncRecorderTray(shell RecorderShellBridge, st recorder.RecorderState) {
 	SyncRecorderBrowserTelemetry(shell, st.State == recorder.StateRecording)
 }
 
+type aiRunTapKey struct {
+	mgr   *recorder.Manager
+	runID string
+}
+
+type aiRunTapState struct {
+	started   bool
+	thinking  bool
+	responded bool
+}
+
+var (
+	aiRunTapMu     sync.Mutex
+	aiRunTapStates = map[aiRunTapKey]aiRunTapState{}
+)
+
 // TapRecorderAIRunMarker records Go-side AI run lifecycle markers with zero
-// lock overhead when no recording is active.
+// lock overhead when no recording is active. It cleanly deduplicates repeated
+// thinking/response streaming chunks and closes thinking pauses as soon as the
+// first visible response token, tool call, or terminal run event arrives.
 func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 	if mgr == nil || !mgr.IsRecording() {
 		return
 	}
+	key := aiRunTapKey{mgr: mgr, runID: event.RunID}
+
 	switch event.Kind {
 	case "start", "run_start":
+		aiRunTapMu.Lock()
+		if len(aiRunTapStates) > 256 {
+			clear(aiRunTapStates)
+		}
+		aiRunTapStates[key] = aiRunTapState{started: true}
+		aiRunTapMu.Unlock()
 		mgr.RecordGoMarker(recorder.MarkerInput{
 			Src:   "go",
 			Type:  "ai_start",
 			Zone:  "chat",
 			RunID: event.RunID,
 		})
+	case "status":
+		st := strings.ToLower(strings.TrimSpace(event.Status))
+		switch st {
+		case "running":
+			aiRunTapMu.Lock()
+			if len(aiRunTapStates) > 256 {
+				clear(aiRunTapStates)
+			}
+			cur := aiRunTapStates[key]
+			emitStart := !cur.started
+			cur.started = true
+			aiRunTapStates[key] = cur
+			aiRunTapMu.Unlock()
+			if emitStart {
+				mgr.RecordGoMarker(recorder.MarkerInput{
+					Src:   "go",
+					Type:  "ai_start",
+					Zone:  "chat",
+					RunID: event.RunID,
+				})
+			}
+		case "done", "failed", "error", "cancelled":
+			aiRunTapMu.Lock()
+			delete(aiRunTapStates, key)
+			aiRunTapMu.Unlock()
+			markerType := "ai_done"
+			switch st {
+			case "failed", "error":
+				markerType = "ai_error"
+			case "cancelled":
+				markerType = "ai_cancelled"
+			}
+			mgr.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  markerType,
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+		}
 	case "thinking", "reasoning":
-		markerType := "ai_thinking_start"
-		if event.Status == "Done" || event.Status == "done" {
-			markerType = "ai_thinking_end"
+		if strings.EqualFold(strings.TrimSpace(event.Status), "done") {
+			aiRunTapMu.Lock()
+			cur := aiRunTapStates[key]
+			cur.thinking = false
+			aiRunTapStates[key] = cur
+			aiRunTapMu.Unlock()
+			mgr.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "ai_thinking_end",
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+			return
+		}
+		aiRunTapMu.Lock()
+		if len(aiRunTapStates) > 256 {
+			clear(aiRunTapStates)
+		}
+		cur := aiRunTapStates[key]
+		emitStart := !cur.thinking
+		cur.thinking = true
+		cur.responded = false
+		aiRunTapStates[key] = cur
+		aiRunTapMu.Unlock()
+		if emitStart {
+			mgr.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "ai_thinking_start",
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+		}
+	case "response", "delta", "token", "text":
+		// Ignore empty reply resets emitted when commentary shifts back to thinking.
+		if strings.TrimSpace(event.Text) == "" {
+			return
+		}
+		aiRunTapMu.Lock()
+		if len(aiRunTapStates) > 256 {
+			clear(aiRunTapStates)
+		}
+		cur := aiRunTapStates[key]
+		emitResponse := cur.thinking || !cur.responded
+		cur.thinking = false
+		cur.responded = true
+		aiRunTapStates[key] = cur
+		aiRunTapMu.Unlock()
+		if emitResponse {
+			mgr.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "ai_response",
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+		}
+	case "mcp", "tool", "tool_call":
+		// MCP/workspace tool_start and tool_end markers are emitted once by
+		// loopback.SetFollow, so avoid duplicate tool markers here, but ensure
+		// any open thinking span closes cleanly when tool execution starts.
+		aiRunTapMu.Lock()
+		cur := aiRunTapStates[key]
+		wasThinking := cur.thinking
+		cur.thinking = false
+		cur.responded = false
+		aiRunTapStates[key] = cur
+		aiRunTapMu.Unlock()
+		if wasThinking {
+			mgr.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "ai_thinking_end",
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+		}
+	case "done", "error", "cancelled":
+		aiRunTapMu.Lock()
+		delete(aiRunTapStates, key)
+		aiRunTapMu.Unlock()
+		markerType := "ai_done"
+		switch event.Kind {
+		case "error":
+			markerType = "ai_error"
+		case "cancelled":
+			markerType = "ai_cancelled"
 		}
 		mgr.RecordGoMarker(recorder.MarkerInput{
 			Src:   "go",
 			Type:  markerType,
-			Zone:  "chat",
-			RunID: event.RunID,
-		})
-	// MCP/workspace tool_start and tool_end markers are emitted once by
-	// loopback.SetFollow, so skip "mcp"/"tool" here to avoid duplicates.
-	case "done", "error", "cancelled":
-		mgr.RecordGoMarker(recorder.MarkerInput{
-			Src:   "go",
-			Type:  "ai_end",
 			Zone:  "chat",
 			RunID: event.RunID,
 		})

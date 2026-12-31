@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { winTitleBarHeight } from '../core/winChrome'
   import { IconButton, PanelFrame, type Choice } from '../ui'
   import { X } from '@lucide/svelte'
   import { onDestroy, type Snippet } from 'svelte'
@@ -19,6 +18,7 @@
     panels,
     ratios,
     height,
+    workspaceHeight,
     panelTitle,
     panelIcon,
     panelHeading,
@@ -37,6 +37,7 @@
     panels: readonly EdgeHostPanelId[]
     ratios: readonly number[]
     height: number
+    workspaceHeight: number
     panelTitle: (id: EdgeHostPanelId) => string
     panelIcon?: (id: EdgeHostPanelId) => PluginIconComponent | undefined
     panelHeading?: (id: EdgeHostPanelId) => Snippet | undefined
@@ -57,11 +58,7 @@
   let heightRaf = 0
   let pendingHeight: number | undefined
 
-  const maxAllowedHeight = $derived(
-    typeof window !== 'undefined' && window.innerHeight > 0
-      ? Math.max(MIN_EDGE_HOST_HEIGHT, Math.round((window.innerHeight - winTitleBarHeight) * MAX_EDGE_HOST_RATIO))
-      : 550,
-  )
+  const maxAllowedHeight = $derived(Math.max(MIN_EDGE_HOST_HEIGHT, Math.round(workspaceHeight * MAX_EDGE_HOST_RATIO)))
 
   function flushHeight(persist: boolean) {
     if (heightRaf) {
@@ -257,7 +254,7 @@
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: 180px;
-    max-block-size: calc(55vh - var(--win-titlebar-h, 0px) * .55);
+    max-block-size: 55%;
     background: var(--chrome);
     z-index: var(--z-dock);
   }

@@ -28,6 +28,7 @@ export interface PermissionStatus {
 }
 
 export interface StartOptions {
+  hideFloatingHud?: boolean
   title?: string
   fps?: 30 | 60
   codec?: string
@@ -37,6 +38,7 @@ export interface StartOptions {
 }
 
 export interface RecorderState {
+  hideFloatingHud?: boolean
   state: 'idle' | 'recording' | 'paused' | 'finalizing'
   takeId?: string
   elapsedMs: number
@@ -192,11 +194,13 @@ export interface OutroSpec {
   subtitle?: string
 }
 
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | 'source'
+
 export interface CanvasSpec {
   smartHtmlFocus?: boolean
   excludeRecordingHud?: boolean
   outro?: OutroSpec | null
-  aspectRatio: '16:9' | '9:16' | '1:1' | '4:3'
+  aspectRatio: AspectRatio
   verticalFraming?: 'auto-follow' | 'fit' | 'pane-director' | 'split-stack'
   splitTopPane?: Pane
   splitBottomPane?: Pane
@@ -306,13 +310,13 @@ export interface ExportEstimate {
 export interface ExportRequest {
   takeId: string
   outputPath?: string
-  aspectRatio?: '16:9' | '9:16' | '1:1' | '4:3'
+  aspectRatio?: AspectRatio
   format?: ExportFormat
   codec?: ExportCodec
   quality?: 'tiny' | 'balanced' | 'standard' | 'high' | 'custom' | 'target_size'
   crf?: number
   targetSizeMb?: number
-  resolution?: 'original' | '1080p' | '720p'
+  resolution?: 'original' | 'source' | '1080p' | '720p'
   encoder?: 'auto' | Encoder
   fps?: number
 }

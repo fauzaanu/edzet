@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"math"
 	"os"
@@ -32,9 +33,10 @@ type FFmpegInfo struct {
 }
 
 var (
-	ffmpegProbeOnce sync.Once
-	ffmpegCached    FFmpegInfo
-	reFFmpegVersion = regexp.MustCompile(`ffmpeg version\s+([^\s]+)`)
+	ffmpegProbeOnce  sync.Once
+	ffmpegCached     FFmpegInfo
+	reFFmpegVersion  = regexp.MustCompile(`ffmpeg version\s+([^\s]+)`)
+	reFFmpegDuration = regexp.MustCompile(`Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)`)
 )
 
 // ProbeFFmpeg locates ffmpeg via PATH and standard macOS locations, caching
@@ -240,7 +242,7 @@ func ResolveExportProfileWithMarkers(req ExportRequest, meta TakeMeta, cuts Cuts
 	if resolution == "" {
 		resolution = "original"
 	}
-	if resolution != "original" && resolution != "1080p" && resolution != "720p" {
+	if resolution != "original" && resolution != "source" && resolution != "1080p" && resolution != "720p" {
 		return ExportProfile{}, CompiledEDL{}, fmt.Errorf("unsupported export resolution %q", resolution)
 	}
 
@@ -344,18 +346,26 @@ func ResolveExportProfileWithMarkers(req ExportRequest, meta TakeMeta, cuts Cuts
 		}
 	}
 
-	plan, err := CompileEDLWithMarkers(cuts, meta, markers, req.AspectRatio, fps)
+	cutsForPlan := cuts
+	if req.EndCard != nil {
+		normEndCard, normErr := NormalizeOutroSpec(req.EndCard)
+		if normErr != nil {
+			return ExportProfile{}, CompiledEDL{}, normErr
+		}
+		cutsForPlan.Canvas.Outro = normEndCard
+	}
+	plan, err := CompileEDLWithMarkers(cutsForPlan, meta, markers, req.AspectRatio, fps)
 	if err != nil {
 		return ExportProfile{}, CompiledEDL{}, err
 	}
-	aspect := cuts.Canvas.AspectRatio
+	aspect := cutsForPlan.Canvas.AspectRatio
 	if req.AspectRatio != "" {
 		aspect = req.AspectRatio
 	}
 	if aspect == "" {
 		aspect = Aspect16x9
 	}
-	outW, outH, err := OutputDimensionsForResolution(aspect, resolution)
+	outW, outH, err := OutputDimensionsForSource(aspect, resolution, meta.Capture.Width, meta.Capture.Height)
 	if err != nil {
 		return ExportProfile{}, CompiledEDL{}, err
 	}
@@ -387,7 +397,8 @@ func ResolveExportProfileWithMarkers(req ExportRequest, meta TakeMeta, cuts Cuts
 		crf = 23
 	}
 
-	hasAudio := (meta.Capture.DesktopAudio || meta.Capture.Microphone) &&
+	includeAudio := req.IncludeAudio == nil || *req.IncludeAudio
+	hasAudio := includeAudio && (meta.Capture.DesktopAudio || meta.Capture.Microphone) &&
 		format != ExportFormatGIF && format != ExportFormatWebP
 
 	audioKbps := 0
@@ -933,4 +944,159 @@ func clampInt(v, lo, hi int) int {
 		return hi
 	}
 	return v
+}
+
+// ProbeVideoDurationMs probes the duration of a media file in milliseconds using ffmpeg.
+func ProbeVideoDurationMs(ctx context.Context, videoPath string) (int64, error) {
+	ff := ProbeFFmpeg()
+	if !ff.Available {
+		return 0, ErrFFmpegUnavailable
+	}
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		runCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(runCtx, ff.Path, "-hide_banner", "-i", videoPath)
+	out, _ := cmd.CombinedOutput()
+	if m := reFFmpegDuration.FindSubmatch(out); len(m) == 4 {
+		hours, err1 := strconv.ParseFloat(string(m[1]), 64)
+		mins, err2 := strconv.ParseFloat(string(m[2]), 64)
+		secs, err3 := strconv.ParseFloat(string(m[3]), 64)
+		if err1 == nil && err2 == nil && err3 == nil {
+			totalSec := hours*3600.0 + mins*60.0 + secs
+			if totalSec >= 0 {
+				return int64(math.Round(totalSec * 1000.0)), nil
+			}
+		}
+	}
+	if runCtx.Err() != nil {
+		return 0, runCtx.Err()
+	}
+	return 0, fmt.Errorf("could not determine video duration for %s", filepath.Base(videoPath))
+}
+
+// ExtractFramePNG extracts a single crisp lossless PNG frame from videoPath into
+// outputPath at atMs (or at last-0.25s when fromEnd is true) using ffmpeg.
+func ExtractFramePNG(ctx context.Context, videoPath, outputPath string, atMs int64, fromEnd bool) (FrameExtractResult, error) {
+	ff := ProbeFFmpeg()
+	if !ff.Available {
+		return FrameExtractResult{}, ErrFFmpegUnavailable
+	}
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
+		return FrameExtractResult{}, fmt.Errorf("create output directory: %w", err)
+	}
+
+	durMs, _ := ProbeVideoDurationMs(ctx, videoPath)
+	targetMs := atMs
+	if fromEnd {
+		if durMs > 250 {
+			targetMs = durMs - 250
+		} else {
+			targetMs = 0
+		}
+	}
+	if targetMs < 0 {
+		targetMs = 0
+	}
+	if !fromEnd && durMs > 0 && targetMs >= durMs {
+		if durMs > 40 {
+			targetMs = durMs - 40
+		} else {
+			targetMs = 0
+		}
+	}
+
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		runCtx, cancel = context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+	}
+
+	runExtract := func(args []string) error {
+		cmd := exec.CommandContext(runCtx, ff.Path, args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			if runCtx.Err() != nil {
+				return runCtx.Err()
+			}
+			msg := strings.TrimSpace(stderr.String())
+			if msg != "" {
+				return fmt.Errorf("ffmpeg extract frame failed: %s", msg)
+			}
+			return fmt.Errorf("ffmpeg extract frame failed: %w", err)
+		}
+		st, err := os.Stat(outputPath)
+		if err != nil || st.Size() == 0 {
+			return errors.New("ffmpeg produced no frame at requested timestamp")
+		}
+		return nil
+	}
+
+	secStr := fmt.Sprintf("%.3f", float64(targetMs)/1000.0)
+	primaryArgs := []string{
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-ss", secStr,
+		"-i", videoPath,
+		"-frames:v", "1",
+		"-c:v", "png",
+		"-compression_level", "3",
+		outputPath,
+	}
+	err := runExtract(primaryArgs)
+	if err != nil && runCtx.Err() == nil {
+		// Fallback for very short clips or EOF keyframe alignment: seek from EOF or grab first frame.
+		fallbackArgs := []string{
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-sseof", "-0.25",
+			"-i", videoPath,
+			"-frames:v", "1",
+			"-c:v", "png",
+			"-compression_level", "3",
+			outputPath,
+		}
+		if fbErr := runExtract(fallbackArgs); fbErr != nil {
+			firstFrameArgs := []string{
+				"-y", "-hide_banner", "-loglevel", "error",
+				"-i", videoPath,
+				"-frames:v", "1",
+				"-c:v", "png",
+				"-compression_level", "3",
+				outputPath,
+			}
+			if ffErr := runExtract(firstFrameArgs); ffErr != nil {
+				_ = os.Remove(outputPath)
+				return FrameExtractResult{}, err
+			}
+		}
+	} else if err != nil {
+		_ = os.Remove(outputPath)
+		return FrameExtractResult{}, err
+	}
+
+	f, err := os.Open(outputPath)
+	if err != nil {
+		return FrameExtractResult{}, err
+	}
+	cfg, cfgErr := png.DecodeConfig(f)
+	info, statErr := f.Stat()
+	_ = f.Close()
+	if cfgErr != nil {
+		_ = os.Remove(outputPath)
+		return FrameExtractResult{}, fmt.Errorf("invalid png output: %w", cfgErr)
+	}
+	var sz int64
+	if statErr == nil {
+		sz = info.Size()
+	}
+	return FrameExtractResult{
+		OutputPath: outputPath,
+		Width:      cfg.Width,
+		Height:     cfg.Height,
+		Bytes:      sz,
+		AtMs:       targetMs,
+	}, nil
 }

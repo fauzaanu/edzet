@@ -309,7 +309,9 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
       assert.equal((await el('.masthead').boundingBox()).width, width)
       await assertRowSpacing(page.locator('.context-tools > button:visible'), mode)
       const b = await el('#controls-toggle').boundingBox()
-      assert.equal(b.y + b.height, page.viewportSize().height - 6)
+      const bar = await el('.app > [data-recorder-hud="true"]').boundingBox()
+      assert.deepEqual(bar, { x: 0, y: page.viewportSize().height - 28, width: page.viewportSize().width, height: 28 })
+      assert.equal(b.y + b.height, bar.y - 6)
     }
     const setHeight = (height) => page.setViewportSize({ width: 1581, height })
     const options = '[data-canvas-options-panel]'
@@ -652,6 +654,57 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
       ]
       browserStore.activeTabId = 'atlas'
       browserStore.workspaceTrailOpen = false
+    })
+    await t.test('Activity and recording controls reserve one stable row in ' + theme, async () => {
+      await page.evaluate(() => layout.selectRight('chat'))
+      await el('.native-placeholder').waitFor()
+      await el('.composer:visible').waitFor()
+      await showGuide()
+      await page.evaluate(() => document.fonts.ready)
+      const shell = '.workspace-region, .left-rail, .right-rail, .native-placeholder, .composer:visible, .activity-strip'
+      const controls = '.activity-strip button'
+      const capture = (state, hideFloatingHud = false) => page.evaluate(async ({ state, hideFloatingHud }) => {
+        const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
+        const { recorderStore } = await import('/src/lib/recorder/store.svelte.ts')
+        recorderStore.state = { ...recorderStore.state, state, hideFloatingHud }
+        const active = state === 'recording'
+        plugins.activityIndicators = state === 'idle' ? [] : [{
+          key: 'recorder:activity:live', pluginId: 'recorder', visible: true, active,
+          icon: active ? 'CircleDot' : 'Pause', tone: active ? 'danger' : 'accent',
+          label: active ? 'Recording 02:44' : 'Paused 02:44', onClick() {},
+          actions: [
+            active ? { id: 'pause', icon: 'Pause', label: 'Pause' } : { id: 'resume', icon: 'Play', label: 'Resume', tone: 'accent' },
+            { id: 'stop', icon: 'Square', label: 'Stop', tone: 'danger' },
+          ],
+        }]
+      }, { state, hideFloatingHud })
+      const idle = await boxes(shell)
+      assert.equal(idle.length, 6)
+      for (const [, y, , height] of idle.slice(0, -1)) assert.ok(y + height <= idle.at(-1)[1])
+      await stable(shell, () => page.evaluate(async () => {
+        const { presence } = await import('/src/lib/stores/presence.svelte.ts')
+        presence.start('survey', 'chat', 'codex', { projectId: studio.projectId, documentId: 'trail' })
+        presence.recordBrowserTarget(studio.projectId, 'trail', 'Island field guide', 'atlas')
+      }))
+      await stable(shell + ', .agents > button', () => capture('recording'))
+      await shot('dedicated-bottom-bar')
+      await stable(controls, () => click('.agents > .agent-follow'))
+      await stable(controls, () => click('.agents > .agent-follow'))
+      await el('.recorder .activity-action').focus()
+      await stable(shell + ', ' + controls + ', .phase-icon, .phase', () => capture('paused'))
+      assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Resume')
+      await capture('paused', true)
+      assert.equal(await page.locator('[data-recorder-hud]').count(), 0)
+      await capture('recording', true)
+      assert.equal(await page.locator('[data-recorder-hud]').count(), 0)
+      assert.equal((await el('.workspace-region').boundingBox()).height, idle[0][3] + 28)
+      await capture('idle', true)
+      await page.evaluate(async () => {
+        const { presence } = await import('/src/lib/stores/presence.svelte.ts')
+        delete presence.runs.survey
+      })
+      assert.deepEqual(await boxes(shell), idle)
+      await page.evaluate(() => layout.toggleChat())
     })
     await click('[data-browser-tool="notes"]')
     await el('.ann-top').waitFor()

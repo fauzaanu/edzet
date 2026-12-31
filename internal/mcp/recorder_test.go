@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -253,3 +254,288 @@ func TestRecorderMCPPluginGatingAndTools(t *testing.T) {
 		t.Fatalf("expected edzet_recorder_export to refuse overwriting existing file %q", existingOut)
 	}
 }
+
+func TestRecorderMCPv2ParityTools(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := app.NewWorkspace(db, nil)
+	if err := w.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatalf("enable recorder plugin: %v", err)
+	}
+	sm := skills.NewManager(dir, w.OpenVaultPath, nil)
+	rec := recorder.NewManager(dir, &mcpTestRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = rec.Close() })
+
+	cat := buildCatalogWithAll(w, app.NewExports(w, dir), pm, sm, nil, false, nil, nil, nil, rec)
+	if len(recorderToolNames) != 10 {
+		t.Fatalf("expected 10 recorder MCP tools, got %d: %v", len(recorderToolNames), recorderToolNames)
+	}
+	srv := serverFromCatalog(cat, ModeFull)
+	clientTransport, serverTransport := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverTransport, nil); err != nil {
+		t.Fatal(err)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	// 1. Start recording with hideFloatingHud=true and verify status propagates it.
+	startRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name: "edzet_recorder_start",
+		Arguments: map[string]any{
+			"title":           "v2 Demo",
+			"fps":             60,
+			"hideFloatingHud": true,
+		},
+	})
+	if err != nil || startRes.IsError {
+		t.Fatalf("edzet_recorder_start: %+v, %v", startRes, err)
+	}
+	var started recorder.TakeSummary
+	rawStart, _ := json.Marshal(startRes.StructuredContent)
+	_ = json.Unmarshal(rawStart, &started)
+
+	stRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_status",
+		Arguments: map[string]any{},
+	})
+	if err != nil || stRes.IsError {
+		t.Fatalf("edzet_recorder_status: %+v, %v", stRes, err)
+	}
+	var stOut recorderStatusResult
+	rawSt, _ := json.Marshal(stRes.StructuredContent)
+	_ = json.Unmarshal(rawSt, &stOut)
+	if !stOut.State.HideFloatingHUD {
+		t.Fatalf("expected hideFloatingHud=true in status, got %+v", stOut.State)
+	}
+
+	// Stop recording -> hideFloatingHud resets to false.
+	if stopRes, err := session.CallTool(ctx, &sdk.CallToolParams{Name: "edzet_recorder_stop", Arguments: map[string]any{}}); err != nil || stopRes.IsError {
+		t.Fatalf("edzet_recorder_stop: %+v, %v", stopRes, err)
+	}
+	if err := rec.IngestMarkers(started.TakeID, []recorder.MarkerInput{
+		{TMs: int64Ptr(200), Type: "typing_start", Zone: "chat"},
+		{TMs: int64Ptr(1500), Type: "typing_end", Zone: "chat"},
+		{TMs: int64Ptr(1600), Type: "ai_thinking_start", Zone: "chat", RunID: "r1"},
+		{TMs: int64Ptr(3200), Type: "ai_response", Zone: "chat", RunID: "r1"},
+		{TMs: int64Ptr(4200), Type: "ai_done", Zone: "chat", RunID: "r1"},
+	}); err != nil {
+		t.Fatalf("IngestMarkers: %v", err)
+	}
+
+	// If ffmpeg is available, write a real valid QuickTime file to raw.mov so
+	// both edzet_recorder_analyze (freezedetect) and edzet_recorder_extract_frame (takeId) exercise real media.
+	ff := recorder.ProbeFFmpeg()
+	if ff.Available {
+		rawMov, rawErr := rec.RawMovPath(started.TakeID)
+		if rawErr != nil {
+			t.Fatalf("RawMovPath: %v", rawErr)
+		}
+		cmd := exec.CommandContext(ctx, ff.Path,
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=0x0f172a:s=320x200:d=2:r=10",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			rawMov,
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("synthesize raw.mov via ffmpeg: %v (%s)", err, string(out))
+		}
+	}
+
+	// 2. edzet_recorder_analyze returns categories and recommendedDefaults.
+	anRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_analyze",
+		Arguments: map[string]any{"takeId": started.TakeID, "staticMinMs": 1000},
+	})
+	if err != nil || anRes.IsError {
+		t.Fatalf("edzet_recorder_analyze: %+v, %v", anRes, err)
+	}
+	var anOut recorderAnalyzeResult
+	rawAn, _ := json.Marshal(anRes.StructuredContent)
+	_ = json.Unmarshal(rawAn, &anOut)
+	if anOut.TakeID != started.TakeID || len(anOut.Categories) == 0 || len(anOut.RecommendedDefaults) == 0 {
+		t.Fatalf("unexpected edzet_recorder_analyze result: %+v", anOut)
+	}
+
+	// 3. edzet_recorder_set_cuts supports all 6 presets, autoTrimOptions, and frameless source canvas.
+	for _, preset := range []string{"punchy", "balanced", "tutorial", "tight", "gentle", "raw"} {
+		res, err := session.CallTool(ctx, &sdk.CallToolParams{
+			Name: "edzet_recorder_set_cuts",
+			Arguments: map[string]any{
+				"takeId":         started.TakeID,
+				"autoTrimPreset": preset,
+			},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("edzet_recorder_set_cuts preset=%q failed: %+v, %v", preset, res, err)
+		}
+	}
+	framelessRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name: "edzet_recorder_set_cuts",
+		Arguments: map[string]any{
+			"takeId": started.TakeID,
+			"autoTrimOptions": map[string]any{
+				"preset":          "balanced",
+				"useVisualStatic": false,
+				"staticMinMs":     1500,
+				"categories": map[string]any{
+					"ai_thinking": map[string]any{"action": "speed", "speed": 6.0},
+				},
+			},
+			"canvas": map[string]any{
+				"aspectRatio":  "source",
+				"padding":      0,
+				"cornerRadius": 0,
+				"shadow":       "none",
+				"excludeHud":   true,
+				"endCard":      map[string]any{"enabled": false},
+			},
+		},
+	})
+	if err != nil || framelessRes.IsError {
+		t.Fatalf("edzet_recorder_set_cuts(frameless): %+v, %v", framelessRes, err)
+	}
+	var savedCuts recorder.CutsSpec
+	rawCuts, _ := json.Marshal(framelessRes.StructuredContent)
+	_ = json.Unmarshal(rawCuts, &savedCuts)
+	if savedCuts.Canvas.AspectRatio != recorder.AspectSource ||
+		savedCuts.Canvas.PaddingPct != 0 ||
+		savedCuts.Canvas.CornerRadiusPx != 0 ||
+		savedCuts.Canvas.Shadow != recorder.ShadowNone ||
+		savedCuts.Canvas.ExcludeRecordingHud == nil || !*savedCuts.Canvas.ExcludeRecordingHud {
+		t.Fatalf("unexpected frameless canvas saved: %+v", savedCuts.Canvas)
+	}
+
+	// 4. edzet_recorder_export with v2 fields + wait: true returns completed ExportJob,
+	//    and edzet_recorder_export_status retrieves the same job.
+	expRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name: "edzet_recorder_export",
+		Arguments: map[string]any{
+			"takeId":        started.TakeID,
+			"aspectRatio":   "source",
+			"exportProfile": "web",
+			"codec":         "h264",
+			"fps":           30,
+			"resolution":    "1080p",
+			"includeAudio":  false,
+			"endCard":       map[string]any{"enabled": false},
+			"wait":          true,
+		},
+	})
+	if err != nil || expRes.IsError {
+		t.Fatalf("edzet_recorder_export(wait): %+v, %v", expRes, err)
+	}
+	var doneJob recorder.ExportJob
+	rawJob, _ := json.Marshal(expRes.StructuredContent)
+	_ = json.Unmarshal(rawJob, &doneJob)
+	if doneJob.Status != recorder.ExportStatusDone || doneJob.OutputPath == "" || doneJob.OutputBytes <= 0 {
+		t.Fatalf("expected completed ExportJob from wait=true, got %+v", doneJob)
+	}
+
+	statusRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_export_status",
+		Arguments: map[string]any{"jobId": doneJob.JobID},
+	})
+	if err != nil || statusRes.IsError {
+		t.Fatalf("edzet_recorder_export_status: %+v, %v", statusRes, err)
+	}
+	var queriedJob recorder.ExportJob
+	rawQ, _ := json.Marshal(statusRes.StructuredContent)
+	_ = json.Unmarshal(rawQ, &queriedJob)
+	if queriedJob.JobID != doneJob.JobID || queriedJob.Status != recorder.ExportStatusDone {
+		t.Fatalf("unexpected export status job: %+v", queriedJob)
+	}
+	if badJobRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_export_status",
+		Arguments: map[string]any{"jobId": "exp_does_not_exist"},
+	}); err == nil && !badJobRes.IsError {
+		t.Fatalf("expected unknown jobId to fail, got %+v", badJobRes)
+	}
+
+	// 5. edzet_recorder_extract_frame confinement & real ffmpeg PNG extraction.
+	for _, badOut := range []string{"../escape.png", "/etc/passwd.png", "bad.jpg"} {
+		badRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+			Name:      "edzet_recorder_extract_frame",
+			Arguments: map[string]any{"takeId": started.TakeID, "outputPath": badOut},
+		})
+		if err == nil && !badRes.IsError {
+			t.Fatalf("expected extract_frame to reject outputPath %q", badOut)
+		}
+	}
+	if badSrcRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_extract_frame",
+		Arguments: map[string]any{"sourcePath": "/etc/passwd"},
+	}); err == nil && !badSrcRes.IsError {
+		t.Fatalf("expected extract_frame to reject unconfined sourcePath")
+	}
+
+	if ff.Available {
+		exportsDir := filepath.Join(dir, "plugins-data", "recorder", "exports")
+		if err := os.MkdirAll(exportsDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Extract frame directly from takeId's raw.mov at integer ms.
+		takeFrameRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+			Name: "edzet_recorder_extract_frame",
+			Arguments: map[string]any{
+				"takeId": started.TakeID,
+				"atMs":   250,
+			},
+		})
+		if err != nil || takeFrameRes.IsError {
+			t.Fatalf("edzet_recorder_extract_frame(takeId): %+v, %v", takeFrameRes, err)
+		}
+		var takeFR recorder.FrameExtractResult
+		rawTakeFR, _ := json.Marshal(takeFrameRes.StructuredContent)
+		_ = json.Unmarshal(rawTakeFR, &takeFR)
+		if takeFR.Width != 320 || takeFR.Height != 200 || takeFR.Bytes <= 0 || takeFR.AtMs != 250 {
+			t.Fatalf("unexpected takeId FrameExtractResult: %+v", takeFR)
+		}
+
+		// Extract frame from confined exported sourcePath at "end".
+		realMP4 := filepath.Join(exportsDir, "real_clip.mp4")
+		cmd := exec.CommandContext(ctx, ff.Path,
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=0x10b981:s=320x200:d=1:r=10",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			realMP4,
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("synthesize mp4 via ffmpeg: %v (%s)", err, string(out))
+		}
+		frameRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+			Name: "edzet_recorder_extract_frame",
+			Arguments: map[string]any{
+				"sourcePath": realMP4,
+				"atMs":       "end",
+				"outputPath": filepath.Join(exportsDir, "clean_end.png"),
+			},
+		})
+		if err != nil || frameRes.IsError {
+			t.Fatalf("edzet_recorder_extract_frame(end): %+v, %v", frameRes, err)
+		}
+		var fr recorder.FrameExtractResult
+		rawFR, _ := json.Marshal(frameRes.StructuredContent)
+		_ = json.Unmarshal(rawFR, &fr)
+		if fr.Width != 320 || fr.Height != 200 || fr.Bytes <= 0 || !strings.HasSuffix(fr.OutputPath, "clean_end.png") {
+			t.Fatalf("unexpected FrameExtractResult: %+v", fr)
+		}
+	}
+}
+
+func int64Ptr(v int64) *int64 { return &v }

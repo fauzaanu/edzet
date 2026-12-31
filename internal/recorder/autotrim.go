@@ -730,7 +730,14 @@ func extractActivitySpans(sorted []Marker, dur int64, unfocusedSpans [][2]int64,
 				closeUnclosedThinking(t, false)
 			}
 			thinkingStart = t
-		case "ai_thinking_end", "ai_response", "ai_end", "ai_error", "ai_cancelled", "ai_done":
+		case "ai_thinking_end", "ai_response", "ai_token", "ai_delta", "ai_text", "ai_end", "ai_error", "ai_cancelled", "ai_done", "done":
+			if typingStart >= 0 {
+				closeUnclosedTyping(t)
+			}
+			if thinkingStart >= 0 {
+				closeUnclosedThinking(t, true)
+			}
+		case "agent_browsing", "agent_browsing_start", "agent_browsing_end":
 			if typingStart >= 0 {
 				closeUnclosedTyping(t)
 			}
@@ -759,9 +766,13 @@ func extractActivitySpans(sorted []Marker, dur int64, unfocusedSpans [][2]int64,
 				closeUnclosedThinking(t, false)
 			}
 		case "browser_focus_rect":
-			// Do not prematurely break active form typing on browser focus updates.
+			// Close AI thinking when an active AI run focuses the browser, while never
+			// prematurely breaking human form typing.
+			if m.RunID != "" && thinkingStart >= 0 {
+				closeUnclosedThinking(t, true)
+			}
 		default:
-			if isToolStartMarker(m.Type) || isToolPointMarker(m.Type) {
+			if isToolStartMarker(m.Type) || isToolPointMarker(m.Type) || isToolEndMarker(m.Type) {
 				if typingStart >= 0 {
 					closeUnclosedTyping(t)
 				}
@@ -850,7 +861,7 @@ func extractAgentToolSpans(
 			if m.RunID != "" {
 				activeRuns[m.RunID] = t
 			}
-		case m.Type == "ai_end" || m.Type == "ai_error" || m.Type == "ai_cancelled" || m.Type == "ai_done":
+		case m.Type == "ai_end" || m.Type == "ai_error" || m.Type == "ai_cancelled" || m.Type == "ai_done" || m.Type == "done":
 			if m.RunID != "" {
 				delete(activeRuns, m.RunID)
 			}
@@ -872,6 +883,43 @@ func extractAgentToolSpans(
 				}
 			}
 			open = remaining
+
+		case m.Type == "agent_browsing_start":
+			if m.RunID != "" {
+				activeRuns[m.RunID] = t
+			}
+			open = append(open, openCall{
+				start:     t,
+				tool:      m.Tool,
+				runID:     m.RunID,
+				isBrowser: true,
+			})
+
+		case m.Type == "agent_browsing":
+			if m.RunID != "" {
+				activeRuns[m.RunID] = t
+			}
+			appendSpan(true, t, minInt64(dur, t+pointToolDurationMs))
+
+		case m.Type == "agent_browsing_end":
+			matchIdx := -1
+			for i := len(open) - 1; i >= 0; i-- {
+				if open[i].isBrowser {
+					matchIdx = i
+					break
+				}
+			}
+			if matchIdx >= 0 {
+				oc := open[matchIdx]
+				open = append(open[:matchIdx], open[matchIdx+1:]...)
+				end := t
+				if end <= oc.start {
+					end = minInt64(dur, oc.start+200)
+				}
+				appendSpan(true, oc.start, end)
+			} else {
+				appendSpan(true, clampInt64(t-pointToolDurationMs, 0, dur), t)
+			}
 
 		case isToolStartMarker(m.Type):
 			isBrowser := isBrowserToolName(m.Tool)

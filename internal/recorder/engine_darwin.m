@@ -2497,6 +2497,8 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         NSString *quality = spec[@"quality"] ?: @"balanced";
         NSString *codecStr = [spec[@"codec"] isKindOfClass:[NSString class]] ? spec[@"codec"] : @"h264";
         int targetVideoKbps = [spec[@"targetVideoKbps"] intValue];
+        NSNumber *includeAudioNum = [spec[@"includeAudio"] isKindOfClass:[NSNumber class]] ? spec[@"includeAudio"] : nil;
+        BOOL includeAudio = (includeAudioNum == nil) ? YES : [includeAudioNum boolValue];
         NSArray<NSString *> *audioTrackRoles = [spec[@"audioTracks"] isKindOfClass:[NSArray class]] ? spec[@"audioTracks"] : nil;
         NSDictionary *cuts = spec[@"cuts"];
         NSDictionary *plan = spec[@"plan"];
@@ -2556,13 +2558,15 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
 
         // Pre-read audio tracks into PCM float32 stereo 48kHz buffers
         NSMutableArray<NSData *> *audioPCMTracks = [NSMutableArray array];
-        for (AVAssetTrack *at in audioTracks) {
-            NSData *pcm = edzet_read_audio_track_pcm(asset, at);
-            if (pcm && pcm.length > 0) {
-                [audioPCMTracks addObject:pcm];
+        if (includeAudio) {
+            for (AVAssetTrack *at in audioTracks) {
+                NSData *pcm = edzet_read_audio_track_pcm(asset, at);
+                if (pcm && pcm.length > 0) {
+                    [audioPCMTracks addObject:pcm];
+                }
             }
         }
-        BOOL hasAudio = audioPCMTracks.count > 0;
+        BOOL hasAudio = includeAudio && audioPCMTracks.count > 0;
 
         // Setup video reader
         NSError *readerErr = nil;
@@ -2838,25 +2842,6 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
 
         CGColorSpaceRef srgbCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 
-        // Pre-build & GPU-materialize static background once per export job.
-        NSDictionary *bgSpec = canvas[@"background"];
-        CIImage *bgImage = edzet_build_background_image(bgSpec, outW, outH);
-        CVPixelBufferRef bgMaterializedPB = NULL;
-        NSString *bgKind = [bgSpec[@"kind"] isKindOfClass:[NSString class]] ? bgSpec[@"kind"] : @"solid";
-        if (![bgKind isEqualToString:@"solid"]) {
-            bgMaterializedPB = edzet_create_metal_pixel_buffer(outW, outH);
-            if (bgMaterializedPB) {
-                [ciContext render:bgImage
-                  toCVPixelBuffer:bgMaterializedPB
-                           bounds:CGRectMake(0, 0, (double)outW, (double)outH)
-                       colorSpace:srgbCS];
-                bgImage = [CIImage imageWithCVPixelBuffer:bgMaterializedPB];
-            }
-        }
-        EdzetCardDecorationCache *decoCache = [[EdzetCardDecorationCache alloc] initWithCIContext:ciContext
-                                                                                       colorSpace:srgbCS
-                                                                                       maxEntries:16];
-
         double paddingPct = [canvas[@"paddingPct"] doubleValue];
         if (paddingPct < 0.0) paddingPct = 0.0;
         if (paddingPct > 0.35) paddingPct = 0.35;
@@ -2865,11 +2850,39 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         NSString *shadowStyle = canvas[@"shadow"] ?: @"none";
         NSString *aspectRatio = canvas[@"aspectRatio"] ?: @"16:9";
         NSString *verticalFraming = canvas[@"verticalFraming"] ?: @"auto-follow";
+        BOOL isFrameless = (paddingPct <= 0.0001 && cornerRadius <= 0.5 && [shadowStyle isEqualToString:@"none"]);
+        BOOL isSourceAspect = [aspectRatio isEqualToString:@"source"];
         BOOL useAutoFollow = [aspectRatio isEqualToString:@"9:16"] && [verticalFraming isEqualToString:@"auto-follow"];
         double splitRatio = [canvas[@"splitRatio"] doubleValue];
         if (splitRatio < 0.30 || splitRatio > 0.75) {
             splitRatio = 0.58;
         }
+
+        // Pre-build & GPU-materialize static background once per export job.
+        // Skip expensive gradient backdrop materialization for frameless source-aspect exports without an outro.
+        NSDictionary *bgSpec = canvas[@"background"];
+        CIImage *bgImage = nil;
+        CVPixelBufferRef bgMaterializedPB = NULL;
+        if (isFrameless && isSourceAspect && !outroEnabled) {
+            bgImage = [CIImage imageWithColor:[CIColor colorWithRed:0 green:0 blue:0 alpha:1]];
+            bgImage = [bgImage imageByCroppingToRect:CGRectMake(0, 0, (double)outW, (double)outH)];
+        } else {
+            bgImage = edzet_build_background_image(bgSpec, outW, outH);
+            NSString *bgKind = [bgSpec[@"kind"] isKindOfClass:[NSString class]] ? bgSpec[@"kind"] : @"solid";
+            if (![bgKind isEqualToString:@"solid"]) {
+                bgMaterializedPB = edzet_create_metal_pixel_buffer(outW, outH);
+                if (bgMaterializedPB) {
+                    [ciContext render:bgImage
+                      toCVPixelBuffer:bgMaterializedPB
+                               bounds:CGRectMake(0, 0, (double)outW, (double)outH)
+                           colorSpace:srgbCS];
+                    bgImage = [CIImage imageWithCVPixelBuffer:bgMaterializedPB];
+                }
+            }
+        }
+        EdzetCardDecorationCache *decoCache = [[EdzetCardDecorationCache alloc] initWithCIContext:ciContext
+                                                                                       colorSpace:srgbCS
+                                                                                       maxEntries:16];
 
         int64_t contentFrames = (int64_t)llround(((double)contentOutMs / 1000.0) * (double)fps);
         if (contentFrames < 1) contentFrames = 1;
@@ -3009,22 +3022,33 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                                     cropped = [srcImg imageByCroppingToRect:CGRectMake(cropX, cropY, cropW, cropH)];
                                 }
 
-                                // Scale & position into padded inner rect in a single affine transform
+                                // Scale & position into padded inner rect in a single affine transform.
+                                // When frameless (padding=0, cornerRadius=0, shadow="none") with source aspect
+                                // (or matching frame aspect within 2px), composite edge-to-edge filling 100%
+                                // of the output frame with zero margin, zero corner clipping, and zero shadow.
                                 double scale = MIN(availW / cropW, availH / cropH);
                                 double drawW = round(cropW * scale);
                                 double drawH = round(cropH * scale);
-                                double drawX = round((outW - drawW) * 0.5);
-                                double drawY = round((outH - drawH) * 0.5);
+                                if (isFrameless && (isSourceAspect || (fabs(drawW - (double)outW) <= 2.0 && fabs(drawH - (double)outH) <= 2.0))) {
+                                    double sx = (double)outW / cropW;
+                                    double sy = (double)outH / cropH;
+                                    CGAffineTransform xform = CGAffineTransformMake(sx, 0.0, 0.0, sy, -cropX * sx, -cropY * sy);
+                                    composite = [[cropped imageByApplyingTransform:xform]
+                                        imageByCroppingToRect:CGRectMake(0, 0, (double)outW, (double)outH)];
+                                } else {
+                                    double drawX = round((outW - drawW) * 0.5);
+                                    double drawY = round((outH - drawH) * 0.5);
 
-                                double sx = drawW / cropW;
-                                double sy = drawH / cropH;
-                                CGAffineTransform xform = CGAffineTransformMake(sx, 0.0, 0.0, sy, drawX - cropX * sx, drawY - cropY * sy);
-                                CIImage *scaled = [cropped imageByApplyingTransform:xform];
+                                    double sx = drawW / cropW;
+                                    double sy = drawH / cropH;
+                                    CGAffineTransform xform = CGAffineTransformMake(sx, 0.0, 0.0, sy, drawX - cropX * sx, drawY - cropY * sy);
+                                    CIImage *scaled = [cropped imageByApplyingTransform:xform];
 
-                                composite = edzet_apply_card_decoration(
-                                    scaled, drawX, drawY, drawW, drawH,
-                                    cornerRadius, shadowStyle, outW, outH,
-                                    composite, bgImage, decoCache);
+                                    composite = edzet_apply_card_decoration(
+                                        scaled, drawX, drawY, drawW, drawH,
+                                        cornerRadius, shadowStyle, outW, outH,
+                                        composite, bgImage, decoCache);
+                                }
                             }
                         }
                     }

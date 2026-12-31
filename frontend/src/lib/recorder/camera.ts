@@ -1,6 +1,16 @@
-import type { CameraKeyframe, CanvasSpec, Rect } from './types'
+import type { AspectRatio, CameraKeyframe, CanvasSpec, Rect } from './types'
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+
+export function previewDimensions(aspect: AspectRatio, sourceWidth: number, sourceHeight: number) {
+  if (aspect === 'source') {
+    return sourceWidth > 0 && sourceHeight > 0
+      ? { width: sourceWidth, height: sourceHeight }
+      : { width: 1728, height: 1080 }
+  }
+  const width = { '16:9': 1920, '9:16': 1080, '1:1': 1080, '4:3': 1440 }[aspect]
+  return { width, height: aspect === '9:16' ? 1920 : 1080 }
+}
 
 // Match EvalCameraState in edl.go. Easing begins at the destination timestamp.
 // A switch between a crop and a pair of cards has no compatible rect to blend.

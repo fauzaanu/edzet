@@ -245,18 +245,17 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   background: var(--frame);
   font-family: var(--ui-font);
   scrollbar-color: var(--field-line) transparent;
-  block-size: 100vh;
+  block-size: 100dvh;
   display: grid;
-  /* One row: the sidebars run full height; the 44px top bar lives in the centre column. */
-  grid-template-rows: minmax(0, 1fr);
+  /* The workspace and both rails end above the activity bar. Its row collapses for clean captures. */
+  grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
 }
 
 .app:has(> .win-titlebar) {
   --win-titlebar-h: 32px;
-  block-size: 100dvh;
-  grid-template-rows: var(--win-titlebar-h) minmax(0, 1fr);
+  grid-template-rows: var(--win-titlebar-h) minmax(0, 1fr) auto;
 }
 
 .win-titlebar { -webkit-app-region: drag; app-region: drag; }

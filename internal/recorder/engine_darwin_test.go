@@ -739,3 +739,109 @@ func TestDarwinMetalCardDecorationCacheEvictionAndParity(t *testing.T) {
 		t.Fatalf("expected settled center to be BLUE quadrant, got %v", settled.CenterRGBA)
 	}
 }
+
+func TestDarwinMetalFramelessSourceAspectExportAndExtractFrame(t *testing.T) {
+	eng := NewPlatformEngine()
+	if eng == nil {
+		t.Fatal("expected non-nil darwin platform engine")
+	}
+	tmpDir := t.TempDir()
+	rawMov := filepath.Join(tmpDir, "raw_16x10.mov")
+	// 1.0s @ 30fps (30 frames) 800x500 (16:10): TL=Red, TR=Blue, BL=Green, BR=Yellow, with audio.
+	if err := testCreateSyntheticMov(rawMov, 800, 500, 30, 30, true); err != nil {
+		t.Fatalf("create synthetic mov: %v", err)
+	}
+
+	meta := TakeMeta{
+		TakeID:          "test_source_frameless",
+		DurationMediaMs: 1000,
+		Capture: CaptureMeta{
+			Width:        800,
+			Height:       500,
+			FPS:          30,
+			DesktopAudio: true,
+			Microphone:   true,
+		},
+	}
+
+	cuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	cuts.Canvas = CanvasSpec{
+		AspectRatio:     AspectSource,
+		VerticalFraming: FramingFit,
+		Background: BackgroundSpec{
+			Kind:   "solid",
+			Colors: []string{"#ffffff"}, // bright white so any margin/corner clip/shadow would stand out immediately
+		},
+		PaddingPct:     0,
+		CornerRadiusPx: 0,
+		Shadow:         ShadowNone,
+	}
+
+	noAudio := false
+	req := ExportRequest{
+		TakeID:       meta.TakeID,
+		AspectRatio:  AspectSource,
+		Resolution:   "source",
+		Format:       ExportFormatMP4,
+		Codec:        ExportCodecH264,
+		Quality:      "high",
+		FPS:          30,
+		IncludeAudio: &noAudio,
+	}
+	profile, plan, err := ResolveExportProfile(req, meta, cuts, ProbeFFmpeg())
+	if err != nil {
+		t.Fatalf("ResolveExportProfile(source): %v", err)
+	}
+	if plan.OutWidth != 800 || plan.OutHeight != 500 {
+		t.Fatalf("expected exact source dimensions 800x500, got %dx%d", plan.OutWidth, plan.OutHeight)
+	}
+	if profile.HasAudio {
+		t.Fatalf("expected HasAudio=false when IncludeAudio=false")
+	}
+
+	outMP4 := filepath.Join(tmpDir, "frameless_source.mp4")
+	res, err := eng.ExportTake(context.Background(), EngineExportRequest{
+		TakeDir:      tmpDir,
+		RawMovPath:   rawMov,
+		OutputPath:   outMP4,
+		Meta:         meta,
+		Cuts:         cuts,
+		Plan:         plan,
+		Quality:      "high",
+		Codec:        ExportCodecH264,
+		IncludeAudio: &noAudio,
+	}, nil)
+	if err != nil {
+		t.Fatalf("ExportTake frameless source failed: %v", err)
+	}
+	if res.Width != 800 || res.Height != 500 || res.Bytes <= 0 {
+		t.Fatalf("unexpected frameless export result: %+v", res)
+	}
+
+	insp, err := testInspectMP4(outMP4, 0.40)
+	if err != nil {
+		t.Fatalf("inspect frameless source mp4: %v", err)
+	}
+	if insp.Width != 800 || insp.Height != 500 {
+		t.Fatalf("expected 800x500 output, got %dx%d", insp.Width, insp.Height)
+	}
+	if insp.HasAudio {
+		t.Fatalf("expected silent video when includeAudio=false, got HasAudio=true")
+	}
+	// Top-left corner pixel (0,0) must be pure RED from the source TL quadrant —
+	// proving 100% edge-to-edge fill with ZERO white backdrop margin, ZERO corner clipping, and ZERO shadow.
+	if int(insp.CornerRGBA[0]) <= 170 || int(insp.CornerRGBA[1]) >= 80 || int(insp.CornerRGBA[2]) >= 80 {
+		t.Fatalf("expected pure RED source pixel in frameless top-left corner (zero margin/rounding/shadow), got RGBA=%v", insp.CornerRGBA)
+	}
+
+	if ProbeFFmpeg().Available {
+		framePNG := filepath.Join(tmpDir, "end_frame.png")
+		frameRes, fErr := ExtractFramePNG(context.Background(), outMP4, framePNG, 0, true)
+		if fErr != nil {
+			t.Fatalf("ExtractFramePNG(end): %v", fErr)
+		}
+		if frameRes.Width != 800 || frameRes.Height != 500 || frameRes.Bytes <= 0 {
+			t.Fatalf("unexpected ExtractFramePNG result: %+v", frameRes)
+		}
+	}
+}

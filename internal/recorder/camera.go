@@ -865,7 +865,7 @@ func normalizePaneOverride(name string) string {
 
 func isAIMarkerType(typ string) bool {
 	switch typ {
-	case "ai_start", "ai_thinking_start", "ai_thinking_end", "ai_response", "ai_end", "ai_error", "ai_cancelled":
+	case "ai_start", "ai_thinking_start", "ai_thinking_end", "ai_response", "ai_token", "ai_delta", "ai_text", "ai_end", "ai_done", "ai_error", "ai_cancelled":
 		return true
 	default:
 		return false

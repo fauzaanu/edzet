@@ -248,21 +248,24 @@ test('PanelHandle.update updates icon, tone, active, badgeText, tooltip safely a
   assert.equal(secondEntry.tone, 'default')
 })
 
-test('WorkingAgentIndicator renders empty when idle, plugin pill alone, and combined with working agents', async () => {
+test('Workspace status persists when idle and combines plugin activity with working agents', async () => {
   await h.use(manifest('demo', { revision: 5 }))
   const ui = globalThis.__demo.api.ui
 
   const props = {
     projectId: 'p1',
+    workspaceName: 'ކަނޑުފަޅު',
     projectName: () => 'Project One',
     documentName: () => 'Notes',
     onfocusagent: async () => {},
   }
 
-  // Neither agents nor visible plugin indicators -> 0 markup (0 height taken)
+  // An idle bar retains the project name and the same telemetry boundary.
   const hidden = ui.registerActivityIndicator({ id: 'rec', label: 'Recording 00:00', visible: false })
   let html = render(WorkingAgentIndicator, { props }).body
-  assert.doesNotMatch(html, /agent-space/, 'must not render .agent-space when idle')
+  assert.match(html, /<footer [^>]*data-recorder-hud="true"/)
+  assert.match(html, /<bdi [^>]*dir="auto"[^>]*>ކަނޑުފަޅު/)
+  assert.doesNotMatch(html, /plugin-activity|Working agents|Recording 00:00/)
 
   // Only plugin indicator visible
   hidden.update({
@@ -278,13 +281,13 @@ test('WorkingAgentIndicator renders empty when idle, plugin pill alone, and comb
     ],
   })
   html = render(WorkingAgentIndicator, { props }).body
-  assert.match(html, /class="agent-space/)
+  assert.match(html, /class="workspace-name/)
   assert.match(html, /class="plugin-activity[^"]*indicator-active/)
   assert.match(html, /data-tone="danger"/)
   assert.match(html, /Recording 04:57/)
   assert.match(html, />Pause</)
   assert.match(html, />Stop</)
-  assert.doesNotMatch(html, /class="agents"/, 'no agents pill when no agents run')
+  assert.doesNotMatch(html, /class="agents"/, 'no agent actions when no agents run')
 
   // Both plugin indicator and working agents visible
   presence.start('run-1', 'chat', 'claude', { projectId: 'p1', documentId: '' })
@@ -292,7 +295,8 @@ test('WorkingAgentIndicator renders empty when idle, plugin pill alone, and comb
   presence.start('run-3', 'chat', 'gemini', { projectId: 'p1', documentId: '' })
   try {
     html = render(WorkingAgentIndicator, { props }).body
-    assert.match(html, /class="activity-strip[^"]*combined/)
+    assert.doesNotMatch(html, /class="workspace-name/)
+    assert.match(html, /Working agents/)
     assert.match(html, /Recording 04:57/)
     assert.match(html, /3 agents working/)
     assert.match(html, /Focus/)
@@ -359,6 +363,12 @@ test('bundled recorder plugin syncs edzet:recorder-state transitions to both pan
       ['pause', 'Pause', 'Pause', 'default', false],
       ['stop', 'Stop', 'Square', 'danger', false],
     ])
+
+    const props = { projectId: 'p1', projectName: () => '', documentName: () => '', onfocusagent: async () => {} }
+    const bar = render(WorkingAgentIndicator, { props }).body
+    assert.equal(bar.match(/data-recorder-hud="true"/g)?.length, 1)
+    assert.match(bar, /class="plugin-activity[^"]*recorder/)
+    assert.match(bar, /Recording 04:57/)
 
     // Clicking Pause & Stop dispatches recorder commands; clicking main opens panel
     h.plugins.runActivityIndicatorAction(indicator, indicator.actions[0])

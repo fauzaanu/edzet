@@ -115,6 +115,8 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
     assert.equal(recorderStore.permissions?.needsRelaunch, false)
 
     const initialSidebar = render(RecorderSidebarPanel, { props: { onopenstudio: () => {} } }).body
+    assert.match(initialSidebar, /Hide recording bar/)
+    assert.match(initialSidebar, /menu bar or press Cmd\+Shift\+R/)
     assert.match(initialSidebar, /Allow Screen Recording/)
     assert.match(initialSidebar, /Open System Settings/)
 
@@ -139,6 +141,51 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
     )
   } finally {
     recorderStore.dispose()
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
+})
+
+test('Hide recording bar defaults off, persists, and applies per take until live state takes over', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const prevWindow = globalThis.window
+  const saved = new Map()
+  const starts = []
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  } })
+  globalThis.window = { __EDZET_RECORDER_MOCK__: {
+    GetState: async () => ({ state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }),
+    StartRecording: async opts => {
+      starts.push(opts)
+      return { takeId: 'rec_test', desktopAudio: false, microphone: false }
+    },
+    SyncClock: async () => 0,
+    PauseRecording: async () => ({ state: 'paused', takeId: 'rec_test', elapsedMs: 500, hideFloatingHud: true }),
+  } }
+  const Store = recorderStore.constructor
+  const store = new Store()
+  try {
+    assert.equal(store.preferences.hideFloatingHud, false)
+    store.setPreferences({ hideFloatingHud: true })
+    assert.equal(new Store().preferences.hideFloatingHud, true)
+    await store.syncState()
+    await store.startRecording()
+    assert.equal(starts[0].hideFloatingHud, true)
+    assert.equal(store.state.hideFloatingHud, true)
+    await store.syncState()
+    assert.equal(store.state.hideFloatingHud, undefined)
+    await store.startRecording({ hideFloatingHud: false })
+    assert.equal(starts[1].hideFloatingHud, false)
+    assert.equal(store.state.hideFloatingHud, false)
+    assert.equal(store.preferences.hideFloatingHud, true)
+    await store.pauseRecording()
+    assert.equal(store.state.hideFloatingHud, true)
+  } finally {
+    store.dispose()
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else delete globalThis.localStorage
     if (prevWindow === undefined) delete globalThis.window
     else globalThis.window = prevWindow
   }
@@ -305,6 +352,41 @@ test('recorderStore stopRecording does not hang when IngestMarkers is stalled un
     if (prevWindow === undefined) delete globalThis.window
     else globalThis.window = prevWindow
   }
+})
+
+test('Source preview uses the entire take, preserves manual crops and falls back to 16:10', async () => {
+  const { cameraCards, evaluateCamera, previewDimensions } = await server.ssrLoadModule('/src/lib/recorder/camera.ts')
+  const canvas = { aspectRatio: 'source', paddingPct: 0, cornerRadiusPx: 0, shadow: 'none' }
+  const frame = evaluateCamera([], 0)
+  for (const [width, height] of [[2560, 1600], [901, 1537], [2388, 1668]]) {
+    const size = previewDimensions('source', width, height)
+    assert.deepEqual(size, { width, height })
+    assert.deepEqual(cameraCards(canvas, frame, width, height, size.width, size.height),
+      [{ x: 0, y: 0, width, height, source: [0, 0, 1, 1] }])
+  }
+  const crop = [.1, .2, .4, .5]
+  assert.deepEqual(cameraCards(canvas, frame, 2560, 1600, 2560, 1600, crop)[0].source, crop)
+  const fallback = previewDimensions('source', 2560, 0)
+  assert.equal(fallback.width / fallback.height, 16 / 10)
+  assert.deepEqual(previewDimensions('9:16', 2560, 1600), { width: 1080, height: 1920 })
+})
+
+test('Source export matches the encoder for native, landscape, portrait and ultrawide dimensions', async () => {
+  const { exportDimensions, exportRequest } = await server.ssrLoadModule('/src/lib/recorder/export.ts')
+  for (const resolution of ['original', 'source']) {
+    assert.deepEqual(exportDimensions('source', resolution, 2560, 1600), { width: 2560, height: 1600 })
+  }
+  assert.deepEqual(exportDimensions('source', '1080p', 2560, 1600), { width: 1728, height: 1080 })
+  assert.deepEqual(exportDimensions('source', '720p', 2560, 1600), { width: 1152, height: 720 })
+  assert.deepEqual(exportDimensions('source', '720p', 1668, 2388), { width: 502, height: 720 })
+  assert.deepEqual(exportDimensions('source', '1080p', 3440, 1440), { width: 1920, height: 804 })
+  assert.deepEqual(exportDimensions('source', 'original', 901, 1537), { width: 902, height: 1538 })
+  assert.deepEqual(exportDimensions('source', '720p', 0, 0), { width: 1280, height: 720 })
+  assert.deepEqual(exportDimensions('9:16', '720p', 1920, 1200), { width: 720, height: 1280 })
+  assert.deepEqual(exportDimensions('source', '1080p', 800, 600), { width: 800, height: 600 })
+  const req = exportRequest('take', 'source', { format: 'mp4', codec: 'h264', quality: 'standard', resolution: 'source' })
+  assert.equal(req.aspectRatio, 'source')
+  assert.equal(req.resolution, 'source')
 })
 
 test('Recorder v2 eases pane crops from the destination timestamp and switches cleanly to split frames', async () => {

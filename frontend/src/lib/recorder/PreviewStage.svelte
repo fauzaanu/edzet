@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-  import { cameraCards, evaluateCamera } from './camera'
+  import { cameraCards, evaluateCamera, previewDimensions } from './camera'
   import CropBox from './CropBox.svelte'
   import OutroPreview from './OutroPreview.svelte'
   import { fitCrop } from './crop'
@@ -31,8 +31,9 @@
   const capture = $derived(take.meta.capture)
   const duration = $derived(take.meta.durationMediaMs)
   const portrait = $derived(canvas.aspectRatio === '9:16')
-  const outW = $derived(({ '16:9': 1920, '9:16': 1080, '1:1': 1080, '4:3': 1440 })[canvas.aspectRatio])
-  const outH = $derived(portrait ? 1920 : 1080)
+  const { width: outW, height: outH } = $derived(previewDimensions(canvas.aspectRatio, capture.width, capture.height))
+  const frameless = $derived(canvas.aspectRatio === 'source' && canvas.paddingPct === 0 &&
+    canvas.cornerRadiusPx === 0 && canvas.shadow === 'none')
   let width = $state(0), height = $state(0)
   const scale = $derived(Math.min(width / outW, height / outH))
   const outroMs = $derived(outroDuration(canvas.outro))
@@ -43,7 +44,8 @@
   // Keep the decoded content and camera stationary beneath the dissolve.
   const sourceTime = $derived(inOutro ? lastFrame : time)
   const camera = $derived(evaluateCamera(cuts.camera, sourceTime))
-  const srcW = $derived(capture.width || outW), srcH = $derived(capture.height || outH)
+  const hasSize = $derived(capture.width > 0 && capture.height > 0)
+  const srcW = $derived(hasSize ? capture.width : outW), srcH = $derived(hasSize ? capture.height : outH)
   const cropScale = $derived(Math.min(width/srcW,height/srcH))
   const ratio = $derived(outW/outH * srcH/srcW)
   let playing = $state(false)
@@ -191,7 +193,7 @@
 </script>
 
 <div class="stage" bind:this={stage} bind:clientWidth={width} bind:clientHeight={height}>
-  <div class="output" style:width={(cropping ? srcW * cropScale : outW * scale) + 'px'} style:height={(cropping ? srcH * cropScale : outH * scale) + 'px'} style:background={paint(canvas.background)}>
+  <div class="output" class:frameless style:width={(cropping ? srcW * cropScale : outW * scale) + 'px'} style:height={(cropping ? srcH * cropScale : outH * scale) + 'px'} style:background={paint(canvas.background)}>
     {#if take.previewUrl && !offline}
       <!-- svelte-ignore a11y_media_has_caption (local user recording) -->
       <video bind:this={video} src={take.previewUrl} playsinline preload="auto" hidden
@@ -264,6 +266,7 @@
   .stage, .output, .poster { display:grid; place-items:center; overflow:hidden }
   .stage { flex:1; min-height:120px; margin:20px 20px 0; contain:size }
   .output { position:relative; border-radius:var(--r-option) }
+  .output.frameless { border-radius:0 }
   .capture { position:absolute; overflow:hidden; container-type:inline-size; background:var(--shade) }
   canvas, .poster { display:block; width:100%; height:100% }
   .poster { display:grid; color:var(--ink); background:linear-gradient(120deg,var(--paper),var(--active-project)); font:2.2cqw system-ui }

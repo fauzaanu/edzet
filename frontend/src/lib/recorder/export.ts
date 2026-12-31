@@ -1,4 +1,5 @@
-import type { ExportFormat, ExportRequest } from './types'
+import { previewDimensions } from './camera'
+import type { AspectRatio, ExportFormat, ExportRequest } from './types'
 
 export const formats = [
   { id: 'mp4', label: 'MP4' }, { id: 'webm', label: 'WebM' },
@@ -17,6 +18,22 @@ export function defaultRate(format: ExportFormat, quality: Quality, source: numb
   if (format === 'gif') return 15
   if (format === 'webm' || format === 'webp' || quality === 'tiny') return 30
   return source >= 60 ? 60 : source === 24 ? 24 : 30
+}
+
+// Mirror OutputDimensionsForSource, including the encoder's fallback for missing capture metadata.
+export function exportDimensions(aspect: AspectRatio, resolution: ExportRequest['resolution'],
+  sourceWidth: number, sourceHeight: number) {
+  const { width, height } = aspect === 'source' && !(sourceWidth > 0 && sourceHeight > 0)
+    ? { width: 1920, height: 1080 }
+    : previewDimensions(aspect, sourceWidth, sourceHeight)
+  let scale = 1
+  if (resolution === '720p') {
+    scale = Math.min(1, 720 / (aspect === 'source' ? height : Math.min(width, height)))
+  } else if (aspect === 'source' && resolution === '1080p') {
+    scale = Math.min(1, 1920 / width, 1080 / height)
+  }
+  const even = (pixels: number) => Math.max(2, Math.round(pixels * scale / 2) * 2)
+  return { width: even(width), height: even(height) }
 }
 
 export function exportRequest(takeId: string, aspectRatio: ExportRequest['aspectRatio'], settings: {

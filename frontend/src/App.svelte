@@ -253,7 +253,7 @@
     ((item.id !== 'outline' && item.id !== 'citations') || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab)),
   ))
   let windowWidth = $state(window.innerWidth)
-  let windowHeight = $state(window.innerHeight)
+  let workspaceHeight = $state(0)
   const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
   const browserInHost = $derived(
     layout.edgeZoneOf('browser') !== null ||
@@ -502,6 +502,8 @@
   }
 
   const recorderEnabled = $derived(recorderFeature.enabled)
+  const hideActivityBar = $derived(recorderStore.state.hideFloatingHud &&
+    (recorderStore.state.state === 'recording' || recorderStore.state.state === 'paused'))
   $effect(() => {
     if (!recorderEnabled) return
     untrack(() => void recorderStore.init())
@@ -3149,7 +3151,7 @@
   {/if}
 {/snippet}
 
-<svelte:window onfocus={() => { if (recorderEnabled) void recorderStore.syncState() }} bind:innerWidth={windowWidth} bind:innerHeight={windowHeight} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
+<svelte:window onfocus={() => { if (recorderEnabled) void recorderStore.syncState() }} bind:innerWidth={windowWidth} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
   if (contextMenu.current && !(event.target instanceof Element && event.target.closest('.context-menu'))) {
     contextMenu.close(false)
   }
@@ -3173,6 +3175,7 @@
     class="workspace-region"
     role="presentation"
     bind:this={workspaceRegionEl}
+    bind:clientHeight={workspaceHeight}
     ondragover={dragOver}
     ondrop={dropPanel}
     ondragleave={event => {
@@ -3207,6 +3210,13 @@
     {/if}
     <canvas class="panel-chrome" width="768" height="88" hidden aria-hidden="true" use:chromeShader></canvas>
   </div>
+
+  {#if !hideActivityBar}
+    <WorkingAgentIndicator projectId={studio.projectId} workspaceName={studio.folder?.name || studio.project?.name}
+      projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
+      documentName={id => studio.documents.find(doc => doc.id === id)?.title}
+      onfocusagent={focusAgent} />
+  {/if}
 
   {#snippet shell(workspaceTools: Snippet, toolDock: Snippet<[boolean?, (PanelId | 'tools')?]>, heading: Snippet)}
     <nav class="left-rail" aria-label="Left sidebar">
@@ -3255,7 +3265,7 @@
             {@render toolDock()}
             <div class="canvas-column" data-recorder-zone="workspace">
               {#if visibleTopPanels.length > 0}
-                <EdgePanelHost
+                <EdgePanelHost {workspaceHeight}
                   edge="top"
                   panels={visibleTopPanels}
                   ratios={visibleTopRatios}
@@ -3269,7 +3279,7 @@
                   ondragstart={(id, event) => startEdgeDrag('top', id, event)}
                   ondragend={endDrag}
                   onheightresize={(nextHeight, persist) => {
-                    layout.setEdgeHeight('top', nextHeight, windowHeight - winTitleBarHeight, persist)
+                    layout.setEdgeHeight('top', nextHeight, workspaceHeight, persist)
                     if (browserFeature.enabled) browserStore.requestBoundsSync()
                   }}
                   onheightreset={() => {
@@ -3610,7 +3620,7 @@
                 {/if}
               </div>
               {#if visibleBottomPanels.length > 0}
-                <EdgePanelHost
+                <EdgePanelHost {workspaceHeight}
                   edge="bottom"
                   panels={visibleBottomPanels}
                   ratios={visibleBottomRatios}
@@ -3624,7 +3634,7 @@
                   ondragstart={(id, event) => startEdgeDrag('bottom', id, event)}
                   ondragend={endDrag}
                   onheightresize={(nextHeight, persist) => {
-                    layout.setEdgeHeight('bottom', nextHeight, windowHeight - winTitleBarHeight, persist)
+                    layout.setEdgeHeight('bottom', nextHeight, workspaceHeight, persist)
                     if (browserFeature.enabled) browserStore.requestBoundsSync()
                   }}
                   onheightreset={() => {
@@ -3842,11 +3852,6 @@
       {/each}
     </nav>
   {/snippet}
-
-  <WorkingAgentIndicator projectId={studio.projectId}
-    projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
-    documentName={id => studio.documents.find(doc => doc.id === id)?.title}
-    onfocusagent={focusAgent} />
 
   {#snippet projectFiles()}
     <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => {

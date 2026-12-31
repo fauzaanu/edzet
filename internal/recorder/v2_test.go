@@ -1448,3 +1448,218 @@ func TestAutoTrimTwoDistinctTakesDynamicCategories(t *testing.T) {
 		t.Fatalf("expected ai typing HasChatScope=true HasWorkScope=false, got %+v", aiDetail.Categories[0])
 	}
 }
+
+func TestSourceAspectDimensionsAndResolutionCaps(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		aspect     string
+		resolution string
+		srcW, srcH int
+		wantW      int
+		wantH      int
+	}{
+		{"retina 16:10 source", AspectSource, "source", 2880, 1800, 2880, 1800},
+		{"retina 16:10 original", AspectSource, "original", 2880, 1800, 2880, 1800},
+		{"retina 16:10 1080p", AspectSource, "1080p", 2880, 1800, 1728, 1080},
+		{"retina 16:10 720p", AspectSource, "720p", 2880, 1800, 1152, 720},
+		{"ultrawide 1080p width cap", AspectSource, "1080p", 3440, 1440, 1920, 804},
+		{"ultrawide 720p height cap", AspectSource, "720p", 3440, 1440, 1720, 720},
+		{"small window no upscale 1080p", AspectSource, "1080p", 1280, 800, 1280, 800},
+		{"small window no upscale 720p", AspectSource, "720p", 1024, 640, 1024, 640},
+		{"odd source dims rounded even", AspectSource, "source", 1441, 901, 1442, 902},
+		{"fallback when src unknown", AspectSource, "source", 0, 0, 1920, 1080},
+		{"standard 16:9 with source res", Aspect16x9, "source", 2880, 1800, 1920, 1080},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, h, err := OutputDimensionsForSource(tc.aspect, tc.resolution, tc.srcW, tc.srcH)
+			if err != nil {
+				t.Fatalf("OutputDimensionsForSource(%q, %q, %d, %d): %v", tc.aspect, tc.resolution, tc.srcW, tc.srcH, err)
+			}
+			if w != tc.wantW || h != tc.wantH {
+				t.Fatalf("got %dx%d, want %dx%d", w, h, tc.wantW, tc.wantH)
+			}
+			if w%2 != 0 || h%2 != 0 {
+				t.Fatalf("expected even dimensions, got %dx%d", w, h)
+			}
+		})
+	}
+
+	// Verify ValidateAndNormalizeCuts and CompileEDL accept AspectSource with frameless canvas.
+	meta := TakeMeta{
+		TakeID:          "rec_source_edl",
+		DurationMediaMs: 4000,
+		Capture:         CaptureMeta{Width: 2880, Height: 1800, FPS: 60},
+	}
+	cuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	cuts.Canvas.AspectRatio = AspectSource
+	cuts.Canvas.PaddingPct = 0
+	cuts.Canvas.CornerRadiusPx = 0
+	cuts.Canvas.Shadow = ShadowNone
+
+	plan, err := CompileEDL(cuts, meta, "", 0)
+	if err != nil {
+		t.Fatalf("CompileEDL(source): %v", err)
+	}
+	if plan.OutWidth != 2880 || plan.OutHeight != 1800 {
+		t.Fatalf("CompileEDL(source) = %dx%d, want 2880x1800", plan.OutWidth, plan.OutHeight)
+	}
+	profile, plan720, err := ResolveExportProfile(ExportRequest{
+		TakeID:      meta.TakeID,
+		AspectRatio: AspectSource,
+		Resolution:  "720p",
+		Format:      ExportFormatMP4,
+		Codec:       ExportCodecH264,
+		Quality:     "balanced",
+	}, meta, cuts, FFmpegInfo{})
+	if err != nil {
+		t.Fatalf("ResolveExportProfile(source, 720p): %v", err)
+	}
+	if profile.OutWidth != 1152 || profile.OutHeight != 720 || plan720.OutWidth != 1152 || plan720.OutHeight != 720 {
+		t.Fatalf("ResolveExportProfile(source, 720p) = %dx%d / %dx%d, want 1152x720", profile.OutWidth, profile.OutHeight, plan720.OutWidth, plan720.OutHeight)
+	}
+}
+
+func TestHideFloatingHUDStateLifecycle(t *testing.T) {
+	t.Parallel()
+	mgr := NewManager(t.TempDir(), &mockEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	if _, err := mgr.StartRecording(context.Background(), StartOptions{
+		Title:           "Clean Demo",
+		FPS:             60,
+		HideFloatingHUD: true,
+	}); err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if st := mgr.State(); !st.HideFloatingHUD || st.State != StateRecording {
+		t.Fatalf("expected HideFloatingHUD=true while recording, got %+v", st)
+	}
+	if st, err := mgr.PauseRecording(); err != nil || !st.HideFloatingHUD {
+		t.Fatalf("expected HideFloatingHUD=true while paused, got (%+v, %v)", st, err)
+	}
+	if _, err := mgr.StopRecording(); err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+	if st := mgr.State(); st.HideFloatingHUD || st.State != StateIdle {
+		t.Fatalf("expected HideFloatingHUD=false after StopRecording, got %+v", st)
+	}
+
+	// CancelRecording also resets HideFloatingHUD to false.
+	if _, err := mgr.StartRecording(context.Background(), StartOptions{
+		Title:           "Cancelled Clean Demo",
+		HideFloatingHUD: true,
+	}); err != nil {
+		t.Fatalf("StartRecording 2: %v", err)
+	}
+	if err := mgr.CancelRecording(); err != nil {
+		t.Fatalf("CancelRecording: %v", err)
+	}
+	if st := mgr.State(); st.HideFloatingHUD || st.State != StateIdle {
+		t.Fatalf("expected HideFloatingHUD=false after CancelRecording, got %+v", st)
+	}
+}
+
+func TestAutoTrimRealisticFullChatTurnTimeline(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_chat_turn_full",
+		DurationMediaMs: 20000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+
+	// Realistic live AI Chat turn:
+	// - 500..3000ms: user types prompt in chat
+	// - 3200..6200ms: silent AI thinking #1 (closed implicitly by tool_start — no ai_thinking_end!)
+	// - 6200..8200ms: AI workspace tool edit (tool_start -> tool_end)
+	// - 8300..10800ms: silent AI thinking #2 (closed cleanly by first live ai_response token!)
+	// - 10800..13500ms: visible streaming response tokens (ai_response -> ai_token -> ai_done) -> MUST STAY KEPT AT 1x!
+	// - 13500..20000ms: long idle tail -> MUST BE CUT!
+	markers := []Marker{
+		{Seq: 1, TMs: 500, Type: "typing_start", Zone: "chat", Pane: "composer"},
+		{Seq: 2, TMs: 3000, Type: "typing_end", Zone: "chat", Pane: "composer"},
+		{Seq: 3, TMs: 3100, Type: "ai_start", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 4, TMs: 3200, Type: "ai_thinking_start", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 5, TMs: 6200, Type: "tool_start", Zone: "workspace", RunID: "run_chat_1", Tool: "edzet_edit_document"},
+		{Seq: 6, TMs: 8200, Type: "tool_end", Zone: "workspace", RunID: "run_chat_1", Tool: "edzet_edit_document"},
+		{Seq: 7, TMs: 8300, Type: "ai_thinking_start", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 8, TMs: 10800, Type: "ai_response", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 9, TMs: 11500, Type: "ai_token", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 10, TMs: 12200, Type: "ai_token", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 11, TMs: 13000, Type: "ai_token", Zone: "chat", RunID: "run_chat_1"},
+		{Seq: 12, TMs: 13500, Type: "ai_done", Zone: "chat", RunID: "run_chat_1"},
+	}
+
+	cats := AnalyzeCategories(meta, markers, nil, AutoTrimOptions{})
+	catTotal := map[string]int64{}
+	var sumMs int64
+	for _, c := range cats {
+		catTotal[c.ID] = c.TotalMs
+		sumMs += c.TotalMs
+	}
+	if sumMs != meta.DurationMediaMs {
+		t.Fatalf("categories sum=%d != duration=%d (%+v)", sumMs, meta.DurationMediaMs, cats)
+	}
+	// Thinking should equal exactly (6200-3200) + (10800-8300) = 5500ms — never leaking into tool or response!
+	if catTotal[CategoryAIThinking] != 5500 {
+		t.Fatalf("expected ai_thinking=5500ms, got %dms (cats=%+v)", catTotal[CategoryAIThinking], cats)
+	}
+	if catTotal[CategoryAgentTools] != 2000 {
+		t.Fatalf("expected agent_tools=2000ms, got %dms (cats=%+v)", catTotal[CategoryAgentTools], cats)
+	}
+	if catTotal[CategoryTyping] != 2500 {
+		t.Fatalf("expected typing=2500ms, got %dms (cats=%+v)", catTotal[CategoryTyping], cats)
+	}
+	if catTotal[CategoryIdle] < 5000 {
+		t.Fatalf("expected idle tail >= 5000ms, got %dms (cats=%+v)", catTotal[CategoryIdle], cats)
+	}
+
+	trimmed := AutoTrim(meta, markers, DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs), AutoTrimOptions{Preset: "balanced"})
+	var spedThinkingCount int
+	var keptStreamingResponse bool
+	var cutIdleTail bool
+	for _, seg := range trimmed.Segments {
+		if seg.Reason == CategoryAIThinking && seg.Action == ActionSpeed && seg.Speed >= 5.0 {
+			spedThinkingCount++
+		}
+		// Streaming response window 10800..13500 must remain ActionKeep at 1.0x!
+		if seg.SrcStartMs <= 10800 && seg.SrcEndMs >= 13500 {
+			if seg.Action != ActionKeep || seg.Speed != 1.0 {
+				t.Fatalf("streaming response window [10800..13500] was swallowed or over-sped: %+v", seg)
+			}
+			keptStreamingResponse = true
+		}
+		if seg.Reason == CategoryIdle && seg.Action == ActionCut && seg.SrcStartMs >= 13500 {
+			cutIdleTail = true
+		}
+	}
+	if spedThinkingCount != 2 {
+		t.Fatalf("expected 2 sped-up ai_thinking segments, got %d (%+v)", spedThinkingCount, trimmed.Segments)
+	}
+	if !keptStreamingResponse {
+		t.Fatalf("expected streaming response [10800..13500] kept at 1x, got %+v", trimmed.Segments)
+	}
+	if !cutIdleTail {
+		t.Fatalf("expected idle tail cut, got %+v", trimmed.Segments)
+	}
+
+	// Verify ai_thinking_start also closes cleanly on point tool_call or bare done without ai_thinking_end.
+	leakCheckMarkers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "ai_thinking_start", Zone: "chat", RunID: "r2"},
+		{Seq: 2, TMs: 3000, Type: "tool_call", Zone: "workspace", RunID: "r2", Tool: "edzet_read_document"},
+		{Seq: 3, TMs: 5000, Type: "ai_thinking_start", Zone: "chat", RunID: "r2"},
+		{Seq: 4, TMs: 7000, Type: "done", Zone: "chat", RunID: "r2"},
+	}
+	leakCats := AnalyzeCategories(TakeMeta{TakeID: "rec_leak", DurationMediaMs: 15000}, leakCheckMarkers, nil, AutoTrimOptions{})
+	var leakThinkingMs int64
+	for _, c := range leakCats {
+		if c.ID == CategoryAIThinking {
+			leakThinkingMs = c.TotalMs
+		}
+	}
+	if leakThinkingMs != 4000 {
+		t.Fatalf("expected ai_thinking=4000ms (closed by tool_call and done without leaking), got %dms (%+v)", leakThinkingMs, leakCats)
+	}
+}

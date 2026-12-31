@@ -44,10 +44,11 @@ const (
 	CategoryActivity      = "activity"
 
 	// AspectRatio values.
-	Aspect16x9 = "16:9"
-	Aspect9x16 = "9:16"
-	Aspect1x1  = "1:1"
-	Aspect4x3  = "4:3"
+	Aspect16x9   = "16:9"
+	Aspect9x16   = "9:16"
+	Aspect1x1    = "1:1"
+	Aspect4x3    = "4:3"
+	AspectSource = "source"
 
 	// VerticalFraming values.
 	FramingAutoFollow   = "auto-follow"
@@ -96,6 +97,7 @@ const (
 	MaxOutroDurationMs     int64 = 4000
 
 	// Export status values.
+	ExportStatusQueued    = "queued"
 	ExportStatusRunning   = "running"
 	ExportStatusDone      = "done"
 	ExportStatusFailed    = "failed"
@@ -157,6 +159,7 @@ type StartOptions struct {
 	DesktopAudio      bool   `json:"desktopAudio"`                // capture Edzet/desktop audio
 	DesktopAudioScope string `json:"desktopAudioScope,omitempty"` // "edzet" | "all" (default "edzet")
 	Microphone        bool   `json:"microphone"`                  // capture microphone as separate track
+	HideFloatingHUD   bool   `json:"hideFloatingHud,omitempty"`   // hide in-window floating recording pill
 }
 
 // RecorderState is the live recording state broadcast over desktop events and RPC.
@@ -168,6 +171,7 @@ type RecorderState struct {
 	DesktopAudio      bool   `json:"desktopAudio"`
 	DesktopAudioScope string `json:"desktopAudioScope,omitempty"`
 	Microphone        bool   `json:"microphone"`
+	HideFloatingHUD   bool   `json:"hideFloatingHud,omitempty"`
 	Warning           string `json:"warning,omitempty"`
 }
 
@@ -344,6 +348,9 @@ type OutroSpec struct {
 	Subtitle   string `json:"subtitle,omitempty"`   // default "edzet.com" (empty string hides subtitle)
 }
 
+// EndCardSpec is an alias for OutroSpec used by Recorder Studio v2 & MCP APIs.
+type EndCardSpec = OutroSpec
+
 // DefaultOutroSpec returns a ready-to-enable default OutroSpec.
 func DefaultOutroSpec() OutroSpec {
 	return OutroSpec{
@@ -358,7 +365,7 @@ func DefaultOutroSpec() OutroSpec {
 
 // CanvasSpec configures output framing, background, padding, rounded corners, and shadow.
 type CanvasSpec struct {
-	AspectRatio         string         `json:"aspectRatio"`               // "16:9" | "9:16" | "1:1" | "4:3"
+	AspectRatio         string         `json:"aspectRatio"`               // "16:9" | "9:16" | "1:1" | "4:3" | "source"
 	VerticalFraming     string         `json:"verticalFraming,omitempty"` // "auto-follow" | "fit" | "pane-director" | "split-stack"
 	Background          BackgroundSpec `json:"background"`
 	PaddingPct          float64        `json:"paddingPct"`
@@ -513,21 +520,33 @@ type AutoTrimOptions struct {
 	Unfocused        *AutoTrimRule           `json:"unfocused,omitempty"`
 	Categories       map[string]AutoTrimRule `json:"categories,omitempty"`
 	UseVisualStatic  *bool                   `json:"useVisualStatic,omitempty"`
+	StaticMinMs      int64                   `json:"staticMinMs,omitempty"`
 }
 
 // ExportRequest asks the recorder to render a take to a media file.
 type ExportRequest struct {
-	TakeID       string  `json:"takeId"`
-	OutputPath   string  `json:"outputPath,omitempty"`
-	AspectRatio  string  `json:"aspectRatio,omitempty"`  // optional override of cuts.canvas.aspectRatio
-	Format       string  `json:"format,omitempty"`       // "mp4" | "webm" | "gif" | "webp" (default "mp4")
-	Codec        string  `json:"codec,omitempty"`        // "h264" | "hevc" | "vp9" | "gif" | "webp" (default "h264")
-	Quality      string  `json:"quality,omitempty"`      // "tiny" | "balanced" | "standard" | "high" | "custom" | "target_size"
-	CRF          int     `json:"crf,omitempty"`          // 14..36 when quality == "custom"
-	TargetSizeMB float64 `json:"targetSizeMb,omitempty"` // when quality == "target_size"
-	Resolution   string  `json:"resolution,omitempty"`   // "original" | "1080p" | "720p"
-	Encoder      string  `json:"encoder,omitempty"`      // "auto" | "ffmpeg" | "videotoolbox"
-	FPS          int     `json:"fps,omitempty"`          // 10..60 (default: source fps, capped at 60)
+	TakeID       string       `json:"takeId"`
+	OutputPath   string       `json:"outputPath,omitempty"`
+	AspectRatio  string       `json:"aspectRatio,omitempty"`  // optional override of cuts.canvas.aspectRatio ("16:9"|"9:16"|"1:1"|"4:3"|"source")
+	Format       string       `json:"format,omitempty"`       // "mp4" | "webm" | "gif" | "webp" (default "mp4")
+	Codec        string       `json:"codec,omitempty"`        // "h264" | "hevc" | "vp9" | "gif" | "webp" (default "h264")
+	Quality      string       `json:"quality,omitempty"`      // "tiny" | "balanced" | "standard" | "high" | "custom" | "target_size"
+	CRF          int          `json:"crf,omitempty"`          // 14..36 when quality == "custom"
+	TargetSizeMB float64      `json:"targetSizeMb,omitempty"` // when quality == "target_size"
+	Resolution   string       `json:"resolution,omitempty"`   // "original" | "source" | "1080p" | "720p"
+	Encoder      string       `json:"encoder,omitempty"`      // "auto" | "ffmpeg" | "videotoolbox"
+	FPS          int          `json:"fps,omitempty"`          // 10..60 (default: source fps, capped at 60)
+	EndCard      *EndCardSpec `json:"endCard,omitempty"`      // optional per-export end card override
+	IncludeAudio *bool        `json:"includeAudio,omitempty"` // nil/true includes audio tracks; false strips audio
+}
+
+// FrameExtractResult holds metadata for a PNG frame extracted from a take or exported video.
+type FrameExtractResult struct {
+	OutputPath string `json:"outputPath"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	Bytes      int64  `json:"bytes"`
+	AtMs       int64  `json:"atMs"`
 }
 
 // ExportEstimate predicts output dimensions, bitrates, and calibrated file size.
@@ -645,6 +664,7 @@ type EngineExportRequest struct {
 	Quality         string
 	Codec           string // "h264" | "hevc"
 	TargetVideoKbps int
+	IncludeAudio    *bool
 }
 
 // EngineExportResult holds final exported MP4 metrics.

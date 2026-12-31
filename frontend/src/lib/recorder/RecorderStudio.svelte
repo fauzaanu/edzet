@@ -280,7 +280,10 @@
           <section>
             <strong>Frame &amp; Aspect</strong>
             <SegmentedControl label="Aspect ratio" value={canvas.aspectRatio} onchange={framing}
-              options={(['16:9','9:16','1:1','4:3'] as const).map(id => ({ id, label:id }))}/>
+              options={[
+                { id:'16:9', label:'16:9' }, { id:'9:16', label:'9:16' }, { id:'1:1', label:'1:1' },
+                { id:'4:3', label:'4:3' }, { id:'source', label:'Source', title:'Match the recorded window' },
+              ]}/>
             <VerticalFraming {canvas} frames={draft.camera} {time} {selected} {editCrop} bind:showFocus update={updateCanvas} regenerate={camera}/>
           </section>
           <section>
@@ -385,6 +388,8 @@
   strong { font-size:var(--fs-13); overflow-wrap:anywhere }
   section :global(.ui-choices) { inline-size:100%; flex-wrap:nowrap }
   section :global(.ui-choices button) { padding-inline:4px; font-size:var(--fs-12) }
+  section :global(.ui-choices[aria-label="Aspect ratio"]) { gap:2px }
+  section :global(.ui-choices[aria-label="Aspect ratio"] button) { padding-inline:2px; white-space:nowrap }
   .choices { gap:2px; background:var(--pill); border-radius:var(--r-control); padding:2px }
   .choices :global(button) { flex:1; min-width:0; min-height:26px; padding:2px 4px; font-size:var(--fs-12); background:transparent; text-transform:capitalize }
   .choices :global(button[aria-pressed=true]) { background:var(--surface); color:var(--accent); }

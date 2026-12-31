@@ -9,10 +9,12 @@ import (
 
 const defaultCrossfadeMs int64 = 25
 
-// OutputDimensions maps a supported aspect ratio string to pixel dimensions.
+// OutputDimensions maps a supported aspect ratio string to default pixel dimensions.
+// For AspectSource without source dimensions, it falls back to 1920x1080; use
+// OutputDimensionsForSource when the captured video dimensions are known.
 func OutputDimensions(aspectRatio string) (width, height int, err error) {
 	switch aspectRatio {
-	case Aspect16x9:
+	case Aspect16x9, AspectSource:
 		return 1920, 1080, nil
 	case Aspect9x16:
 		return 1080, 1920, nil
@@ -25,14 +27,54 @@ func OutputDimensions(aspectRatio string) (width, height int, err error) {
 	}
 }
 
-// OutputDimensionsForResolution scales OutputDimensions for "original", "1080p", or "720p".
+func roundEvenDim(v float64) int {
+	n := int(math.Round(v/2.0)) * 2
+	if n < 2 {
+		return 2
+	}
+	return n
+}
+
+// OutputDimensionsForResolution scales OutputDimensions for "original", "source", "1080p", or "720p".
 func OutputDimensionsForResolution(aspectRatio, resolution string) (width, height int, err error) {
+	return OutputDimensionsForSource(aspectRatio, resolution, 0, 0)
+}
+
+// OutputDimensionsForSource computes exact even output pixel dimensions for
+// aspectRatio and resolution ("original"|"source"|"1080p"|"720p"), preserving
+// the captured source video's exact aspect ratio when aspectRatio == AspectSource.
+func OutputDimensionsForSource(aspectRatio, resolution string, srcW, srcH int) (width, height int, err error) {
+	if aspectRatio == AspectSource {
+		bw, bh := srcW, srcH
+		if bw <= 0 || bh <= 0 {
+			bw, bh = 1920, 1080
+		}
+		switch resolution {
+		case "", "original", "source":
+			return roundEvenDim(float64(bw)), roundEvenDim(float64(bh)), nil
+		case "1080p":
+			if bw <= 1920 && bh <= 1080 {
+				return roundEvenDim(float64(bw)), roundEvenDim(float64(bh)), nil
+			}
+			scale := math.Min(1920.0/float64(bw), 1080.0/float64(bh))
+			return roundEvenDim(float64(bw) * scale), roundEvenDim(float64(bh) * scale), nil
+		case "720p":
+			if bh <= 720 {
+				return roundEvenDim(float64(bw)), roundEvenDim(float64(bh)), nil
+			}
+			scale := 720.0 / float64(bh)
+			return roundEvenDim(float64(bw) * scale), roundEvenDim(float64(bh) * scale), nil
+		default:
+			return 0, 0, fmt.Errorf("unsupported resolution %q", resolution)
+		}
+	}
+
 	w, h, err := OutputDimensions(aspectRatio)
 	if err != nil {
 		return 0, 0, err
 	}
 	switch resolution {
-	case "", "original", "1080p":
+	case "", "original", "source", "1080p":
 		return w, h, nil
 	case "720p":
 		shortSide := w
@@ -43,15 +85,7 @@ func OutputDimensionsForResolution(aspectRatio, resolution string) (width, heigh
 			return w, h, nil
 		}
 		scale := 720.0 / float64(shortSide)
-		nw := int(math.Round(float64(w)*scale/2.0)) * 2
-		nh := int(math.Round(float64(h)*scale/2.0)) * 2
-		if nw < 2 {
-			nw = 2
-		}
-		if nh < 2 {
-			nh = 2
-		}
-		return nw, nh, nil
+		return roundEvenDim(float64(w) * scale), roundEvenDim(float64(h) * scale), nil
 	default:
 		return 0, 0, fmt.Errorf("unsupported resolution %q", resolution)
 	}
@@ -285,7 +319,7 @@ func CompileEDLWithMarkers(cuts CutsSpec, meta TakeMeta, markers []Marker, overr
 	if overrideAspect != "" {
 		aspect = overrideAspect
 	}
-	outW, outH, err := OutputDimensions(aspect)
+	outW, outH, err := OutputDimensionsForSource(aspect, "original", meta.Capture.Width, meta.Capture.Height)
 	if err != nil {
 		return CompiledEDL{}, err
 	}

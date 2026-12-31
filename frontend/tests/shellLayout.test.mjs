@@ -13,8 +13,10 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 test('The contextual rail stays vertical and both edge rails remain available', () => {
   const app = read('../src/App.svelte')
   const css = read('../src/app.css')
-  // One grid row for the whole window: no 44px row across the sidebars.
-  assert.match(css, /\.app \{[^]*?grid-template-rows: minmax\(0, 1fr\);/)
+  // The optional caption and status rows sit outside the workspace and both rails.
+  assert.match(css, /\.app \{[^]*?grid-template-rows: minmax\(0, 1fr\) auto;/)
+  assert.match(css, /grid-template-rows: var\(--win-titlebar-h\) minmax\(0, 1fr\) auto;/)
+  assert.match(app, /<\/div>\s*\{#if !hideActivityBar\}\s*<WorkingAgentIndicator/)
   assert.doesNotMatch(css, /grid-template-rows: (?:44px|var\(--h-workspace-header\)) minmax\(0, 1fr\)/)
   assert.match(css, /--h-workspace-header: 44px;/)
   assert.match(css, /\.rail-header \{[^}]*block-size: var\(--h-workspace-header\);/)

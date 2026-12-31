@@ -6,7 +6,7 @@
   import { recorderStore as store } from './store.svelte'
   import { recorderRpc } from './rpc'
   import { clock } from './PreviewStage.svelte'
-  import { defaultRate, exportRequest, fileSize, formats, modes, savings, type Quality } from './export'
+  import { defaultRate, exportDimensions, exportRequest, fileSize, formats, modes, savings, type Quality } from './export'
   import type { CanvasSpec, ExportEstimate, ExportFormat, ExportRequest, TakeMeta } from './types'
 
   let { meta, aspect, onclose, outroMs = 0 }: { meta: TakeMeta; outroMs?:number; aspect: CanvasSpec['aspectRatio']; onclose: () => void } = $props()
@@ -15,7 +15,8 @@
   let format = $state<ExportFormat>('mp4')
   let codec = $state<'h264' | 'hevc'>('h264')
   let quality = $state<Quality>('standard')
-  let resolution = $state<NonNullable<ExportRequest['resolution']>>('original')
+  const nativeResolution = $derived(aspect === 'source' ? 'source' : 'original')
+  let resolution = $state<NonNullable<ExportRequest['resolution']>>(untrack(() => nativeResolution))
   let fps = $state(untrack(() => defaultRate('mp4', 'standard', meta.capture.fps)))
   let crf = $state(23), target = $state(25)
   let estimate = $state<ExportEstimate>()
@@ -30,6 +31,11 @@
   const displayedCrf = $derived(quality === 'tiny' ? 30 : quality === 'high' ? 18 : quality === 'custom' ? crf : 23)
   const valid = $derived(quality !== 'target_size' || (Number.isFinite(target) && target >= .5))
   const request = $derived(exportRequest(meta.takeId, aspect, { format, codec, quality, resolution, fps, crf, target }))
+  const resolutions = $derived(([nativeResolution, '1080p', '720p'] as const).map(id => {
+    const { width, height } = exportDimensions(aspect, id, meta.capture.width, meta.capture.height)
+    const label = id === 'source' ? 'Source' : id === 'original' ? 'Original' : id
+    return { id, label, title: width + ' × ' + height + ' px' }
+  }))
   const options = $derived(formats.map(item => ({
     ...item, disabled: item.id !== 'mp4' && (!ffmpeg || !!caps?.exportFormats && !caps.exportFormats.includes(item.id)),
   })))
@@ -135,7 +141,7 @@
       </div>
       <div class="field">Resolution
         <SegmentedControl label="Resolution" value={resolution} onchange={v => resolution = v}
-          options={[{ id:'original', label:'Original' }, { id:'1080p', label:'1080p' }, { id:'720p', label:'720p' }]}/>
+          options={resolutions}/>
       </div>
       <div class="field">Frame rate
         <SegmentedControl label="Frame rate" options={['60','30','24','15'].map(id => ({ id, label:id + ' fps', disabled:animated && id === '60' }))}

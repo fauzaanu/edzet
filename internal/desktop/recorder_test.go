@@ -856,3 +856,71 @@ func TestRecorderServiceStartRecordingPermissionErrorIsHumanReadable(t *testing.
 		t.Fatalf("expected sanitized *model.Error without raw path, got %v", err3)
 	}
 }
+
+func TestRecorderServiceHideFloatingHUDAndAIRunMarkers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+	mgr := recorder.NewManager(dir, &stubRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	var states []recorder.RecorderState
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, func(st recorder.RecorderState) {
+		states = append(states, st)
+	})
+
+	if _, err := svc.StartRecording(ctx, recorder.StartOptions{
+		Title:           "Frameless Demo",
+		HideFloatingHUD: true,
+	}); err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if st, err := svc.GetState(ctx); err != nil || !st.HideFloatingHUD {
+		t.Fatalf("expected HideFloatingHUD=true while recording, got (%+v, %v)", st, err)
+	}
+
+	// Simulate a live AI chat turn with streaming thinking, tool call, commentary reset, streaming text, and terminal status.
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "status", Status: "running", RunID: "turn_1"})
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "thinking", Text: "Step 1", RunID: "turn_1"})
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "thinking", Text: "Step 2", RunID: "turn_1"}) // deduplicated
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "mcp", ToolName: "edzet_edit_document", Status: "Running", RunID: "turn_1"})
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "thinking", Text: "Summarizing", RunID: "turn_1"})
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "response", Text: "", RunID: "turn_1"}) // commentary reset, ignored
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "response", Text: "Done!", RunID: "turn_1"})
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "response", Text: "Done! Here is the file.", RunID: "turn_1"}) // deduplicated
+	TapRecorderAIRunMarker(mgr, ai.Event{Kind: "status", Status: "done", RunID: "turn_1"})
+
+	detail, err := svc.StopRecording(ctx)
+	if err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+	if st, err := svc.GetState(ctx); err != nil || st.HideFloatingHUD {
+		t.Fatalf("expected HideFloatingHUD=false after stop, got (%+v, %v)", st, err)
+	}
+	if len(states) == 0 || !states[0].HideFloatingHUD {
+		t.Fatalf("expected initial onStateChange to report HideFloatingHUD=true, got %+v", states)
+	}
+
+	wantTypes := []string{
+		"ai_start",
+		"ai_thinking_start",
+		"ai_thinking_end",
+		"ai_thinking_start",
+		"ai_response",
+		"ai_done",
+	}
+	gotTypes := make([]string, 0, len(detail.Markers))
+	for _, m := range detail.Markers {
+		gotTypes = append(gotTypes, m.Type)
+	}
+	if !reflect.DeepEqual(gotTypes, wantTypes) {
+		t.Fatalf("marker sequence = %v, want %v", gotTypes, wantTypes)
+	}
+}

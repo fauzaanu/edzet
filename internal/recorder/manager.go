@@ -23,7 +23,10 @@ type nativeCompositorEngine interface {
 type activeExport struct {
 	job    ExportJob
 	cancel context.CancelFunc
+	doneCh chan struct{}
 }
+
+const maxCompletedExportsHistory = 64
 
 type pendingMarker struct {
 	input MarkerInput
@@ -56,8 +59,10 @@ type Manager struct {
 	markerCount    int
 	pendingMarkers []pendingMarker
 
-	exportsMu sync.Mutex
-	exports   map[string]*activeExport
+	exportsMu        sync.Mutex
+	exports          map[string]*activeExport
+	completedExports map[string]ExportJob
+	completedOrder   []string
 }
 
 // NewManager creates a recorder Manager. If engine is nil, it uses NewPlatformEngine().
@@ -67,12 +72,13 @@ func NewManager(appDataDir string, engine Engine, onEvent func(name string, payl
 	}
 	store := NewStore(appDataDir)
 	return &Manager{
-		store:   store,
-		engine:  engine,
-		media:   NewMediaServer(store),
-		onEvent: onEvent,
-		state:   RecorderState{State: StateIdle},
-		exports: map[string]*activeExport{},
+		store:            store,
+		engine:           engine,
+		media:            NewMediaServer(store),
+		onEvent:          onEvent,
+		state:            RecorderState{State: StateIdle},
+		exports:          map[string]*activeExport{},
+		completedExports: map[string]ExportJob{},
 	}
 }
 
@@ -300,6 +306,7 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 		DesktopAudio:      opts.DesktopAudio,
 		DesktopAudioScope: audioScope,
 		Microphone:        opts.Microphone,
+		HideFloatingHUD:   opts.HideFloatingHUD,
 	}
 	m.recording.Store(true)
 	m.mu.Unlock()
@@ -793,6 +800,11 @@ func (m *Manager) GetPreviewURL(takeID string) (string, error) {
 	return m.media.URLForTake(takeID)
 }
 
+// RawMovPath returns the absolute confined path to raw.mov for takeID.
+func (m *Manager) RawMovPath(takeID string) (string, error) {
+	return m.store.RawMovPath(takeID)
+}
+
 // SaveCuts validates, normalizes, and persists cuts.json for takeID.
 func (m *Manager) SaveCuts(takeID string, cuts CutsSpec) (CutsSpec, error) {
 	meta, err := m.store.LoadMeta(takeID)
@@ -813,11 +825,21 @@ func (m *Manager) SaveCuts(takeID string, cuts CutsSpec) (CutsSpec, error) {
 // AnalyzeTakeActivity runs (or returns cached) visual zero-activity / static-screen
 // detection and computes per-take detected activity categories.
 func (m *Manager) AnalyzeTakeActivity(ctx context.Context, takeID string) (TakeActivityAnalysis, error) {
+	return m.AnalyzeTakeActivityWithMinMs(ctx, takeID, 0)
+}
+
+// AnalyzeTakeActivityWithMinMs runs (or returns cached) visual zero-activity /
+// static-screen detection using staticMinMs (or default when <= 0) and computes
+// per-take detected activity categories.
+func (m *Manager) AnalyzeTakeActivityWithMinMs(ctx context.Context, takeID string, staticMinMs int64) (TakeActivityAnalysis, error) {
 	meta, err := m.store.LoadMeta(takeID)
 	if err != nil {
 		return TakeActivityAnalysis{}, err
 	}
-	analysis, detectErr := DetectStaticSpans(ctx, m.store, takeID, meta.DurationMediaMs, defaultStaticDetectMinMs)
+	if staticMinMs <= 0 {
+		staticMinMs = defaultStaticDetectMinMs
+	}
+	analysis, detectErr := DetectStaticSpans(ctx, m.store, takeID, meta.DurationMediaMs, staticMinMs)
 	if markers, mErr := m.store.LoadMarkers(takeID); mErr == nil {
 		analysis.Categories = AnalyzeCategories(meta, markers, analysis.StaticSpans, AutoTrimOptions{})
 	}
@@ -849,7 +871,10 @@ func (m *Manager) AutoTrimContext(ctx context.Context, takeID string, opts AutoT
 	useVisual := opts.UseVisualStatic == nil || *opts.UseVisualStatic
 	rules := resolveAutoTrimRules(opts)
 	if useVisual && !(opts.Preset == "raw" && rules.allKeep()) {
-		minMs := rules.idle.MinMs
+		minMs := opts.StaticMinMs
+		if minMs <= 0 {
+			minMs = rules.idle.MinMs
+		}
 		if minMs <= 0 {
 			minMs = defaultStaticDetectMinMs
 		}
@@ -948,6 +973,17 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 	if err != nil {
 		return ExportJob{}, err
 	}
+	// Apply per-export overrides onto a local copy of cuts so the native
+	// compositor honors req.AspectRatio and req.EndCard without mutating cuts.json.
+	exportCuts := cuts
+	if req.AspectRatio != "" {
+		exportCuts.Canvas.AspectRatio = req.AspectRatio
+	}
+	if req.EndCard != nil {
+		if normEndCard, nErr := NormalizeOutroSpec(req.EndCard); nErr == nil {
+			exportCuts.Canvas.Outro = normEndCard
+		}
+	}
 	takeDir, err := m.store.TakeDir(req.TakeID)
 	if err != nil {
 		return ExportJob{}, err
@@ -991,8 +1027,9 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 	}
 
 	exportCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	doneCh := make(chan struct{})
 	m.exportsMu.Lock()
-	m.exports[jobID] = &activeExport{job: job, cancel: cancel}
+	m.exports[jobID] = &activeExport{job: job, cancel: cancel, doneCh: doneCh}
 	m.exportsMu.Unlock()
 
 	m.emit(EventExportProgress, job)
@@ -1022,15 +1059,16 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 			defer os.Remove(intermediatePath)
 
 			stage1Req := EngineExportRequest{
-				TakeDir:    takeDir,
-				RawMovPath: rawPath,
-				FramesIdx:  framesPath,
-				OutputPath: intermediatePath,
-				Meta:       meta,
-				Cuts:       cuts,
-				Plan:       plan,
-				Quality:    "intermediate",
-				Codec:      ExportCodecH264,
+				TakeDir:      takeDir,
+				RawMovPath:   rawPath,
+				FramesIdx:    framesPath,
+				OutputPath:   intermediatePath,
+				Meta:         meta,
+				Cuts:         exportCuts,
+				Plan:         plan,
+				Quality:      "intermediate",
+				Codec:        ExportCodecH264,
+				IncludeAudio: req.IncludeAudio,
 			}
 			_, runErr = m.engine.ExportTake(exportCtx, stage1Req, func(p float64) {
 				updateProgress(ExportStageCompositing, clampFloat(p, 0, 1)*0.55)
@@ -1052,11 +1090,12 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 				FramesIdx:       framesPath,
 				OutputPath:      req.OutputPath,
 				Meta:            meta,
-				Cuts:            cuts,
+				Cuts:            exportCuts,
 				Plan:            plan,
 				Quality:         profile.Quality,
 				Codec:           profile.Codec,
 				TargetVideoKbps: vtTargetKbps,
+				IncludeAudio:    req.IncludeAudio,
 			}
 			_, runErr = m.engine.ExportTake(exportCtx, engineReq, func(p float64) {
 				updateProgress(ExportStageEncoding, clampFloat(p, 0, 1)*0.99)
@@ -1089,14 +1128,72 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 			}
 			finalEv := exp.job
 			delete(m.exports, jobID)
+			m.recordCompletedExportLocked(finalEv)
+			close(exp.doneCh)
 			m.exportsMu.Unlock()
 			m.emit(EventExportProgress, finalEv)
 			return
 		}
+		close(doneCh)
 		m.exportsMu.Unlock()
 	}()
 
 	return job, nil
+}
+
+func (m *Manager) recordCompletedExportLocked(job ExportJob) {
+	if m.completedExports == nil {
+		m.completedExports = map[string]ExportJob{}
+	}
+	if _, exists := m.completedExports[job.JobID]; !exists {
+		m.completedOrder = append(m.completedOrder, job.JobID)
+		for len(m.completedOrder) > maxCompletedExportsHistory {
+			oldest := m.completedOrder[0]
+			m.completedOrder = m.completedOrder[1:]
+			delete(m.completedExports, oldest)
+		}
+	}
+	m.completedExports[job.JobID] = job
+}
+
+// GetExportJob returns the live or recently completed ExportJob for jobID.
+func (m *Manager) GetExportJob(jobID string) (ExportJob, bool) {
+	m.exportsMu.Lock()
+	defer m.exportsMu.Unlock()
+	if exp, ok := m.exports[jobID]; ok {
+		return exp.job, true
+	}
+	if done, ok := m.completedExports[jobID]; ok {
+		return done, true
+	}
+	return ExportJob{}, false
+}
+
+// WaitExport blocks until jobID reaches a terminal state or ctx expires.
+func (m *Manager) WaitExport(ctx context.Context, jobID string) (ExportJob, error) {
+	m.exportsMu.Lock()
+	if done, ok := m.completedExports[jobID]; ok {
+		m.exportsMu.Unlock()
+		return done, nil
+	}
+	exp, ok := m.exports[jobID]
+	if !ok {
+		m.exportsMu.Unlock()
+		return ExportJob{}, fmt.Errorf("export job %q not found", jobID)
+	}
+	doneCh := exp.doneCh
+	m.exportsMu.Unlock()
+
+	select {
+	case <-doneCh:
+		if job, found := m.GetExportJob(jobID); found {
+			return job, nil
+		}
+		return ExportJob{}, fmt.Errorf("export job %q not found", jobID)
+	case <-ctx.Done():
+		job, _ := m.GetExportJob(jobID)
+		return job, ctx.Err()
+	}
 }
 
 // CancelExport cancels an in-flight export job.

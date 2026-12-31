@@ -320,6 +320,7 @@ type darwinExportSpec struct {
 	Quality         string      `json:"quality"`
 	Codec           string      `json:"codec,omitempty"`
 	TargetVideoKbps int         `json:"targetVideoKbps,omitempty"`
+	IncludeAudio    *bool       `json:"includeAudio,omitempty"`
 	AudioTracks     []string    `json:"audioTracks,omitempty"`
 	Cuts            CutsSpec    `json:"cuts"`
 	Plan            CompiledEDL `json:"plan"`
@@ -327,11 +328,14 @@ type darwinExportSpec struct {
 
 func (e *darwinEngine) ExportTake(ctx context.Context, req EngineExportRequest, onProgress func(float64)) (EngineExportResult, error) {
 	var audioTracks []string
-	if req.Meta.Capture.DesktopAudio {
-		audioTracks = append(audioTracks, "desktop")
-	}
-	if req.Meta.Capture.Microphone {
-		audioTracks = append(audioTracks, "mic")
+	includeAudio := req.IncludeAudio == nil || *req.IncludeAudio
+	if includeAudio {
+		if req.Meta.Capture.DesktopAudio {
+			audioTracks = append(audioTracks, "desktop")
+		}
+		if req.Meta.Capture.Microphone {
+			audioTracks = append(audioTracks, "mic")
+		}
 	}
 	spec := darwinExportSpec{
 		RawMovPath:      req.RawMovPath,
@@ -339,6 +343,7 @@ func (e *darwinEngine) ExportTake(ctx context.Context, req EngineExportRequest, 
 		Quality:         req.Quality,
 		Codec:           req.Codec,
 		TargetVideoKbps: req.TargetVideoKbps,
+		IncludeAudio:    req.IncludeAudio,
 		AudioTracks:     audioTracks,
 		Cuts:            req.Cuts,
 		Plan:            req.Plan,
