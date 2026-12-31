@@ -30,7 +30,6 @@ func TestOverlayScriptEmbedded(t *testing.T) {
 		"addNoteAtPoint",
 		"focusAnnotation",
 		"setPinsVisible",
-		"setCosmeticCSS",
 		"edzet-pop-dot",
 		"prefers-color-scheme: dark",
 		"#087450",
@@ -381,13 +380,5 @@ func TestBuildCommandHelpers(t *testing.T) {
 	}
 	if got := BuildSetPinsVisibleJS(false); got != "window.__edzetOverlay && window.__edzetOverlay.setPinsVisible(false)" {
 		t.Errorf("BuildSetPinsVisibleJS(false) = %q", got)
-	}
-
-	jsCSS, err := BuildSetCosmeticCSSJS(".ad-banner, [data-ad='1'] {\n  display: none !important;\n}</style>")
-	if err != nil {
-		t.Fatalf("BuildSetCosmeticCSSJS error: %v", err)
-	}
-	if strings.Contains(jsCSS, "</style>") || !strings.Contains(jsCSS, "setCosmeticCSS(") {
-		t.Errorf("unexpected cosmetic CSS JS: %s", jsCSS)
 	}
 }

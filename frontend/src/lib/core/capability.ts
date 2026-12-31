@@ -53,7 +53,7 @@ const BACKGROUND_RPC_METHODS: Record<string, ReadonlySet<string>> = {
   ChatService: new Set(['ListThreads', 'GetThread', 'ListMessages', 'ListSubagents', 'GetSubagent']),
   BrowserService: new Set([
     'ListTabs', 'SyncBounds', 'SyncAnnotations', 'CaptureViewportPreview',
-    'GetTabDiagnostics', 'GetStatus', 'GetAdBlockStatus', 'GetSettings', 'GetDefaultBrowserStatus',
+    'GetTabDiagnostics', 'GetStatus', 'GetSettings', 'GetDefaultBrowserStatus',
   ]),
   RecorderService: new Set([
     'GetState', 'GetCapabilities', 'CheckPermissions', 'SyncClock', 'IngestMarkers', 'ListTakes',

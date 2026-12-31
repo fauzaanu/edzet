@@ -285,7 +285,7 @@ func NewPageSession(client *Client, sessionID string, opts ...SessionOption) *Pa
 }
 
 // InitBase enables only lightweight domains (Page, Runtime) required for
-// overlays, cosmetic CSS, dialogs, screenshots, and basic evaluation.
+// overlays, dialogs, screenshots, and basic evaluation.
 // Heavy renderer domains (DOM, Accessibility, Target.setAutoAttach, Network,
 // Log) remain disabled until explicitly requested via EnsureAgentDomains or
 // EnsureDiagnostics.

@@ -87,9 +87,8 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
       }
     },
     async getSettings() {
-      return { searchEngine: 'google', customSearchUrl: '', defaultZoom: 1, defaultAppearance: 'system', defaultViewportPreset: 'responsive', aiAccessEnabled: true, adBlockEnabled: true, adBlockAllowlist: [], hideAnnotationPins: false }
+      return { searchEngine: 'google', customSearchUrl: '', defaultZoom: 1, defaultAppearance: 'system', defaultViewportPreset: 'responsive', aiAccessEnabled: true, hideAnnotationPins: false }
     },
-    async getAdBlockStatus() { return { enabled: true, paused: false, host: '', blockedCount: 0, allowlist: [], ruleCount: 0 } },
     async findInPage(tabId, query) {
       return new Promise(resolve => {
         resolveFind = () => resolve({ tabId, query, activeMatchOrdinal: 0, matches: 0, finalUpdate: false })

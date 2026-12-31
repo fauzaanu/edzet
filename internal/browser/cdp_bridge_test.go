@@ -444,9 +444,6 @@ func TestCDPBridgeOverlayAndBindingEvents(t *testing.T) {
 	if err := bridge.SetPinsVisible(ctx, "", "tab-overlay", false); err != nil {
 		t.Fatalf("SetPinsVisible: %v", err)
 	}
-	if err := bridge.SyncCosmeticCSS(ctx, "", "tab-overlay", ".ad{display:none!important}"); err != nil {
-		t.Fatalf("SyncCosmeticCSS: %v", err)
-	}
 
 	if peer.callCount("Runtime.addBinding") != 1 {
 		t.Fatalf("expected 1 Runtime.addBinding call, got %d", peer.callCount("Runtime.addBinding"))

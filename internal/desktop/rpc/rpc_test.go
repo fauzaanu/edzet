@@ -527,12 +527,12 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 	}
 
 	// Register Go-side request & notification handlers before Electron connects.
-	srv.Shell().HandleRequest("browser.adBlockCheck", func(_ context.Context, params json.RawMessage) (any, error) {
+	srv.Shell().HandleRequest("browser.urlCheck", func(_ context.Context, params json.RawMessage) (any, error) {
 		var p struct {
 			URL string `json:"url"`
 		}
 		_ = json.Unmarshal(params, &p)
-		return map[string]bool{"block": strings.Contains(p.URL, "ads.example")}, nil
+		return map[string]bool{"block": strings.Contains(p.URL, "blocked.example")}, nil
 	})
 	openURLCh := make(chan string, 1)
 	srv.Shell().HandleNotification("app.openUrl", func(params json.RawMessage) {
@@ -666,8 +666,8 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 	// 5. Electron -> Go Request.
 	reqFrame, _ := json.Marshal(map[string]any{
 		"id":     "el-1",
-		"method": "browser.adBlockCheck",
-		"params": map[string]any{"url": "https://ads.example/banner.js"},
+		"method": "browser.urlCheck",
+		"params": map[string]any{"url": "https://blocked.example/resource.js"},
 	})
 	if err := shellConn.Write(ctx, websocket.MessageText, reqFrame); err != nil {
 		t.Fatalf("write electron request: %v", err)
@@ -678,7 +678,7 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 			Block bool `json:"block"`
 		}
 		if err := json.Unmarshal(rawRes, &parsed); err != nil || !parsed.Block {
-			t.Fatalf("unexpected adBlockCheck response: %s", rawRes)
+			t.Fatalf("unexpected urlCheck response: %s", rawRes)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for Electron->Go request response")

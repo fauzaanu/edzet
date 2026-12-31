@@ -19,8 +19,6 @@ type EngineCapabilities struct {
 	Actions           string `json:"actions"`
 	FrameAccess       string `json:"frameAccess"`
 	Annotations       string `json:"annotations"`
-	Filtering         string `json:"filtering"`
-	BlockedCount      bool   `json:"blockedCount"`
 	Downloads         string `json:"downloads"`
 	Screenshots       string `json:"screenshots"`
 	FindInPage        string `json:"findInPage"`
@@ -87,8 +85,6 @@ func CapabilitiesForEngine(id EngineID) EngineCapabilities {
 			Actions:           "full",
 			FrameAccess:       "all_frames",
 			Annotations:       "full",
-			Filtering:         "network_and_cosmetic",
-			BlockedCount:      true,
 			Downloads:         "full",
 			Screenshots:       "full",
 			FindInPage:        "full",
@@ -102,8 +98,6 @@ func CapabilitiesForEngine(id EngineID) EngineCapabilities {
 		Actions:           "none",
 		FrameAccess:       "main_only",
 		Annotations:       "none",
-		Filtering:         "none",
-		BlockedCount:      false,
 		Downloads:         "none",
 		Screenshots:       "none",
 		FindInPage:        "none",

@@ -34,7 +34,6 @@
     RotateCcw,
     Search,
     Shapes,
-    Shield,
     SlidersHorizontal,
     Smartphone,
     Square,
@@ -633,18 +632,6 @@
     }}
   >
     <Search size={16} strokeWidth={1.75} /><span class="action-label">Find</span>
-  </Button>
-
-  <Button
-    variant="ghost"
-    class="labelled"
-    data-browser-tool="adblock"
-    aria-label="Ad Blocker"
-    aria-pressed={browserStore.activeToolbarBar === 'adblock'}
-    title="Ad Blocker & Browser Settings"
-    onclick={() => browserStore.toggleToolbarBar('adblock')}
-  >
-    <Shield size={16} strokeWidth={1.75} /><span class="action-label">Ad Blocker</span>
   </Button>
 
   <Button

@@ -41,7 +41,6 @@ export {
 };
 
 export type {
-    BrowserAdBlockStatus,
     BrowserCreateFileRequest,
     BrowserDiagnosticEvent,
     BrowserDiskUsage,

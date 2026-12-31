@@ -602,18 +602,6 @@ func (b *CDPBridge) SetPinsVisible(ctx context.Context, endpoint, tabID string, 
 	return nil
 }
 
-// SyncCosmeticCSS injects or clears the domain-scoped ad-blocker cosmetic CSS on tabID.
-func (b *CDPBridge) SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css string) error {
-	sess, err := b.getOrConnect(ctx, endpoint, tabID)
-	if err != nil {
-		return err
-	}
-	if err := sess.SyncCosmeticCSS(ctx, css); err != nil {
-		return mapCDPError(err)
-	}
-	return nil
-}
-
 // EnsureDiagnostics enables Network/Log/Media diagnostics domains, installs
 // the persistent __edzetDiagnosticEvent CDP binding, and injects diagnostics.js
 // on tabID on demand.

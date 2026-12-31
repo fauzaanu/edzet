@@ -110,7 +110,7 @@ func TestHumanBrowsingNeverAttachesCDP(t *testing.T) {
 	be.mu.Unlock()
 
 	// Normal human navigation, load completion, empty annotation sync, pin-visibility
-	// toggle, ad-block toggle, modal viewport preview, and diagnostics inspection
+	// toggle, modal viewport preview, and diagnostics inspection
 	// must all keep the tab completely debugger-free.
 	if _, err := mgr.Navigate(ctx, tab.ID, "https://example.org/article"); err != nil {
 		t.Fatalf("Navigate: %v", err)
@@ -126,12 +126,6 @@ func TestHumanBrowsingNeverAttachesCDP(t *testing.T) {
 	}
 	if err := mgr.CancelPinMode(ctx, tab.ID); err != nil {
 		t.Fatalf("CancelPinMode: %v", err)
-	}
-	if _, err := mgr.SetAdBlockEnabled(ctx, false); err != nil {
-		t.Fatalf("SetAdBlockEnabled(false): %v", err)
-	}
-	if _, err := mgr.SetAdBlockEnabled(ctx, true); err != nil {
-		t.Fatalf("SetAdBlockEnabled(true): %v", err)
 	}
 	if preview, err := mgr.CaptureViewportPreview(ctx, tab.ID); err != nil || preview == "" {
 		t.Fatalf("CaptureViewportPreview = (%q, %v), want native preview", preview, err)

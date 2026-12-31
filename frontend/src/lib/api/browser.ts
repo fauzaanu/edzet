@@ -7,7 +7,6 @@ import type {
 } from '../../../bindings/edzet/internal/browser/trail/models'
 import * as BrowserServiceBindings from '../../../bindings/edzet/internal/desktop/browserservice'
 import type {
-  BrowserAdBlockStatus as WireBrowserAdBlockStatus,
   BrowserDiagnosticEvent as WireBrowserDiagnosticEvent,
   BrowserFileDTO as WireBrowserFileDTO,
   BrowserSettings as WireBrowserSettings,
@@ -93,15 +92,6 @@ export interface SetDefaultBrowserResult {
   openedSettings: boolean
 }
 
-export interface BrowserAdBlockStatus {
-  enabled: boolean
-  paused: boolean
-  host?: string
-  blockedCount: number
-  allowlist: string[]
-  ruleCount: number
-}
-
 export interface BrowserTab {
   projectId?: string
   documentId?: string
@@ -119,9 +109,6 @@ export interface BrowserTab {
   audible: boolean
   appearance: BrowserAppearance
   viewportPreset: BrowserViewportPreset
-  blockedCount?: number
-  adBlockPaused?: boolean
-  adBlockHost?: string
   crashed: boolean
   crashReason?: string
 }
@@ -142,8 +129,6 @@ export interface BrowserSettings {
   defaultAppearance: BrowserAppearance
   defaultViewportPreset: BrowserViewportPreset
   aiAccessEnabled: boolean
-  adBlockEnabled: boolean
-  adBlockAllowlist: string[]
   hideAnnotationPins: boolean
 }
 
@@ -303,9 +288,6 @@ export interface BrowserBridge {
   captureViewportPreview?(tabId?: string): Promise<string>
   saveTabSnapshotToVault?(tabId?: string): Promise<string>
   saveTabScreenshotToVault?(tabId: string, options?: BrowserScreenshotOptions): Promise<BrowserSavedScreenshot>
-  getAdBlockStatus(tabId?: string): Promise<BrowserAdBlockStatus>
-  setAdBlockEnabled(enabled: boolean): Promise<BrowserAdBlockStatus>
-  toggleAdBlockSite(hostOrUrl: string): Promise<BrowserAdBlockStatus>
   syncAnnotations(
     tabId: string,
     annotations: BrowserAnnotation[],
@@ -355,18 +337,7 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   defaultAppearance: 'system',
   defaultViewportPreset: 'responsive',
   aiAccessEnabled: true,
-  adBlockEnabled: true,
-  adBlockAllowlist: [],
   hideAnnotationPins: false,
-}
-
-export const DEFAULT_ADBLOCK_STATUS: BrowserAdBlockStatus = {
-  enabled: true,
-  paused: false,
-  host: '',
-  blockedCount: 0,
-  allowlist: [],
-  ruleCount: 0,
 }
 
 export const DEFAULT_OS_BROWSER_STATUS: DefaultBrowserStatus = {
@@ -511,8 +482,6 @@ function fromWireSettings(raw?: WireBrowserSettings | null): BrowserSettings {
       defaultAppearance: (raw.defaultAppearance || DEFAULT_BROWSER_SETTINGS.defaultAppearance) as BrowserAppearance,
       defaultViewportPreset: (raw.defaultViewportPreset || DEFAULT_BROWSER_SETTINGS.defaultViewportPreset) as BrowserViewportPreset,
       aiAccessEnabled: Boolean(raw.aiAccessEnabled),
-      adBlockEnabled: raw.adBlockEnabled ?? true,
-      adBlockAllowlist: Array.isArray(raw.adBlockAllowlist) ? [...raw.adBlockAllowlist] : [],
       hideAnnotationPins: Boolean(raw.hideAnnotationPins),
     } : {}),
   }
@@ -543,18 +512,6 @@ function fromWireTabDiagnostics(raw?: WireBrowserTabDiagnostics | null): Browser
     url: raw?.url ?? '',
     issues: Array.isArray(raw?.issues) ? raw.issues.map(fromWireDiagnosticEvent) : [],
     hasDirtyForm: Boolean(raw?.hasDirtyForm),
-  }
-}
-
-function fromWireAdBlockStatus(raw?: WireBrowserAdBlockStatus | null): BrowserAdBlockStatus {
-  if (!raw) return { ...DEFAULT_ADBLOCK_STATUS, allowlist: [] }
-  return {
-    enabled: Boolean(raw.enabled),
-    paused: Boolean(raw.paused),
-    host: raw.host ?? '',
-    blockedCount: Math.max(0, raw.blockedCount ?? 0),
-    allowlist: Array.isArray(raw.allowlist) ? [...raw.allowlist] : [],
-    ruleCount: Math.max(0, raw.ruleCount ?? 0),
   }
 }
 
@@ -631,12 +588,6 @@ export function createBrowserBridge(): BrowserBridge {
         includeAnnotations: options.includeAnnotations,
         filename: options.filename,
       }),
-    getAdBlockStatus: (tabId = '') =>
-      BrowserServiceBindings.GetAdBlockStatus(tabId).then(fromWireAdBlockStatus),
-    setAdBlockEnabled: enabled =>
-      BrowserServiceBindings.SetAdBlockEnabled(enabled).then(fromWireAdBlockStatus),
-    toggleAdBlockSite: hostOrUrl =>
-      BrowserServiceBindings.ToggleAdBlockSite(hostOrUrl).then(fromWireAdBlockStatus),
     syncAnnotations: (tabId, annotations, visible, activeNodeId) =>
       BrowserServiceBindings.SyncAnnotations(tabId, toOverlayAnnotations(annotations), visible, activeNodeId),
     startPinMode: (tabId, repinAnnotationId = '') =>
@@ -727,9 +678,6 @@ export const browserApi: BrowserBridge = {
     activeBridge.saveTabScreenshotToVault
       ? activeBridge.saveTabScreenshotToVault(tabId, options)
       : Promise.reject(new Error('saveTabScreenshotToVault is unavailable')),
-  getAdBlockStatus: tabId => activeBridge.getAdBlockStatus(tabId),
-  setAdBlockEnabled: enabled => activeBridge.setAdBlockEnabled(enabled),
-  toggleAdBlockSite: hostOrUrl => activeBridge.toggleAdBlockSite(hostOrUrl),
   syncAnnotations: (tabId, annotations, visible, activeNodeId) =>
     activeBridge.syncAnnotations(tabId, annotations, visible, activeNodeId),
   startPinMode: (tabId, repinAnnotationId) => activeBridge.startPinMode(tabId, repinAnnotationId),

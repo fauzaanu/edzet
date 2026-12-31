@@ -8,8 +8,6 @@
     Globe,
     HardDrive,
     MapPin,
-    Shield,
-    X,
   } from '@lucide/svelte'
   import {
     formatBrowserBytes,
@@ -28,9 +26,7 @@
 
   const status = $derived(store.status)
   const settings = $derived(store.settings)
-  const adBlock = $derived(store.adBlockStatus)
   const defaultBrowser = $derived(store.defaultBrowserStatus)
-  const allowlist = $derived(settings.adBlockAllowlist ?? [])
 
   const zoomOptions = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
 
@@ -177,48 +173,11 @@
     {/if}
   </section>
 
-  <section class="settings-section" aria-labelledby="browser-adblock-heading">
-    <h3 id="browser-adblock-heading">Ad Blocker</h3>
-    <div class="toggle-row">
-      <div class="toggle-copy">
-        <span id="browser-adblock-toggle-label" class="toggle-title">
-          <Shield size={15} strokeWidth={1.75} />Block ads and trackers
-        </span>
-        <p class="helper tight">
-          Blocks ad networks, trackers, and cosmetic ad containers using Edzet's built-in filter list
-          {#if adBlock.ruleCount > 0}
-            ({adBlock.ruleCount.toLocaleString()} active rules)
-          {/if}.
-        </p>
-      </div>
-      <Switch label="Block ads and trackers"
-        checked={settings.adBlockEnabled}
-        aria-labelledby="browser-adblock-toggle-label"
-        onchange={enabled => void store.setAdBlockEnabled(enabled)} />
-    </div>
-
-    <div class="allowlist-block">
-      <div class="allowlist-heading">Paused sites</div>
-      {#if allowlist.length === 0}
-        <p class="helper">No sites are paused. Pause ad blocking on any site from the toolbar shield menu.</p>
-      {:else}
-        <ul class="allowlist" role="list" aria-label="Paused ad blocker sites">
-          {#each allowlist as host (host)}
-            <li class="allowlist-row">
-              <span class="allowlist-host" dir="ltr">{host}</span>
-              <Button
-                variant="ghost" size="sm"
-                title={`Resume ad blocking on ${host}`}
-                onclick={() => void store.toggleAdBlockSite(host)}
-              >
-                <X size={13} strokeWidth={1.9} />
-                <span>Resume</span>
-              </Button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+  <section class="settings-section" aria-labelledby="browser-extensions-heading">
+    <h3 id="browser-extensions-heading">Extensions</h3>
+    <p class="helper">
+      Install Chrome extensions — including ad blockers such as uBlock Origin Lite or AdGuard — from <strong>Browser → Extensions</strong>.
+    </p>
   </section>
 
   <section class="settings-section" aria-labelledby="browser-annotations-heading">
@@ -367,6 +326,10 @@
   .helper.tight {
     margin-block-start: 2px;
   }
+  .helper strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
 
   .status-note {
     margin: 0;
@@ -460,51 +423,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-
-  .allowlist-block {
-    display: grid;
-    gap: 6px;
-    padding-block-start: 4px;
-  }
-  .allowlist-heading {
-    font-size: var(--fs-12);
-    font-weight: 600;
-    color: var(--ink);
-  }
-  .allowlist {
-    gap: var(--ui-row-gap);
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-    background: var(--paper);
-  }
-  .allowlist-row {
-    flex: none;
-    min-inline-size: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 7px 10px;
-  }
-  .allowlist-row > :global(button) {
-    flex: none;
-  }
-  .allowlist-row + .allowlist-row {
-    border-block-start: 1px solid var(--line);
-  }
-  .allowlist-host {
-    min-inline-size: 0;
-    font-size: var(--fs-13);
-    color: var(--ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .form-grid {

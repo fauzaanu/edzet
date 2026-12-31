@@ -46,8 +46,6 @@ function makeBridge(overrides = {}) {
     defaultAppearance: 'system',
     defaultViewportPreset: 'responsive',
     aiAccessEnabled: true,
-    adBlockEnabled: true,
-    adBlockAllowlist: [],
     hideAnnotationPins: false,
   }
   return {
@@ -74,9 +72,6 @@ function makeBridge(overrides = {}) {
     async stopFindInPage() {},
     async syncBounds() {},
     async setViewportVisible() {},
-    async getAdBlockStatus() { return { enabled: true, paused: false, host: '', blockedCount: 0, allowlist: [], ruleCount: 0 } },
-    async setAdBlockEnabled() { return { enabled: true, paused: false, host: '', blockedCount: 0, allowlist: [], ruleCount: 0 } },
-    async toggleAdBlockSite() { return { enabled: true, paused: false, host: '', blockedCount: 0, allowlist: [], ruleCount: 0 } },
     async syncAnnotations() {},
     async startPinMode() {},
     async cancelPinMode() {},

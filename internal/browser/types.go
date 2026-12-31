@@ -1,6 +1,6 @@
 // Package browser implements Edzet's built-in Browser domain backed by
-// Electron's embedded Chromium runtime: persistent session storage, built-in ad
-// blocking, always-on Shadow DOM page annotations, strict URL/origin
+// Electron's embedded Chromium runtime: persistent session storage, Chrome
+// extension support, always-on Shadow DOM page annotations, strict URL/origin
 // confinement, ref-epoch tracking, diagnostics, and tab lifecycle orchestration.
 package browser
 
@@ -74,16 +74,6 @@ type EngineStatus struct {
 const (
 	DefaultProfileID = "default"
 )
-
-// AdBlockStatus reports the current built-in ad blocker state and counters.
-type AdBlockStatus struct {
-	Enabled      bool     `json:"enabled"`
-	Paused       bool     `json:"paused"`
-	Host         string   `json:"host,omitempty"`
-	BlockedCount int      `json:"blockedCount"`
-	Allowlist    []string `json:"allowlist"`
-	RuleCount    int      `json:"ruleCount"`
-}
 
 // AnnotationEvent is emitted as browser:annotation whenever a tab's Shadow DOM
 // annotation overlay sends an event over the CDP runtime binding.
@@ -177,9 +167,6 @@ type TabState struct {
 	Epoch         uint64          `json:"epoch"`
 	Engine        EngineID        `json:"engine"`
 	Dialog        *DialogState    `json:"dialog,omitempty"`
-	BlockedCount  int             `json:"blockedCount"`
-	AdBlockPaused bool            `json:"adBlockPaused"`
-	AdBlockHost   string          `json:"adBlockHost,omitempty"`
 	LastError     string          `json:"lastError,omitempty"`
 	CreatedAt     string          `json:"createdAt"`
 	UpdatedAt     string          `json:"updatedAt"`
@@ -301,8 +288,6 @@ type BrowserSettings struct {
 	DefaultZoom        float64         `json:"defaultZoom"`
 	DefaultAppearance  Appearance      `json:"defaultAppearance"`
 	DefaultViewport    ViewportSetting `json:"defaultViewport"`
-	AdBlockEnabled     bool            `json:"adBlockEnabled"`
-	AdBlockAllowlist   []string        `json:"adBlockAllowlist"`
 	HideAnnotationPins bool            `json:"hideAnnotationPins"`
 }
 
@@ -338,7 +323,7 @@ type DownloadResult struct {
 	Markdown  string `json:"markdown"`
 }
 
-// ChangedEvent is emitted as browser:changed whenever tab, ad-block, plugin,
+// ChangedEvent is emitted as browser:changed whenever tab, plugin,
 // download, or settings state changes. It never carries page content, cookies,
 // or tokens.
 type ChangedEvent struct {

@@ -243,13 +243,3 @@ func BuildSetPinsVisibleJS(visible bool) string {
 	}
 	return "window.__edzetOverlay && window.__edzetOverlay.setPinsVisible(false)"
 }
-
-// BuildSetCosmeticCSSJS returns a safe JS expression injecting or clearing the
-// cosmetic container-hiding stylesheet in the page.
-func BuildSetCosmeticCSSJS(css string) (string, error) {
-	cssJSON, err := json.Marshal(css)
-	if err != nil {
-		return "", fmt.Errorf("annotations: marshal cosmetic css: %w", err)
-	}
-	return fmt.Sprintf("window.__edzetOverlay && window.__edzetOverlay.setCosmeticCSS(%s)", cssJSON), nil
-}

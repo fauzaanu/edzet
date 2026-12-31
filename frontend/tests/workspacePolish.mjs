@@ -586,7 +586,7 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await assertRowSpacing(page.locator('[data-trail-node]'), 'Trail pages')
     await shot('trail-hover', '[data-browser-bubbles]', true)
     await assertRowSpacing(page.locator('.ann-card'), 'Page notes')
-    for (const tool of ['pin-note', 'adblock', 'view'])
+    for (const tool of ['pin-note', 'extensions', 'view'])
       await el('[data-browser-tool="' + tool + '"]').waitFor()
     await showGuide()
     await shot('polish-wave-c')

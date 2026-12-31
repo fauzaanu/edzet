@@ -9,11 +9,9 @@ import {
   browserApi,
   BROWSER_ZOOM_STEP,
   clampBrowserZoom,
-  DEFAULT_ADBLOCK_STATUS,
   DEFAULT_BROWSER_SETTINGS,
   DEFAULT_BROWSER_STATUS,
   DEFAULT_OS_BROWSER_STATUS,
-  type BrowserAdBlockStatus,
   type BrowserAnnotation,
   type BrowserAnnotationEvent,
   type BrowserAppearance,
@@ -67,7 +65,7 @@ import {
 } from '../browser/trail'
 
 export type BrowserSurfaceMode = 'workspace' | 'side-pane' | 'hidden'
-export type BrowserToolbarBar = 'adblock' | 'view' | null
+export type BrowserToolbarBar = 'view' | null
 
 const OVERLAY_PREVIEW_TIMEOUT_MS = 120
 const MAX_PREVIEW_CACHE_ENTRIES = 8
@@ -291,7 +289,6 @@ export class BrowserStore {
   activeTabId = $state<string | null>(null)
 
   settings = $state.raw<BrowserSettings>(DEFAULT_BROWSER_SETTINGS)
-  adBlockStatus = $state.raw<BrowserAdBlockStatus>({ ...DEFAULT_ADBLOCK_STATUS, allowlist: [] })
   defaultBrowserStatus = $state.raw<DefaultBrowserStatus>(DEFAULT_OS_BROWSER_STATUS)
   defaultBrowserLoading = $state(false)
   defaultBrowserUpdating = $state(false)
@@ -625,24 +622,6 @@ export class BrowserStore {
     return this.activeFile?.title || this.activeTrailNode?.title || this.activeTab?.title || ''
   }
 
-  get effectiveBlockedCount(): number {
-    if (typeof this.activeTab?.blockedCount === 'number') {
-      return Math.max(0, this.activeTab.blockedCount)
-    }
-    return Math.max(0, this.adBlockStatus.blockedCount)
-  }
-
-  get effectiveAdBlockPaused(): boolean {
-    if (typeof this.activeTab?.adBlockPaused === 'boolean') {
-      return this.activeTab.adBlockPaused
-    }
-    return Boolean(this.adBlockStatus.paused)
-  }
-
-  get effectiveAdBlockHost(): string {
-    return this.activeTab?.adBlockHost || this.adBlockStatus.host || displayDomain(this.activeTab?.url ?? '')
-  }
-
   get overlaySuppressed(): boolean {
     return this.overlayCount > 0
   }
@@ -761,7 +740,6 @@ export class BrowserStore {
       this.refreshStatus(),
       this.refreshSettings(),
       this.refreshTabs(),
-      this.refreshAdBlockStatus(),
     ])
   }
 
@@ -940,18 +918,6 @@ export class BrowserStore {
       return
     }
     if (tab.id === this.activeTab?.id) {
-      if (
-        typeof tab.blockedCount === 'number' ||
-        typeof tab.adBlockPaused === 'boolean' ||
-        tab.adBlockHost !== undefined
-      ) {
-        this.adBlockStatus = {
-          ...this.adBlockStatus,
-          ...(typeof tab.blockedCount === 'number' ? { blockedCount: Math.max(0, tab.blockedCount) } : {}),
-          ...(typeof tab.adBlockPaused === 'boolean' ? { paused: tab.adBlockPaused } : {}),
-          ...(tab.adBlockHost !== undefined ? { host: tab.adBlockHost } : {}),
-        }
-      }
       this.ignoredPreexistingTabs.delete(tab.id)
       this.reconcileTrailWithTab(tab)
       if (finishedLoading && this.activeNodeAnnotations.length > 0) {
@@ -1594,7 +1560,6 @@ export class BrowserStore {
         if (tab) {
           await this.applyFileMetaToTab(tab, dto.meta)
           await this.syncActiveAnnotations(tab.id)
-          await this.refreshAdBlockStatus(tab.id)
         }
       } else if (!followAgent) {
         const targetUrl = activeNode?.url?.trim() || ''
@@ -1639,7 +1604,6 @@ export class BrowserStore {
         if (tab) {
           await this.applyFileMetaToTab(tab, dto.meta)
           await this.syncActiveAnnotations(tab.id)
-          await this.refreshAdBlockStatus(tab.id)
         }
       }
       await this.syncViewportVisibility()
@@ -1709,7 +1673,6 @@ export class BrowserStore {
       if (this.activeTab) {
         await this.applyFileMetaToTab(this.activeTab, dto.meta)
         await this.syncActiveAnnotations(this.activeTab.id)
-        await this.refreshAdBlockStatus(this.activeTab.id)
       }
       await this.syncViewportVisibility()
       return dto
@@ -1786,14 +1749,12 @@ export class BrowserStore {
         await this.activateTab(mappedTab.id)
       }
       await this.syncActiveAnnotations(mappedTab.id)
-      await this.refreshAdBlockStatus(mappedTab.id)
       return
     }
     const tab = await this.navigateTabProgrammatically(target.url, target.id)
     if (tab) {
       this.tabToNode.set(tab.id, target.id)
       await this.syncActiveAnnotations(tab.id)
-      await this.refreshAdBlockStatus(tab.id)
     }
   }
 
@@ -1812,7 +1773,6 @@ export class BrowserStore {
     if (tab) {
       this.tabToNode.set(tab.id, node.id)
       await this.syncActiveAnnotations(tab.id)
-      await this.refreshAdBlockStatus(tab.id)
     }
     return node
   }
@@ -1848,13 +1808,11 @@ export class BrowserStore {
             await this.activateTab(mappedTab.id)
           }
           await this.syncActiveAnnotations(mappedTab.id)
-          await this.refreshAdBlockStatus(mappedTab.id)
         } else {
           const tab = await this.navigateTabProgrammatically(nextActive.url, nextActive.id)
           if (tab) {
             this.tabToNode.set(tab.id, nextActive.id)
             await this.syncActiveAnnotations(tab.id)
-            await this.refreshAdBlockStatus(tab.id)
           }
         }
       }
@@ -2162,57 +2120,6 @@ export class BrowserStore {
     }
   }
 
-  // ---- Ad Blocker ----
-
-  async refreshAdBlockStatus(tabId = this.activeTab?.id ?? ''): Promise<BrowserAdBlockStatus> {
-    try {
-      const next = await this.api.getAdBlockStatus(tabId)
-      this.adBlockStatus = next
-      return next
-    } catch {
-      return this.adBlockStatus
-    }
-  }
-
-  async setAdBlockEnabled(enabled: boolean): Promise<void> {
-    this.adBlockStatus = { ...this.adBlockStatus, enabled }
-    this.settings = { ...this.settings, adBlockEnabled: enabled }
-    try {
-      const next = await this.api.setAdBlockEnabled(enabled)
-      this.adBlockStatus = next
-      this.settings = {
-        ...this.settings,
-        adBlockEnabled: next.enabled,
-        adBlockAllowlist: [...next.allowlist],
-      }
-    } catch (cause) {
-      this.error = errorMessage(cause)
-    }
-  }
-
-  async toggleAdBlockSite(hostOrUrl?: string): Promise<void> {
-    const target = (hostOrUrl ?? this.activeTab?.url ?? this.effectiveAdBlockHost).trim()
-    if (!target) return
-    try {
-      const next = await this.api.toggleAdBlockSite(target)
-      this.adBlockStatus = next
-      this.settings = {
-        ...this.settings,
-        adBlockEnabled: next.enabled,
-        adBlockAllowlist: [...next.allowlist],
-      }
-      if (this.activeTab && (!hostOrUrl || displayDomain(this.activeTab.url) === displayDomain(target))) {
-        this.upsertTab({
-          ...this.activeTab,
-          adBlockPaused: next.paused,
-          adBlockHost: next.host || this.activeTab.adBlockHost,
-        })
-      }
-    } catch (cause) {
-      this.error = errorMessage(cause)
-    }
-  }
-
   // ---- Status & session storage ----
 
   async refreshStatus(): Promise<BrowserEngineStatus> {
@@ -2315,7 +2222,6 @@ export class BrowserStore {
         await this.syncBounds(this.lastBounds)
       }
       this.requestBoundsSync()
-      void this.refreshAdBlockStatus(tabId)
     } catch (cause) {
       this.error = errorMessage(cause)
     }
@@ -2748,9 +2654,6 @@ export class BrowserStore {
   toggleToolbarBar(bar: NonNullable<BrowserToolbarBar>): void {
     const next: BrowserToolbarBar = this.activeToolbarBar === bar ? null : bar
     this.activeToolbarBar = next
-    if (next === 'adblock') {
-      void this.refreshAdBlockStatus()
-    }
     this.requestBoundsSync()
   }
 

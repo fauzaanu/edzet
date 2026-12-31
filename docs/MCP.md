@@ -81,7 +81,6 @@ On macOS, `chromium` (CEF) and `webkit` (`WKWebView`, isolated via dedicated `WK
 | --- | --- | --- | --- |
 | Snapshots / actions | `full` (CDP AXTree & trusted input) | `dom_js` (isolated DOM/ARIA) | `full` (COM CDP) |
 | Frames / Annotations | `all_frames` / `full` | `same_origin` / `full` | `all_frames` / `full` |
-| Ad filtering | `network_and_cosmetic` (`blockedCount: true`) | `content_rules_and_cosmetic` (`blockedCount: false`) | `network_and_cosmetic` (`blockedCount: true`) |
 | Media codecs | `open_codecs` (VP8/VP9/AV1/Opus) | `system_codecs` (H.264/HEVC/AAC/HLS/AV1) | `system_codecs` |
 | Screenshots / DevTools | `full` / `full` | `viewport` / `diagnostics_only` | `full` / `full` |
 

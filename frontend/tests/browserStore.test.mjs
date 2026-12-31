@@ -1,5 +1,5 @@
 // Headless checks for BrowserStore state transitions, File-over-App Trail &
-// Annotations, Ad Blocker, overlay suppression, plugin teardown, and Svelte 5 SSR output.
+// Annotations, overlay suppression, plugin teardown, and Svelte 5 SSR output.
 // Run with: npm test --prefix frontend
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -15,7 +15,6 @@ let BrowserSidePane
 let BrowserSettings
 let BrowserSidebar
 let BrowserAnnotationsPopover
-let BrowserAdBlockBar
 let BrowserViewBar
 let BrowserToolbar
 let BrowserViewport
@@ -41,7 +40,6 @@ before(async () => {
   BrowserSettings = (await load('/src/lib/browser/BrowserSettings.svelte')).default
   BrowserSidebar = (await load('/src/lib/browser/BrowserSidebar.svelte')).default
   BrowserAnnotationsPopover = (await load('/src/lib/browser/BrowserAnnotationsPopover.svelte')).default
-  BrowserAdBlockBar = (await load('/src/lib/browser/BrowserAdBlockBar.svelte')).default
   BrowserViewBar = (await load('/src/lib/browser/BrowserViewBar.svelte')).default
   BrowserToolbar = (await load('/src/lib/browser/BrowserToolbar.svelte')).default
   BrowserViewport = (await load('/src/lib/browser/BrowserViewport.svelte')).default
@@ -66,9 +64,6 @@ function makeTab(id, over = {}) {
     audible: false,
     appearance: 'system',
     viewportPreset: 'responsive',
-    blockedCount: 0,
-    adBlockPaused: false,
-    adBlockHost: 'example.com',
     crashed: false,
     ...over,
   }
@@ -116,19 +111,8 @@ function createFakeBridge(initial = {}) {
     defaultAppearance: 'system',
     defaultViewportPreset: 'responsive',
     aiAccessEnabled: true,
-    adBlockEnabled: true,
-    adBlockAllowlist: [],
     hideAnnotationPins: false,
     ...initial.settings,
-  }
-  let adBlockStatus = {
-    enabled: settings.adBlockEnabled,
-    paused: false,
-    host: 'example.com',
-    blockedCount: 0,
-    allowlist: [...settings.adBlockAllowlist],
-    ruleCount: 4120,
-    ...initial.adBlockStatus,
   }
   const files = new Map()
   for (const file of initial.files ?? []) {
@@ -222,27 +206,6 @@ function createFakeBridge(initial = {}) {
     async stopFindInPage(tabId) { calls.push(['stopFindInPage', tabId]) },
     async syncBounds(rect) { calls.push(['syncBounds', rect]) },
     async setViewportVisible(visible) { calls.push(['setViewportVisible', visible]) },
-    async getAdBlockStatus(tabId = '') {
-      calls.push(['getAdBlockStatus', tabId])
-      return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
-    },
-    async setAdBlockEnabled(enabled) {
-      calls.push(['setAdBlockEnabled', enabled])
-      settings = { ...settings, adBlockEnabled: enabled }
-      adBlockStatus = { ...adBlockStatus, enabled }
-      return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
-    },
-    async toggleAdBlockSite(hostOrUrl) {
-      calls.push(['toggleAdBlockSite', hostOrUrl])
-      const host = hostOrUrl.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase()
-      const exists = adBlockStatus.allowlist.includes(host)
-      const nextAllow = exists
-        ? adBlockStatus.allowlist.filter(item => item !== host)
-        : [...adBlockStatus.allowlist, host]
-      settings = { ...settings, adBlockAllowlist: nextAllow }
-      adBlockStatus = { ...adBlockStatus, paused: !exists, host, allowlist: nextAllow }
-      return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
-    },
     async syncAnnotations(tabId, anns, visible, activeNodeId) {
       calls.push(['syncAnnotations', tabId, anns, visible, activeNodeId])
     },
@@ -664,29 +627,14 @@ test('browser:annotation events handle ready, create, update, heal, repin, ancho
   stop()
 })
 
-test('Ad Blocker actions toggle global state, site allowlist, and quiet view pins', async () => {
+test('quiet view pins toggle persists and calls setPinsVisible', async () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '156.0.0' },
-    tabs: [makeTab('t1', { url: 'https://news.example.org/story', blockedCount: 14, adBlockHost: 'news.example.org' })],
+    tabs: [makeTab('t1', { url: 'https://news.example.org/story' })],
     activeTabId: 't1',
   })
   const store = new BrowserStore(bridge)
   await store.hydrate()
-
-  assert.equal(store.effectiveBlockedCount, 14)
-  assert.equal(store.effectiveAdBlockPaused, false)
-
-  await store.toggleAdBlockSite('news.example.org')
-  assert.equal(store.effectiveAdBlockPaused, true)
-  assert.deepEqual(store.settings.adBlockAllowlist, ['news.example.org'])
-
-  await store.toggleAdBlockSite('news.example.org')
-  assert.equal(store.effectiveAdBlockPaused, false)
-  assert.deepEqual(store.settings.adBlockAllowlist, [])
-
-  await store.setAdBlockEnabled(false)
-  assert.equal(store.settings.adBlockEnabled, false)
-  assert.equal(store.adBlockStatus.enabled, false)
 
   await store.toggleHidePins()
   assert.equal(store.pinsVisible, false)
@@ -730,11 +678,6 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   store.toggleTrailPanel()
   assert.equal(store.trailPanelOpen, true)
   assert.equal(store.commentsPanelOpen, true)
-  assert.equal(store.overlaySuppressed, false)
-  assert.equal(store.viewportVisible, true)
-
-  store.toggleToolbarBar('adblock')
-  assert.equal(store.activeToolbarBar, 'adblock')
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
 
@@ -1452,7 +1395,7 @@ test('keyboard shortcut helper handles browser chords, Escape cancels pin mode, 
   assert.equal(store.findOpen, false)
 })
 
-test('Browser UI components SSR-render cleanly with File-over-App empty state, Trail, Annotations, Ad Blocker, and zero multi-engine or setup gates', async () => {
+test('Browser UI components SSR-render cleanly with File-over-App empty state, Trail, Annotations, and zero multi-engine or setup gates', async () => {
   const emptyBridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '156.0.0' },
   })
@@ -1489,13 +1432,10 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
         title: 'ދިވެހި ޞަފްޙާ',
         url: 'https://edzet.com',
         audible: true,
-        blockedCount: 9,
-        adBlockHost: 'edzet.com',
       }),
     ],
     activeTabId: 't1',
     files: [sampleFile],
-    settings: { adBlockAllowlist: ['docs.example.com'] },
   })
   const store = new BrowserStore(installedBridge)
   await store.hydrate()
@@ -1550,12 +1490,6 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(annHtml.includes('Hide pins'))
   assert.ok(!/[▸▼▶▾]/.test(annHtml))
 
-  const adBlockHtml = render(BrowserAdBlockBar, { props: { store } }).body
-  assert.ok(adBlockHtml.includes('aria-label="Pause on edzet.com"'))
-  assert.ok(adBlockHtml.includes('blocked'))
-  assert.ok(adBlockHtml.includes('Settings'))
-  assert.ok(!/[▸▼▶▾]/.test(adBlockHtml))
-
   const viewBarHtml = render(BrowserViewBar, { props: { store } }).body
   assert.ok(viewBarHtml.includes('Zoom'))
   assert.ok(viewBarHtml.includes('Appearance'))
@@ -1577,8 +1511,9 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(!settingsHtml.includes('wails://'))
   assert.ok(settingsHtml.includes('Session &amp; Storage'))
   assert.ok(settingsHtml.includes('Clear browsing data'))
-  assert.ok(settingsHtml.includes('Ad Blocker'))
-  assert.ok(settingsHtml.includes('docs.example.com'))
+  assert.ok(settingsHtml.includes('Extensions'))
+  assert.ok(settingsHtml.includes('Browser → Extensions'))
+  assert.ok(!settingsHtml.includes('Ad Blocker'))
   assert.ok(settingsHtml.includes('Show pins on pages by default'))
   assert.ok(settingsHtml.includes('Allow AI browser access'))
   assert.ok(!settingsHtml.includes('Add Profile'))
@@ -1591,7 +1526,6 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.aiAccessEnabled, true)
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.searchEngine, 'google')
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.defaultViewportPreset, 'responsive')
-  assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.adBlockEnabled, true)
   assert.equal(browserApiModule.formatBrowserBytes(150 * 1024 * 1024), '150 MB')
 })
 

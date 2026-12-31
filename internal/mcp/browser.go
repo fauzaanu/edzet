@@ -77,13 +77,11 @@ type browserStatusInput struct {
 }
 
 type browserStatusResult struct {
-	Files          []browserFileInfo    `json:"files,omitempty"`
-	Engine         browser.EngineStatus `json:"engine"`
-	Tabs           []browser.TabState   `json:"tabs"`
-	ActiveTabID    string               `json:"activeTabId,omitempty"`
-	AllowAIAccess  bool                 `json:"allowAIAccess"`
-	AdBlockEnabled bool                 `json:"adBlockEnabled"`
-	BlockedCount   int                  `json:"blockedCount"`
+	Files         []browserFileInfo    `json:"files,omitempty"`
+	Engine        browser.EngineStatus `json:"engine"`
+	Tabs          []browser.TabState   `json:"tabs"`
+	ActiveTabID   string               `json:"activeTabId,omitempty"`
+	AllowAIAccess bool                 `json:"allowAIAccess"`
 }
 
 type browserDiagnosticsInput struct {
@@ -401,12 +399,10 @@ func registerBrowserTools(cat *toolCatalog) {
 		allowAI := settings.AllowAIAccess
 		if !allowAI {
 			return browserStatusResult{
-				Engine:         mgr.EngineStatus(),
-				Tabs:           []browser.TabState{},
-				ActiveTabID:    "",
-				AllowAIAccess:  false,
-				AdBlockEnabled: settings.AdBlockEnabled,
-				BlockedCount:   0,
+				Engine:        mgr.EngineStatus(),
+				Tabs:          []browser.TabState{},
+				ActiveTabID:   "",
+				AllowAIAccess: false,
 			}, nil
 		}
 		run, _ := ai.GrantOptionsFromContext(ctx)
@@ -438,15 +434,12 @@ func registerBrowserTools(cat *toolCatalog) {
 			}
 			tabs = append(tabs, redactTabState(t))
 		}
-		adStatus := mgr.GetAdBlockStatus(activeID)
 		return browserStatusResult{
-			Engine:         mgr.EngineStatus(),
-			Tabs:           tabs,
-			Files:          files,
-			ActiveTabID:    activeID,
-			AllowAIAccess:  true,
-			AdBlockEnabled: adStatus.Enabled,
-			BlockedCount:   adStatus.BlockedCount,
+			Engine:        mgr.EngineStatus(),
+			Tabs:          tabs,
+			Files:         files,
+			ActiveTabID:   activeID,
+			AllowAIAccess: true,
 		}, nil
 	})
 

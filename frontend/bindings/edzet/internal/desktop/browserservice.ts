@@ -95,14 +95,6 @@ export function FocusAnnotation(tabID: string, annotationID: string): $Cancellab
 }
 
 /**
- * GetAdBlockStatus returns the current ad-blocker status, pause state, allowlist,
- * and blocked request count for tabID (or the active tab when tabID is empty).
- */
-export function GetAdBlockStatus(tabID: string): $CancellablePromise<$models.BrowserAdBlockStatus> {
-    return $Call.ByName("BrowserService", "GetAdBlockStatus", tabID);
-}
-
-/**
  * GetBrowserFile loads a kind: browser .edzet workspace file with its parsed
  * settings metadata, Trail tree nodes, and Annotations.
  */
@@ -118,8 +110,8 @@ export function GetDefaultBrowserStatus(): $CancellablePromise<$models.DefaultBr
 }
 
 /**
- * GetSettings returns the current browser defaults, ad-blocker, annotation, and
- * AI access preferences.
+ * GetSettings returns the current browser defaults, annotation, and AI access
+ * preferences.
  */
 export function GetSettings(): $CancellablePromise<$models.BrowserSettings> {
     return $Call.ByName("BrowserService", "GetSettings");
@@ -213,13 +205,6 @@ export function SaveTabSnapshotToVault(tabID: string): $CancellablePromise<strin
 }
 
 /**
- * SetAdBlockEnabled toggles the built-in ad blocker globally and persists the setting.
- */
-export function SetAdBlockEnabled(enabled: boolean): $CancellablePromise<$models.BrowserAdBlockStatus> {
-    return $Call.ByName("BrowserService", "SetAdBlockEnabled", enabled);
-}
-
-/**
  * SetAppearance updates preferred color-scheme emulation for tabID.
  */
 export function SetAppearance(tabID: string, appearance: string): $CancellablePromise<void> {
@@ -301,14 +286,6 @@ export function SyncAnnotations(tabID: string, anns: annotations$0.OverlayAnnota
  */
 export function SyncBounds(rect: $models.BrowserViewportRect): $CancellablePromise<void> {
     return $Call.ByName("BrowserService", "SyncBounds", rect);
-}
-
-/**
- * ToggleAdBlockSite pauses or resumes ad blocking for hostOrURL, persists the
- * updated allowlist, and returns the updated ad-blocker status.
- */
-export function ToggleAdBlockSite(hostOrURL: string): $CancellablePromise<$models.BrowserAdBlockStatus> {
-    return $Call.ByName("BrowserService", "ToggleAdBlockSite", hostOrURL);
 }
 
 /**

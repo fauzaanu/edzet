@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -13,14 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"edzet/internal/browser/adblock"
 	"edzet/internal/browser/annotations"
 	"edzet/internal/model"
 )
 
 const (
-	filtersDirName          = "browser-filters"
-	adBlockEmitDebounceMs   = 150
 	defaultAICDPIdleTimeout = 6 * time.Second
 )
 
@@ -30,7 +26,6 @@ type ManagerOptions struct {
 	AppDataDir                 string
 	Profiles                   *ProfileStore
 	URLPolicy                  *URLPolicy
-	AdBlock                    *adblock.Engine
 	Backend                    Backend
 	CDP                        CDPProvider
 	AICDPIdleTimeout           time.Duration
@@ -58,14 +53,13 @@ type OpenTabOptions struct {
 }
 
 // Manager orchestrates Edzet's Browser domain backed by Electron's embedded
-// Chromium engine: persistent session storage, built-in ad blocking, always-on
-// Shadow DOM annotations, URL confinement, ref-epoch tracking, page
+// Chromium engine: persistent session storage, Chrome extension support,
+// always-on Shadow DOM annotations, URL confinement, ref-epoch tracking, page
 // diagnostics, and tab lifecycle orchestration.
 type Manager struct {
 	resolveFile                func(context.Context, string, string) (string, string, error)
 	profiles                   *ProfileStore
 	policy                     *URLPolicy
-	adblock                    *adblock.Engine
 	control                    *SessionControl
 	parentWindowHandle         uintptr
 	parentWindowHandleProvider func() uintptr
@@ -84,9 +78,6 @@ type Manager struct {
 	downloadMu        sync.Mutex
 	reservedDownloads map[string]struct{}
 
-	blockEmitMu     sync.Mutex
-	blockEmitTimers map[string]*time.Timer
-
 	mu             sync.RWMutex
 	backend        Backend
 	cdp            CDPProvider
@@ -104,7 +95,7 @@ type Manager struct {
 }
 
 // NewManager creates a single-engine Manager and wires its ProfileStore,
-// URLPolicy, AdBlock engine, Backend, optional CDPProvider, and SessionControl.
+// URLPolicy, Backend, optional CDPProvider, and SessionControl.
 func NewManager(opts ManagerOptions) (*Manager, error) {
 	if opts.Profiles == nil && strings.TrimSpace(opts.AppDataDir) == "" {
 		return nil, NewError(model.ErrValidation, "AppDataDir is required")
@@ -124,20 +115,6 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		policy = NewURLPolicy()
 	}
 
-	adblockEngine := opts.AdBlock
-	if adblockEngine == nil {
-		settings := profiles.GetSettings()
-		filtersBase := strings.TrimSpace(opts.AppDataDir)
-		if filtersBase == "" {
-			filtersBase = filepath.Dir(profiles.RootDir())
-		}
-		adblockEngine = adblock.NewEngine(adblock.Options{
-			Enabled:    adblock.Bool(settings.AdBlockEnabled),
-			FiltersDir: filepath.Join(filtersBase, filtersDirName),
-			Allowlist:  settings.AdBlockAllowlist,
-		})
-	}
-
 	aiIdleTimeout := opts.AICDPIdleTimeout
 	if aiIdleTimeout <= 0 {
 		aiIdleTimeout = defaultAICDPIdleTimeout
@@ -147,7 +124,6 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		resolveFile:                opts.ResolveFile,
 		profiles:                   profiles,
 		policy:                     policy,
-		adblock:                    adblockEngine,
 		parentWindowHandle:         opts.ParentWindowHandle,
 		parentWindowHandleProvider: opts.ParentWindowHandleProvider,
 		onChanged:                  opts.OnChanged,
@@ -158,7 +134,6 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		onDownloadCompleted:        opts.OnDownloadCompleted,
 		aiCDPIdleTimeout:           aiIdleTimeout,
 		reservedDownloads:          make(map[string]struct{}),
-		blockEmitTimers:            make(map[string]*time.Timer),
 		backend:                    opts.Backend,
 		cdp:                        opts.CDP,
 		pluginEnabled:              true,
@@ -171,9 +146,6 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	}
 	if m.cdp != nil {
 		m.wireCDPHandlers(m.cdp)
-	}
-	if m.adblock != nil {
-		m.adblock.SetOnChange(m.syncAdBlockSnapshotAsync)
 	}
 
 	m.control = NewSessionControl(
@@ -222,9 +194,6 @@ func (m *Manager) Profiles() *ProfileStore { return m.profiles }
 
 // URLPolicy returns the Manager's URLPolicy.
 func (m *Manager) URLPolicy() *URLPolicy { return m.policy }
-
-// AdBlock returns the Manager's built-in ad-blocker engine.
-func (m *Manager) AdBlock() *adblock.Engine { return m.adblock }
 
 // Control returns the Manager's SessionControl coordinator.
 func (m *Manager) Control() *SessionControl { return m.control }
@@ -349,7 +318,7 @@ func (m *Manager) DiskUsage() (DiskUsage, error) {
 	}, nil
 }
 
-// Session data, ad-blocker, & settings operations.
+// Session data & settings operations.
 
 // ClearBrowsingData wipes cookies, cache, and site data for the persistent
 // Chromium session while preserving settings.json.
@@ -389,111 +358,11 @@ func (m *Manager) UpdateSettings(next BrowserSettings) (BrowserSettings, error) 
 	if err != nil {
 		return BrowserSettings{}, err
 	}
-	if m.adblock != nil {
-		m.adblock.SetEnabled(updated.AdBlockEnabled)
-		m.adblock.SetAllowlist(updated.AdBlockAllowlist)
-	}
-	if prev.AdBlockEnabled != updated.AdBlockEnabled || !slices.Equal(prev.AdBlockAllowlist, updated.AdBlockAllowlist) {
-		m.syncAdBlockSnapshot(context.Background())
-		m.resyncCosmeticCSSAllTabs(context.Background())
-	}
 	if prev.HideAnnotationPins != updated.HideAnnotationPins {
 		m.resyncPinsVisibleAllTabs(context.Background(), !updated.HideAnnotationPins)
 	}
 	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
 	return updated, nil
-}
-
-// GetAdBlockStatus returns the current built-in ad blocker state for tabID
-// (or the active tab when tabID is empty).
-func (m *Manager) GetAdBlockStatus(tabID string) AdBlockStatus {
-	resolvedTabID := strings.TrimSpace(tabID)
-	if resolvedTabID == "" {
-		resolvedTabID = m.ActiveTabID()
-	}
-	var tabURL string
-	if resolvedTabID != "" {
-		if tab, err := m.GetTab(resolvedTabID); err == nil {
-			tabURL = tab.URL
-		}
-	}
-	host := adblock.NormalizeHost(tabURL)
-	stats := m.adblock.Stats()
-	paused := host != "" && m.adblock.IsSitePaused(host)
-	return AdBlockStatus{
-		Enabled:      stats.Enabled,
-		Paused:       paused,
-		Host:         host,
-		BlockedCount: m.adblock.BlockedCount(resolvedTabID),
-		Allowlist:    stats.Allowlist,
-		RuleCount:    stats.RuleCount,
-	}
-}
-
-// SetAdBlockEnabled toggles the built-in ad blocker globally, persists the
-// setting, updates the engine, and re-syncs cosmetic CSS.
-func (m *Manager) SetAdBlockEnabled(ctx context.Context, enabled bool) (AdBlockStatus, error) {
-	next := m.profiles.GetSettings()
-	next.AdBlockEnabled = enabled
-	if _, err := m.profiles.UpdateSettings(next); err != nil {
-		return AdBlockStatus{}, err
-	}
-	if m.adblock != nil {
-		m.adblock.SetEnabled(enabled)
-	}
-	m.syncAdBlockSnapshot(ctx)
-	m.resyncCosmeticCSSAllTabs(ctx)
-	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
-	if activeID := m.ActiveTabID(); activeID != "" {
-		m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: activeID})
-	}
-	return m.GetAdBlockStatus(m.ActiveTabID()), nil
-}
-
-// ToggleAdBlockSite pauses or resumes ad blocking for rawURLOrHost, persists
-// the updated allowlist, re-syncs cosmetic CSS, and emits browser:changed.
-func (m *Manager) ToggleAdBlockSite(ctx context.Context, rawURLOrHost string) (AdBlockStatus, error) {
-	host := adblock.NormalizeHost(rawURLOrHost)
-	if host == "" {
-		return AdBlockStatus{}, NewError(model.ErrValidation, "a valid host or http(s) URL is required")
-	}
-	if m.adblock.IsSitePaused(host) {
-		m.adblock.ResumeSite(host)
-	} else {
-		m.adblock.PauseSite(host)
-	}
-
-	next := m.profiles.GetSettings()
-	next.AdBlockAllowlist = m.adblock.Allowlist()
-	if _, err := m.profiles.UpdateSettings(next); err != nil {
-		return AdBlockStatus{}, err
-	}
-
-	m.syncAdBlockSnapshot(ctx)
-	m.resyncCosmeticCSSAllTabs(ctx)
-	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
-	activeID := m.ActiveTabID()
-	for _, tab := range m.ListTabs() {
-		if adblock.NormalizeHost(tab.URL) == host {
-			m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tab.ID})
-		}
-	}
-
-	stats := m.adblock.Stats()
-	blockedCount := 0
-	if activeID != "" {
-		if activeTab, err := m.GetTab(activeID); err == nil && adblock.NormalizeHost(activeTab.URL) == host {
-			blockedCount = m.adblock.BlockedCount(activeID)
-		}
-	}
-	return AdBlockStatus{
-		Enabled:      stats.Enabled,
-		Paused:       m.adblock.IsSitePaused(host),
-		Host:         host,
-		BlockedCount: blockedCount,
-		Allowlist:    stats.Allowlist,
-		RuleCount:    stats.RuleCount,
-	}, nil
 }
 
 // Tab lifecycle & navigation.
@@ -813,8 +682,6 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	}
 	m.mu.Unlock()
 
-	m.cancelBlockedCountTimer(tabID)
-	m.adblock.RemoveTab(tabID)
 	m.control.RemoveTab(tabID)
 	if cdp != nil {
 		_ = cdp.CloseTab(tabID)
@@ -1464,7 +1331,7 @@ func (m *Manager) AgentHandleDialog(ctx context.Context, tabID string, accept bo
 	return m.HandleDialog(WithAgentProject(ctx, agentProjectID(ctx)), tabID, accept, promptText)
 }
 
-// On-demand Shadow DOM annotation overlay & cosmetic CSS methods.
+// On-demand Shadow DOM annotation overlay methods.
 // Human tabs stay completely debugger-free unless Pin/Clip mode is active or
 // the current page actually has saved annotations.
 
@@ -1710,30 +1577,6 @@ func (m *Manager) SetPinsVisible(ctx context.Context, tabID string, visible bool
 	return nil
 }
 
-// SyncCosmeticCSS injects or clears the domain-scoped ad-blocker cosmetic CSS on tabID.
-// Never attaches a CDP debugger on debugger-free human tabs.
-func (m *Manager) SyncCosmeticCSS(ctx context.Context, tabID, css string) error {
-	if err := m.requirePluginEnabled(); err != nil {
-		return err
-	}
-	if err := m.requireTabExists(tabID); err != nil {
-		return err
-	}
-	be, err := m.ensureBackendInitialized(ctx)
-	if err != nil {
-		return err
-	}
-	if m.isTabOverlayAttached(tabID) || m.isTabCDPAttached(tabID) {
-		if cdp, endpoint, _ := m.resolveTabCDP(ctx, tabID); cdp != nil && endpoint != "" {
-			return cdp.SyncCosmeticCSS(ctx, endpoint, tabID, css)
-		}
-	}
-	if ob, ok := be.(OverlayBackend); ok {
-		return ob.SyncCosmeticCSS(ctx, tabID, css)
-	}
-	return nil
-}
-
 // CaptureViewportPreview returns a best-effort JPEG data URL snapshot of
 // tabID's live viewport (or the active tab when tabID is empty). Prefers native
 // debugger-free ViewportPreviewBackend (e.g. Electron webContents.capturePage)
@@ -1782,11 +1625,6 @@ func (m *Manager) Close() error {
 	cdp := m.cdp
 	m.mu.Unlock()
 
-	if m.adblock != nil {
-		m.adblock.SetOnChange(nil)
-	}
-	m.cancelAllBlockedCountTimers()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -1803,8 +1641,6 @@ func (m *Manager) Close() error {
 }
 
 func (m *Manager) teardownRuntime(ctx context.Context) error {
-	m.cancelAllBlockedCountTimers()
-
 	m.mu.Lock()
 	tabIDs := slices.Clone(m.tabOrder)
 	be := m.backend
@@ -1823,7 +1659,6 @@ func (m *Manager) teardownRuntime(ctx context.Context) error {
 
 	var firstErr error
 	for _, id := range tabIDs {
-		m.adblock.RemoveTab(id)
 		m.control.RemoveTab(id)
 		if cdp != nil {
 			_ = cdp.CloseTab(id)
@@ -1896,18 +1731,6 @@ func (m *Manager) ensureBackendInitialized(ctx context.Context) (Backend, error)
 			}
 			m.handlePopupRequested(req)
 		},
-		OnAdBlockCheck:        m.handleAdBlockCheck,
-		OnAdBlockBlockedBatch: m.handleAdBlockBlockedBatch,
-		GetAdBlockSnapshot: func() adblock.CompiledSnapshot {
-			if m.adblock == nil {
-				return adblock.CompiledSnapshot{
-					Allowlist:         []string{},
-					PlainBlockDomains: []string{},
-					PlainAllowDomains: []string{},
-				}
-			}
-			return m.adblock.Snapshot()
-		},
 		OnContextMenuAddNote: func(tabID string, x, y int) {
 			m.handleContextMenuAddNote(tabID, x, y)
 		},
@@ -1927,84 +1750,6 @@ func (m *Manager) ensureBackendInitialized(ctx context.Context) (Backend, error)
 	m.backendReady = true
 	m.mu.Unlock()
 	return be, nil
-}
-
-func (m *Manager) handleAdBlockCheck(tabID, reqURL, pageURL, resourceType string) bool {
-	if m.adblock == nil {
-		return false
-	}
-	if pageURL == "" && tabID != "" {
-		m.mu.RLock()
-		if tab, ok := m.tabs[tabID]; ok {
-			pageURL = tab.URL
-		}
-		m.mu.RUnlock()
-	}
-	blocked := m.adblock.ShouldBlock(tabID, reqURL, pageURL, resourceType)
-	if blocked && tabID != "" {
-		m.scheduleBlockedCountEmit(tabID)
-	}
-	return blocked
-}
-
-func (m *Manager) handleAdBlockBlockedBatch(counts map[string]int) {
-	if m.adblock == nil || len(counts) == 0 {
-		return
-	}
-	for tabID, count := range counts {
-		if tabID == "" || count <= 0 {
-			continue
-		}
-		m.mu.RLock()
-		closed := m.closed
-		_, exists := m.tabs[tabID]
-		m.mu.RUnlock()
-		if closed || !exists {
-			continue
-		}
-		m.adblock.RecordBlocked(tabID, count)
-		m.scheduleBlockedCountEmit(tabID)
-	}
-}
-
-func (m *Manager) syncAdBlockSnapshot(ctx context.Context) {
-	if m.adblock == nil {
-		return
-	}
-	m.mu.RLock()
-	be := m.backend
-	ready := m.backendReady
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed || !ready || be == nil {
-		return
-	}
-	ab, ok := be.(AdBlockSnapshotBackend)
-	if !ok {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	_ = ab.SyncAdBlockSnapshot(ctx, m.adblock.Snapshot())
-}
-
-func (m *Manager) syncAdBlockSnapshotAsync() {
-	m.mu.RLock()
-	closed := m.closed || !m.backendReady
-	be := m.backend
-	m.mu.RUnlock()
-	if closed || be == nil {
-		return
-	}
-	if _, ok := be.(AdBlockSnapshotBackend); !ok {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		m.syncAdBlockSnapshot(ctx)
-	}()
 }
 
 func (m *Manager) handleContextMenuAddNote(tabID string, x, y int) {
@@ -2054,86 +1799,6 @@ func (m *Manager) handleAnnotationEvent(tabID, instanceToken string, ev annotati
 			TabID: tabID,
 			Event: ev,
 		})
-	}
-}
-
-func (m *Manager) scheduleBlockedCountEmit(tabID string) {
-	m.mu.RLock()
-	closed := m.closed
-	m.mu.RUnlock()
-	if closed {
-		return
-	}
-
-	m.blockEmitMu.Lock()
-	defer m.blockEmitMu.Unlock()
-	if _, pending := m.blockEmitTimers[tabID]; pending {
-		return
-	}
-	m.blockEmitTimers[tabID] = time.AfterFunc(adBlockEmitDebounceMs*time.Millisecond, func() {
-		m.blockEmitMu.Lock()
-		delete(m.blockEmitTimers, tabID)
-		m.blockEmitMu.Unlock()
-
-		m.mu.RLock()
-		isClosed := m.closed
-		_, exists := m.tabs[tabID]
-		m.mu.RUnlock()
-		if isClosed || !exists {
-			return
-		}
-		m.emitChanged(ChangedEvent{
-			Operation: "tab_updated",
-			TabID:     tabID,
-		})
-	})
-}
-
-func (m *Manager) cancelBlockedCountTimer(tabID string) {
-	m.blockEmitMu.Lock()
-	if t, ok := m.blockEmitTimers[tabID]; ok {
-		t.Stop()
-		delete(m.blockEmitTimers, tabID)
-	}
-	m.blockEmitMu.Unlock()
-}
-
-func (m *Manager) cancelAllBlockedCountTimers() {
-	m.blockEmitMu.Lock()
-	for id, t := range m.blockEmitTimers {
-		t.Stop()
-		delete(m.blockEmitTimers, id)
-	}
-	m.blockEmitMu.Unlock()
-}
-
-func (m *Manager) resyncCosmeticCSSAllTabs(ctx context.Context) {
-	m.mu.RLock()
-	ready := m.backendReady
-	m.mu.RUnlock()
-	if m.adblock == nil || !ready {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for _, tab := range m.ListTabs() {
-		if IsSensitiveAuthURL(tab.URL) {
-			continue
-		}
-		css := m.adblock.CosmeticCSS(tab.URL)
-		if m.isTabOverlayAttached(tab.ID) {
-			if cdp, endpoint, _ := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
-				_ = cdp.SyncCosmeticCSS(ctx, endpoint, tab.ID, css)
-				continue
-			}
-		}
-		m.mu.RLock()
-		be := m.backend
-		m.mu.RUnlock()
-		if ob, ok := be.(OverlayBackend); ok {
-			_ = ob.SyncCosmeticCSS(ctx, tab.ID, css)
-		}
 	}
 }
 
@@ -2440,8 +2105,6 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		}
 		m.mu.Unlock()
 
-		m.cancelBlockedCountTimer(ev.TabID)
-		m.adblock.RemoveTab(ev.TabID)
 		m.control.RemoveTab(ev.TabID)
 		if cdp != nil {
 			_ = cdp.CloseTab(ev.TabID)
@@ -2467,8 +2130,6 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	var epoch uint64
 	if ev.Kind == TabEventNavigated {
 		epoch = m.control.BumpEpoch(ev.TabID, "navigated")
-		m.cancelBlockedCountTimer(ev.TabID)
-		m.adblock.ResetTab(ev.TabID)
 	}
 
 	m.mu.Lock()
@@ -2663,12 +2324,6 @@ func (m *Manager) copyTabLocked(tab *TabState) TabState {
 	}
 	if epoch := m.control.CurrentEpoch(tab.ID); epoch > 0 {
 		cp.Epoch = epoch
-	}
-	host := adblock.NormalizeHost(cp.URL)
-	cp.AdBlockHost = host
-	if m.adblock != nil {
-		cp.BlockedCount = m.adblock.BlockedCount(tab.ID)
-		cp.AdBlockPaused = host != "" && m.adblock.IsSitePaused(host)
 	}
 	return cp
 }

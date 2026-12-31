@@ -291,7 +291,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_status", `{"profile_id":"legacy"}`)), &statusOut); err != nil {
 		t.Fatal(err)
 	}
-	if !statusOut.AllowAIAccess || !statusOut.AdBlockEnabled || statusOut.BlockedCount != 0 {
+	if !statusOut.AllowAIAccess {
 		t.Fatalf("unexpected browser_status: %+v", statusOut)
 	}
 
@@ -657,8 +657,8 @@ func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
 	if statusOff.AllowAIAccess {
 		t.Fatalf("expected AllowAIAccess == false")
 	}
-	if len(statusOff.Tabs) != 0 || statusOff.ActiveTabID != "" || statusOff.BlockedCount != 0 {
-		t.Fatalf("edzet_browser_status leaked open tabs when AI access is disabled: tabs=%+v active=%q blocked=%d", statusOff.Tabs, statusOff.ActiveTabID, statusOff.BlockedCount)
+	if len(statusOff.Tabs) != 0 || statusOff.ActiveTabID != "" {
+		t.Fatalf("edzet_browser_status leaked open tabs when AI access is disabled: tabs=%+v active=%q", statusOff.Tabs, statusOff.ActiveTabID)
 	}
 }
 
@@ -731,18 +731,17 @@ func TestBrowserMCPAnnotationsToolsAndLayoutRejection(t *testing.T) {
 		t.Fatalf("unexpected edzet_browser_list_annotations result: %+v", listRes)
 	}
 
-	// Also confirm edzet_browser_status reports live blockedCount for active tab.
+	// Also confirm edzet_browser_status reports the active tab.
 	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{URL: "https://example.com/paper"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr.AdBlock().ShouldBlock(tab.ID, "https://doubleclick.net/ads.js", "https://example.com/paper", "script")
 	var statusOut browserStatusResult
 	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusOut); err != nil {
 		t.Fatal(err)
 	}
-	if !statusOut.AdBlockEnabled || statusOut.BlockedCount != 1 {
-		t.Fatalf("expected edzet_browser_status blockedCount=1, got %+v", statusOut)
+	if !statusOut.AllowAIAccess || statusOut.ActiveTabID != tab.ID {
+		t.Fatalf("expected edzet_browser_status activeTabId=%q, got %+v", tab.ID, statusOut)
 	}
 }
 

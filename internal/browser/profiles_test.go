@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -33,8 +32,7 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
 
 	defaults := store.GetSettings()
 	if !defaults.AllowAIAccess || defaults.SearchEngine != SearchEngineGoogle ||
-		defaults.DefaultZoom != 1.0 || !defaults.AdBlockEnabled ||
-		len(defaults.AdBlockAllowlist) != 0 || defaults.HideAnnotationPins {
+		defaults.DefaultZoom != 1.0 || defaults.HideAnnotationPins {
 		t.Fatalf("unexpected default settings: %+v", defaults)
 	}
 
@@ -44,17 +42,13 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
 	settings.DefaultZoom = 1.25
 	settings.DefaultAppearance = AppearanceDark
 	settings.DefaultViewport = ViewportSetting{Preset: "mobile", Width: 390, Height: 844, DeviceScaleFactor: 2, Mobile: true}
-	settings.AdBlockEnabled = false
-	settings.AdBlockAllowlist = []string{"https://Example.COM/page", "news.ycombinator.com", "example.com"}
 	settings.HideAnnotationPins = true
 
 	updated, err := store.UpdateSettings(settings)
 	if err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	if updated.SearchEngine != SearchEngineKagi || updated.AllowAIAccess ||
-		updated.AdBlockEnabled || !updated.HideAnnotationPins ||
-		!slices.Equal(updated.AdBlockAllowlist, []string{"example.com", "news.ycombinator.com"}) {
+	if updated.SearchEngine != SearchEngineKagi || updated.AllowAIAccess || !updated.HideAnnotationPins {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 
@@ -71,8 +65,7 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
 		t.Fatalf("reload NewProfileStore: %v", err)
 	}
 	if got := reloaded.GetSettings(); got.SearchEngine != SearchEngineKagi ||
-		got.AllowAIAccess || got.AdBlockEnabled || !got.HideAnnotationPins ||
-		!slices.Equal(got.AdBlockAllowlist, []string{"example.com", "news.ycombinator.com"}) {
+		got.AllowAIAccess || !got.HideAnnotationPins {
 		t.Fatalf("reloaded settings mismatch: %+v", got)
 	}
 
@@ -105,8 +98,8 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
 		t.Fatalf("expected ErrURLBlocked for javascript: customSearchUrl, got %v", err)
 	}
 
-	// Legacy settings.json containing defaultProfileId and omitting adBlockEnabled
-	// loads cleanly with AdBlockEnabled defaulting to true.
+	// Legacy settings.json containing defaultProfileId and legacy adBlock* keys
+	// loads cleanly without error.
 	legacyDir := t.TempDir()
 	legacyRoot := filepath.Join(legacyDir, profilesDirName)
 	if err := os.MkdirAll(legacyRoot, 0o700); err != nil {
@@ -118,6 +111,8 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
   "defaultEngine": "webkit",
   "agentEngineSwitchPolicy": "ask",
   "siteEnginePreferences": {"example.com": "webkit"},
+  "adBlockEnabled": false,
+  "adBlockAllowlist": ["example.com"],
   "searchEngine": "duckduckgo",
   "defaultZoom": 1.1,
   "defaultAppearance": "dark",
@@ -131,7 +126,7 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
 		t.Fatalf("NewProfileStore on legacy settings.json: %v", err)
 	}
 	legacyGot := legacyStore.GetSettings()
-	if legacyGot.SearchEngine != SearchEngineDuckDuckGo || !legacyGot.AdBlockEnabled || legacyGot.HideAnnotationPins {
+	if legacyGot.SearchEngine != SearchEngineDuckDuckGo || legacyGot.HideAnnotationPins {
 		t.Fatalf("legacy settings load mismatch: %+v", legacyGot)
 	}
 }

@@ -171,9 +171,10 @@ test('Contextual Left Tool Rail switches cleanly across Document, Canvas, and Br
     }
     const browserHtml = render(Masthead, { props: { ...baseProps, active: false, canvas: false } }).body
     assert.match(browserHtml, /data-rail-context="browser"/)
-    for (const tool of ['pages', 'notes', 'viewport', 'clip', 'add-to-canvas', 'find', 'adblock', 'extensions']) {
+    for (const tool of ['pages', 'notes', 'viewport', 'clip', 'add-to-canvas', 'find', 'extensions']) {
       assert.match(browserHtml, new RegExp(`data-browser-tool="${tool}"`), `Browser rail includes ${tool}`)
     }
+    assert.doesNotMatch(browserHtml, /data-browser-tool="adblock"/, 'Browser rail must not include removed native adblock button')
     assert.match(browserHtml, /id="controls-toggle"/)
   } finally {
     unregisterBrowserTab()

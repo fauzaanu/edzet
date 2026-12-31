@@ -208,42 +208,6 @@ func (s *PageSession) SetPinsVisible(ctx context.Context, visible bool) error {
 	return s.evalOverlayCommand(ctx, annotations.BuildSetPinsVisibleJS(visible))
 }
 
-// SyncCosmeticCSS injects or clears the domain-scoped ad-blocker cosmetic
-// hiding stylesheet via the overlay helper.
-func (s *PageSession) SyncCosmeticCSS(ctx context.Context, css string) error {
-	expr, err := annotations.BuildSetCosmeticCSSJS(css)
-	if err != nil {
-		return err
-	}
-	if err := s.EnsureOverlay(ctx); err != nil {
-		return err
-	}
-	return s.evalOverlayCommand(ctx, expr)
-}
-
-// SyncOverlayNavigationState ensures the overlay is present and applies
-// cosmetic CSS and optional pin visibility in a single Runtime.evaluate RPC.
-func (s *PageSession) SyncOverlayNavigationState(ctx context.Context, applyCosmetic bool, css string, hidePins bool) error {
-	if err := s.EnsureOverlay(ctx); err != nil {
-		return err
-	}
-	var parts []string
-	if applyCosmetic {
-		expr, err := annotations.BuildSetCosmeticCSSJS(css)
-		if err != nil {
-			return err
-		}
-		parts = append(parts, expr)
-	}
-	if hidePins {
-		parts = append(parts, annotations.BuildSetPinsVisibleJS(false))
-	}
-	if len(parts) == 0 {
-		return nil
-	}
-	return s.evalOverlayCommand(ctx, strings.Join(parts, ";"))
-}
-
 // CaptureViewportPreview grabs a fast viewport-only JPEG preview data URL via
 // CDP Page.captureScreenshot so Edzet can show the live page frame behind
 // global desktop modals without pausing or blanking the viewport.

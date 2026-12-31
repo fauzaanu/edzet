@@ -98,17 +98,7 @@ function createFakeBridge(initial = {}) {
     defaultAppearance: 'system',
     defaultViewportPreset: 'responsive',
     aiAccessEnabled: true,
-    adBlockEnabled: true,
-    adBlockAllowlist: [],
     hideAnnotationPins: false,
-  }
-  const adBlockStatus = {
-    enabled: true,
-    paused: false,
-    host: 'example.com',
-    blockedCount: 0,
-    allowlist: [],
-    ruleCount: 1000,
   }
 
   return {
@@ -139,9 +129,6 @@ function createFakeBridge(initial = {}) {
     async stopFindInPage(id) { calls.push(['stopFindInPage', id]) },
     async syncBounds(rect) { calls.push(['syncBounds', rect]) },
     async setViewportVisible(visible) { calls.push(['setViewportVisible', visible]) },
-    async getAdBlockStatus(id = '') { calls.push(['getAdBlockStatus', id]); return adBlockStatus },
-    async setAdBlockEnabled(enabled) { calls.push(['setAdBlockEnabled', enabled]); return { ...adBlockStatus, enabled } },
-    async toggleAdBlockSite(host) { calls.push(['toggleAdBlockSite', host]); return { ...adBlockStatus, paused: true, host } },
     async syncAnnotations(id, anns, visible, nodeId) { calls.push(['syncAnnotations', id, anns, visible, nodeId]) },
     async startPinMode(id, repinId = '') { calls.push(['startPinMode', id, repinId]) },
     async cancelPinMode(id) { calls.push(['cancelPinMode', id]) },
@@ -545,7 +532,6 @@ test('App shell, Modal, Popover, and Browser UI contain no disclosure chevrons a
     '../src/lib/browser/BrowserToolbar.svelte',
     '../src/lib/browser/BrowserSidebar.svelte',
     '../src/lib/browser/BrowserAnnotationsPopover.svelte',
-    '../src/lib/browser/BrowserAdBlockBar.svelte',
     '../src/lib/browser/BrowserViewBar.svelte',
     '../src/lib/browser/BrowserFindBar.svelte',
     '../src/lib/browser/BrowserViewport.svelte',

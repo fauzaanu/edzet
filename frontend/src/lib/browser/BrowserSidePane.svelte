@@ -11,7 +11,6 @@
     type BrowserStore,
   } from '../stores/browser.svelte'
   import type { CenterSplitOrientation } from '../stores/layout.svelte'
-  import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
   import BrowserExtensionPopupPane from './BrowserExtensionPopupPane.svelte'
   import BrowserExtensionsPanel from './BrowserExtensionsPanel.svelte'
@@ -308,9 +307,7 @@
         ontoggle={() => store.toggleTrailPanel('side-pane')}
         compact
       />
-      {#if store.activeToolbarBar === 'adblock'}
-        <BrowserAdBlockBar {store} compact />
-      {:else if store.activeToolbarBar === 'view'}
+      {#if store.activeToolbarBar === 'view'}
         <BrowserViewBar {store} compact />
       {/if}
       {#if store.findOpen}

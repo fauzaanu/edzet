@@ -187,8 +187,7 @@ export function validateExternalUrl(rawUrl: string): string {
 }
 
 /**
- * Converts Electron's webRequest resourceType into the normalized token
- * expected by Go's internal/browser/adblock engine.
+ * Converts Electron's webRequest resourceType into a normalized resource type token.
  */
 export function normalizeElectronResourceType(rt: string | undefined): string {
   switch ((rt ?? '').trim()) {
@@ -270,8 +269,7 @@ const SENSITIVE_AUTH_DOMAIN_SUFFIXES = [
 /**
  * Returns true when rawUrl targets a sensitive authentication / SSO origin
  * (such as Google, Microsoft, Apple, Auth0, or Okta sign-in) where attaching
- * DevTools / CDP or ad-blocking subresources must be avoided so sign-in and
- * 2FA challenges succeed cleanly.
+ * DevTools / CDP must be avoided so sign-in and 2FA challenges succeed cleanly.
  */
 export function isSensitiveAuthUrl(rawUrl: string): boolean {
   const trimmed = String(rawUrl ?? '').trim();

@@ -166,7 +166,6 @@ type mockCDP struct {
 	addNoteCalls    [][2]float64
 	focusCalls      []string
 	pinsVisible     []bool
-	cosmeticCSS     []string
 }
 
 func newMockCDP() *mockCDP {
@@ -250,12 +249,6 @@ func (c *mockCDP) FocusAnnotation(_ context.Context, _, _, id string) error {
 func (c *mockCDP) SetPinsVisible(_ context.Context, _, _ string, visible bool) error {
 	c.mu.Lock()
 	c.pinsVisible = append(c.pinsVisible, visible)
-	c.mu.Unlock()
-	return nil
-}
-func (c *mockCDP) SyncCosmeticCSS(_ context.Context, _, _, css string) error {
-	c.mu.Lock()
-	c.cosmeticCSS = append(c.cosmeticCSS, css)
 	c.mu.Unlock()
 	return nil
 }
@@ -818,7 +811,7 @@ func TestManagerAppliesLastBoundsOnOpenActivateAndClosePromotion(t *testing.T) {
 	}
 }
 
-func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
+func TestManagerOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
@@ -859,62 +852,17 @@ func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 	cfg := be.cfg
 	be.mu.Unlock()
 
-	if cfg.OnAdBlockCheck == nil || cfg.OnContextMenuAddNote == nil {
-		t.Fatalf("expected OnAdBlockCheck and OnContextMenuAddNote callbacks to be wired in BackendConfig")
+	if cfg.OnContextMenuAddNote == nil {
+		t.Fatalf("expected OnContextMenuAddNote callback to be wired in BackendConfig")
 	}
 
-	// Ad blocker blocks known ad tracker and increments tab blocked count.
-	if !cfg.OnAdBlockCheck(tab.ID, "https://doubleclick.net/ads.js", "https://news.example.com/article", "script") {
-		t.Fatalf("expected doubleclick.net script to be blocked by built-in ad blocker")
-	}
-	if cfg.OnAdBlockCheck(tab.ID, "https://news.example.com/app.js", "https://news.example.com/article", "script") {
-		t.Fatalf("expected first-party app.js not to be blocked")
-	}
-
-	st := mgr.GetAdBlockStatus(tab.ID)
-	if !st.Enabled || st.Paused || st.Host != "news.example.com" || st.BlockedCount != 1 || st.RuleCount == 0 {
-		t.Fatalf("unexpected GetAdBlockStatus: %+v", st)
-	}
-	gotTab, err := mgr.GetTab(tab.ID)
-	if err != nil || gotTab.BlockedCount != 1 || gotTab.AdBlockPaused || gotTab.AdBlockHost != "news.example.com" {
-		t.Fatalf("unexpected TabState adblock fields: %+v, err=%v", gotTab, err)
-	}
-
-	// Pause site via ToggleAdBlockSite -> allowlist persists and blocking pauses for that host.
-	pausedSt, err := mgr.ToggleAdBlockSite(ctx, "https://news.example.com/article")
-	if err != nil || !pausedSt.Paused || pausedSt.Host != "news.example.com" {
-		t.Fatalf("ToggleAdBlockSite pause: %+v, err=%v", pausedSt, err)
-	}
-	if cfg.OnAdBlockCheck(tab.ID, "https://doubleclick.net/ads.js", "https://news.example.com/article", "script") {
-		t.Fatalf("expected ad blocking to be paused on news.example.com")
-	}
-
-	// Resume site and test SetAdBlockEnabled(false).
-	resumedSt, err := mgr.ToggleAdBlockSite(ctx, "news.example.com")
-	if err != nil || resumedSt.Paused {
-		t.Fatalf("ToggleAdBlockSite resume: %+v, err=%v", resumedSt, err)
-	}
-	disabledSt, err := mgr.SetAdBlockEnabled(ctx, false)
-	if err != nil || disabledSt.Enabled {
-		t.Fatalf("SetAdBlockEnabled(false): %+v, err=%v", disabledSt, err)
-	}
-	if cfg.OnAdBlockCheck(tab.ID, "https://doubleclick.net/ads.js", "https://news.example.com/article", "script") {
-		t.Fatalf("expected ad blocking to be disabled globally")
-	}
-	if _, err := mgr.SetAdBlockEnabled(ctx, true); err != nil {
-		t.Fatal(err)
-	}
-
-	// TabEventNavigated resets per-tab blocked count and keeps human browsing
-	// debugger-free (must NOT eagerly call EnsureOverlay on normal navigation).
+	// TabEventNavigated keeps human browsing debugger-free (must NOT eagerly
+	// call EnsureOverlay on normal navigation).
 	cfg.OnTabEvent(TabEvent{
 		Kind:  TabEventNavigated,
 		TabID: tab.ID,
 		URL:   "https://another.example.org/post",
 	})
-	if mgr.AdBlock().BlockedCount(tab.ID) != 0 {
-		t.Fatalf("expected BlockedCount reset on TabEventNavigated")
-	}
 	cdpMock.mu.Lock()
 	eagerEnsureCount := cdpMock.ensureOverlay
 	cdpMock.mu.Unlock()

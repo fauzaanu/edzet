@@ -58,17 +58,6 @@ type BrowserEngineStatus struct {
 	Error         string           `json:"error,omitempty"`
 }
 
-// BrowserAdBlockStatus reports the built-in ad blocker status and counters for
-// the frontend toolbar and settings.
-type BrowserAdBlockStatus struct {
-	Enabled      bool     `json:"enabled"`
-	Paused       bool     `json:"paused"`
-	Host         string   `json:"host,omitempty"`
-	BlockedCount int      `json:"blockedCount"`
-	Allowlist    []string `json:"allowlist"`
-	RuleCount    int      `json:"ruleCount"`
-}
-
 // BrowserDiagnosticEvent records a single sanitized page diagnostic.
 type BrowserDiagnosticEvent struct {
 	TabID             string   `json:"tabId,omitempty"`
@@ -115,9 +104,6 @@ type BrowserTab struct {
 	Appearance     string  `json:"appearance"`
 	ViewportPreset string  `json:"viewportPreset"`
 	Engine         string  `json:"engine"`
-	BlockedCount   int     `json:"blockedCount"`
-	AdBlockPaused  bool    `json:"adBlockPaused"`
-	AdBlockHost    string  `json:"adBlockHost,omitempty"`
 	Crashed        bool    `json:"crashed"`
 	CrashReason    string  `json:"crashReason,omitempty"`
 }
@@ -140,8 +126,6 @@ type BrowserSettings struct {
 	DefaultAppearance     string   `json:"defaultAppearance"`
 	DefaultViewportPreset string   `json:"defaultViewportPreset"`
 	AIAccessEnabled       bool     `json:"aiAccessEnabled"`
-	AdBlockEnabled        bool     `json:"adBlockEnabled"`
-	AdBlockAllowlist      []string `json:"adBlockAllowlist"`
 	HideAnnotationPins    bool     `json:"hideAnnotationPins"`
 }
 
@@ -153,8 +137,6 @@ type BrowserSettingsPatch struct {
 	DefaultAppearance     *string   `json:"defaultAppearance,omitempty"`
 	DefaultViewportPreset *string   `json:"defaultViewportPreset,omitempty"`
 	AIAccessEnabled       *bool     `json:"aiAccessEnabled,omitempty"`
-	AdBlockEnabled        *bool     `json:"adBlockEnabled,omitempty"`
-	AdBlockAllowlist      *[]string `json:"adBlockAllowlist,omitempty"`
 	HideAnnotationPins    *bool     `json:"hideAnnotationPins,omitempty"`
 }
 
@@ -815,52 +797,6 @@ func (s *BrowserService) ClearBrowsingData(ctx context.Context) error {
 	return mgr.ClearBrowsingData(ctx)
 }
 
-// GetAdBlockStatus returns the current ad-blocker status, pause state, allowlist,
-// and blocked request count for tabID (or the active tab when tabID is empty).
-func (s *BrowserService) GetAdBlockStatus(ctx context.Context, tabID string) (BrowserAdBlockStatus, error) {
-	if err := s.check(ctx); err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	return mapAdBlockStatus(mgr.GetAdBlockStatus(tabID)), nil
-}
-
-// SetAdBlockEnabled toggles the built-in ad blocker globally and persists the setting.
-func (s *BrowserService) SetAdBlockEnabled(ctx context.Context, enabled bool) (BrowserAdBlockStatus, error) {
-	if err := s.check(ctx); err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	st, err := mgr.SetAdBlockEnabled(ctx, enabled)
-	if err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	return mapAdBlockStatus(st), nil
-}
-
-// ToggleAdBlockSite pauses or resumes ad blocking for hostOrURL, persists the
-// updated allowlist, and returns the updated ad-blocker status.
-func (s *BrowserService) ToggleAdBlockSite(ctx context.Context, hostOrURL string) (BrowserAdBlockStatus, error) {
-	if err := s.check(ctx); err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	st, err := mgr.ToggleAdBlockSite(ctx, hostOrURL)
-	if err != nil {
-		return BrowserAdBlockStatus{}, err
-	}
-	return mapAdBlockStatus(st), nil
-}
-
 // SyncAnnotations reconciles the Shadow DOM annotation overlay for tabID.
 func (s *BrowserService) SyncAnnotations(ctx context.Context, tabID string, anns []annotations.OverlayAnnotation, visible bool, activeNodeID string) error {
 	if err := s.check(ctx); err != nil {
@@ -1037,8 +973,8 @@ func (s *BrowserService) GetTabDiagnostics(ctx context.Context, tabID string) (B
 	return mapTabDiagnostics(diag), nil
 }
 
-// GetSettings returns the current browser defaults, ad-blocker, annotation, and
-// AI access preferences.
+// GetSettings returns the current browser defaults, annotation, and AI access
+// preferences.
 func (s *BrowserService) GetSettings(ctx context.Context) (BrowserSettings, error) {
 	if err := s.check(ctx); err != nil {
 		return BrowserSettings{}, err
@@ -1079,12 +1015,6 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 	}
 	if patch.AIAccessEnabled != nil {
 		next.AllowAIAccess = *patch.AIAccessEnabled
-	}
-	if patch.AdBlockEnabled != nil {
-		next.AdBlockEnabled = *patch.AdBlockEnabled
-	}
-	if patch.AdBlockAllowlist != nil {
-		next.AdBlockAllowlist = append([]string(nil), (*patch.AdBlockAllowlist)...)
 	}
 	if patch.HideAnnotationPins != nil {
 		next.HideAnnotationPins = *patch.HideAnnotationPins
@@ -1230,9 +1160,6 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 		Appearance:     appearance,
 		ViewportPreset: preset,
 		Engine:         string(t.Engine),
-		BlockedCount:   t.BlockedCount,
-		AdBlockPaused:  t.AdBlockPaused,
-		AdBlockHost:    t.AdBlockHost,
 		Crashed:        t.Status == browser.NavStatusError,
 		CrashReason:    t.LastError,
 	}
@@ -1244,10 +1171,6 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 	if preset == "" {
 		preset = "responsive"
 	}
-	allowlist := st.AdBlockAllowlist
-	if allowlist == nil {
-		allowlist = []string{}
-	}
 	return BrowserSettings{
 		SearchEngine:          string(st.SearchEngine),
 		CustomSearchURL:       st.CustomSearchURL,
@@ -1255,8 +1178,6 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 		DefaultAppearance:     string(st.DefaultAppearance),
 		DefaultViewportPreset: preset,
 		AIAccessEnabled:       st.AllowAIAccess,
-		AdBlockEnabled:        st.AdBlockEnabled,
-		AdBlockAllowlist:      allowlist,
 		HideAnnotationPins:    st.HideAnnotationPins,
 	}
 }
@@ -1272,21 +1193,6 @@ func mapTabDiagnostics(d browser.TabDiagnostics) BrowserTabDiagnostics {
 		URL:          d.URL,
 		Issues:       issues,
 		HasDirtyForm: d.HasDirtyForm,
-	}
-}
-
-func mapAdBlockStatus(st browser.AdBlockStatus) BrowserAdBlockStatus {
-	al := st.Allowlist
-	if al == nil {
-		al = []string{}
-	}
-	return BrowserAdBlockStatus{
-		Enabled:      st.Enabled,
-		Paused:       st.Paused,
-		Host:         st.Host,
-		BlockedCount: st.BlockedCount,
-		Allowlist:    al,
-		RuleCount:    st.RuleCount,
 	}
 }
 

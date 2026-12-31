@@ -86,7 +86,7 @@ Editable rows use optimistic `version` checks. Committed mutations emit one `wor
 | `PluginService` / `PluginHostService` | Registry, GitHub/local install, enable/update/remove, settings, tool sync/resolution, host RPC |
 | `SkillsService` | Skills list/get/toggle/CRUD/reload |
 | `UpdateService` | Release check, status, download/install, cancel, restart |
-| `BrowserService` | Adaptive Chromium/WebKit/WebView2 lifecycle, switching, diagnostics, tabs/nav/find/bounds, adblock, annotations, Browser files |
+| `BrowserService` | Embedded Chromium lifecycle, diagnostics, tabs/nav/find/bounds, extensions, annotations, Browser files |
 | `PresentationService`, `SpreadsheetService`, `DhivehiService` | Slides v2, workbooks/charts/dashboards, Dhivehi tools |
 
 Exports read a saved snapshot, escape HTML, apply `dir="auto"`, and support Markdown, HTML, DOCX, PDF, and desktop-only print. Rich docs (`edzet_layout` / dialect 2) export via `docmodel` with fidelity warnings; `export_document` refuses decks/spreadsheets. With `html-design` on, HTML exports apply saved CSS and `html_pdf`/`PreviewHTML`/`design_html` are available; when off, they are refused while `html_css` stays preserved. MCP exports return bounded inline content or a confined relative artifact in an Edzet-owned directory. See [docs/DOCUMENTS.md](docs/DOCUMENTS.md).

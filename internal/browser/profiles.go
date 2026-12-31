@@ -7,11 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
-	"edzet/internal/browser/adblock"
 	"edzet/internal/model"
 )
 
@@ -32,8 +30,6 @@ func DefaultSettings() BrowserSettings {
 		DefaultViewport: ViewportSetting{
 			Preset: "responsive",
 		},
-		AdBlockEnabled:     true,
-		AdBlockAllowlist:   []string{},
 		HideAnnotationPins: false,
 	}
 }
@@ -75,7 +71,8 @@ func (s *ProfileStore) RootDir() string { return s.rootDir }
 
 // Reload reads settings.json from disk, falling back to defaults when the
 // directory or file does not exist yet. Legacy keys such as defaultProfileId,
-// defaultEngine, agentEngineSwitchPolicy, or siteEnginePreferences are ignored.
+// defaultEngine, agentEngineSwitchPolicy, siteEnginePreferences,
+// adBlockEnabled, or adBlockAllowlist are ignored.
 func (s *ProfileStore) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,13 +146,7 @@ func (s *ProfileStore) UpdateSettings(next BrowserSettings) (BrowserSettings, er
 }
 
 func cloneSettings(in BrowserSettings) BrowserSettings {
-	out := in
-	if len(in.AdBlockAllowlist) == 0 {
-		out.AdBlockAllowlist = []string{}
-	} else {
-		out.AdBlockAllowlist = append([]string(nil), in.AdBlockAllowlist...)
-	}
-	return out
+	return in
 }
 
 func normalizeSettings(in BrowserSettings) (BrowserSettings, error) {
@@ -203,29 +194,7 @@ func normalizeSettings(in BrowserSettings) (BrowserSettings, error) {
 		return BrowserSettings{}, NewError(model.ErrValidation, "viewport deviceScaleFactor must be between 0 and 4")
 	}
 
-	out.AdBlockAllowlist = normalizeAllowlist(out.AdBlockAllowlist)
 	return out, nil
-}
-
-func normalizeAllowlist(raw []string) []string {
-	if len(raw) == 0 {
-		return []string{}
-	}
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, entry := range raw {
-		host := adblock.NormalizeHost(entry)
-		if host == "" {
-			continue
-		}
-		if _, exists := seen[host]; exists {
-			continue
-		}
-		seen[host] = struct{}{}
-		out = append(out, host)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func (s *ProfileStore) saveSettingsLocked() error {

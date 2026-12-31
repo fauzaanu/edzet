@@ -77,9 +77,6 @@ func TestPageSessionOverlayEnsureAndCommands(t *testing.T) {
 	if err := sess.SetPinsVisible(ctx, false); err != nil {
 		t.Fatalf("SetPinsVisible: %v", err)
 	}
-	if err := sess.SyncCosmeticCSS(ctx, ".ad-banner { display: none !important; }"); err != nil {
-		t.Fatalf("SyncCosmeticCSS: %v", err)
-	}
 
 	evals := srv.CallsByMethod("Runtime.evaluate")
 	var exprs []string
@@ -98,7 +95,6 @@ func TestPageSessionOverlayEnsureAndCommands(t *testing.T) {
 		"addNoteAtPoint(140.5, 280.25)",
 		`focusAnnotation("c1")`,
 		"setPinsVisible(false)",
-		"setCosmeticCSS(",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected Runtime.evaluate calls to include %q", want)

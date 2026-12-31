@@ -155,7 +155,6 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
 		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview", "SaveTabSnapshotToVault", "SaveTabScreenshotToVault",
 		"ClearBrowsingData",
-		"GetAdBlockStatus", "SetAdBlockEnabled", "ToggleAdBlockSite",
 		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",
 		"EnsureBrowserDocument", "CreateBrowserFile", "GetBrowserFile", "SaveBrowserFile", "ExtractBrowserNode",
 		"GetSettings", "UpdateSettings",
@@ -261,7 +260,7 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	}
 	if updatedSettings.AIAccessEnabled || updatedSettings.DefaultViewportPreset != "tablet" ||
 		updatedSettings.SearchEngine != "custom" || updatedSettings.CustomSearchURL != customURL ||
-		!updatedSettings.AdBlockEnabled || !updatedSettings.HideAnnotationPins {
+		!updatedSettings.HideAnnotationPins {
 		t.Fatalf("unexpected updatedSettings: %+v", updatedSettings)
 	}
 	if lastSettingsEvent.SearchEngine != "custom" || lastSettingsEvent.CustomSearchURL != customURL {
@@ -270,15 +269,15 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	rawSettings, _ := json.Marshal(updatedSettings)
 	var settingsJSON map[string]any
 	_ = json.Unmarshal(rawSettings, &settingsJSON)
-	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "adBlockEnabled", "adBlockAllowlist", "hideAnnotationPins"} {
+	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "hideAnnotationPins"} {
 		if _, ok := settingsJSON[key]; !ok {
 			t.Errorf("BrowserSettings JSON missing key %q: %s", key, rawSettings)
 		}
 	}
 
-	// Tabs, navigation, bounds, visibility, find, adblock, and overlay.
+	// Tabs, navigation, bounds, visibility, find, and overlay.
 	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com"})
-	if err != nil || tab.URL != "https://example.com" || tab.AdBlockHost != "example.com" {
+	if err != nil || tab.URL != "https://example.com" {
 		t.Fatalf("OpenTab: %+v, %v", tab, err)
 	}
 	tabList, err := svc.ListTabs(ctx)
@@ -291,23 +290,6 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	}
 	if err := mgr.SelectAgentTab(browser.WithAgentProject(ctx, "proj"), tab.ID); err == nil || lastList.AgentProjectID != "" {
 		t.Fatal("disabled AI access should not request foreground")
-	}
-
-	// Ad blocker methods.
-	adStatus, err := svc.GetAdBlockStatus(ctx, tab.ID)
-	if err != nil || !adStatus.Enabled || adStatus.Paused || adStatus.Host != "example.com" || adStatus.RuleCount == 0 {
-		t.Fatalf("GetAdBlockStatus: %+v, %v", adStatus, err)
-	}
-	pausedStatus, err := svc.ToggleAdBlockSite(ctx, "https://example.com/page")
-	if err != nil || !pausedStatus.Paused || pausedStatus.Host != "example.com" {
-		t.Fatalf("ToggleAdBlockSite pause: %+v, %v", pausedStatus, err)
-	}
-	disabledAd, err := svc.SetAdBlockEnabled(ctx, false)
-	if err != nil || disabledAd.Enabled {
-		t.Fatalf("SetAdBlockEnabled(false): %+v, %v", disabledAd, err)
-	}
-	if _, err := svc.SetAdBlockEnabled(ctx, true); err != nil {
-		t.Fatalf("SetAdBlockEnabled(true): %v", err)
 	}
 
 	// Annotation overlay methods succeed cleanly on open tab.

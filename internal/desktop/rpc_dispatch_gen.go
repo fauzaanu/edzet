@@ -301,7 +301,7 @@ func RegisterAIServiceTyped(d *rpc.Dispatcher, s *AIService) error {
 	})
 }
 
-// RegisterBrowserServiceTyped registers all 40 exported RPC methods of *BrowserService without runtime reflection.
+// RegisterBrowserServiceTyped registers all 37 exported RPC methods of *BrowserService without runtime reflection.
 func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
@@ -426,16 +426,6 @@ func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 				return nil, err
 			}
 			return nil, s.FocusAnnotation(ctx, a0, a1)
-		},
-		"GetAdBlockStatus": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BrowserService", "GetAdBlockStatus"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BrowserService", "GetAdBlockStatus")
-			if err != nil {
-				return nil, err
-			}
-			return s.GetAdBlockStatus(ctx, a0)
 		},
 		"GetBrowserFile": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 1, "BrowserService", "GetBrowserFile"); err != nil {
@@ -576,16 +566,6 @@ func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 				return nil, err
 			}
 			return s.SaveTabSnapshotToVault(ctx, a0)
-		},
-		"SetAdBlockEnabled": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BrowserService", "SetAdBlockEnabled"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[bool](args, 0, "BrowserService", "SetAdBlockEnabled")
-			if err != nil {
-				return nil, err
-			}
-			return s.SetAdBlockEnabled(ctx, a0)
 		},
 		"SetAppearance": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 2, "BrowserService", "SetAppearance"); err != nil {
@@ -738,16 +718,6 @@ func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 				return nil, err
 			}
 			return nil, s.SyncBounds(ctx, a0)
-		},
-		"ToggleAdBlockSite": func(ctx context.Context, args []json.RawMessage) (any, error) {
-			if err := rpc.CheckMaxArgs(args, 1, "BrowserService", "ToggleAdBlockSite"); err != nil {
-				return nil, err
-			}
-			a0, err := rpc.DecodeArg[string](args, 0, "BrowserService", "ToggleAdBlockSite")
-			if err != nil {
-				return nil, err
-			}
-			return s.ToggleAdBlockSite(ctx, a0)
 		},
 		"UpdateSettings": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 1, "BrowserService", "UpdateSettings"); err != nil {

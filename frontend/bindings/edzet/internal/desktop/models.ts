@@ -9,19 +9,6 @@ import * as trail$0 from "../browser/trail/models.js";
 import * as spreadsheets$0 from "../spreadsheets/models.js";
 
 /**
- * BrowserAdBlockStatus reports the built-in ad blocker status and counters for
- * the frontend toolbar and settings.
- */
-export interface BrowserAdBlockStatus {
-    "enabled": boolean;
-    "paused": boolean;
-    "host"?: string;
-    "blockedCount": number;
-    "allowlist": string[] | null;
-    "ruleCount": number;
-}
-
-/**
  * BrowserCreateFileRequest creates a new kind: browser .edzet workspace file.
  */
 export interface BrowserCreateFileRequest {
@@ -182,8 +169,6 @@ export interface BrowserSettings {
     "defaultAppearance": string;
     "defaultViewportPreset": string;
     "aiAccessEnabled": boolean;
-    "adBlockEnabled": boolean;
-    "adBlockAllowlist": string[] | null;
     "hideAnnotationPins": boolean;
 }
 
@@ -197,8 +182,6 @@ export interface BrowserSettingsPatch {
     "defaultAppearance"?: string | null;
     "defaultViewportPreset"?: string | null;
     "aiAccessEnabled"?: boolean | null;
-    "adBlockEnabled"?: boolean | null;
-    "adBlockAllowlist"?: string[] | null;
     "hideAnnotationPins"?: boolean | null;
 }
 
@@ -222,9 +205,6 @@ export interface BrowserTab {
     "audible": boolean;
     "appearance": string;
     "viewportPreset": string;
-    "blockedCount": number;
-    "adBlockPaused": boolean;
-    "adBlockHost"?: string;
     "crashed": boolean;
     "crashReason"?: string;
 }

@@ -3,8 +3,8 @@
   import { onDestroy, tick } from 'svelte'
   import {
     Check, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Globe, LocateFixed,
-    MessageSquare, MessageSquarePlus, PanelRight, Plus, Search, Shield,
-    ShieldOff, SlidersHorizontal, VectorSquare, X,
+    MessageSquare, MessageSquarePlus, PanelRight, Plus, Search,
+    SlidersHorizontal, VectorSquare, X,
   } from '@lucide/svelte'
   import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
@@ -75,7 +75,6 @@
     })
     return stacks
   })
-  const adBlockActive = $derived(store.settings.adBlockEnabled && store.adBlockStatus.enabled && !store.effectiveAdBlockPaused)
   const zoomPercent = $derived(Math.round((store.activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
 
   onDestroy(() => clearTimeout(savedTimer))
@@ -320,11 +319,6 @@
     <Button variant="ghost" size="sm" aria-expanded={store.activeToolbarBar === 'view'} title="Zoom, appearance, and viewport"
       onclick={() => store.toggleToolbarBar('view')}>
       <SlidersHorizontal size={14} />View <span class="zoom">{zoomPercent}%</span>
-    </Button>
-    <Button variant="ghost" size="sm" aria-expanded={store.activeToolbarBar === 'adblock'}
-      title={adBlockActive ? store.effectiveBlockedCount + ' blocked on this page' : 'Ad blocker paused or off'}
-      onclick={() => store.toggleToolbarBar('adblock')}>
-      {#if adBlockActive}<Shield size={14} />{:else}<ShieldOff size={14} />{/if}Ad blocker
     </Button>
     {#if !compact}
       <Button variant="ghost" size="sm" title="Dock to side pane" onclick={() => {

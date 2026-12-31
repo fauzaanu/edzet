@@ -20,11 +20,6 @@ import {
   sanitizeProfilePartition,
 } from './urlPolicy';
 import {
-  AdBlockMatcher,
-  AdBlockTelemetryBatcher,
-  CompiledAdBlockSnapshot,
-} from './adblock';
-import {
   BrowserExtensionManager,
   buildChromeWebStoreBridgeScript,
   extractWebStoreExtensionId,
@@ -161,7 +156,6 @@ export interface BrowserTabManagerOptions {
   now?: () => number;
 }
 
-const ADBLOCK_BATCH_FLUSH_INTERVAL_MS = 300;
 const BEFORE_DOWNLOAD_TIMEOUT_MS = 4_000;
 const FIND_IN_PAGE_TIMEOUT_MS = 1_500;
 const CDP_SYNTHETIC_INPUT_COOLDOWN_MS = 80;
@@ -215,8 +209,6 @@ export class BrowserTabManager {
   private readonly getSessionFromPartition: (partition: string) => Session;
   private readonly now: () => number;
   private readonly cleanUserAgent: string;
-  private readonly adBlockMatcher = new AdBlockMatcher();
-  private readonly adBlockTelemetry: AdBlockTelemetryBatcher;
 
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly tabsByWebContentsId = new Map<number, ManagedTab>();
@@ -255,10 +247,6 @@ export class BrowserTabManager {
       options.getSessionFromPartition ?? ((partition) => session.fromPartition(partition));
     this.now = options.now ?? (() => Date.now());
     this.cleanUserAgent = buildCleanBrowserUserAgent(process.versions.chrome);
-    this.adBlockTelemetry = new AdBlockTelemetryBatcher({
-      flushIntervalMs: ADBLOCK_BATCH_FLUSH_INTERVAL_MS,
-      onFlush: (counts) => this.bridge.notify('browser.adBlockBlockedBatch', { counts }),
-    });
     this.extensionApiBridge = new ChromeExtensionApiBridge({
       listManagedTabs: () => this.listChromeTabDescriptors(),
       getHostWindowDescriptor: () => describeElectronWindow(this.getHostWindow()),
@@ -324,12 +312,8 @@ export class BrowserTabManager {
     this.bridge.handle('browser.captureViewportPreview', (params) =>
       this.handleCaptureViewportPreview(params),
     );
-    this.bridge.handle('browser.setAdBlockSnapshot', (params) => this.handleSetAdBlockSnapshot(params));
     this.bridge.handle('browser.listExtensions', () => this.handleListExtensions());
     this.bridge.handle('browser.triggerExtension', (params) => this.handleTriggerExtension(params));
-    this.bridge.onNotification('browser.setAdBlockSnapshot', (params) => {
-      this.handleSetAdBlockSnapshot(params);
-    });
   }
 
   /**
@@ -1648,12 +1632,10 @@ export class BrowserTabManager {
     this.closeExtensionPopupInternal(false);
     this.destroyBubblesOverlay();
     this.extensionApiBridge.shutdown();
-    this.adBlockTelemetry.flush(true);
     const ids = Array.from(this.tabs.keys());
     for (const tabId of ids) {
       this.destroyTab(tabId, false);
     }
-    this.adBlockTelemetry.flush(true);
   }
 
   private async handleInit(rawParams: unknown): Promise<{
@@ -1670,27 +1652,9 @@ export class BrowserTabManager {
         }
       }
     }
-    if (params.adBlockSnapshot && typeof params.adBlockSnapshot === 'object') {
-      this.adBlockMatcher.applySnapshot(params.adBlockSnapshot as CompiledAdBlockSnapshot);
-    }
 
     return {
       chromiumVersion: process.versions.chrome ?? '',
-    };
-  }
-
-  private handleSetAdBlockSnapshot(rawParams: unknown): {
-    ok: boolean;
-    applied: boolean;
-    version: number;
-  } {
-    const applied = this.adBlockMatcher.applySnapshot(
-      rawParams as CompiledAdBlockSnapshot,
-    );
-    return {
-      ok: true,
-      applied,
-      version: this.adBlockMatcher.getVersion(),
     };
   }
 
@@ -2712,7 +2676,6 @@ export class BrowserTabManager {
     wc.on('did-navigate', (_event, url) => {
       if (tab.closed) return;
       tab.url = url;
-      this.adBlockTelemetry.resetTab(tab.tabId);
       this.emitTabEvent(tab, {
         kind: 'navigated',
         url,
@@ -2733,7 +2696,6 @@ export class BrowserTabManager {
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (tab.closed || !isMainFrame) return;
       tab.url = url;
-      this.adBlockTelemetry.resetTab(tab.tabId);
       this.emitTabEvent(tab, {
         kind: 'navigated',
         url,
@@ -3054,7 +3016,6 @@ export class BrowserTabManager {
       }
       if (!tab.closed) {
         tab.closed = true;
-        this.adBlockTelemetry.flushTab(tab.tabId);
         this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
         this.emitTabEvent(tab, { kind: 'closed' });
       }
@@ -3204,33 +3165,7 @@ export class BrowserTabManager {
       }
 
       const isMainFrame = details.resourceType === 'mainFrame';
-      if (this.originPolicy.isBlockedRequest(details.url, isMainFrame)) {
-        callback({ cancel: true });
-        return;
-      }
-
-      // Main-frame navigations never get ad-blocked; disabled matcher exits in O(1).
-      if (isMainFrame || !this.adBlockMatcher.isEnabled()) {
-        callback({ cancel: false });
-        return;
-      }
-
-      const pageUrl = !tab.webContents.isDestroyed() ? tab.webContents.getURL() || tab.url : tab.url;
-      // Never ad-block subresources on or targeting sensitive auth/sign-in origins
-      // (e.g. Google, Microsoft, Apple SSO) so 2FA & sign-in flows stay intact.
-      if (isSensitiveAuthUrl(pageUrl) || isSensitiveAuthUrl(details.url)) {
-        callback({ cancel: false });
-        return;
-      }
-      const blocked = this.adBlockMatcher.shouldBlock(
-        details.url,
-        pageUrl,
-        details.resourceType,
-      );
-      if (blocked) {
-        this.adBlockTelemetry.record(tab.tabId, 1);
-      }
-      callback({ cancel: blocked });
+      callback({ cancel: this.originPolicy.isBlockedRequest(details.url, isMainFrame) });
     });
 
     sess.on('will-download', (_event, item, webContents) => {
@@ -3419,7 +3354,6 @@ export class BrowserTabManager {
     this.clearPendingFocusVerify(tab);
     this.revokeTabFocusAuthorization(tab);
     this.detachTabDebugger(tab);
-    this.adBlockTelemetry.flushTab(tabId);
     this.tabs.delete(tabId);
     this.tabsByWebContentsId.delete(tab.webContents.id);
     this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });

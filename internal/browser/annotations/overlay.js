@@ -6,7 +6,6 @@
   }
 
   const BINDING_NAME = '__edzetAnnotationEvent';
-  const COSMETIC_STYLE_ATTR = 'data-edzet-cosmetic';
   const VALID_COLORS = ['amber', 'blue', 'green', 'rose', 'violet'];
   const DEFAULT_COLOR = 'amber';
   const SPA_SETTLE_MS = 6000;
@@ -1307,8 +1306,6 @@
   let selectionTimer = null;
   let mounted = false;
   let readyEmitted = false;
-  let pendingCosmeticCSS = null;
-  let cosmeticSheet = null;
 
   function createEl(tag, className, text) {
     const el = document.createElement(tag);
@@ -1451,11 +1448,6 @@
       document.documentElement.appendChild(host);
     }
     mounted = true;
-
-    if (pendingCosmeticCSS !== null) {
-      applyCosmeticCSS(pendingCosmeticCSS);
-      pendingCosmeticCSS = null;
-    }
 
     if (!readyEmitted) {
       readyEmitted = true;
@@ -2547,59 +2539,6 @@
     }
   }
 
-  // --- Cosmetic CSS Helper (Ad-Blocker Container Hiding) ---
-
-  function applyCosmeticCSS(css) {
-    const trimmed = typeof css === 'string' ? css.trim() : '';
-
-    // Prefer Constructable Stylesheets on document.adoptedStyleSheets so cosmetic
-    // ad-blocking rules survive strict page style-src CSP policies.
-    if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
-      try {
-        if (!trimmed) {
-          if (cosmeticSheet) {
-            document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) {
-              return s !== cosmeticSheet;
-            });
-            cosmeticSheet = null;
-          }
-          return;
-        }
-        if (!cosmeticSheet) {
-          cosmeticSheet = new CSSStyleSheet();
-          document.adoptedStyleSheets = document.adoptedStyleSheets.concat([cosmeticSheet]);
-        }
-        cosmeticSheet.replaceSync(trimmed);
-        return;
-      } catch (_) {
-        // Fall back to <style> injection below.
-      }
-    }
-
-    const parent = document.head || document.documentElement;
-    if (!parent) {
-      pendingCosmeticCSS = css || '';
-      return;
-    }
-    let styleEl = document.querySelector('style[' + COSMETIC_STYLE_ATTR + '="true"]');
-    if (!trimmed) {
-      if (styleEl && styleEl.parentNode) {
-        styleEl.parentNode.removeChild(styleEl);
-      }
-      return;
-    }
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.setAttribute(COSMETIC_STYLE_ATTR, 'true');
-      parent.appendChild(styleEl);
-    }
-    styleEl.textContent = trimmed;
-  }
-
-  function setCosmeticCSS(css) {
-    applyCosmeticCSS(css);
-  }
-
   // --- Public setAnnotations ---
 
   function setAnnotations(list, opts) {
@@ -2706,7 +2645,6 @@
     cancelPinMode: cancelPinMode,
     addNoteAtPoint: addNoteAtPoint,
     focusAnnotation: focusAnnotation,
-    setPinsVisible: setPinsVisible,
-    setCosmeticCSS: setCosmeticCSS
+    setPinsVisible: setPinsVisible
   };
 })();

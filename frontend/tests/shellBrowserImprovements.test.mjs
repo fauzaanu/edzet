@@ -124,9 +124,10 @@ test('Browser contextual left rail includes Pin note and View (zoom %) and Brows
     }).body
 
     assert.match(railHtml, /data-rail-context="browser"/)
-    for (const tool of ['pages', 'notes', 'pin-note', 'viewport', 'view', 'clip', 'add-to-canvas', 'find', 'adblock', 'extensions']) {
+    for (const tool of ['pages', 'notes', 'pin-note', 'viewport', 'view', 'clip', 'add-to-canvas', 'find', 'extensions']) {
       assert.match(railHtml, new RegExp(`data-browser-tool="${tool}"`), `Browser rail includes ${tool}`)
     }
+    assert.doesNotMatch(railHtml, /data-browser-tool="adblock"/, 'Browser rail must not include removed native adblock button')
     assert.match(railHtml, /Pin note/)
     assert.match(railHtml, /View 125%/)
 

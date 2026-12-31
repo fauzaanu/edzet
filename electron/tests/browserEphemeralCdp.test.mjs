@@ -348,51 +348,35 @@ test('navigating to accounts.google.com immediately cleans up scripts and detach
   }
 });
 
-test('ad blocker bypasses sensitive auth origins while preserving normal ad blocking and loopback confinement', async () => {
+test('OriginPolicy loopback confinement blocks internal origins on normal and auth pages while allowing normal subresources', async () => {
   const { bridge, manager, fakeSession, createdViews } = createHarness();
 
   try {
-    await bridge.invoke('browser.setAdBlockSnapshot', {
-      version: 1,
-      enabled: true,
-      allowlist: [],
-      plainBlockDomains: ['tracker.example.net', 'ogs.google.com'],
-      plainAllowDomains: [],
-    });
-
     await bridge.invoke('browser.openTab', {
-      tabId: 'tab-adblock',
+      tabId: 'tab-policy',
       url: 'https://news.example.com/article',
       visible: true,
     });
     const wc = createdViews[0].webContents;
 
-    // Normal page blocks ad tracker subresource.
-    const blockedOnNews = await fakeSession.runBeforeRequest({
+    // Normal third-party subresource is allowed.
+    const normalSub = await fakeSession.runBeforeRequest({
       webContentsId: wc.id,
       resourceType: 'script',
-      url: 'https://tracker.example.net/ads.js',
+      url: 'https://cdn.example.net/app.js',
     });
-    assert.equal(blockedOnNews.cancel, true, 'expected tracker blocked on normal page');
+    assert.equal(normalSub.cancel, false, 'expected normal subresource allowed');
 
-    // Auth subresource host (ogs.google.com) is bypassed even when embedded on another page.
-    const ogsOnNews = await fakeSession.runBeforeRequest({
+    // OriginPolicy loopback confinement blocks Edzet MCP loopback on normal pages.
+    const loopbackOnNormal = await fakeSession.runBeforeRequest({
       webContentsId: wc.id,
-      resourceType: 'script',
-      url: 'https://ogs.google.com/widget/app/so',
+      resourceType: 'xhr',
+      url: 'http://127.0.0.1:43210/mcp',
     });
-    assert.equal(ogsOnNews.cancel, false, 'expected ogs.google.com auth subresource not to be ad-blocked');
+    assert.equal(loopbackOnNormal.cancel, true, 'loopback confinement must stay enforced on normal pages');
 
-    // When tab is on accounts.google.com, ad blocker is bypassed for all subresources.
+    // OriginPolicy loopback confinement MUST still block Edzet MCP loopback on auth pages too.
     wc.setURLForTest('https://accounts.google.com/v3/signin');
-    const subOnGoogleAuth = await fakeSession.runBeforeRequest({
-      webContentsId: wc.id,
-      resourceType: 'script',
-      url: 'https://tracker.example.net/signin-helper.js',
-    });
-    assert.equal(subOnGoogleAuth.cancel, false, 'expected ad blocker bypassed on accounts.google.com');
-
-    // OriginPolicy loopback confinement MUST still block Edzet MCP loopback even on auth pages!
     const loopbackOnGoogleAuth = await fakeSession.runBeforeRequest({
       webContentsId: wc.id,
       resourceType: 'xhr',

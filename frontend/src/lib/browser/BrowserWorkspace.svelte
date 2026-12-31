@@ -9,7 +9,6 @@
     MIN_COMMENTS_PANEL_WIDTH,
     type BrowserStore,
   } from '../stores/browser.svelte'
-  import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
   import BrowserExtensionPopupPane from './BrowserExtensionPopupPane.svelte'
   import BrowserExtensionsPanel from './BrowserExtensionsPanel.svelte'
@@ -235,9 +234,7 @@
         {onlayoutaction}
         {onclose}
       />
-      {#if store.activeToolbarBar === 'adblock'}
-        <BrowserAdBlockBar {store} />
-      {:else if store.activeToolbarBar === 'view'}
+      {#if store.activeToolbarBar === 'view'}
         <BrowserViewBar {store} />
       {/if}
       {#if store.findOpen}
