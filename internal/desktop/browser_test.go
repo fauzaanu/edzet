@@ -157,7 +157,7 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"ClearBrowsingData",
 		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",
 		"EnsureBrowserDocument", "CreateBrowserFile", "GetBrowserFile", "SaveBrowserFile", "ExtractBrowserNode",
-		"GetSettings", "UpdateSettings",
+		"GetSettings", "UpdateSettings", "GetDefaultAgentViewport", "SetDefaultAgentViewport",
 	}
 	val := reflect.ValueOf(svc)
 	typ := val.Type()
@@ -830,5 +830,84 @@ func TestBrowserServiceDefaultBrowser(t *testing.T) {
 	}
 	if _, err := svc.SetAsDefaultBrowser(ctx); !errors.Is(err, boom) {
 		t.Fatalf("SetAsDefaultBrowser error = %v, want %v", err, boom)
+	}
+}
+
+func TestBrowserServiceDefaultAgentViewportRPCAndPersistence(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	newSvc := func() (*BrowserService, *browser.Manager, *[]BrowserSettings) {
+		var settingsEvents []BrowserSettings
+		var svc *BrowserService
+		mgr, err := browser.NewManager(browser.ManagerOptions{
+			ResolveFile: testBrowserFile,
+			AppDataDir:  dir,
+			Backend:     newStubBrowserBackend(),
+			OnChanged: func(ev browser.ChangedEvent) {
+				if svc != nil {
+					EmitBrowserChangedEvents(svc, ev, func(name string, payload any) {
+						if name == BrowserSettingsEvent {
+							if s, ok := payload.(BrowserSettings); ok {
+								settingsEvents = append(settingsEvents, s)
+							}
+						}
+					})
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		t.Cleanup(func() { _ = mgr.Close() })
+		svc = NewBrowserService(NewTestCoreGate(), mgr)
+		return svc, mgr, &settingsEvents
+	}
+
+	svc1, _, events1 := newSvc()
+
+	// Default is "desktop" on both GetSettings and GetDefaultAgentViewport.
+	st, err := svc1.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if st.DefaultAgentViewport != "desktop" {
+		t.Fatalf("initial DefaultAgentViewport = %q, want desktop", st.DefaultAgentViewport)
+	}
+	got, err := svc1.GetDefaultAgentViewport(ctx)
+	if err != nil || got != "desktop" {
+		t.Fatalf("GetDefaultAgentViewport() = (%q, %v), want (desktop, nil)", got, err)
+	}
+
+	// Update via SetDefaultAgentViewport("mobile") and verify event + persistence.
+	applied, err := svc1.SetDefaultAgentViewport(ctx, "mobile")
+	if err != nil || applied != "mobile" {
+		t.Fatalf("SetDefaultAgentViewport(mobile) = (%q, %v)", applied, err)
+	}
+	if len(*events1) == 0 || (*events1)[len(*events1)-1].DefaultAgentViewport != "mobile" {
+		t.Fatalf("expected browser:settings event with defaultAgentViewport=mobile, got %+v", *events1)
+	}
+
+	// Reload from disk in a fresh service instance.
+	svc2, _, _ := newSvc()
+	st2, err := svc2.GetSettings(ctx)
+	if err != nil || st2.DefaultAgentViewport != "mobile" {
+		t.Fatalf("reloaded GetSettings() = (%+v, %v), want defaultAgentViewport=mobile", st2, err)
+	}
+
+	// Update via UpdateSettings patch to "tablet".
+	tablet := "tablet"
+	st3, err := svc2.UpdateSettings(ctx, BrowserSettingsPatch{DefaultAgentViewport: &tablet})
+	if err != nil || st3.DefaultAgentViewport != "tablet" {
+		t.Fatalf("UpdateSettings(tablet) = (%+v, %v)", st3, err)
+	}
+
+	// Invalid preset rejected via both SetDefaultAgentViewport and UpdateSettings.
+	if _, err := svc2.SetDefaultAgentViewport(ctx, "cinema"); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("SetDefaultAgentViewport(cinema) err = %v, want ErrValidation", err)
+	}
+	bad := "watch"
+	if _, err := svc2.UpdateSettings(ctx, BrowserSettingsPatch{DefaultAgentViewport: &bad}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("UpdateSettings(watch) err = %v, want ErrValidation", err)
 	}
 }

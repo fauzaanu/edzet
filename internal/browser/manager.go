@@ -45,6 +45,7 @@ type OpenTabOptions struct {
 	URL                   string
 	Background            bool
 	Bounds                *ViewportRect
+	Viewport              *ViewportSetting
 	ParentTabID           string
 	FromAgent             bool
 	allowExtensionURL     bool
@@ -345,6 +346,22 @@ func (m *Manager) GetSettings() BrowserSettings {
 	return m.profiles.GetSettings()
 }
 
+// GetDefaultAgentViewport returns the default viewport preset applied to
+// agent-opened browser tabs ("desktop", "tablet", or "mobile").
+func (m *Manager) GetDefaultAgentViewport() string {
+	return m.profiles.GetDefaultAgentViewport()
+}
+
+// SetDefaultAgentViewport validates and persists the default viewport preset
+// for agent-opened browser tabs and notifies settings listeners.
+func (m *Manager) SetDefaultAgentViewport(preset string) error {
+	if err := m.profiles.SetDefaultAgentViewport(preset); err != nil {
+		return err
+	}
+	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
+	return nil
+}
+
 func (m *Manager) UpdateSettings(next BrowserSettings) (BrowserSettings, error) {
 	prev := m.profiles.GetSettings()
 	if strings.TrimSpace(next.CustomSearchURL) != "" {
@@ -511,6 +528,16 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		effectiveBounds = m.currentLastBounds()
 	}
 
+	effectiveViewport := settings.DefaultViewport
+	if opts.Viewport != nil {
+		effectiveViewport = *opts.Viewport
+	} else if opts.FromAgent {
+		switch settings.DefaultAgentViewport {
+		case AgentViewportMobile, AgentViewportTablet:
+			effectiveViewport = ViewportSettingForAgentPreset(settings.DefaultAgentViewport)
+		}
+	}
+
 	meta := newTabRuntime(instanceToken)
 	m.mu.Lock()
 	m.tabMeta[tabID] = meta
@@ -523,13 +550,13 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 			_, _, bindErr := m.resolveBinding(context.Background(), project, document)
 			return bindErr
 		},
-		TabID:         tabID,
-		InstanceToken: instanceToken,
-		ProfileDir:    sessionDir,
-		URL:           targetURL,
-		Zoom:          settings.DefaultZoom,
+		TabID:             tabID,
+		InstanceToken:     instanceToken,
+		ProfileDir:        sessionDir,
+		URL:               targetURL,
+		Zoom:              settings.DefaultZoom,
 		Appearance:        settings.DefaultAppearance,
-		Viewport:          settings.DefaultViewport,
+		Viewport:          effectiveViewport,
 		Bounds:            effectiveBounds,
 		Visible:           false,
 		AllowExtensionURL: opts.allowExtensionURL,
@@ -566,7 +593,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		Zoom:         settings.DefaultZoom,
 		Muted:        backendState.Muted,
 		Appearance:   settings.DefaultAppearance,
-		Viewport:     settings.DefaultViewport,
+		Viewport:     effectiveViewport,
 		Active:       false,
 		Visible:      false,
 		ParentTabID:  parentTabID,

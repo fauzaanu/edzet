@@ -301,7 +301,7 @@ func RegisterAIServiceTyped(d *rpc.Dispatcher, s *AIService) error {
 	})
 }
 
-// RegisterBrowserServiceTyped registers all 37 exported RPC methods of *BrowserService without runtime reflection.
+// RegisterBrowserServiceTyped registers all 39 exported RPC methods of *BrowserService without runtime reflection.
 func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
@@ -436,6 +436,12 @@ func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 				return nil, err
 			}
 			return s.GetBrowserFile(ctx, a0)
+		},
+		"GetDefaultAgentViewport": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 0, "BrowserService", "GetDefaultAgentViewport"); err != nil {
+				return nil, err
+			}
+			return s.GetDefaultAgentViewport(ctx)
 		},
 		"GetDefaultBrowserStatus": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 0, "BrowserService", "GetDefaultBrowserStatus"); err != nil {
@@ -586,6 +592,16 @@ func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 				return nil, err
 			}
 			return s.SetAsDefaultBrowser(ctx)
+		},
+		"SetDefaultAgentViewport": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "BrowserService", "SetDefaultAgentViewport"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "BrowserService", "SetDefaultAgentViewport")
+			if err != nil {
+				return nil, err
+			}
+			return s.SetDefaultAgentViewport(ctx, a0)
 		},
 		"SetMuted": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 2, "BrowserService", "SetMuted"); err != nil {

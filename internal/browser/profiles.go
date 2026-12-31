@@ -30,7 +30,48 @@ func DefaultSettings() BrowserSettings {
 		DefaultViewport: ViewportSetting{
 			Preset: "responsive",
 		},
-		HideAnnotationPins: false,
+		DefaultAgentViewport: AgentViewportDesktop,
+		HideAnnotationPins:   false,
+	}
+}
+
+// NormalizeAgentViewport validates and normalizes a default agent browser
+// viewport preset ("desktop", "tablet", or "mobile"). Empty defaults to "desktop".
+func NormalizeAgentViewport(preset string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "", AgentViewportDesktop:
+		return AgentViewportDesktop, nil
+	case AgentViewportTablet:
+		return AgentViewportTablet, nil
+	case AgentViewportMobile:
+		return AgentViewportMobile, nil
+	default:
+		return "", NewError(model.ErrValidation, fmt.Sprintf("unsupported defaultAgentViewport %q (expected desktop, tablet, or mobile)", preset))
+	}
+}
+
+// ViewportSettingForAgentPreset returns the canonical ViewportSetting for an
+// agent viewport preset ("desktop", "tablet", or "mobile").
+func ViewportSettingForAgentPreset(preset string) ViewportSetting {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case AgentViewportMobile:
+		return ViewportSetting{
+			Preset:            AgentViewportMobile,
+			Width:             390,
+			Height:            844,
+			DeviceScaleFactor: 3,
+			Mobile:            true,
+		}
+	case AgentViewportTablet:
+		return ViewportSetting{
+			Preset:            AgentViewportTablet,
+			Width:             768,
+			Height:            1024,
+			DeviceScaleFactor: 2,
+			Mobile:            true,
+		}
+	default:
+		return ViewportSetting{Preset: "responsive"}
 	}
 }
 
@@ -127,6 +168,35 @@ func (s *ProfileStore) GetSettings() BrowserSettings {
 	return cloneSettings(s.settings)
 }
 
+// GetDefaultAgentViewport returns the normalized default viewport preset for
+// agent-opened browser tabs ("desktop", "tablet", or "mobile").
+func (s *ProfileStore) GetDefaultAgentViewport() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if normalized, err := NormalizeAgentViewport(s.settings.DefaultAgentViewport); err == nil {
+		return normalized
+	}
+	return AgentViewportDesktop
+}
+
+// SetDefaultAgentViewport validates and atomically persists the default
+// viewport preset for agent-opened browser tabs to settings.json.
+func (s *ProfileStore) SetDefaultAgentViewport(preset string) error {
+	normalized, err := NormalizeAgentViewport(preset)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.settings
+	s.settings.DefaultAgentViewport = normalized
+	if err := s.saveSettingsLocked(); err != nil {
+		s.settings = prev
+		return err
+	}
+	return nil
+}
+
 // UpdateSettings validates and atomically persists BrowserSettings.
 func (s *ProfileStore) UpdateSettings(next BrowserSettings) (BrowserSettings, error) {
 	s.mu.Lock()
@@ -193,6 +263,12 @@ func normalizeSettings(in BrowserSettings) (BrowserSettings, error) {
 	if out.DefaultViewport.DeviceScaleFactor < 0 || out.DefaultViewport.DeviceScaleFactor > 4 {
 		return BrowserSettings{}, NewError(model.ErrValidation, "viewport deviceScaleFactor must be between 0 and 4")
 	}
+
+	agentViewport, err := NormalizeAgentViewport(out.DefaultAgentViewport)
+	if err != nil {
+		return BrowserSettings{}, err
+	}
+	out.DefaultAgentViewport = agentViewport
 
 	return out, nil
 }

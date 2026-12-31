@@ -669,13 +669,26 @@ func registerBrowserTools(cat *toolCatalog) {
 		if !browser.AgentBinding(ctx) {
 			ctx = browser.WithAgentProject(ctx, "")
 		}
-		if err := mgr.SetViewport(ctx, tabID, browser.ViewportSetting{
-			Preset:            in.Preset,
+		viewport := browser.ViewportSetting{
+			Preset:            strings.TrimSpace(in.Preset),
 			Width:             in.Width,
 			Height:            in.Height,
 			DeviceScaleFactor: in.DeviceScaleFactor,
 			Mobile:            in.Mobile,
-		}); err != nil {
+		}
+		if viewport.Width == 0 && viewport.Height == 0 {
+			switch strings.ToLower(viewport.Preset) {
+			case browser.AgentViewportMobile, browser.AgentViewportTablet:
+				canonical := browser.ViewportSettingForAgentPreset(viewport.Preset)
+				if viewport.DeviceScaleFactor > 0 {
+					canonical.DeviceScaleFactor = viewport.DeviceScaleFactor
+				}
+				viewport = canonical
+			case browser.AgentViewportDesktop, "responsive":
+				viewport = browser.ViewportSetting{Preset: "responsive"}
+			}
+		}
+		if err := mgr.SetViewport(ctx, tabID, viewport); err != nil {
 			return browser.TabState{}, err
 		}
 		return mgr.GetTab(tabID)

@@ -129,4 +129,78 @@ func TestProfileStoreSingleSessionSettingsAndLegacyMigration(t *testing.T) {
 	if legacyGot.SearchEngine != SearchEngineDuckDuckGo || legacyGot.HideAnnotationPins {
 		t.Fatalf("legacy settings load mismatch: %+v", legacyGot)
 	}
+	if legacyGot.DefaultAgentViewport != AgentViewportDesktop {
+		t.Fatalf("legacy DefaultAgentViewport = %q, want %q", legacyGot.DefaultAgentViewport, AgentViewportDesktop)
+	}
+}
+
+func TestProfileStoreDefaultAgentViewportPersistenceAndValidation(t *testing.T) {
+	t.Parallel()
+	appData := t.TempDir()
+	store, err := NewProfileStore(appData)
+	if err != nil {
+		t.Fatalf("NewProfileStore: %v", err)
+	}
+
+	if got := store.GetDefaultAgentViewport(); got != AgentViewportDesktop {
+		t.Fatalf("initial GetDefaultAgentViewport() = %q, want %q", got, AgentViewportDesktop)
+	}
+
+	// Set to mobile via setter, verify normalized persistence across reload.
+	if err := store.SetDefaultAgentViewport(" MOBILE "); err != nil {
+		t.Fatalf("SetDefaultAgentViewport(mobile): %v", err)
+	}
+	if got := store.GetDefaultAgentViewport(); got != AgentViewportMobile {
+		t.Fatalf("GetDefaultAgentViewport() = %q, want %q", got, AgentViewportMobile)
+	}
+	reloaded, err := NewProfileStore(appData)
+	if err != nil {
+		t.Fatalf("reload NewProfileStore: %v", err)
+	}
+	if got := reloaded.GetDefaultAgentViewport(); got != AgentViewportMobile {
+		t.Fatalf("reloaded GetDefaultAgentViewport() = %q, want %q", got, AgentViewportMobile)
+	}
+	if got := reloaded.GetSettings().DefaultAgentViewport; got != AgentViewportMobile {
+		t.Fatalf("reloaded GetSettings().DefaultAgentViewport = %q, want %q", got, AgentViewportMobile)
+	}
+
+	// Set to tablet via UpdateSettings and reload.
+	next := reloaded.GetSettings()
+	next.DefaultAgentViewport = "Tablet"
+	updated, err := reloaded.UpdateSettings(next)
+	if err != nil {
+		t.Fatalf("UpdateSettings(tablet): %v", err)
+	}
+	if updated.DefaultAgentViewport != AgentViewportTablet {
+		t.Fatalf("updated DefaultAgentViewport = %q, want %q", updated.DefaultAgentViewport, AgentViewportTablet)
+	}
+	reloaded2, err := NewProfileStore(appData)
+	if err != nil {
+		t.Fatalf("reload2 NewProfileStore: %v", err)
+	}
+	if got := reloaded2.GetDefaultAgentViewport(); got != AgentViewportTablet {
+		t.Fatalf("reloaded2 GetDefaultAgentViewport() = %q, want %q", got, AgentViewportTablet)
+	}
+
+	// Reject invalid presets via both setter and UpdateSettings.
+	if err := reloaded2.SetDefaultAgentViewport("ultrawide"); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected ErrValidation for invalid SetDefaultAgentViewport, got %v", err)
+	}
+	bad := reloaded2.GetSettings()
+	bad.DefaultAgentViewport = "tv"
+	if _, err := reloaded2.UpdateSettings(bad); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected ErrValidation for invalid UpdateSettings DefaultAgentViewport, got %v", err)
+	}
+	// Previous persisted value remains intact after failed writes.
+	if got := reloaded2.GetDefaultAgentViewport(); got != AgentViewportTablet {
+		t.Fatalf("expected preserved %q after invalid write, got %q", AgentViewportTablet, got)
+	}
+
+	// Reset back to desktop.
+	if err := reloaded2.SetDefaultAgentViewport(AgentViewportDesktop); err != nil {
+		t.Fatalf("SetDefaultAgentViewport(desktop): %v", err)
+	}
+	if got := reloaded2.GetDefaultAgentViewport(); got != AgentViewportDesktop {
+		t.Fatalf("GetDefaultAgentViewport() = %q, want %q", got, AgentViewportDesktop)
+	}
 }

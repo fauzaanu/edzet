@@ -300,15 +300,23 @@ type FindResult struct {
 	Final       bool `json:"final"`
 }
 
+// Default agent browser viewport presets for agent-opened browser tabs.
+const (
+	AgentViewportDesktop = "desktop"
+	AgentViewportTablet  = "tablet"
+	AgentViewportMobile  = "mobile"
+)
+
 // BrowserSettings stores user-configurable defaults for the Browser plugin.
 type BrowserSettings struct {
-	AllowAIAccess      bool            `json:"allowAIAccess"`
-	SearchEngine       SearchEngine    `json:"searchEngine"`
-	CustomSearchURL    string          `json:"customSearchUrl,omitempty"`
-	DefaultZoom        float64         `json:"defaultZoom"`
-	DefaultAppearance  Appearance      `json:"defaultAppearance"`
-	DefaultViewport    ViewportSetting `json:"defaultViewport"`
-	HideAnnotationPins bool            `json:"hideAnnotationPins"`
+	AllowAIAccess        bool            `json:"allowAIAccess"`
+	SearchEngine         SearchEngine    `json:"searchEngine"`
+	CustomSearchURL      string          `json:"customSearchUrl,omitempty"`
+	DefaultZoom          float64         `json:"defaultZoom"`
+	DefaultAppearance    Appearance      `json:"defaultAppearance"`
+	DefaultViewport      ViewportSetting `json:"defaultViewport"`
+	DefaultAgentViewport string          `json:"defaultAgentViewport,omitempty"`
+	HideAnnotationPins   bool            `json:"hideAnnotationPins"`
 }
 
 // Cookie represents a browser cookie fetched via CDP for authenticated

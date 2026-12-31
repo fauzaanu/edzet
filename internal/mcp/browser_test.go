@@ -1859,3 +1859,78 @@ func TestBrowserMCPExtensionPopupInspectionAndInteraction(t *testing.T) {
 		t.Fatalf("expected webpage tab preserved after closing extension popup, got %+v", statusClosed.Tabs)
 	}
 }
+
+func TestBrowserOpenHonorsDefaultAgentViewportSetting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	be := newMCPStubBrowserBackend()
+	loop, _, mgr := setupBrowserMCPTest(t, be)
+	sess := overHTTP(t, loop.URL, loop.Token)
+
+	// 1. Configure DefaultAgentViewport = "mobile".
+	if err := mgr.SetDefaultAgentViewport(browser.AgentViewportMobile); err != nil {
+		t.Fatalf("SetDefaultAgentViewport(mobile): %v", err)
+	}
+
+	var mobileTab browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Mobile social research","url":"https://example.com"}`)), &mobileTab); err != nil {
+		t.Fatal(err)
+	}
+	if mobileTab.Viewport.Preset != "mobile" || mobileTab.Viewport.Width != 390 || mobileTab.Viewport.Height != 844 || !mobileTab.Viewport.Mobile {
+		t.Fatalf("expected mobile viewport on agent-opened tab, got %+v", mobileTab.Viewport)
+	}
+	if beTab := be.tabs[mobileTab.ID]; beTab.Viewport.Preset != "mobile" || beTab.Viewport.Width != 390 {
+		t.Fatalf("expected backend OpenTabRequest to receive mobile viewport, got %+v", beTab.Viewport)
+	}
+
+	// Agent (or user) can still switch the tab back to desktop or tablet via edzet_browser_resize.
+	var desktopTab browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_resize", `{"tabId":"`+mobileTab.ID+`","preset":"desktop"}`)), &desktopTab); err != nil {
+		t.Fatal(err)
+	}
+	if desktopTab.Viewport.Preset != "responsive" || desktopTab.Viewport.Mobile {
+		t.Fatalf("expected desktop/responsive viewport after resize, got %+v", desktopTab.Viewport)
+	}
+
+	// 2. Configure DefaultAgentViewport = "tablet".
+	if err := mgr.SetDefaultAgentViewport(browser.AgentViewportTablet); err != nil {
+		t.Fatalf("SetDefaultAgentViewport(tablet): %v", err)
+	}
+	var tabletTab browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"documentId":"`+mobileTab.DocumentID+`","url":"https://example.org"}`)), &tabletTab); err != nil {
+		t.Fatal(err)
+	}
+	if tabletTab.Viewport.Preset != "tablet" || tabletTab.Viewport.Width != 768 || tabletTab.Viewport.Height != 1024 || !tabletTab.Viewport.Mobile {
+		t.Fatalf("expected tablet viewport on agent-opened tab, got %+v", tabletTab.Viewport)
+	}
+
+	// 3. Human OpenTab (FromAgent=false) still uses DefaultViewport ("responsive"), not DefaultAgentViewport.
+	humanTab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{
+		ProjectID:  mobileTab.ProjectID,
+		DocumentID: mobileTab.DocumentID,
+		URL:        "https://example.net",
+		FromAgent:  false,
+	})
+	if err != nil {
+		t.Fatalf("human OpenTab: %v", err)
+	}
+	if humanTab.Viewport.Preset != "responsive" || humanTab.Viewport.Mobile {
+		t.Fatalf("expected human OpenTab to keep responsive default viewport, got %+v", humanTab.Viewport)
+	}
+
+	// 4. Explicit OpenTabOptions.Viewport overrides DefaultAgentViewport even for agent opens.
+	overrideVP := browser.ViewportSetting{Preset: "responsive"}
+	overrideTab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{
+		ProjectID:  mobileTab.ProjectID,
+		DocumentID: mobileTab.DocumentID,
+		URL:        "https://example.edu",
+		FromAgent:  true,
+		Viewport:   &overrideVP,
+	})
+	if err != nil {
+		t.Fatalf("override agent OpenTab: %v", err)
+	}
+	if overrideTab.Viewport.Preset != "responsive" || overrideTab.Viewport.Mobile {
+		t.Fatalf("expected explicit Viewport override to win over DefaultAgentViewport, got %+v", overrideTab.Viewport)
+	}
+}

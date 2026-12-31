@@ -120,24 +120,26 @@ type BrowserTabList struct {
 
 // BrowserSettings matches BrowserSettings in frontend/src/lib/api/browser.ts.
 type BrowserSettings struct {
-	SearchEngine          string   `json:"searchEngine"`
-	CustomSearchURL       string   `json:"customSearchUrl,omitempty"`
-	DefaultZoom           float64  `json:"defaultZoom"`
-	DefaultAppearance     string   `json:"defaultAppearance"`
-	DefaultViewportPreset string   `json:"defaultViewportPreset"`
-	AIAccessEnabled       bool     `json:"aiAccessEnabled"`
-	HideAnnotationPins    bool     `json:"hideAnnotationPins"`
+	SearchEngine          string  `json:"searchEngine"`
+	CustomSearchURL       string  `json:"customSearchUrl,omitempty"`
+	DefaultZoom           float64 `json:"defaultZoom"`
+	DefaultAppearance     string  `json:"defaultAppearance"`
+	DefaultViewportPreset string  `json:"defaultViewportPreset"`
+	DefaultAgentViewport  string  `json:"defaultAgentViewport"`
+	AIAccessEnabled       bool    `json:"aiAccessEnabled"`
+	HideAnnotationPins    bool    `json:"hideAnnotationPins"`
 }
 
 // BrowserSettingsPatch matches Partial<BrowserSettings> in frontend/src/lib/api/browser.ts.
 type BrowserSettingsPatch struct {
-	SearchEngine          *string   `json:"searchEngine,omitempty"`
-	CustomSearchURL       *string   `json:"customSearchUrl,omitempty"`
-	DefaultZoom           *float64  `json:"defaultZoom,omitempty"`
-	DefaultAppearance     *string   `json:"defaultAppearance,omitempty"`
-	DefaultViewportPreset *string   `json:"defaultViewportPreset,omitempty"`
-	AIAccessEnabled       *bool     `json:"aiAccessEnabled,omitempty"`
-	HideAnnotationPins    *bool     `json:"hideAnnotationPins,omitempty"`
+	SearchEngine          *string  `json:"searchEngine,omitempty"`
+	CustomSearchURL       *string  `json:"customSearchUrl,omitempty"`
+	DefaultZoom           *float64 `json:"defaultZoom,omitempty"`
+	DefaultAppearance     *string  `json:"defaultAppearance,omitempty"`
+	DefaultViewportPreset *string  `json:"defaultViewportPreset,omitempty"`
+	DefaultAgentViewport  *string  `json:"defaultAgentViewport,omitempty"`
+	AIAccessEnabled       *bool    `json:"aiAccessEnabled,omitempty"`
+	HideAnnotationPins    *bool    `json:"hideAnnotationPins,omitempty"`
 }
 
 // BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
@@ -1013,6 +1015,9 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 	if patch.DefaultViewportPreset != nil {
 		next.DefaultViewport = viewportSettingFromPreset(*patch.DefaultViewportPreset)
 	}
+	if patch.DefaultAgentViewport != nil {
+		next.DefaultAgentViewport = strings.ToLower(strings.TrimSpace(*patch.DefaultAgentViewport))
+	}
 	if patch.AIAccessEnabled != nil {
 		next.AllowAIAccess = *patch.AIAccessEnabled
 	}
@@ -1025,6 +1030,35 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 	}
 
 	return s.buildSettings(mgr), nil
+}
+
+// GetDefaultAgentViewport returns the configured default viewport preset for
+// agent-opened browser tabs ("desktop", "tablet", or "mobile").
+func (s *BrowserService) GetDefaultAgentViewport(ctx context.Context) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return "", err
+	}
+	return mgr.GetDefaultAgentViewport(), nil
+}
+
+// SetDefaultAgentViewport updates and persists the default viewport preset for
+// agent-opened browser tabs ("desktop", "tablet", or "mobile").
+func (s *BrowserService) SetDefaultAgentViewport(ctx context.Context, preset string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return "", err
+	}
+	if err := mgr.SetDefaultAgentViewport(preset); err != nil {
+		return "", err
+	}
+	return mgr.GetDefaultAgentViewport(), nil
 }
 
 // MapBrowserDiagnosticEvent converts a domain DiagnosticEvent into the desktop DTO.
@@ -1171,12 +1205,17 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 	if preset == "" {
 		preset = "responsive"
 	}
+	agentViewport := st.DefaultAgentViewport
+	if agentViewport == "" {
+		agentViewport = browser.AgentViewportDesktop
+	}
 	return BrowserSettings{
 		SearchEngine:          string(st.SearchEngine),
 		CustomSearchURL:       st.CustomSearchURL,
 		DefaultZoom:           st.DefaultZoom,
 		DefaultAppearance:     string(st.DefaultAppearance),
 		DefaultViewportPreset: preset,
+		DefaultAgentViewport:  agentViewport,
 		AIAccessEnabled:       st.AllowAIAccess,
 		HideAnnotationPins:    st.HideAnnotationPins,
 	}
