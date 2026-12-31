@@ -495,30 +495,13 @@ html:has(.viewer[open]) { overflow: hidden; }
   overscroll-behavior: contain;
 }
 .viewer-image:focus-visible { outline: 2px solid white; outline-offset: 4px; }
-.viewer:not(.expanded) img {
+.viewer img {
   display: block;
   width: auto;
   height: auto;
   max-width: 94vw;
   max-height: 92dvh;
   object-fit: contain;
-  cursor: zoom-in;
-}
-.viewer.expanded {
-  max-width: 100vw;
-  max-height: 100dvh;
-}
-.viewer.expanded .viewer-image {
-  max-width: 100vw;
-  max-height: 100dvh;
-  overflow: auto;
-  border-radius: 0;
-}
-.viewer.expanded img {
-  display: block;
-  width: auto;
-  max-width: none;
-  cursor: zoom-out;
 }
 
 :lang(dv) {
