@@ -111,24 +111,18 @@ title: Review
 }
 
 function posterFile() {
-  return `kind: article
+  return `kind: design
 title: Poster
-html_css: |
-  article { background: #f8eed6; color: #074c3a; padding: 5%; }
-  h1 { font: 4em/1 serif; }
-  .poster-art {
-    aspect-ratio: 1.14;
-    background: ${getComputedStyle(find('.poster-art')).getPropertyValue('--art').trim()};
-  }
-  p { display: flex; justify-content: space-between; }
 ---
 
-<article>
-  <span>FIELDWORK / 04</span>
-  <h1>Open ground</h1>
-  <div class="poster-art"></div>
-  <p>Autumn summit <span>24 OCT</span></p>
-</article>`
+\`\`\`edzet-design
+{"version":1,"artboard":{"width":1080,"height":1350,"background":"#f8eed6"},"layers":[
+  {"id":"eyebrow","type":"text","text":"FIELDWORK / 04","color":"#074c3a"},
+  {"id":"headline","type":"text","text":"Open ground","font":"serif","size":92},
+  {"id":"artwork","type":"shape","fill":"gradient","aspect":1.14},
+  {"id":"footer","type":"text","text":"Autumn summit · 24 OCT"}
+]}
+\`\`\``
 }
 
 function deckFile() {

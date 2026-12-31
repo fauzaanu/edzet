@@ -410,22 +410,25 @@ async function preview(ui) {
   <p>Inspect their files in Plugins Studio. You can disable bundled plugins, but you cannot remove them or edit them in place.</p>
   <h3 id="default-plugins">Enabled by default</h3>
   <ul>
-    <li><code>browser</code> adds Chromium tabs, page annotations and AI browsing tools. Install the engine on demand. The embedded browser is a built-in integration.</li>
-    <li><code>html-design</code> adds HTML preview, CSS editing, designed exports and the <code>document-designer</code> skill.</li>
+    <li><code>browser</code> adds Chromium tabs, Reading Trail, page annotations, extension controls and AI browsing tools.</li>
+    <li><code>html-design</code> adds HTML preview, CSS editing, styled HTML/PDF document exports and the <code>document-designer</code> skill.</li>
     <li><code>slide-design</code> adds deck themes, layouts, starters and the <code>presentation-designer</code> skill.</li>
+    <li><code>academic-research</code> adds citation formatting, source verification and overlap audits.</li>
     <li><code>design-studio</code> guides the creation of editable social graphics and posters on a single artboard.</li>
     <li><code>moodboard-designer</code> guides visual research and moodboards on Canvas.</li>
-    <li><code>dhivehi-thaana</code> teaches the AI to write Dhivehi in Thaana.</li>
     <li><code>plugin-builder</code> supplies a skill for building plugins and AI tools.</li>
     <li><code>workspace-organizer</code> supplies a skill for organizing folders, documents and media.</li>
     <li><code>writing-assistant</code> supplies a skill for editing while preserving language and voice.</li>
-    <li><code>writing-styles</code> guides tone and Dhivehi register.</li>
     <li><code>openrouter</code> provides chat, inline actions, images, model discovery and quota reporting.</li>
-    <li><code>openrouter-voice</code> sends dictation to cloud speech or audio models, including models that support Dhivehi. Configure its API key separately from OpenRouter chat.</li>
-    <li><code>whisper-voice</code> transcribes offline after a model download. Its Whisper models do not support Dhivehi.</li>
+    <li><code>openrouter-voice</code> sends dictation to cloud speech or audio models. Configure its API key separately from OpenRouter chat.</li>
+    <li><code>whisper-voice</code> transcribes offline after a model download.</li>
   </ul>
   <h3 id="optional-plugins">Off by default</h3>
   <ul>
+    <li><code>recorder</code> captures macOS walkthroughs at up to 60 fps with activity auto-trim, vertical framing and MP4 export.</li>
+    <li><code>data-notebook</code> adds the Data Notebook skill for script-backed workbook analysis.</li>
+    <li><code>dhivehi-thaana</code> adds the Dhivehi Dictionary panel (offline Radheef lookup), spelling and punctuation checks, Thaana font controls and Dhivehi writing skills.</li>
+    <li><code>writing-styles</code> guides writing tone, voice and registers (including Dhivehi registers).</li>
     <li><code>callouts</code> renders marked blockquotes as cards and adds <code>/callout</code>, <code>/tip</code> and <code>/warning</code>.</li>
     <li><code>editorial-theme</code> adds serif typography and matching publication CSS.</li>
     <li><code>read-aloud</code> reads English text aloud offline after a Kokoro download. It skips Thaana text.</li>
