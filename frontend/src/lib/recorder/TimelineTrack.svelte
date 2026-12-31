@@ -1,15 +1,40 @@
 <script lang="ts">
   import { Button, Select, Slider } from '../ui'
-  import { Flag, Scissors, WandSparkles, RotateCcw } from '@lucide/svelte'
+  import Disclosure from '../ui/Disclosure.svelte'
+  import { Flag, Scissors, WandSparkles, RotateCcw, SlidersHorizontal } from '@lucide/svelte'
+  import TrimRulesPanel from './TrimRulesPanel.svelte'
+  import { presets, presetRules, segmentLabel, speeds, trimOptions, type TrimRules } from './trim'
   import { clock } from './PreviewStage.svelte'
-  import type { CutSegment, Marker } from './types'
+  import type { AutoTrimOptions, CutSegment, Marker, TrimPreset } from './types'
 
-  let { segments, markers, duration, time, seek, edit, trim }: {
+  let { segments, markers, duration, time, seek, edit, trim, takeId, portrait, fit, available, applying }: {
+    takeId: string; portrait: boolean; fit: boolean; available: boolean; applying: boolean
     segments: CutSegment[]; markers: Marker[]; duration: number; time: number
-    seek: (ms: number) => void; edit: (segments: CutSegment[]) => void; trim: (preset: string) => void
+    seek: (ms: number) => void; edit: (segments: CutSegment[]) => void; trim: (options: AutoTrimOptions) => void
   } = $props()
 
-  let preset = $state('balanced')
+  let preset = $state<TrimPreset>('balanced')
+  let custom = $state<{ base: TrimPreset; rules: TrimRules }>()
+  let customized = $state(false)
+  let expanded = $state(false)
+  const rules = $derived(customized && custom ? custom.rules : presetRules(preset, available))
+  function apply() { trim(trimOptions(preset, rules)) }
+  function change(next: TrimRules) {
+    custom = { base:preset, rules:next }
+    customized = true
+    apply()
+  }
+  function selectPreset(value: string) {
+    if (value === 'custom') {
+      custom ??= { base:preset, rules:presetRules(preset, available) }
+      preset = custom.base
+      customized = true
+      expanded = true
+    } else {
+      preset = value as TrimPreset
+      customized = false
+    }
+  }
   const index = $derived.by(() => {
     const i = segments.findIndex(s => time >= s.srcStartMs && time < s.srcEndMs)
     if (i >= 0) return i
@@ -18,7 +43,7 @@
   const selected = $derived(segments[index])
   const splitMs = $derived(Math.round(time))
   const canSplit = $derived(selected && splitMs > selected.srcStartMs && splitMs < selected.srcEndMs)
-  const actions = [1, 0, 2, 4, 6, 8, 10]
+  const actions = [1, 0, ...speeds]
   const action = (s: CutSegment) => s.action === 'cut' ? 0 : s.action === 'keep' ? 1 : s.speed
   const label = (speed: number) => speed === 1 ? 'Keep' : speed === 0 ? 'Cut' : speed + '×'
   const percent = (ms: number) => Math.max(0, Math.min(100, ms / Math.max(1, duration) * 100)) + '%'
@@ -37,9 +62,9 @@
   }
   function shortcut(e: KeyboardEvent) {
     if (e.isComposing || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 's') return
-    if (rail.closest('[inert]') || !(e.target instanceof Element)) return
+    if (applying || document.querySelector('dialog[open]') || rail.closest('[inert]') || !(e.target instanceof Element)) return
     if (e.target !== document.body && !e.target.closest('.recorder-studio')) return
-    if (e.target.closest('input:not([type=range]), select, textarea, [contenteditable]')) return
+    if (e.target.closest('input:not([type=range]), .ui-select, [role=listbox], textarea, [contenteditable]')) return
     e.preventDefault()
     split()
   }
@@ -75,19 +100,42 @@
 
 <svelte:window onkeydown={shortcut} />
 <div class="timeline" dir="ltr">
+  <Disclosure open={expanded}>
+    <TrimRulesPanel {takeId} {available} {rules} {change} {apply}/>
+  </Disclosure>
   <div class="tools">
-    <Button size="sm" onclick={() => trim(preset)}><WandSparkles size={14}/>Auto-Trim</Button>
-    <Select aria-label="Trim preset" bind:value={preset}>
-      <option value="balanced">Balanced</option><option value="tight">Tight</option><option value="gentle">Gentle</option>
+    <Button size="sm" disabled={applying} onclick={apply}><WandSparkles size={14}/>Auto-Trim</Button>
+    <Select size="sm" label="Trim preset" value={customized ? 'custom' : preset} onchange={e => selectPreset(e.currentTarget.value)}>
+      {#each presets as name}<option value={name}>{name[0].toUpperCase() + name.slice(1)}</option>{/each}
+      <option value="custom">Custom</option>
     </Select>
-    <Button variant="ghost" size="sm" onclick={() => edit([{ id:'s1', srcStartMs:0, srcEndMs:duration, action:'keep', speed:1 }])}>
-      <RotateCcw size={13}/>Reset Cuts
+    <Button variant="ghost" size="sm" class="rules" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+      <SlidersHorizontal size={14}/>Rules
     </Button>
-    <Button variant="ghost" size="sm" title="Split at playhead (S)" disabled={!canSplit} onclick={split}><Scissors size={14}/>Split</Button>
-    <Select aria-label="Segment action" disabled={!selected} value={selected ? action(selected) : 1}
+    <Button variant="ghost" size="sm" title="Reset cuts" aria-label="Reset Cuts" disabled={applying}
+      onclick={() => edit([{ id:'s1', srcStartMs:0, srcEndMs:duration, action:'keep', speed:1 }])}>
+      <RotateCcw size={14}/>
+    </Button>
+    <Button variant="ghost" size="sm" title="Split at playhead (S)" disabled={applying || !canSplit} onclick={split}><Scissors size={14}/>Split</Button>
+    <Select size="sm" label="Segment action" disabled={applying || !selected} value={selected ? action(selected) : 1}
       onchange={e => setAction(Number(e.currentTarget.value))}>
       {#each actions as speed}<option value={speed}>{label(speed)}</option>{/each}
     </Select>
+    {#if portrait}
+      <label>Frame
+        <Select size="sm" label="Frame" title={fit ? 'Choosing a pane switches Fit to Smart Pane.' : undefined}
+          disabled={applying || !selected || selected.action === 'cut'}
+          value={selected?.paneOverride ?? ''} onchange={e => {
+            const paneOverride = e.currentTarget.value as CutSegment['paneOverride']
+            edit(segments.map((s, i) => i === index ? { ...s, paneOverride } : s))
+          }}>
+          <option value="">Auto</option><option value="chat">Chat</option><option value="workspace">Workspace</option>
+          <option value="extension">Extension</option><option value="projects">Projects</option>
+          <option value="split-stack">Split Stack</option><option value="full">Full</option>
+        </Select>
+      </label>
+    {/if}
+    <span role="status">{applying ? 'Trimming…' : selected && selected.action !== 'keep' ? segmentLabel(selected) : ''}</span>
   </div>
   <div class="rail" bind:this={rail} role="group" tabindex="-1" aria-label="Recording timeline"
     onpointerdown={e => {
@@ -112,7 +160,7 @@
     </div>
     <div class="clips">
       {#each segments as segment, i}
-        {@const name = label(action(segment))}
+        {@const name = segmentLabel(segment)}
         <Button variant="plain" class={[segment.action, { current: index === i }]} aria-current={index === i ? 'true' : undefined}
           style="inset-inline-start: {percent(segment.srcStartMs)}; width: {percent(segment.srcEndMs - segment.srcStartMs)}"
           title={name + ' · ' + clock(segment.srcStartMs) + ' – ' + clock(segment.srcEndMs)}
@@ -134,12 +182,14 @@
 </div>
 
 <style>
-  .timeline { border-top:1px solid var(--line); padding:12px 16px; background:var(--surface); container-type:inline-size }
+  .timeline { flex:none; border-top:1px solid var(--line); padding:12px 16px; background:var(--surface); container-type:inline-size }
   .tools, .ruler { display:flex; align-items:center }
   .tools { gap:5px; flex-wrap:wrap; margin-bottom:14px }
-  .tools :global(select) { min-height:28px; font-size:var(--fs-12); padding:2px 5px }
-  .tools :global(button) { padding-inline:7px }
-  .tools :global(select:last-child) { margin-inline-start:auto }
+  .tools :global(.ui-select) { min-block-size:28px; font-size:var(--fs-12) }
+  .tools :global(.rules[aria-expanded=true]) { color:var(--accent); background:radial-gradient(ellipse closest-side,var(--rail-active-bg),transparent) }
+  .tools label { display:flex; align-items:center; gap:5px; color:var(--muted) }
+  .tools span { font-size:var(--fs-11); color:var(--muted); inline-size:95px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .tools :global(.ui-button) { padding-inline:7px }
   .rail { position:relative; touch-action:none; cursor:crosshair }
   .ruler { justify-content:space-between; font-size:var(--fs-11); font-variant-numeric:tabular-nums; color:var(--muted) }
   .markers, .clips { position:relative }
@@ -157,9 +207,9 @@
   .clips :global(.speed) { background:color-mix(in srgb,var(--ai-teal) 38%,var(--surface)) }
   .clips :global(.cut) { background:repeating-linear-gradient(120deg,var(--pill) 0 4px,var(--line) 4px 6px); color:var(--muted) }
   .clips :global(.current) { border-color:var(--accent) }
-  .clips span { background:var(--surface); padding:2px 5px; border-radius:var(--r-option); font-size:var(--fs-11) }
+  .clips span { max-inline-size:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; background:var(--surface); padding:2px 5px; border-radius:var(--r-option); font-size:var(--fs-11) }
   @container (max-width:34px) { .clips span { display:none } }
   .head { position:absolute; top:18px; bottom:-4px; width:2px; margin-inline-start:-1px; background:var(--ink); pointer-events:none }
   .head::before { content:''; position:absolute; inset-inline-start:-4px; width:10px; height:10px; background:inherit; clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%) }
-  .timeline :global(input) { display:block; width:100%; margin:8px 0 0 }
+  .timeline :global(input[type=range]) { display:block; width:100%; margin:8px 0 0 }
 </style>

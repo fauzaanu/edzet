@@ -1,12 +1,14 @@
 <script lang="ts">
   import Disclosure from '../ui/Disclosure.svelte'
-  import { Button, ColorInput, Select, Slider } from '../ui'
+  import { Button, ColorInput, PanelFrame, SegmentedControl, Select, Slider } from '../ui'
   import { onDestroy, tick, untrack } from 'svelte'
-  import { Download, Mic, Monitor, ScreenShare, Trash2, PanelRightOpen, RefreshCw } from '@lucide/svelte'
+  import { Download, Mic, Monitor, ScreenShare, Trash2, PanelRightOpen } from '@lucide/svelte'
   import PreviewStage, { paint, clock } from './PreviewStage.svelte'
+  import ExportStudio from './ExportStudio.svelte'
+  import VerticalFraming from './VerticalFraming.svelte'
   import TimelineTrack from './TimelineTrack.svelte'
   import { recorderStore as store } from './store.svelte'
-  import { BACKGROUND_PRESETS, type CutsSpec, type CanvasSpec } from './types'
+  import { BACKGROUND_PRESETS, type AutoTrimOptions, type CutSegment, type CutsSpec, type CanvasSpec } from './types'
 
   // Shared lazy host-tab contract. Only Browser uses the docking callback.
   let { onopensidebar }: { onswitchtosidepane?: () => void; onopensidebar?: () => void } = $props()
@@ -20,6 +22,9 @@
   let draft = $state<CutsSpec>()
   let confirmDelete = $state(false)
   let locked = $state(false)
+  let exporting = $state(false)
+  let applying = $state(false)
+  let queuedTrim: AutoTrimOptions | undefined
   let requested = $state('')
   let timer: ReturnType<typeof setTimeout>
   let pending: CutsSpec | undefined
@@ -40,6 +45,8 @@
     untrack(() => {
       void flush()
       time = 0
+      exporting = false
+      queuedTrim = undefined
       confirmDelete = false
       const unsaved = current && store.draftFor(current.meta.takeId)
       draft = current ? $state.snapshot(unsaved?.snapshot ?? current.cuts) : undefined
@@ -95,25 +102,59 @@
   }
 
   function camera() {
+    const mode = draft?.canvas.verticalFraming ?? 'auto-follow'
     void afterSave(async id => {
-      const frames = await store.generateCamera(id, '9:16', 'auto-follow')
+      const frames = await store.generateCamera(id, '9:16', mode)
       if (frames && draft?.takeId === id) draft.camera = frames
     })
   }
 
-  function framing(value: CanvasSpec['aspectRatio'], mode?: CanvasSpec['verticalFraming']) {
+  function updateCanvas(patch: Partial<CanvasSpec>, rebuild = true) {
     if (!draft) return
-    draft.canvas.aspectRatio = value
-    draft.canvas.verticalFraming = mode ?? draft.canvas.verticalFraming ?? 'auto-follow'
+    Object.assign(draft.canvas, patch)
     changed()
-    if (value === '9:16' && draft.canvas.verticalFraming === 'auto-follow' && (draft.camera?.length ?? 0) <= 1) camera()
+    if (rebuild && draft.canvas.aspectRatio === '9:16') camera()
   }
 
-  function trim(preset: string) {
+  function framing(aspectRatio: CanvasSpec['aspectRatio']) {
+    updateCanvas(aspectRatio === '9:16' ? { aspectRatio, verticalFraming:'pane-director' } : { aspectRatio })
+  }
+
+  function edit(segments: CutSegment[]) {
+    if (!draft) return
+    const previous = draft.segments
+    const rebuild = previous.some(s => s.paneOverride) || segments.some(s => s.paneOverride)
+    draft.segments = segments
+    changed()
+    if (rebuild && draft.canvas.aspectRatio === '9:16') {
+      if (draft.canvas.verticalFraming === 'fit' && segments.some((s, i) => s.paneOverride && s.paneOverride !== previous[i]?.paneOverride)) {
+        draft.canvas.verticalFraming = 'pane-director'
+      }
+      camera()
+    }
+  }
+
+  // AutoTrim writes cuts on the server. Serialize calls, retaining the latest
+  // settings while a potentially slow first static screen scan completes.
+  function trim(options: AutoTrimOptions) {
+    if (applying) { queuedTrim = options; return }
     void afterSave(async id => {
-      const cuts = await store.autoTrim(id, { preset, regenerateCamera: draft?.canvas.aspectRatio === '9:16' && draft.canvas.verticalFraming === 'auto-follow' })
-      if (cuts && draft?.takeId === id) draft = $state.snapshot(cuts)
+      applying = true
+      try {
+        let next: AutoTrimOptions | undefined = options
+        while (next && draft?.takeId === id) {
+          queuedTrim = undefined
+          const cuts = await store.autoTrim(id, { ...next, regenerateCamera:draft.canvas.aspectRatio === '9:16' })
+          if (cuts && draft?.takeId === id) draft = $state.snapshot(cuts)
+          next = queuedTrim
+        }
+      } finally { applying = false }
     })
+  }
+
+  function openExport() {
+    preview?.pause()
+    void afterSave(async () => { exporting = true })
   }
 
   function custom(gradient: boolean, index?: number, value?: string) {
@@ -139,8 +180,8 @@
 </script>
 
 {#snippet controls(empty: boolean)}
-  <Button variant={empty ? 'primary' : 'secondary'} size="sm" onclick={onopensidebar}>
-    <PanelRightOpen size={15}/>Open Recorder Sidebar
+  <Button variant={empty ? 'primary' : 'secondary'} size="sm" title="Open Recorder Sidebar" aria-label="Open Recorder Sidebar" onclick={onopensidebar}>
+    <PanelRightOpen size={15}/><span class="sidebar-label">Open Recorder Sidebar</span>
   </Button>
 {/snippet}
 
@@ -152,7 +193,7 @@
 {/snippet}
 
 <div class="recorder-studio" lang="en" dir="ltr">
-  {#if store.error || failed}
+  {#if !exporting && (store.error || failed)}
     <div role="alert">{store.error || 'Could not save changes.'}
       {#if failed}<Button size="sm" onclick={() => { changed(); void flush() }}>Retry save</Button>{/if}
     </div>
@@ -171,7 +212,8 @@
     {@const bg = canvas.background}
     {@const audio = draft.audio}
     {@const gradient = bg.kind === 'gradient'}
-    <header inert={locked}>
+    <PanelFrame/>
+    <header class="ui-header" inert={locked}>
       <div class="picker">
         <Select aria-label="Take" dir="auto" value={meta.takeId}
           onchange={e => { const id = e.currentTarget.value; e.currentTarget.value = meta.takeId; void afterSave(() => store.selectTake(id)) }}>
@@ -189,21 +231,25 @@
         disabled={job?.status === 'running' && job.takeId === meta.takeId} onclick={remove} onblur={() => { confirmDelete = false }}>
         <Trash2 size={15}/>{#if confirmDelete}Delete?{/if}
       </Button>
-      <Button variant="primary" size="sm" disabled={job?.status === 'running' || !draft.segments.some(s => s.action !== 'cut')}
-        onclick={() => void afterSave(id => store.startExport({ takeId:id, aspectRatio:canvas.aspectRatio }))}>
-        <Download size={14}/>Export MP4
+      <Button variant="primary" size="sm" disabled={(job?.status === 'running' && job.takeId !== meta.takeId) || !draft.segments.some(s => s.action !== 'cut')}
+        onclick={openExport}>
+        <Download size={14}/>Export…
       </Button>
     </header>
+    {#if exporting}
+      <ExportStudio {meta} aspect={canvas.aspectRatio} onclose={() => exporting = false}/>
+    {/if}
     <div class="body">
-      <div class="editor" inert={locked}>
+      <div class="editor" inert={locked && !applying}>
         {#key meta.takeId}
           <PreviewStage bind:this={preview} {take} cuts={draft} bind:time />
           <TimelineTrack segments={draft.segments} markers={take.markers} duration={meta.durationMediaMs} {time}
-            seek={ms => preview?.seek(ms)} edit={segments => { draft!.segments = segments; changed() }} {trim}/>
+            takeId={draft.takeId} portrait={canvas.aspectRatio === '9:16'} available={!!store.capabilities?.ffmpegAvailable}
+            fit={canvas.verticalFraming === 'fit'} seek={ms => preview?.seek(ms)} {applying} {edit} {trim}/>
         {/key}
       </div>
       <aside aria-label="Recorder inspector">
-        {#if job && job.status !== 'cancelled'}
+        {#if !exporting && job && job.takeId === meta.takeId && job.status !== 'cancelled'}
           <section role="status">
             {#if job.status === 'running'}
               <strong>Exporting · {Math.round(job.progress * 100)}%</strong>
@@ -218,18 +264,10 @@
         <div inert={locked}>
           <section>
             <strong>Frame &amp; Aspect</strong>
-            <div class="choices">
-              {#each ['16:9','9:16','1:1','4:3'] as ratio}
-                <Button aria-pressed={canvas.aspectRatio === ratio} onclick={() => framing(ratio as CanvasSpec['aspectRatio'])}>{ratio}</Button>
-              {/each}
-            </div>
+            <SegmentedControl label="Aspect ratio" value={canvas.aspectRatio} onchange={framing}
+              options={(['16:9','9:16','1:1','4:3'] as const).map(id => ({ id, label:id }))}/>
             <Disclosure open={canvas.aspectRatio === '9:16'} gap="12px">
-              <div class="choices" role="group" aria-label="Vertical framing">
-                <Button aria-pressed={canvas.verticalFraming === 'auto-follow'}
-                  onclick={() => framing('9:16', 'auto-follow')}>Auto-Follow</Button>
-                <Button aria-pressed={canvas.verticalFraming === 'fit'} onclick={() => framing('9:16', 'fit')}>Fit</Button>
-              </div>
-              <Button size="sm" disabled={canvas.verticalFraming === 'fit'} onclick={camera}><RefreshCw size={13}/>Regenerate Camera</Button>
+              <VerticalFraming {canvas} frames={draft.camera} {time} update={updateCanvas} regenerate={camera}/>
             </Disclosure>
           </section>
           <section>
@@ -269,7 +307,7 @@
           {#if meta.capture.desktopAudio || meta.capture.microphone}
             <section>
               <strong>Export Audio Mix</strong>
-              <small>Applied on MP4 export</small>
+              <small>Applied to video exports</small>
               {#if meta.capture.desktopAudio}{@render slider('Desktop Audio', audio.desktopVolume * 100, 200, '%', v => audio.desktopVolume = v / 100)}{/if}
               {#if meta.capture.microphone}{@render slider('Microphone', audio.micVolume * 100, 200, '%', v => audio.micVolume = v / 100)}{/if}
               <label class="colors">Mute above
@@ -295,7 +333,7 @@
     <div class="empty">
       <ScreenShare size={32} strokeWidth={1.4}/>
       <h2>Record your workspace</h2>
-      <p>Capture the Edzet window, then trim pauses, adjust the frame and export an MP4.</p>
+      <p>Capture the Edzet window, then trim pauses, adjust the frame and export a video or animation.</p>
       {#if store.capabilities?.supported === false}<p>{store.capabilities.reason}</p>
       {:else if store.permissions && !store.permissions.granted}
         {#if store.permissions.needsRelaunch}
@@ -315,20 +353,22 @@
 </div>
 
 <style>
-  .recorder-studio { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--surface); container-type:inline-size; font-size:var(--fs-12); overflow:auto }
+  .recorder-studio { position:relative; flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--surface); container-type:inline-size; font-size:var(--fs-12); overflow:auto }
   .notice { padding:8px 14px; background:var(--pill); color:var(--ink) }
   small { color:var(--muted); font-size:var(--fs-11); margin-top:-8px }
   header, .colors, .meta, .meta span, .choices { display:flex; align-items:center; gap:6px }
-  header { flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line) }
-  .picker { flex:1; min-width:160px; max-width:100% }
-  .picker :global(select) { min-width:0; min-height:var(--h-compact); width:100%; max-width:390px; padding-block:0; padding-inline:0 20px; font-weight:600; font-size:var(--fs-13); text-overflow:ellipsis }
-  .meta { color:var(--muted); font-size:var(--fs-11); flex-wrap:wrap }
+  header { flex:none; flex-wrap:nowrap; min-block-size:var(--h-workspace-header); padding:5px 14px; border-bottom:1px solid var(--line) }
+  .picker { display:flex; align-items:center; gap:10px; flex:1; min-width:160px; max-width:100% }
+  .picker :global(.ui-select) { min-width:0; min-height:var(--h-compact); flex:1; max-width:390px; padding-block:0; font-weight:600; font-size:var(--fs-13); text-overflow:ellipsis }
+  .meta { flex:none; color:var(--muted); font-size:var(--fs-11); flex-wrap:wrap }
   .meta span { background:var(--pill); padding:2px 5px; border-radius:var(--r-paper); gap:4px }
   .body { display:flex; flex:1; min-height:0 }
-  .editor { min-height:330px; flex:1; display:flex; flex-direction:column; min-width:0; background:var(--frame) }
-  aside { width:clamp(220px,24cqw,275px); border-inline-start:1px solid var(--line); overflow:auto }
+  .editor { overflow:auto; min-height:330px; flex:1; display:flex; flex-direction:column; min-width:0; background:var(--frame) }
+  aside { width:clamp(245px,24cqw,275px); border-inline-start:1px solid var(--line); overflow:auto }
   section { display:flex; flex-direction:column; gap:12px; padding:16px; border-bottom:1px solid var(--line) }
   strong { font-size:var(--fs-13); overflow-wrap:anywhere }
+  section :global(.ui-choices) { inline-size:100%; flex-wrap:nowrap }
+  section :global(.ui-choices button) { padding-inline:4px; font-size:var(--fs-12) }
   .choices { gap:2px; background:var(--pill); border-radius:var(--r-control); padding:2px }
   .choices :global(button) { flex:1; min-width:0; min-height:26px; padding:2px 4px; font-size:var(--fs-12); background:transparent; text-transform:capitalize }
   .choices :global(button[aria-pressed=true]) { background:var(--surface); color:var(--accent); }
@@ -337,7 +377,7 @@
   .swatches :global(button:focus-visible) { border-color:var(--accent) }
   .swatches :global(button[aria-pressed=true]) { border-color:var(--ink); --ui-swatch-shadow:inset 0 0 0 2px var(--surface); box-shadow:var(--ui-swatch-shadow) }
   .colors { justify-content:space-between }
-  .colors :global(select) { flex:1; min-width:0; font-size:var(--fs-12); min-height:var(--h-compact) }
+  .colors :global(.ui-select) { flex:1; min-width:0; font-size:var(--fs-12); min-height:var(--h-compact) }
   .recorder-studio :global(input[type=color]) { width:30px; height:28px; padding:0; border:0; background:transparent }
   .slider { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:5px; font-variant-numeric:tabular-nums }
   .slider span:last-of-type { color:var(--muted) }
@@ -347,12 +387,16 @@
   h2,p { margin:0 }
   p { color:var(--muted); line-height:1.6; font-size:var(--fs-14) }
   [role=alert] { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 14px; color:var(--danger) }
+  @container (max-width:850px) {
+    .meta { display:none }
+  }
   @container (max-width:720px) {
     .body { flex-direction:column; flex:none }
     .editor { flex:none; height:clamp(450px,70vh,700px) }
     aside { width:100%; border:0; overflow:visible }
     aside > div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); align-items:start }
-    .picker { flex-basis:100% }
-    header { padding:8px; gap:4px }
+    .picker { min-inline-size:0 }
+    header .sidebar-label { display:none }
+    header { padding:5px 8px; gap:4px }
   }
 </style>

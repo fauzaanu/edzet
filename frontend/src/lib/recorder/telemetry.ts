@@ -1,3 +1,4 @@
+import { observeLayout, paneFor } from './layout'
 import type { MarkerInput } from './types'
 
 let current: ((marker: MarkerInput) => void) | undefined
@@ -36,7 +37,7 @@ function point(event: MouseEvent) {
   }
 }
 
-function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone' | 'rect'> {
+function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone' | 'rect' | 'pane'> {
   const el = typeof Element !== 'undefined' && target instanceof Element
     ? target
     : (typeof document !== 'undefined' ? document.activeElement : null)
@@ -47,7 +48,8 @@ function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone'
   const top = clamp((box?.top ?? 0) / h)
   const right = clamp((box?.right ?? w) / w)
   const bottom = clamp((box?.bottom ?? h) / h)
-  return { zone: zoneFor(el, x ?? (left + right) / 2), rect: [left, top, right - left, bottom - top] }
+  const zone = zoneFor(el, x ?? (left + right) / 2)
+  return { zone, pane: paneFor(el, zone), rect: [left, top, right - left, bottom - top] }
 }
 
 const maxPendingMarkers = 2000
@@ -88,18 +90,26 @@ export function startTelemetry(
     emit({ ...focus(typeof document !== 'undefined' ? document.activeElement : null), ...marker })
   }
   function endTyping() {
+    clearTimeout(idle)
     if (typing) emit({ type: 'typing_end', ...typing })
     typing = undefined
   }
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Enter' && !event.isComposing) endTyping()
+  }
+  function blur() { endTyping(); emit({ type: 'app_blur' }) }
+  function refocus() { emit({ type: 'app_focus' }) }
   function input(event: Event) {
+    if (typeof InputEvent !== 'undefined' && event instanceof InputEvent && ['insertParagraph', 'insertLineBreak'].includes(event.inputType)) return endTyping()
     const el = event.target
-    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement) || !(el.isContentEditable || el.matches('textarea, input, [role="textbox"]'))) return
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement) || !(el.isContentEditable || el.matches('textarea, input:is([type=text], [type=search], [type=url], [type=email], [type=tel], [type=number], :not([type])), [role="textbox"]'))) return
+    if (typing && typing.pane !== paneFor(el, typing.zone)) endTyping()
     if (!typing) {
       typing = focus(el)
       emit({ type: 'typing_start', ...typing })
     }
     clearTimeout(idle)
-    idle = setTimeout(endTyping, 1000)
+    idle = setTimeout(endTyping, 1800)
   }
   let lastCursor: { x: number; y: number } | undefined
   let lastMoveAt = -Infinity
@@ -173,20 +183,31 @@ export function startTelemetry(
   ;(timer as { unref?: () => void })?.unref?.()
   const options = { passive: true, capture: true }
   const hasWindowListeners = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+  const stopLayout = hasWindowListeners && typeof ResizeObserver !== 'undefined' && typeof document !== 'undefined'
+    ? observeLayout(layoutRects => emit({ type: 'layout_rects', layoutRects })) : undefined
   if (hasWindowListeners) {
     window.addEventListener('pointermove', cursor, options)
     window.addEventListener('wheel', cursor, options)
-    window.addEventListener('keydown', input, options)
+    window.addEventListener('keydown', keydown, options)
+    window.addEventListener('focusout', endTyping, options)
+    window.addEventListener('submit', endTyping, options)
+    window.addEventListener('blur', blur)
+    window.addEventListener('focus', refocus)
     window.addEventListener('input', input, options)
     window.addEventListener('click', click, options)
   }
   return function stop(finalMediaStartMs?: number) {
     if (stopped) return inFlight
+    stopLayout?.()
     if (current === mark) current = undefined
     if (hasWindowListeners) {
       window.removeEventListener('pointermove', cursor, options)
       window.removeEventListener('wheel', cursor, options)
-      window.removeEventListener('keydown', input, options)
+      window.removeEventListener('keydown', keydown, options)
+      window.removeEventListener('focusout', endTyping, options)
+      window.removeEventListener('submit', endTyping, options)
+      window.removeEventListener('blur', blur)
+      window.removeEventListener('focus', refocus)
       window.removeEventListener('input', input, options)
       window.removeEventListener('click', click, options)
     }

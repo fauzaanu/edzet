@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { BackgroundSpec, CameraKeyframe, CutsSpec, TakeDetail } from './types'
+  import type { BackgroundSpec, CutsSpec, TakeDetail } from './types'
 
   export function paint(bg: BackgroundSpec) {
     return bg.kind === 'solid' ? bg.colors[0] : `linear-gradient(${bg.angleDeg ?? 135}deg, ${bg.colors.join(',')})`
@@ -11,37 +11,10 @@
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
   }
 
-  // Like edzet_eval_camera, start easing at the destination keyframe's timestamp.
-  function cameraTransform(frames: CameraKeyframe[], time: number, srcW: number, srcH: number, targetAR: number) {
-    if (!frames?.length) return cropTransform(srcW, srcH, targetAR, 1, .5, .5)
-    let i = 0
-    let end = frames.length
-    while (i + 1 < end) {
-      const mid = Math.floor((i + end) / 2)
-      if (frames[mid].srcTimeMs <= time) i = mid
-      else end = mid
-    }
-    const current = frames[i], previous = frames[i - 1] ?? current
-    const u = current.easeMs ? Math.max(0, Math.min(1, (time - current.srcTimeMs) / current.easeMs)) : 1
-    const ease = u < .5 ? 4 * u ** 3 : 1 - 4 * (1 - u) ** 3
-    const mix = (key: 'zoom' | 'cx' | 'cy') => previous[key] + ease * (current[key] - previous[key])
-    const zoom = Math.max(1, Math.min(4, mix('zoom')))
-    const cx = Math.max(0, Math.min(1, mix('cx')))
-    const cy = Math.max(0, Math.min(1, mix('cy')))
-    return cropTransform(srcW, srcH, targetAR, zoom, cx, cy)
-  }
-
-  function cropTransform(srcW: number, srcH: number, targetAR: number, zoom: number, cx: number, cy: number) {
-    const cropW = Math.min(srcW, srcH * targetAR) / zoom
-    const cropH = Math.min(srcH, srcW / targetAR) / zoom
-    const x = Math.max(0, Math.min(srcW - cropW, cx * srcW - cropW / 2))
-    const y = Math.max(0, Math.min(srcH - cropH, cy * srcH - cropH / 2))
-    // The video starts stretched to the inner frame. Scale each axis back to the source crop.
-    return `translate(${-100 * x / cropW}%, ${-100 * y / cropH}%) scale(${srcW / cropW}, ${srcH / cropH})`
-  }
 </script>
 
 <script lang="ts">
+  import { cameraCards, evaluateCamera } from './camera'
   import { Button, Slider } from '../ui'
   import { onDestroy } from 'svelte'
   import { Play, Pause, Volume2, VolumeX, MonitorPlay } from '@lucide/svelte'
@@ -51,24 +24,36 @@
   const capture = $derived(take.meta.capture)
   const duration = $derived(take.meta.durationMediaMs)
   const portrait = $derived(canvas.aspectRatio === '9:16')
-  const follow = $derived(portrait && canvas.verticalFraming === 'auto-follow')
   const outW = $derived(({ '16:9': 1920, '9:16': 1080, '1:1': 1080, '4:3': 1440 })[canvas.aspectRatio])
   const outH = $derived(portrait ? 1920 : 1080)
   let width = $state(0), height = $state(0)
   const scale = $derived(Math.min(width / outW, height / outH))
-  const availW = $derived(outW * (1 - 2 * canvas.paddingPct))
-  const availH = $derived(outH * (1 - 2 * canvas.paddingPct))
-  const srcW = $derived(Math.max(1, capture.width || outW))
-  const srcH = $derived(Math.max(1, capture.height || outH))
-  const fit = $derived(Math.min(availW / srcW, availH / srcH))
-  const transform = $derived(follow
-    ? cameraTransform(cuts.camera, time, srcW, srcH, availW / availH) : 'none')
+  const cards = $derived(cameraCards(canvas, evaluateCamera(cuts.camera, time), capture.width || outW, capture.height || outH, outW, outH))
   const elevated = $derived(canvas.shadow === 'elevated')
   const shadow = $derived(canvas.shadow === 'none' ? 'none' :
     `0 ${scale * (elevated ? 14 : 6)}px ${scale * (elevated ? 56 : 24)}px rgb(0 0 0 / ${elevated ? .42 : .25})`)
 
   let video = $state<HTMLVideoElement>()
   let offline = $state(false), playing = $state(false), volume = $state(1)
+  // Both cards sample one decoder and one audio clock. Redraw paused frames
+  // after a seek, crop change, resize or the first decoded video frame.
+  let decoded = $state(0)
+  function renderCard(node: HTMLCanvasElement, index: number) {
+    const context = node.getContext('2d')
+    $effect(() => {
+      const card = cards[index]
+      const media = video
+      void decoded
+      if (!card || !context || !media || media.readyState < 2 || !scale) return
+      const density = Math.min(1, scale * window.devicePixelRatio)
+      const w = Math.max(1, Math.round(card.width * density)), h = Math.max(1, Math.round(card.height * density))
+      if (node.width !== w) node.width = w
+      if (node.height !== h) node.height = h
+      const [x, y, sw, sh] = card.source
+      context.drawImage(media, x * media.videoWidth, y * media.videoHeight,
+        sw * media.videoWidth, sh * media.videoHeight, 0, 0, w, h)
+    })
+  }
   let frame = 0
   const skipped = $derived(cuts.segments.filter(s => s.action === 'cut').length)
   function outputTime(position: number) {
@@ -107,6 +92,7 @@
     sync()
     if (video && !video.paused) frame = requestAnimationFrame(animate)
   }
+  export function pause() { video?.pause() }
   function stop() {
     cancelAnimationFrame(frame)
     playing = false
@@ -127,22 +113,28 @@
 
 <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
   <div class="output" style:width={outW * scale + 'px'} style:height={outH * scale + 'px'} style:background={paint(canvas.background)}>
-    <!-- ui-ignore radius -- Scaled recording corners must match the exported frame. -->
-    <div class="capture" style:width={Math.round(follow ? availW : srcW * fit) * scale + 'px'}
-      style:height={Math.round(follow ? availH : srcH * fit) * scale + 'px'}
-      style:border-radius={canvas.cornerRadiusPx * scale + 'px'} style:box-shadow={shadow}>
-      {#if take.previewUrl && !offline}
-        <!-- svelte-ignore a11y_media_has_caption (local user recording) -->
-        <video bind:this={video} src={take.previewUrl} playsinline preload="auto" style:transform
-          bind:volume onplay={() => { playing = true; animate() }} onpause={stop}
-          onended={() => { stop(); time = duration }} onerror={() => { stop(); offline = true }}></video>
-      {:else}
-        <div class="poster">
-          <div><MonitorPlay size="3em" strokeWidth={1.3} /><strong dir="auto">{take.meta.title}</strong>
-            <span>{capture.width} × {capture.height} · {capture.fps} fps</span></div>
-        </div>
-      {/if}
-    </div>
+    {#if take.previewUrl && !offline}
+      <!-- svelte-ignore a11y_media_has_caption (local user recording) -->
+      <video bind:this={video} src={take.previewUrl} playsinline preload="auto" hidden
+        onloadeddata={() => decoded++} onseeked={() => decoded++}
+        bind:volume onplay={() => { playing = true; animate() }} onpause={stop}
+        onended={() => { stop(); time = duration }} onerror={() => { stop(); offline = true }}></video>
+    {/if}
+    {#each cards as card, i}
+      <!-- ui-ignore radius -- Scaled recording corners must match the exported frame. -->
+      <div class="capture" style:inset-inline-start={card.x * scale + 'px'} style:inset-block-start={card.y * scale + 'px'}
+        style:width={card.width * scale + 'px'} style:height={card.height * scale + 'px'}
+        style:border-radius={canvas.cornerRadiusPx * scale + 'px'} style:box-shadow={shadow}>
+        {#if take.previewUrl && !offline}
+          <canvas use:renderCard={i}></canvas>
+        {:else}
+          <div class="poster">
+            <div><MonitorPlay size="3em" strokeWidth={1.3} /><strong dir="auto">{take.meta.title}</strong>
+              <span>{capture.width} × {capture.height} · {capture.fps} fps</span></div>
+          </div>
+        {/if}
+      </div>
+    {/each}
   </div>
 </div>
 <div class="transport">
@@ -150,7 +142,7 @@
     {#if playing}<Pause size={15} fill="currentColor" />{:else}<Play size={15} fill="currentColor" />{/if}
   </Button>
   <span><b>{clock(outputTime(time))}</b> / {clock(total)}</span>
-  <span>Raw {clock(duration)}</span>
+  <span>Raw {clock(duration)} → {clock(total)}</span>
   {#if skipped}<span class="badge">Skipping {skipped} cut{skipped === 1 ? '' : 's'}</span>{/if}
   {#if !take.previewUrl || offline}<span>Preview unavailable</span>{/if}
   {#if capture.desktopAudio || capture.microphone}
@@ -162,11 +154,10 @@
 
 <style>
   .stage, .output, .poster { display:grid; place-items:center; overflow:hidden }
-  .stage { flex:1; min-height:0; margin:20px 20px 0; contain:size }
-  .output { border-radius:var(--r-option) }
-  .capture { overflow:hidden; container-type:inline-size; background:var(--shade) }
-  video { object-fit:fill; transform-origin:top left }
-  video, .poster { display:block; width:100%; height:100% }
+  .stage { flex:1; min-height:120px; margin:20px 20px 0; contain:size }
+  .output { position:relative; border-radius:var(--r-option) }
+  .capture { position:absolute; overflow:hidden; container-type:inline-size; background:var(--shade) }
+  canvas, .poster { display:block; width:100%; height:100% }
   .poster { display:grid; color:var(--ink); background:linear-gradient(120deg,var(--paper),var(--active-project)); font:2.2cqw system-ui }
   .poster div { display:grid; justify-items:center; gap:.7em; max-width:80%; min-width:0 }
   .poster strong { font:500 calc(var(--fs-normal) * 2) Georgia,serif; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }

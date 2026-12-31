@@ -637,9 +637,17 @@ func mergeLayoutRects(dst map[string][4]float64, src map[string][4]float64) bool
 		if norm[2] <= 0.02 || norm[3] <= 0.02 {
 			continue
 		}
-		key := normalizePaneName(rawKey)
-		if key == "" {
-			key = strings.ToLower(strings.TrimSpace(rawKey))
+		rawLower := strings.ToLower(strings.TrimSpace(rawKey))
+		if rawLower == "" {
+			continue
+		}
+		// Keep "composer" under its own key so the small composer textarea rect
+		// never overwrites the full "chat" pane bounds.
+		key := rawLower
+		if rawLower != "composer" {
+			if normKey := normalizePaneName(rawLower); normKey != "" {
+				key = normKey
+			}
 		}
 		prev, exists := dst[key]
 		if !exists || rect4Delta(prev, norm) >= 0.005 {

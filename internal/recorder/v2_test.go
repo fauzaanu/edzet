@@ -558,3 +558,212 @@ func TestEstimateExportAndFFmpegCompressionEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestCameraComposerRectNeverOverwritesFullChatPane(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_comp",
+		DurationMediaMs: 8000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	canvas := CanvasSpec{
+		AspectRatio:     Aspect9x16,
+		VerticalFraming: FramingPaneDirector,
+		DirectorHoldMs:  1500,
+	}
+
+	// Repeat across many iterations to rule out Go map-iteration randomness
+	// between "chat" and "composer" keys inside layout_rects.
+	for iter := range 50 {
+		markers := []Marker{
+			{
+				Seq:  1,
+				TMs:  0,
+				Type: "layout_rects",
+				LayoutRects: map[string][4]float64{
+					"projects":  {0.00, 0.00, 0.20, 1.00},
+					"workspace": {0.20, 0.00, 0.52, 1.00},
+					"chat":      {0.72, 0.00, 0.28, 1.00},
+					"composer":  {0.72, 0.84, 0.27, 0.14},
+				},
+			},
+			{
+				Seq:  2,
+				TMs:  200,
+				Type: "click",
+				Zone: "workspace",
+				X:    ptrFloat(0.45),
+				Y:    ptrFloat(0.50),
+			},
+			// Subsequent composer-only update must also never clobber chat bounds.
+			{
+				Seq:  3,
+				TMs:  900,
+				Type: "layout_rects",
+				LayoutRects: map[string][4]float64{
+					"composer": {0.72, 0.85, 0.27, 0.13},
+				},
+			},
+			// Typing inside the small composer textarea box in the chat zone.
+			{
+				Seq:  4,
+				TMs:  1500,
+				Type: "typing_start",
+				Zone: "chat",
+				Rect: []float64{0.72, 0.84, 0.27, 0.14},
+			},
+			{
+				Seq:  5,
+				TMs:  4000,
+				Type: "typing_end",
+				Zone: "chat",
+				Rect: []float64{0.72, 0.84, 0.27, 0.14},
+			},
+		}
+
+		kfs := GenerateCameraWithCanvas(meta, markers, canvas, nil)
+		st := EvalCameraState(kfs, 2000)
+		if st.Pane != "chat" || len(st.CropRect) != 4 {
+			t.Fatalf("iter %d: expected chat pane crop at 2000ms, got %+v", iter, st)
+		}
+		want := [4]float64{0.72, 0.0, 0.28, 1.0}
+		for i := range 4 {
+			if math.Abs(st.CropRect[i]-want[i]) > 1e-4 {
+				t.Fatalf("iter %d: expected full chat pane crop %v, got %v (composer rect leaked into chat bounds)", iter, want, st.CropRect)
+			}
+		}
+	}
+}
+
+type captureExportEngine struct {
+	reqCh chan EngineExportRequest
+}
+
+func (e *captureExportEngine) Capabilities() Capabilities {
+	return Capabilities{Supported: true, Platform: "test", SupportsDesktopAudio: true, SupportsMicrophone: true}
+}
+func (e *captureExportEngine) CheckPermissions(context.Context) (PermissionStatus, error) {
+	return PermissionStatus{Granted: true, ScreenRecording: "granted", Microphone: "granted"}, nil
+}
+func (e *captureExportEngine) OpenScreenRecordingSettings() error { return nil }
+func (e *captureExportEngine) SetWindowProvider(func() uintptr)   {}
+func (e *captureExportEngine) StartCapture(context.Context, CaptureConfig, CaptureCallbacks) (CaptureSession, error) {
+	return nil, nil
+}
+func (e *captureExportEngine) ExportTake(_ context.Context, req EngineExportRequest, onProgress func(float64)) (EngineExportResult, error) {
+	if onProgress != nil {
+		onProgress(1.0)
+	}
+	e.reqCh <- req
+	return EngineExportResult{
+		OutputPath: req.OutputPath,
+		DurationMs: req.Plan.TotalOutMs,
+		Width:      req.Plan.OutWidth,
+		Height:     req.Plan.OutHeight,
+	}, nil
+}
+
+func TestCompileEDLAndStartExportPaneOverrideUsesRecordedLayoutRects(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_edlov",
+		DurationMediaMs: 10000,
+		Status:          TakeStatusReady,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+	customLayout := map[string][4]float64{
+		"projects":  {0.00, 0.00, 0.15, 1.00},
+		"workspace": {0.15, 0.00, 0.30, 1.00},
+		"extension": {0.45, 0.00, 0.20, 1.00},
+		"chat":      {0.65, 0.00, 0.35, 1.00},
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 0, Type: "layout_rects", LayoutRects: customLayout},
+	}
+	cuts := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	cuts.Canvas.AspectRatio = Aspect9x16
+	cuts.Canvas.VerticalFraming = FramingPaneDirector
+	cuts.Segments = []CutSegment{
+		{ID: "s1", SrcStartMs: 0, SrcEndMs: 3000, Action: ActionKeep, Speed: 1.0},
+		{ID: "s2", SrcStartMs: 3000, SrcEndMs: 7000, Action: ActionKeep, Speed: 1.0, PaneOverride: "extension"},
+		{ID: "s3", SrcStartMs: 7000, SrcEndMs: 10000, Action: ActionKeep, Speed: 1.0, PaneOverride: "chat"},
+	}
+
+	// 1. Direct CompileEDLWithMarkers must resolve exact recorded layout_rects.
+	edl, err := CompileEDLWithMarkers(cuts, meta, markers, Aspect9x16, 60)
+	if err != nil {
+		t.Fatalf("CompileEDLWithMarkers: %v", err)
+	}
+	stExt := EvalCameraState(edl.Camera, 4500)
+	wantExt := [4]float64{0.45, 0.0, 0.20, 1.0}
+	if stExt.Pane != "extension" || len(stExt.CropRect) != 4 {
+		t.Fatalf("expected extension override at 4500ms, got %+v", stExt)
+	}
+	for i := range 4 {
+		if math.Abs(stExt.CropRect[i]-wantExt[i]) > 1e-4 {
+			t.Fatalf("expected extension CropRect %v, got %v", wantExt, stExt.CropRect)
+		}
+	}
+	stChat := EvalCameraState(edl.Camera, 8500)
+	wantChat := [4]float64{0.65, 0.0, 0.35, 1.0}
+	if stChat.Pane != "chat" || len(stChat.CropRect) != 4 {
+		t.Fatalf("expected chat override at 8500ms, got %+v", stChat)
+	}
+	for i := range 4 {
+		if math.Abs(stChat.CropRect[i]-wantChat[i]) > 1e-4 {
+			t.Fatalf("expected chat CropRect %v, got %v", wantChat, stChat.CropRect)
+		}
+	}
+
+	// 2. Manager.StartExport must load take markers and compile exact PaneOverride CropRects.
+	eng := &captureExportEngine{reqCh: make(chan EngineExportRequest, 1)}
+	mgr := NewManager(t.TempDir(), eng, nil)
+	defer mgr.Close()
+
+	if _, err := mgr.store.CreateTake(meta.TakeID, meta); err != nil {
+		t.Fatalf("CreateTake: %v", err)
+	}
+	if err := mgr.store.AppendMarkers(meta.TakeID, markers); err != nil {
+		t.Fatalf("AppendMarkers: %v", err)
+	}
+	if err := mgr.store.SaveCuts(cuts); err != nil {
+		t.Fatalf("SaveCuts: %v", err)
+	}
+
+	outPath := filepath.Join(t.TempDir(), "override.mp4")
+	if _, err := mgr.StartExport(context.Background(), ExportRequest{
+		TakeID:      meta.TakeID,
+		OutputPath:  outPath,
+		AspectRatio: Aspect9x16,
+		Format:      ExportFormatMP4,
+		Quality:     "balanced",
+		Encoder:     "videotoolbox",
+	}); err != nil {
+		t.Fatalf("StartExport: %v", err)
+	}
+
+	gotReq := <-eng.reqCh
+	gotExt := EvalCameraState(gotReq.Plan.Camera, 4500)
+	if gotExt.Pane != "extension" || len(gotExt.CropRect) != 4 {
+		t.Fatalf("StartExport expected extension CropRect at 4500ms, got %+v", gotExt)
+	}
+	for i := range 4 {
+		if math.Abs(gotExt.CropRect[i]-wantExt[i]) > 1e-4 {
+			t.Fatalf("StartExport expected extension CropRect %v, got %v", wantExt, gotExt.CropRect)
+		}
+	}
+
+	// 3. Both "balanced" and "standard" quality profiles align on CRF 23.
+	mockFF := FFmpegInfo{Available: true, Encoders: map[string]bool{"libx264": true, "aac": true}}
+	profBal, _, err := ResolveExportProfileWithMarkers(ExportRequest{TakeID: meta.TakeID, Format: "mp4", Quality: "balanced"}, meta, cuts, markers, mockFF)
+	if err != nil {
+		t.Fatalf("ResolveExportProfile balanced: %v", err)
+	}
+	profStd, _, err := ResolveExportProfileWithMarkers(ExportRequest{TakeID: meta.TakeID, Format: "mp4", Quality: "standard"}, meta, cuts, markers, mockFF)
+	if err != nil {
+		t.Fatalf("ResolveExportProfile standard: %v", err)
+	}
+	if profBal.CRF != 23 || profStd.CRF != 23 {
+		t.Fatalf("expected balanced (%d) and standard (%d) to both resolve to CRF 23", profBal.CRF, profStd.CRF)
+	}
+}

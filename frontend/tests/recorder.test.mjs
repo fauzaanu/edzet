@@ -306,3 +306,110 @@ test('recorderStore stopRecording does not hang when IngestMarkers is stalled un
     else globalThis.window = prevWindow
   }
 })
+
+test('Recorder v2 eases pane crops from the destination timestamp and switches cleanly to split frames', async () => {
+  const { evaluateCamera } = await server.ssrLoadModule('/src/lib/recorder/camera.ts')
+  const base = { srcTimeMs: 0, zoom: 1, cx: .5, cy: .5, easeMs: 400 }
+  const a = { ...base, cropRect: [0, 0, .5, 1], pane: 'workspace' }
+  const b = { ...base, srcTimeMs: 1000, cropRect: [.5, .25, .25, .5], pane: 'chat' }
+  assert.deepEqual(evaluateCamera([a, b], 1000).cropRect, a.cropRect)
+  assert.deepEqual(evaluateCamera([a, b], 1100).cropRect, [.03125, .015625, .484375, .96875])
+  assert.deepEqual(evaluateCamera([a, b], 1400).cropRect, b.cropRect)
+  assert.equal(evaluateCamera([a, b], 1100).pane, 'chat')
+  const top = [0, 0, .75, 1], bottom = [.75, 0, .25, 1]
+  const c = { ...base, srcTimeMs: 2000, splitTopRect: top, splitBottomRect: bottom }
+  const d = { ...base, srcTimeMs: 3000, splitTopRect: bottom, splitBottomRect: top }
+  assert.equal(evaluateCamera([b, c], 2100).cropRect, undefined)
+  assert.deepEqual(evaluateCamera([b, c], 2100).splitBottomRect, bottom)
+  const split = evaluateCamera([c, d], 3100)
+  assert.deepEqual(split.splitTopRect, [.046875, 0, .71875, 1])
+  assert.deepEqual(split.splitBottomRect, [.703125, 0, .28125, 1])
+})
+
+test('Recorder v2 fits director crops, centers the upper split and anchors the lower split to the bottom', async () => {
+  const { cameraCards } = await server.ssrLoadModule('/src/lib/recorder/camera.ts')
+  const canvas = { aspectRatio: '9:16', verticalFraming: 'pane-director', paddingPct: .05 }
+  const cropRect = [.75, 0, .25, 1]
+  const [single] = cameraCards(canvas, { cropRect }, 1920, 1080, 1080, 1920)
+  assert.deepEqual(single, { x: 156, y: 96, width: 768, height: 1728, source: cropRect })
+  const [top, bottom] = cameraCards(canvas, { splitTopRect: [0, 0, .75, 1], splitBottomRect: cropRect }, 1920, 1080, 1080, 1920)
+  assert.equal(top.height, Math.round((1728 - 35) * .58))
+  assert.equal(bottom.y - top.y - top.height, 35)
+  assert.equal(top.source[0] * 2 + top.source[2], .75)
+  assert.equal(bottom.source[1] + bottom.source[3], 1)
+  assert.equal(bottom.source[0], .75)
+  assert.deepEqual(cameraCards({ ...canvas, verticalFraming: 'fit' }, { cropRect }, 1920, 1080, 1080, 1920)[0].source, [0, 0, 1, 1])
+})
+
+test('Recorder v2 rules preserve preset thresholds, hard cuts, scope and visual static preference', async () => {
+  const { presetRules, trimOptions, segmentLabel } = await server.ssrLoadModule('/src/lib/recorder/trim.ts')
+  const rules = presetRules('punchy')
+  assert.equal(trimOptions('punchy', rules).typing.endBufferMs, 250)
+  rules.typing.scope = 'chat'
+  rules.typing.endBufferMs = 0
+  rules.unfocused = { action: 'speed', speed: 1.5 }
+  rules.useVisualStatic = false
+  const opts = trimOptions('punchy', rules)
+  assert.deepEqual(opts.typing, { action: 'cut', scope: 'chat', endBufferMs: 0 })
+  assert.deepEqual(opts.aiThinking, { action: 'cut', endBufferMs: 200 })
+  assert.deepEqual(opts.unfocused, { action: 'speed', speed: 1.5 })
+  assert.equal(opts.idle.minMs, 1500)
+  assert.equal(opts.preset, 'punchy')
+  assert.equal(opts.useVisualStatic, false)
+  assert.equal(presetRules('balanced').aiThinking.speed, 5)
+  assert.equal(presetRules('raw').idle.action, 'keep')
+  assert.equal(segmentLabel({ action: 'cut', reason: 'unfocused' }), 'cut: away')
+  assert.equal(segmentLabel({ action: 'speed', speed: 2, reason: 'typing' }), '2× typing')
+})
+
+test('Recorder v2 export settings choose compatible codecs, rates and only active compression fields', async () => {
+  const { defaultRate, fileSize, savings, exportRequest, modes } = await server.ssrLoadModule('/src/lib/recorder/export.ts')
+  assert.equal(modes.find(o => o.label === 'Balanced').id, 'standard')
+  assert.equal(defaultRate('gif', 'high', 60), 15)
+  assert.equal(defaultRate('webm', 'standard', 60), 30)
+  assert.equal(defaultRate('mp4', 'tiny', 60), 30)
+  assert.equal(defaultRate('mp4', 'high', 60), 60)
+  const settings = { format: 'webm', codec: 'hevc', quality: 'custom', target: 8, crf: 22, fps: 30, resolution: '720p' }
+  const req = exportRequest('a', '9:16', settings)
+  assert.equal(req.codec, 'vp9')
+  assert.equal(req.crf, 22)
+  assert.ok(!('targetSizeMb' in req))
+  const sized = exportRequest('a', '9:16', { ...settings, quality: 'target_size', format: 'mp4' })
+  assert.equal(sized.codec, 'hevc')
+  assert.equal(sized.targetSizeMb, 8)
+  assert.ok(!('crf' in sized))
+  assert.equal(fileSize(4.2 * 1024 ** 2), '4.2 MB')
+  assert.equal(savings(148, 4.2), '97% smaller')
+  assert.equal(savings(10, 12), '20% larger')
+  assert.equal(savings(0, 0), '')
+})
+
+test('Recorder v2 normalizes layout_rects against the viewport and omits collapsed and offscreen panes', async () => {
+  const { normalizedRect } = await server.ssrLoadModule('/src/lib/recorder/layout.ts')
+  const rect = (left, top, right, bottom) => normalizedRect({ left, top, right, bottom }, 1000, 800)
+  assert.deepEqual(rect(720, 0, 1000, 800), [.72, 0, .28, 1])
+  assert.deepEqual(rect(-5, 640, 240, 850), [0, .8, .24, .2])
+  assert.equal(rect(0, 0, 0, 800), undefined)
+  assert.equal(rect(1200, 0, 1500, 800), undefined)
+})
+
+test('Recorder v2 routes estimates and scans through the same typed recorder transport', async () => {
+  const { recorderRpc } = await server.ssrLoadModule('/src/lib/recorder/rpc.ts')
+  const prevWindow = globalThis.window
+  const calls = []
+  globalThis.window = {
+    __EDZET_RECORDER_MOCK__: {
+      EstimateExport: request => { calls.push(request); return { estimatedBytes: 8192 } },
+      AnalyzeTakeActivity: id => { calls.push(id); return { totalStaticMs: 2300 } },
+    },
+  }
+  try {
+    const request = { takeId: 'test', format: 'webm', codec: 'vp9', fps: 30, quality: 'custom', crf: 23 }
+    assert.equal((await recorderRpc.EstimateExport(request)).estimatedBytes, 8192)
+    assert.equal((await recorderRpc.AnalyzeTakeActivity('test')).totalStaticMs, 2300)
+    assert.deepEqual(calls, [request, 'test'])
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
+})

@@ -222,6 +222,13 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 
 // CompileEDL compiles normalized cuts into a deterministic export timeline.
 func CompileEDL(cuts CutsSpec, meta TakeMeta, overrideAspect string, overrideFPS int) (CompiledEDL, error) {
+	return CompileEDLWithMarkers(cuts, meta, nil, overrideAspect, overrideFPS)
+}
+
+// CompileEDLWithMarkers compiles normalized cuts into a deterministic export
+// timeline, using recorded markers (specifically layout_rects) so per-segment
+// PaneOverride directives resolve exact recorded pane bounds.
+func CompileEDLWithMarkers(cuts CutsSpec, meta TakeMeta, markers []Marker, overrideAspect string, overrideFPS int) (CompiledEDL, error) {
 	norm, err := ValidateAndNormalizeCuts(cuts, meta.DurationMediaMs)
 	if err != nil {
 		return CompiledEDL{}, err
@@ -291,7 +298,15 @@ func CompileEDL(cuts CutsSpec, meta TakeMeta, overrideAspect string, overrideFPS
 	if aspect == Aspect9x16 && hasAnyPaneOverride(norm.Segments) {
 		srcW := float64(meta.Capture.Width)
 		srcH := float64(meta.Capture.Height)
-		camera = applySegmentPaneOverrides(camera, norm.Segments, nil, norm.Canvas, srcW, srcH)
+		var sortedMarkers []Marker
+		if len(markers) > 0 {
+			sortedMarkers = make([]Marker, len(markers))
+			copy(sortedMarkers, markers)
+			sort.SliceStable(sortedMarkers, func(i, j int) bool {
+				return sortedMarkers[i].TMs < sortedMarkers[j].TMs
+			})
+		}
+		camera = applySegmentPaneOverrides(camera, norm.Segments, sortedMarkers, norm.Canvas, srcW, srcH)
 	}
 
 	return CompiledEDL{

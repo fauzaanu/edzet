@@ -7,6 +7,9 @@ export interface Capabilities {
   reason?: string
   supportsDesktopAudio: boolean
   supportsMicrophone: boolean
+  ffmpegAvailable: boolean
+  ffmpegVersion?: string
+  exportFormats?: ExportFormat[]
   isAdHocSigned: boolean
 }
 
@@ -104,6 +107,10 @@ export interface TakeDetail {
   previewUrl?: string
 }
 
+export type Rect = [number, number, number, number]
+export type Pane = 'chat' | 'workspace' | 'extension' | 'projects'
+export type LayoutRects = Record<string, Rect>
+
 export interface Marker {
   seq: number
   tMs: number
@@ -111,6 +118,8 @@ export interface Marker {
   type: string
   zone?: 'workspace' | 'chat' | 'sidebar'
   rect?: number[]
+  pane?: string
+  layoutRects?: LayoutRects
   x?: number
   y?: number
   runId?: string
@@ -125,6 +134,8 @@ export interface MarkerInput {
   type: string
   zone?: 'workspace' | 'chat' | 'sidebar'
   rect?: number[]
+  pane?: string
+  layoutRects?: LayoutRects
   x?: number
   y?: number
   runId?: string
@@ -154,7 +165,11 @@ export interface BackgroundPreset {
 
 export interface CanvasSpec {
   aspectRatio: '16:9' | '9:16' | '1:1' | '4:3'
-  verticalFraming?: 'auto-follow' | 'fit'
+  verticalFraming?: 'auto-follow' | 'fit' | 'pane-director' | 'split-stack'
+  splitTopPane?: Pane
+  splitBottomPane?: Pane
+  splitRatio?: number
+  directorHoldMs?: number
   background: BackgroundSpec
   paddingPct: number
   cornerRadiusPx: number
@@ -174,6 +189,7 @@ export interface CutSegment {
   action: 'keep' | 'cut' | 'speed'
   speed: number
   reason?: string
+  paneOverride?: '' | Pane | 'full' | 'split-stack'
 }
 
 export interface CameraKeyframe {
@@ -182,6 +198,10 @@ export interface CameraKeyframe {
   cx: number
   cy: number
   easeMs: number
+  cropRect?: Rect
+  pane?: string
+  splitTopRect?: Rect
+  splitBottomRect?: Rect
 }
 
 export interface CutsSpec {
@@ -193,19 +213,69 @@ export interface CutsSpec {
   camera: CameraKeyframe[]
 }
 
+export interface ActivityAnalysis {
+  takeId: string
+  staticSpans: { startMs: number; endMs: number }[]
+  totalStaticMs: number
+  cached: boolean
+  ffmpegAvailable: boolean
+}
+
+export interface AutoTrimRule {
+  action?: CutSegment['action']
+  speed?: number
+  minMs?: number
+  bufferMs?: number
+  endBufferMs?: number
+  scope?: 'all' | 'chat' | 'workspace'
+}
+
+export type TrimPreset = 'punchy' | 'balanced' | 'tutorial' | 'tight' | 'gentle' | 'raw'
+
 export interface AutoTrimOptions {
-  preset?: string
+  preset?: TrimPreset
+  typing?: AutoTrimRule
+  aiThinking?: AutoTrimRule
+  idle?: AutoTrimRule
+  unfocused?: AutoTrimRule
+  useVisualStatic?: boolean
   cutIdleMs?: number
   speedTyping?: number
   speedAiThinking?: number
   regenerateCamera?: boolean
 }
 
+export type ExportFormat = 'mp4' | 'webm' | 'gif' | 'webp'
+export type ExportCodec = 'h264' | 'hevc' | 'vp9' | 'gif' | 'webp'
+export type Encoder = 'ffmpeg' | 'videotoolbox'
+
+export interface ExportEstimate {
+  estimatedBytes: number
+  estimatedMinBytes: number
+  estimatedMaxBytes: number
+  outWidth: number
+  outHeight: number
+  fps: number
+  durationMs: number
+  videoKbps: number
+  audioKbps: number
+  encoder: Encoder
+  format: ExportFormat
+  codec: ExportCodec
+  rawBytes: number
+}
+
 export interface ExportRequest {
   takeId: string
   outputPath?: string
   aspectRatio?: '16:9' | '9:16' | '1:1' | '4:3'
-  quality?: string
+  format?: ExportFormat
+  codec?: ExportCodec
+  quality?: 'tiny' | 'balanced' | 'standard' | 'high' | 'custom' | 'target_size'
+  crf?: number
+  targetSizeMb?: number
+  resolution?: 'original' | '1080p' | '720p'
+  encoder?: 'auto' | Encoder
   fps?: number
 }
 
@@ -214,6 +284,10 @@ export interface ExportJob {
   takeId: string
   status: 'running' | 'done' | 'failed' | 'cancelled'
   progress: number
+  stage?: 'compositing' | 'encoding' | 'done'
+  outputBytes?: number
+  rawBytes?: number
+  encoder?: Encoder
   outputPath?: string
   error?: string
 }

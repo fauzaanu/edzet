@@ -1,6 +1,6 @@
 import { Call, Events } from '../core/runtime'
 import type {
-  AutoTrimOptions, CameraKeyframe, Capabilities, CutsSpec, ExportJob, ExportProgressEvent,
+  ActivityAnalysis, ExportEstimate, AutoTrimOptions, CameraKeyframe, Capabilities, CutsSpec, ExportJob, ExportProgressEvent,
   ExportRequest, MarkerInput, PermissionRequest, PermissionStatus, RecorderState, StartOptions,
   TakeDetail, TakeSummary,
 } from './types'
@@ -48,6 +48,8 @@ export const recorderRpc = {
   GetTake: (id: string) => invoke<TakeDetail>('GetTake', id),
   GetPreviewURL: (id: string) => invoke<string>('GetPreviewURL', id),
   SaveCuts: (id: string, cuts: CutsSpec) => invoke<CutsSpec>('SaveCuts', id, cuts),
+  AnalyzeTakeActivity: (id: string) => invoke<ActivityAnalysis>('AnalyzeTakeActivity', id),
+  EstimateExport: (req: ExportRequest) => invoke<ExportEstimate>('EstimateExport', req),
   AutoTrim: (id: string, opts: AutoTrimOptions) => invoke<CutsSpec>('AutoTrim', id, opts),
   GenerateCamera: (id: string, ratio: string, mode: string) => invoke<CameraKeyframe[]>('GenerateCamera', id, ratio, mode),
   StartExport: (req: ExportRequest) => invoke<ExportJob>('StartExport', req),

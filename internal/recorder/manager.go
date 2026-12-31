@@ -900,7 +900,11 @@ func (m *Manager) EstimateExport(_ context.Context, req ExportRequest) (ExportEs
 	if err != nil {
 		return ExportEstimate{}, err
 	}
-	return EstimateExportForTake(meta, cuts, req, ProbeFFmpeg())
+	markers, err := m.store.LoadMarkers(req.TakeID)
+	if err != nil {
+		return ExportEstimate{}, err
+	}
+	return EstimateExportForTakeWithMarkers(meta, cuts, markers, req, ProbeFFmpeg())
 }
 
 // StartExport compiles the EDL and runs the export asynchronously (hybrid Metal
@@ -927,7 +931,11 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 	if err != nil {
 		return ExportJob{}, err
 	}
-	profile, plan, err := ResolveExportProfile(req, meta, cuts, ProbeFFmpeg())
+	markers, err := m.store.LoadMarkers(req.TakeID)
+	if err != nil {
+		return ExportJob{}, err
+	}
+	profile, plan, err := ResolveExportProfileWithMarkers(req, meta, cuts, markers, ProbeFFmpeg())
 	if err != nil {
 		return ExportJob{}, err
 	}

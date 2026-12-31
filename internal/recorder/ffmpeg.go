@@ -157,7 +157,13 @@ type ExportProfile struct {
 
 // EstimateExportForTake calculates calibrated size and bitrate predictions for req.
 func EstimateExportForTake(meta TakeMeta, cuts CutsSpec, req ExportRequest, ff FFmpegInfo) (ExportEstimate, error) {
-	profile, plan, err := ResolveExportProfile(req, meta, cuts, ff)
+	return EstimateExportForTakeWithMarkers(meta, cuts, nil, req, ff)
+}
+
+// EstimateExportForTakeWithMarkers calculates calibrated size and bitrate
+// predictions for req while passing recorded markers into EDL compilation.
+func EstimateExportForTakeWithMarkers(meta TakeMeta, cuts CutsSpec, markers []Marker, req ExportRequest, ff FFmpegInfo) (ExportEstimate, error) {
+	profile, plan, err := ResolveExportProfileWithMarkers(req, meta, cuts, markers, ff)
 	if err != nil {
 		return ExportEstimate{}, err
 	}
@@ -181,6 +187,13 @@ func EstimateExportForTake(meta TakeMeta, cuts CutsSpec, req ExportRequest, ff F
 // ResolveExportProfile validates ExportRequest, builds the CompiledEDL with
 // resolution scaling, selects the encoder, and computes calibrated bitrates.
 func ResolveExportProfile(req ExportRequest, meta TakeMeta, cuts CutsSpec, ff FFmpegInfo) (ExportProfile, CompiledEDL, error) {
+	return ResolveExportProfileWithMarkers(req, meta, cuts, nil, ff)
+}
+
+// ResolveExportProfileWithMarkers validates ExportRequest, builds the CompiledEDL
+// using recorded markers for PaneOverride resolution, selects the encoder, and
+// computes calibrated bitrates.
+func ResolveExportProfileWithMarkers(req ExportRequest, meta TakeMeta, cuts CutsSpec, markers []Marker, ff FFmpegInfo) (ExportProfile, CompiledEDL, error) {
 	format := strings.ToLower(strings.TrimSpace(req.Format))
 	if format == "" {
 		format = ExportFormatMP4
@@ -330,7 +343,7 @@ func ResolveExportProfile(req ExportRequest, meta TakeMeta, cuts CutsSpec, ff FF
 		}
 	}
 
-	plan, err := CompileEDL(cuts, meta, req.AspectRatio, fps)
+	plan, err := CompileEDLWithMarkers(cuts, meta, markers, req.AspectRatio, fps)
 	if err != nil {
 		return ExportProfile{}, CompiledEDL{}, err
 	}
@@ -350,13 +363,11 @@ func ResolveExportProfile(req ExportRequest, meta TakeMeta, cuts CutsSpec, ff FF
 	plan.FPS = fps
 
 	// CRF resolution.
-	crf := 24
+	crf := 23
 	switch quality {
 	case "tiny":
 		crf = 30
-	case "balanced":
-		crf = 24
-	case "standard":
+	case "balanced", "standard":
 		crf = 23
 	case "high":
 		crf = 18
@@ -372,7 +383,7 @@ func ResolveExportProfile(req ExportRequest, meta TakeMeta, cuts CutsSpec, ff FF
 			crf = 36
 		}
 	case "target_size":
-		crf = 24
+		crf = 23
 	}
 
 	hasAudio := (meta.Capture.DesktopAudio || meta.Capture.Microphone) &&
