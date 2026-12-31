@@ -621,7 +621,7 @@
     )
   }
 
-  let spatialIndexDirty = false
+  let spatialIndexDirty = $state(false)
 
   function rebuildIndex() {
     spatialIndex.rebuild(scene.objects)
@@ -648,9 +648,6 @@
     if (el.width !== targetW || el.height !== targetH) {
       el.width = targetW
       el.height = targetH
-    }
-    if (spatialIndexDirty) {
-      sceneRevision++
     }
 
     const splitLayers = domOverlayIds.size > 0 && Boolean(fgCanvasEl)
@@ -825,14 +822,22 @@
     }, AUTOSAVE_DEBOUNCE_MS)
   }
 
-  function commitScene(nextScene: CanvasScene, label: string, pushHistory = true) {
-    if (effectiveReadOnly && !(flushing && !boardReadOnly && !corrupt && !conflict)) return
-    const before = scene
-    if (pushHistory) {
-      const recorded = history.push(before, nextScene, label)
-      if (!recorded) return
-      syncUndoState()
+  function commitScene(nextScene: CanvasScene, label: string, before = scene) {
+    if (effectiveReadOnly && !(flushing && !boardReadOnly && !corrupt && !conflict)) {
+      if (before !== scene) {
+        scene = before
+        rebuildIndex()
+      }
+      return
     }
+    if (!history.push(before, nextScene, label)) {
+      // A drag that returned to its origin still invalidated the index and
+      // may have run out the timer for the preceding edit.
+      if (spatialIndexDirty) rebuildIndex()
+      if (dirty && !flushing) scheduleSave()
+      return
+    }
+    syncUndoState()
     scene = nextScene
     editSeq++
     dirty = true
@@ -1280,14 +1285,31 @@
     }
     window.addEventListener('blur', onWindowBlur)
 
-    const onWindowPointerEnd = (e: PointerEvent) => {
-      if (gesture && gesture.kind === 'move' && !gesture.moved && gesture.pointerId === e.pointerId) {
-        setGesture(null)
-        if (dirty && !flushing) scheduleSave()
+    // Keep a move alive through capture transfers, including implicit touch
+    // capture. The owning pointer's up/cancel is authoritative even when a
+    // descendant stops bubbling or the pointer finishes outside the stage.
+    const onWindowMove = (e: PointerEvent) => {
+      if (gesture?.kind !== 'move' || gesture.pointerId !== e.pointerId) return
+      if (!(e.buttons & 1)) {
+        finishMove(gesture)
+      } else {
+        updateMove(gesture, screenToWorld(localScreenPoint(e), camera))
       }
     }
-    window.addEventListener('pointerup', onWindowPointerEnd)
-    window.addEventListener('pointercancel', onWindowPointerEnd)
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (gesture?.kind !== 'move' || gesture.pointerId !== e.pointerId) return
+      if (e.type === 'pointercancel') cancelGesture(e.pointerId)
+      else handleStagePointerUp(e)
+    }
+    const keepMoveOnCaptureLoss = (e: PointerEvent) => {
+      if (gesture?.kind !== 'move' || gesture.pointerId !== e.pointerId) return
+      // Only other tools use the stage's loss-as-cancel behavior.
+      e.stopPropagation()
+    }
+    window.addEventListener('pointermove', onWindowMove, true)
+    window.addEventListener('pointerup', onWindowPointerEnd, true)
+    window.addEventListener('pointercancel', onWindowPointerEnd, true)
+    stageEl?.addEventListener('lostpointercapture', keepMoveOnCaptureLoss, true)
 
     pageHidden = document.hidden
     const onVisibilityChange = () => {
@@ -1306,8 +1328,10 @@
       stageEl?.removeEventListener('wheel', onWheelNative)
       window.removeEventListener('paste', onWindowPaste)
       window.removeEventListener('blur', onWindowBlur)
-      window.removeEventListener('pointerup', onWindowPointerEnd)
-      window.removeEventListener('pointercancel', onWindowPointerEnd)
+      window.removeEventListener('pointermove', onWindowMove, true)
+      window.removeEventListener('pointerup', onWindowPointerEnd, true)
+      window.removeEventListener('pointercancel', onWindowPointerEnd, true)
+      stageEl?.removeEventListener('lostpointercapture', keepMoveOnCaptureLoss, true)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   })
@@ -1685,16 +1709,18 @@
     )
   }
 
-  function nudgeSelection(dx: number, dy: number) {
-    if (effectiveReadOnly || selectedIds.size === 0) return
+  function movableSelection() {
     const expanded = expandWithFrameMembers(selectedIds, scene.objects)
     const movable = new Set<string>()
     for (const id of expanded) {
       const obj = objectMap.get(id)
       if (obj && !obj.locked) movable.add(id)
     }
-    if (movable.size === 0) return
-    const shifted = scene.objects.map(obj => {
+    return movable
+  }
+
+  function moveObjects(base: CanvasScene, movable: Set<string>, dx: number, dy: number): CanvasScene {
+    const shifted = base.objects.map(obj => {
       if (!movable.has(obj.id)) return obj
       if (obj.type === 'connector') {
         const nextConn: ConnectorObject = {
@@ -1708,7 +1734,14 @@
       }
       return { ...obj, x: clampCoord(obj.x + dx), y: clampCoord(obj.y + dy) }
     })
-    replaceObjects(recomputeAttachedConnectors(shifted, movable), 'Move objects')
+    return { ...base, objects: recomputeAttachedConnectors(shifted, movable) }
+  }
+
+  function nudgeSelection(dx: number, dy: number) {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    const movable = movableSelection()
+    if (movable.size === 0) return
+    commitScene(moveObjects(scene, movable, dx, dy), 'Move objects')
   }
 
   // ---------------------------------------------------------------------------
@@ -2283,11 +2316,11 @@
             ...scene,
             objects: recomputeAttachedConnectors(nextObjects, new Set([cardId])),
           }
-          sceneRevision++
-          spatialIndexDirty = true
+          editSeq++
           dirty = true
+          rebuildIndex()
+          reportStatus()
           scheduleSave()
-          scheduleRender()
         }
       }
     }
@@ -2834,7 +2867,7 @@
 
   function hitTestTopObject(worldPt: Point): CanvasObject | null {
     const tol = 8 / Math.max(0.25, camera.zoom)
-    const candidates = spatialIndex.queryPoint(worldPt.x, worldPt.y, tol)
+    const candidates = spatialIndexDirty ? scene.objects : spatialIndex.queryPoint(worldPt.x, worldPt.y, tol)
     for (let i = candidates.length - 1; i >= 0; i--) {
       if (hitTestObject(worldPt, candidates[i], objectMap, tol)) {
         return candidates[i]
@@ -2862,6 +2895,7 @@
     side: Exclude<ConnectorSide, 'auto'>,
     event: PointerEvent,
   ) {
+    if (gesture) return
     if (effectiveReadOnly) return
     event.preventDefault()
     event.stopPropagation()
@@ -2995,7 +3029,29 @@
     }
   }
 
+  function startMove(event: PointerEvent, worldPt: Point) {
+    const movable = movableSelection()
+    if (movable.size === 0) return
+    event.preventDefault()
+    // Capture the original node so clicks and double-clicks still reach its
+    // handlers. Window listeners cover detached targets and capture loss.
+    try {
+      if (event.currentTarget instanceof Element) event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // The pointer may already have ended in the host.
+    }
+    setGesture({
+      kind: 'move',
+      startWorld: worldPt,
+      beforeScene: scene,
+      movingIds: movable,
+      moved: false,
+      pointerId: event.pointerId,
+    })
+  }
+
   function handleRichObjectPointerDown(event: PointerEvent, obj: NoteObject | TextObject) {
+    if (gesture) return
     if (event.button === 1 || effectiveTool === 'hand') {
       handleStagePointerDown(event)
       return
@@ -3024,21 +3080,7 @@
 
     if (effectiveReadOnly || obj.locked) return
 
-    const expanded = expandWithFrameMembers(selectedIds, scene.objects)
-    const movable = new Set<string>()
-    for (const id of expanded) {
-      const o = objectMap.get(id)
-      if (o && !o.locked) movable.add(id)
-    }
-    if (movable.size === 0) return
-    setGesture({
-      kind: 'move',
-      startWorld: worldPt,
-      beforeScene: scene,
-      movingIds: movable,
-      moved: false,
-      pointerId: event.pointerId,
-    })
+    startMove(event, worldPt)
   }
 
   function handleRichObjectContextMenu(event: MouseEvent, obj: NoteObject | TextObject) {
@@ -3051,6 +3093,7 @@
   }
 
   function startResizeGesture(handle: HandleKind, event: PointerEvent) {
+    if (gesture) return
     if (effectiveReadOnly) return
     event.preventDefault()
     event.stopPropagation()
@@ -3072,6 +3115,7 @@
   }
 
   function handleCardPointerDown(event: PointerEvent, card: CardObject) {
+    if (gesture) return
     if (event.button === 1 || effectiveTool === 'hand') {
       handleStagePointerDown(event)
       return
@@ -3109,24 +3153,11 @@
       return
     }
 
-    const expanded = expandWithFrameMembers(selectedIds, scene.objects)
-    const movable = new Set<string>()
-    for (const id of expanded) {
-      const o = objectMap.get(id)
-      if (o && !o.locked) movable.add(id)
-    }
-    if (movable.size === 0) return
-    setGesture({
-      kind: 'move',
-      startWorld: worldPt,
-      beforeScene: scene,
-      movingIds: movable,
-      moved: false,
-      pointerId: event.pointerId,
-    })
+    startMove(event, worldPt)
   }
 
   function handleStagePointerDown(event: PointerEvent) {
+    if (gesture) return
     if (editingId && event.target === editInputEl) return
     if (isFloatingChromeTarget(event.target)) return
     if (editingId) commitInlineEdit()
@@ -3180,22 +3211,7 @@
         focusedId = hit.id
 
         if (!effectiveReadOnly && !hit.locked && hit.type !== 'connector') {
-          const expanded = expandWithFrameMembers(selectedIds, scene.objects)
-          const movable = new Set<string>()
-          for (const id of expanded) {
-            const o = objectMap.get(id)
-            if (o && !o.locked) movable.add(id)
-          }
-          if (movable.size > 0) {
-            setGesture({
-              kind: 'move',
-              startWorld: worldPt,
-              beforeScene: scene,
-              movingIds: movable,
-              moved: false,
-              pointerId: event.pointerId,
-            })
-          }
+          startMove(event, worldPt)
         }
       } else {
         const base = event.shiftKey ? new Set(selectedIds) : new Set<string>()
@@ -3402,7 +3418,33 @@
     return true
   }
 
+  type MoveGesture = Extract<GestureState, { kind: 'move' }>
+
+  function updateMove(move: MoveGesture, worldPt: Point) {
+    const dx = worldPt.x - move.startWorld.x
+    const dy = worldPt.y - move.startWorld.y
+    if (!move.moved) {
+      if (Math.hypot(dx, dy) < 2 / camera.zoom) return
+      draggingIds = new Set(move.movingIds)
+      move.moved = true
+    }
+    scene = moveObjects(move.beforeScene, move.movingIds, dx, dy)
+    spatialIndexDirty = true
+    scheduleRender()
+  }
+
+  function finishMove(move: MoveGesture) {
+    setGesture(null)
+    if (move.moved) {
+      draggingIds = new Set()
+      commitScene(scene, 'Move objects', move.beforeScene)
+    } else if (dirty && !flushing) {
+      scheduleSave()
+    }
+  }
+
   function handleStagePointerMove(event: PointerEvent) {
+    if (gesture?.kind === 'move') return // handled during window capture
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
 
@@ -3473,42 +3515,6 @@
         }
       }
       selectedIds = next
-      scheduleRender()
-      return
-    }
-
-    if (gesture.kind === 'move') {
-      const dx = worldPt.x - gesture.startWorld.x
-      const dy = worldPt.y - gesture.startWorld.y
-      if (!gesture.moved && Math.hypot(dx, dy) < 2 / camera.zoom) return
-      if (!gesture.moved) {
-        draggingIds = new Set(gesture.movingIds)
-        try {
-          stageEl?.setPointerCapture?.(gesture.pointerId)
-        } catch {
-          // Ignore if pointer already ended before capture could attach.
-        }
-      }
-      gesture.moved = true
-      const movingIds = gesture.movingIds
-      const shifted = gesture.beforeScene.objects.map(obj => {
-        if (!movingIds.has(obj.id)) return obj
-        if (obj.type === 'connector') {
-          return {
-            ...obj,
-            x: clampCoord(obj.x + dx),
-            y: clampCoord(obj.y + dy),
-            from: obj.from.objectId ? obj.from : { ...obj.from, x: clampCoord(obj.from.x + dx), y: clampCoord(obj.from.y + dy) },
-            to: obj.to.objectId ? obj.to : { ...obj.to, x: clampCoord(obj.to.x + dx), y: clampCoord(obj.to.y + dy) },
-          }
-        }
-        return { ...obj, x: clampCoord(obj.x + dx), y: clampCoord(obj.y + dy) }
-      })
-      scene = {
-        ...gesture.beforeScene,
-        objects: recomputeAttachedConnectors(shifted, movingIds),
-      }
-      spatialIndexDirty = true
       scheduleRender()
       return
     }
@@ -3652,6 +3658,12 @@
   function handleStagePointerUp(event: PointerEvent) {
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const current = gesture
+    if (current.kind === 'move') {
+      // The final mouse sample may be coalesced into pointerup.
+      updateMove(current, screenToWorld(localScreenPoint(event), camera))
+      finishMove(current)
+      return
+    }
     setGesture(null)
     if (draggingIds.size > 0) draggingIds = new Set()
     if (stageEl?.hasPointerCapture?.(event.pointerId)) {
@@ -3671,21 +3683,8 @@
       return
     }
 
-    if (current.kind === 'move') {
-      if (current.moved) {
-        const finalScene = scene
-        scene = current.beforeScene
-        commitScene(finalScene, 'Move objects')
-      } else if (dirty && !flushing) {
-        scheduleSave()
-      }
-      return
-    }
-
     if (current.kind === 'resize') {
-      const finalScene = scene
-      scene = current.beforeScene
-      commitScene(finalScene, 'Resize objects')
+      commitScene(scene, 'Resize objects', current.beforeScene)
       // Re-expand any note/text whose wrapped content became taller after horizontal resize
       queueMicrotask(() => reconcileMeasuredHeights(current.targetIds))
       return
@@ -4055,6 +4054,14 @@
   function handleKeyDown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return
     if (isEditableTarget(event.target)) return
+    if (gesture?.kind === 'move') {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        cancelGesture()
+      }
+      return
+    }
     if (event.target instanceof Element && event.target.closest('#workspace-tool')) return
     if (showInsertModal || showExportModal || mediaViewerState.open) return
 

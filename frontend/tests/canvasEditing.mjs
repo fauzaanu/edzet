@@ -666,6 +666,15 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
                 ],
               }
 
+              if (location.search === '?recording') {
+                storedScene.objects = [
+                  { id: 'image', type: 'card', cardKind: 'media', asset: 'capture.svg', x: 102, y: 195, width: 865, height: 542 },
+                  { id: 'note-1', type: 'note', text: '', x: 563, y: 44, width: 165, height: 126 },
+                  { id: 'text', type: 'text', text: 'asdasd', x: 670, y: 74, width: 150, height: 40 },
+                  { id: 'shape', type: 'shape', shape: 'rect', x: 990, y: 92, width: 110, height: 72 },
+                ]
+              }
+
               window.__saveCount = 0
               window.__getCanvasCount = 0
               window.__saveDelayMs = 220
@@ -696,6 +705,9 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
 
               const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
               window.__canvasTestCall = async (_service, method, args) => {
+                if (method === 'ResolveCardPreview') {
+                  return { status: 'ok', cardKind: 'media', media: { mediaKind: 'image', mediaUrl: '/edzet-media/capture.svg' } }
+                }
                 if (method === 'GetCanvas') {
                   window.__getCanvasCount++
                   const snapVer = savedVersion
@@ -729,6 +741,7 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
                   setTimeout(() => {
                     window.__setListedVersion(nextVer)
                   }, Math.floor(window.__saveDelayMs / 2))
+                  setTimeout(() => window.__setListedVersion(nextVer), 450)
                   await sleep(window.__saveDelayMs)
                   savedVersion = nextVer
                   window.__saveCount++
@@ -834,7 +847,7 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
     scene: window.__getScene(),
     saveCount: window.__saveCount,
     getCanvasCount: window.__getCanvasCount,
-    conflictBanner: document.querySelectorAll('.conflict-banner, [data-conflict="true"]').length,
+    conflictBanner: document.querySelectorAll('.workspace-banner.warning[role="alert"]').length,
   }))
   const persistedNote = persisted.scene.objects.find((o) => o.id === 'note-1')
   assert.ok(persistedNote, 'note-1 must exist in persisted scene')
@@ -853,6 +866,139 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
     Math.abs(noteAfterExternal.x - expectedX) <= 6 && Math.abs(noteAfterExternal.y - expectedY) <= 6,
     'Genuine external reload must preserve our persisted Move 3 coordinates',
   )
+
+  await t.test('Recorded note and screenshot flicks survive capture loss and a coalesced final pointer move', async () => {
+    await page.route('**/edzet-media/capture.svg', route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="865" height="542"><rect width="100%" height="100%" fill="#212529"/><text x="150" y="80" fill="white">Conservation Brief</text></svg>',
+    }))
+    // Keep real mouse capture and release, but withhold the last move sample
+    // from the app to exercise hosts that only deliver that point on pointerup.
+    await page.addInitScript(() => {
+      window.addEventListener('pointerdown', e => { window.__pointer = e.pointerId }, true)
+      window.addEventListener('pointermove', e => {
+        if (window.__skipMove) {
+          window.__skipMove = false
+          e.stopImmediatePropagation()
+        }
+      }, true)
+    })
+    await page.goto(origin + '?recording')
+    await note.waitFor()
+    const card = page.locator('[data-object-id="image"]')
+    await card.locator('img').waitFor()
+    const stage = await page.locator('.canvas-stage').boundingBox()
+    const shot = async name => {
+      if (!process.env.EDZET_CANVAS_SCREENSHOTS) return
+      const dir = resolve(process.env.EDZET_CANVAS_SCREENSHOTS)
+      mkdirSync(dir, { recursive: true })
+      await page.screenshot({ path: resolve(dir, name + '.png') })
+    }
+    const checkPosition = async (node, x, y) => {
+      const box = await node.boundingBox()
+      assert.deepEqual([box.x, box.y], [stage.x + x, stage.y + y])
+      const handle = await page.locator('.resize-handle').first().boundingBox()
+      assert.deepEqual([handle.x + handle.width / 2, handle.y + handle.height / 2], [box.x, box.y])
+    }
+    const flick = async (node, x, y, loseCapture = false) => {
+      const box = await node.boundingBox()
+      const gripX = Math.floor(box.width / 2)
+      const gripY = Math.min(115, Math.floor(box.height / 2))
+      await page.mouse.move(box.x + gripX, box.y + gripY)
+      await page.mouse.down()
+      assert.ok(await node.evaluate(el => el.hasPointerCapture(window.__pointer)), 'Capture must start before movement')
+      const endX = stage.x + x + gripX
+      const endY = stage.y + y + gripY
+      await page.mouse.move(endX - 12, endY + 4, { steps: 4 })
+      if (loseCapture) {
+        await checkPosition(node, x - 12, y + 4)
+        if (node === note || node === card) await shot(node === note ? '04-note-dragging' : '05-card-dragging')
+        await node.evaluate(el => el.releasePointerCapture(window.__pointer))
+      } else {
+        await page.evaluate(() => { window.__skipMove = true })
+      }
+      await page.mouse.move(endX, endY)
+      await page.mouse.up()
+      await checkPosition(node, x, y)
+    }
+
+    // The note is dragged left, then repeatedly right and left in the strip above the image.
+    await flick(note, 278, 24, true)
+    await shot('04-note-released')
+    await page.waitForFunction(() => window.__saveCount || document.querySelector('.save-indicator').textContent.includes('Saving'))
+    await flick(note, 228, 37)
+    await flick(note, 464, 34, true)
+    await flick(note, 520, 26)
+    await flick(note, 272, 46)
+    await flick(note, 12, 36)
+    await flick(note, 478, 28)
+    await flick(note, 165, 27, true)
+    // Move the large image diagonally, re-grabbing at its new position on each release.
+    await flick(card, -32, 278, true)
+    await flick(card, 268, 160)
+    await flick(card, 54, 252)
+    await flick(card, 348, 52, true)
+    await flick(card, 28, 260)
+    await flick(card, -114, 399)
+    await shot('05-card-released')
+    await page.keyboard.press('Meta+z')
+    await checkPosition(card, 28, 260)
+    await page.keyboard.press('Meta+Shift+z')
+    await checkPosition(card, -114, 399)
+    await page.evaluate(() => window.__flushWs())
+    await page.waitForTimeout(500)
+    await checkPosition(card, -114, 399)
+    assert.deepEqual(await page.evaluate(() => window.__getScene().objects.map(o => [o.id, o.x, o.y])), [
+      ['image', -114, 399], ['note-1', 165, 27], ['text', 670, 74], ['shape', 990, 92],
+    ])
+    assert.equal(await page.evaluate(() => window.__getCanvasCount), 1)
+    const status = page.locator('.save-indicator')
+    assert.equal((await status.textContent()).trim(), 'Saved')
+
+    // Explicit cancellation must still restore the preview after capture loss.
+    await page.mouse.move(240, 80)
+    await page.mouse.down()
+    await page.mouse.move(430, 120, { steps: 3 })
+    await note.evaluate(el => {
+      el.releasePointerCapture(window.__pointer)
+      el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: window.__pointer }))
+    })
+    await page.mouse.up()
+    await checkPosition(note, 165, 27)
+    assert.equal((await status.textContent()).trim(), 'Saved')
+
+    // Hit the Canvas2D shape twice, then return to the second drag's origin.
+    // Its no-op must neither swallow the first save nor add an undo step.
+    await page.mouse.move(1040, 122)
+    await page.mouse.down()
+    await page.mouse.move(1110, 244)
+    await page.mouse.up()
+    await page.mouse.down()
+    await page.mouse.move(900, 320)
+    await page.locator('.canvas-stage').evaluate(el => el.releasePointerCapture(window.__pointer))
+    await page.waitForTimeout(200)
+    await shot('06-shape-dragging')
+    await page.mouse.move(1110, 244)
+    await page.mouse.up()
+    await page.waitForFunction(() => window.__getScene().objects.find(o => o.id === 'shape').x === 1060)
+    await page.keyboard.press('Meta+z')
+    assert.equal(await page.evaluate(() => window.__flushWs()), true)
+    assert.equal(await page.evaluate(() => window.__getScene().objects.find(o => o.id === 'shape').x), 990)
+    await shot('07-shape-restored')
+
+    // The same overlay path handles text on a narrow, dark board.
+    await page.evaluate(() => {
+      document.querySelector('.app').dataset.theme = 'dark'
+      document.querySelector('.app').style.colorScheme = 'dark'
+    })
+    const text = page.locator('[data-object-id="text"]')
+    await flick(text, 105, 210)
+    await page.setViewportSize({ width: 500, height: 630 })
+    await flick(text, 270, 250, true)
+    await shot('08-text-narrow-dark')
+    assert.equal(await page.evaluate(() => window.__flushWs()), true)
+    assert.equal(await page.evaluate(() => window.__getScene().objects.find(o => o.id === 'text').x), 270)
+  })
 
   assert.deepEqual(pageErrors, [], 'No uncaught page errors during rapid drag stress test')
   await page.close()

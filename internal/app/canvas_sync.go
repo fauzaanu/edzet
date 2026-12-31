@@ -59,6 +59,7 @@ type hotCanvasEntry struct {
 	updatedAt        string
 	dirty            bool
 	flushing         bool
+	closed           bool
 	externalConflict bool
 	firstDirtyAt     time.Time
 	timer            *time.Timer
@@ -171,6 +172,15 @@ func (cs *canvasSyncManager) isClosed() bool {
 	return closed
 }
 
+func (cs *canvasSyncManager) flushConfig() (closed bool, debounce, maxWait time.Duration) {
+	cs.mu.Lock()
+	closed = cs.closed
+	debounce = cs.debounce
+	maxWait = cs.maxWait
+	cs.mu.Unlock()
+	return closed, debounce, maxWait
+}
+
 // seedEntry installs or refreshes a hot entry from a cold SQLite read.
 // If another goroutine already created and dirtied an entry for id, the live
 // entry is preserved untouched.
@@ -223,6 +233,7 @@ func (cs *canvasSyncManager) seedEntry(doc model.Document, scene canvas.Scene) (
 		version:       effVersion,
 		diskVersion:   int64(doc.Version),
 		updatedAt:     doc.UpdatedAt,
+		closed:        cs.closed,
 		gen:           1,
 		cachedBody:    doc.Body,
 		cachedBodyGen: 1,
@@ -262,14 +273,10 @@ func estimateCanvasSceneBytes(scene canvas.Scene) int {
 }
 
 // scheduleCanvasFlushLocked arms or resets the coalesced flush timer for entry.
-// Caller holds entry.mu (and does NOT hold cs.mu).
-func (w *Workspace) scheduleCanvasFlushLocked(cs *canvasSyncManager, entry *hotCanvasEntry, overrideDelay time.Duration) {
-	cs.mu.Lock()
-	closed := cs.closed
-	debounce := cs.debounce
-	maxWait := cs.maxWait
-	cs.mu.Unlock()
-	if closed {
+// Caller holds entry.mu; this helper never acquires cs.mu so the strict acyclic
+// lock order (entry.flushMu -> Workspace.vaultMu -> cs.mu -> entry.mu) holds.
+func (w *Workspace) scheduleCanvasFlushLocked(entry *hotCanvasEntry, debounce, maxWait, overrideDelay time.Duration) {
+	if entry.closed {
 		return
 	}
 
@@ -381,6 +388,7 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 
 		updated, event, syncedSnapshot, err := w.persistCanvasBody(ctx, entry.id, stored, int(expectedDBVersion), updatedAt, int(targetVersion))
 		if err != nil {
+			closed, debounce, maxWait := cs.flushConfig()
 			entry.mu.Lock()
 			entry.flushing = false
 			entry.lastFlushErr = err
@@ -389,8 +397,8 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 				entry.firstDirtyAt = time.Time{}
 			} else if errors.Is(err, model.ErrNotFound) || isStoreClosedErr(err) {
 				entry.firstDirtyAt = time.Time{}
-			} else if entry.dirty && !drainAll {
-				w.scheduleCanvasFlushLocked(cs, entry, canvasFlushRetryDelay)
+			} else if entry.dirty && !drainAll && !closed {
+				w.scheduleCanvasFlushLocked(entry, debounce, maxWait, canvasFlushRetryDelay)
 			}
 			entry.mu.Unlock()
 			return err
@@ -425,17 +433,12 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 		} else {
 			entry.firstDirtyAt = time.Now()
 			moreDirty = true
+			if !drainAll && !cs.closed && entry.dirty && !entry.externalConflict {
+				w.scheduleCanvasFlushLocked(entry, cs.debounce, cs.maxWait, 0)
+			}
 		}
 		entry.mu.Unlock()
 		cs.mu.Unlock()
-
-		if moreDirty && !drainAll {
-			entry.mu.Lock()
-			if entry.dirty && !entry.externalConflict {
-				w.scheduleCanvasFlushLocked(cs, entry, 0)
-			}
-			entry.mu.Unlock()
-		}
 
 		if syncedSnapshot {
 			w.publish(event)
@@ -643,6 +646,7 @@ func (w *Workspace) CloseCanvasSync(ctx context.Context) error {
 	cs.closed = true
 	for _, entry := range cs.entries {
 		entry.mu.Lock()
+		entry.closed = true
 		entry.stopTimerLocked()
 		entry.mu.Unlock()
 	}

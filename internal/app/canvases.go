@@ -599,6 +599,7 @@ func (w *Workspace) SaveCanvas(ctx context.Context, id string, version int64, sc
 		entry, _ = cs.seedEntry(doc, current.Scene)
 	}
 
+	closed, debounce, maxWait := cs.flushConfig()
 	entry.mu.Lock()
 	if entry.externalConflict || entry.version != int64(expected) {
 		entry.mu.Unlock()
@@ -616,7 +617,9 @@ func (w *Workspace) SaveCanvas(ctx context.Context, id string, version int64, sc
 	if entry.firstDirtyAt.IsZero() {
 		entry.firstDirtyAt = time.Now()
 	}
-	w.scheduleCanvasFlushLocked(cs, entry, 0)
+	if !closed {
+		w.scheduleCanvasFlushLocked(entry, debounce, maxWait, 0)
+	}
 	saved := CanvasSaved{
 		ID:        entry.id,
 		Version:   entry.version,

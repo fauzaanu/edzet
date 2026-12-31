@@ -475,3 +475,81 @@ func TestCanvasSyncMaxWaitCeilingDuringContinuousEditing(t *testing.T) {
 		t.Fatalf("final canvas mismatch: %+v, err=%v", final, err)
 	}
 }
+
+func TestCanvasSyncConcurrentSaveFlushNoLockInversion(t *testing.T) {
+	t.Parallel()
+	w, projectID, _, _, _ := canvasSyncTestWorkspace(t)
+	ctx := t.Context()
+
+	// Aggressive debounce/maxWait so background flushes overlap tightly with
+	// SaveCanvas, FlushCanvas, GetCanvas, and CloseCanvasSync.
+	w.canvasSync.setTimings(2*time.Millisecond, 5*time.Millisecond)
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Lock Order Stress Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scene := board.Scene.Clone()
+	scene.Objects = []canvas.Object{
+		{ID: "n1", Type: canvas.TypeNote, X: 0, Y: 0, Width: 160, Height: 90, Text: "stress"},
+	}
+
+	done := make(chan struct{})
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
+	go func() {
+		defer bgWG.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				_ = w.FlushCanvas(ctx, board.ID)
+			}
+		}
+	}()
+	go func() {
+		defer bgWG.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				_, _ = w.GetCanvas(ctx, board.ID)
+				_, _ = w.GetDocument(ctx, board.ID)
+			}
+		}
+	}()
+
+	ver := board.Version
+	const saves = 120
+	for i := 1; i <= saves; i++ {
+		next := scene.Clone()
+		next.Objects[0].X = float64(i * 3)
+		next.Objects[0].Y = float64(i * 2)
+		saved, err := w.SaveCanvas(ctx, board.ID, ver, next)
+		if err != nil {
+			close(done)
+			bgWG.Wait()
+			t.Fatalf("SaveCanvas[%d]: %v", i, err)
+		}
+		ver = saved.Version
+		scene = next
+	}
+
+	close(done)
+	bgWG.Wait()
+
+	if err := w.CloseCanvasSync(ctx); err != nil {
+		t.Fatalf("CloseCanvasSync: %v", err)
+	}
+	final, err := w.GetCanvas(ctx, board.ID)
+	if err != nil {
+		t.Fatalf("GetCanvas after stress: %v", err)
+	}
+	if final.Scene.Objects[0].X != float64(saves*3) || final.Scene.Objects[0].Y != float64(saves*2) {
+		t.Fatalf("final object position mismatch: got (%v,%v), want (%v,%v)",
+			final.Scene.Objects[0].X, final.Scene.Objects[0].Y, float64(saves*3), float64(saves*2))
+	}
+}
