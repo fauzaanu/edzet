@@ -1062,15 +1062,17 @@ func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread
 		delete(s.live, task.TaskID)
 	}
 	s.mu.Unlock()
-	entry.markDone()
 	if err != nil || !settled {
+		entry.markDone()
 		return
 	}
 	_ = s.chats.appendMessages(finishCtx, child.ID, task.ChildRunID, chat.Message{
 		Role: "assistant", Text: summary, Harness: harness.ID, Model: modelID, Effort: req.Effort,
 		RunID: task.ChildRunID, Status: status, Error: failure,
 	})
-	if updated, err := s.store().GetChatSubagent(finishCtx, task.TaskID); err == nil {
+	updated, getErr := s.store().GetChatSubagent(finishCtx, task.TaskID)
+	entry.markDone()
+	if getErr == nil {
 		s.notify(updated)
 		if !updated.Delivered && s.onSettled != nil {
 			s.onSettled(updated.ParentThreadID)
@@ -1189,13 +1191,15 @@ func (s *Subagents) settle(ended ai.Terminal) {
 		delete(s.live, taskID)
 	}
 	s.mu.Unlock()
-	entry.markDone()
 	if err != nil || !settled {
+		entry.markDone()
 		// The chat was deleted or the task was already settled while running.
 		return
 	}
 	_ = s.chats.appendMessages(ctx, task.ChildThreadID, ended.Run.RunID, replyMessage(ended, task.Model, task.Effort, ""))
-	if task, err = s.store().GetChatSubagent(ctx, taskID); err != nil {
+	task, err = s.store().GetChatSubagent(ctx, taskID)
+	entry.markDone()
+	if err != nil {
 		return
 	}
 	s.notify(task)
