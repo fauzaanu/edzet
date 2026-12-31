@@ -33,6 +33,16 @@ const (
 	ActionCut   = "cut"
 	ActionSpeed = "speed"
 
+	// Canonical Auto-Trim activity category IDs (100% timeline partition).
+	CategoryTyping        = "typing"
+	CategoryAIThinking    = "ai_thinking"
+	CategoryAgentBrowsing = "agent_browsing"
+	CategoryAgentTools    = "agent_tools"
+	CategoryUnfocused     = "unfocused"
+	CategoryIdle          = "idle"
+	CategoryBrowsing      = "browsing"
+	CategoryActivity      = "activity"
+
 	// AspectRatio values.
 	Aspect16x9 = "16:9"
 	Aspect9x16 = "9:16"
@@ -238,12 +248,14 @@ func (m TakeMeta) Summary() TakeSummary {
 	}
 }
 
-// TakeDetail bundles metadata, markers, cuts, and a ready-to-play preview URL.
+// TakeDetail bundles metadata, markers, cuts, detected activity categories,
+// and a ready-to-play preview URL.
 type TakeDetail struct {
-	Meta       TakeMeta `json:"meta"`
-	Markers    []Marker `json:"markers"`
-	Cuts       CutsSpec `json:"cuts"`
-	PreviewURL string   `json:"previewUrl,omitempty"`
+	Meta       TakeMeta           `json:"meta"`
+	Markers    []Marker           `json:"markers"`
+	Cuts       CutsSpec           `json:"cuts"`
+	Categories []DetectedCategory `json:"categories,omitempty"`
+	PreviewURL string             `json:"previewUrl,omitempty"`
 }
 
 // Marker is one line in markers.jsonl (game-recorder style event marker).
@@ -455,13 +467,27 @@ type StaticSpan struct {
 	EndMs   int64 `json:"endMs"`
 }
 
-// TakeActivityAnalysis summarizes visual zero-activity detection for a take.
+// DetectedCategory describes one activity category detected in a specific take.
+type DetectedCategory struct {
+	ID            string  `json:"id"`
+	Label         string  `json:"label"`
+	SpanCount     int     `json:"spanCount"`
+	TotalMs       int64   `json:"totalMs"`
+	DefaultAction string  `json:"defaultAction"` // "keep" | "speed" | "cut"
+	DefaultSpeed  float64 `json:"defaultSpeed"`
+	HasChatScope  bool    `json:"hasChatScope,omitempty"`
+	HasWorkScope  bool    `json:"hasWorkScope,omitempty"`
+}
+
+// TakeActivityAnalysis summarizes visual zero-activity detection and detected
+// per-take activity categories.
 type TakeActivityAnalysis struct {
-	TakeID          string       `json:"takeId"`
-	StaticSpans     []StaticSpan `json:"staticSpans"`
-	TotalStaticMs   int64        `json:"totalStaticMs"`
-	Cached          bool         `json:"cached"`
-	FFmpegAvailable bool         `json:"ffmpegAvailable"`
+	TakeID          string             `json:"takeId"`
+	StaticSpans     []StaticSpan       `json:"staticSpans"`
+	TotalStaticMs   int64              `json:"totalStaticMs"`
+	Categories      []DetectedCategory `json:"categories,omitempty"`
+	Cached          bool               `json:"cached"`
+	FFmpegAvailable bool               `json:"ffmpegAvailable"`
 }
 
 // AutoTrimRule configures per-category trim behavior.
@@ -476,16 +502,17 @@ type AutoTrimRule struct {
 
 // AutoTrimOptions controls 1-click Auto-Trim heuristics over markers.jsonl and visual static spans.
 type AutoTrimOptions struct {
-	Preset           string        `json:"preset,omitempty"` // "punchy" | "balanced" | "tutorial" | "tight" | "gentle" | "raw"
-	CutIdleMs        int64         `json:"cutIdleMs,omitempty"`
-	SpeedTyping      float64       `json:"speedTyping,omitempty"`
-	SpeedAIThinking  float64       `json:"speedAiThinking,omitempty"`
-	RegenerateCamera bool          `json:"regenerateCamera,omitempty"`
-	Typing           *AutoTrimRule `json:"typing,omitempty"`
-	AIThinking       *AutoTrimRule `json:"aiThinking,omitempty"`
-	Idle             *AutoTrimRule `json:"idle,omitempty"`
-	Unfocused        *AutoTrimRule `json:"unfocused,omitempty"`
-	UseVisualStatic  *bool         `json:"useVisualStatic,omitempty"`
+	Preset           string                  `json:"preset,omitempty"` // "punchy" | "balanced" | "tutorial" | "tight" | "gentle" | "raw"
+	CutIdleMs        int64                   `json:"cutIdleMs,omitempty"`
+	SpeedTyping      float64                 `json:"speedTyping,omitempty"`
+	SpeedAIThinking  float64                 `json:"speedAiThinking,omitempty"`
+	RegenerateCamera bool                    `json:"regenerateCamera,omitempty"`
+	Typing           *AutoTrimRule           `json:"typing,omitempty"`
+	AIThinking       *AutoTrimRule           `json:"aiThinking,omitempty"`
+	Idle             *AutoTrimRule           `json:"idle,omitempty"`
+	Unfocused        *AutoTrimRule           `json:"unfocused,omitempty"`
+	Categories       map[string]AutoTrimRule `json:"categories,omitempty"`
+	UseVisualStatic  *bool                   `json:"useVisualStatic,omitempty"`
 }
 
 // ExportRequest asks the recorder to render a take to a media file.

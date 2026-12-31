@@ -239,6 +239,38 @@ func DetectStaticSpans(ctx context.Context, store *Store, takeID string, duratio
 	return analysis, nil
 }
 
+// LoadCachedStaticSpans returns already-cached visual static spans for takeID
+// without invoking ffmpeg. Returns nil when no matching cache is present.
+func LoadCachedStaticSpans(store *Store, takeID string, durationMs int64, minDurationMs int64) []StaticSpan {
+	if store == nil {
+		return nil
+	}
+	if minDurationMs <= 0 {
+		minDurationMs = defaultStaticDetectMinMs
+	}
+	rawPath, err := store.RawMovPath(takeID)
+	if err != nil {
+		return nil
+	}
+	info, err := os.Stat(rawPath)
+	if err != nil || info.Size() == 0 {
+		return nil
+	}
+	rawCache, cErr := store.LoadStaticSpansCache(takeID)
+	if cErr != nil {
+		return nil
+	}
+	var cached staticSpansCache
+	if json.Unmarshal(rawCache, &cached) != nil ||
+		cached.RawSize != info.Size() ||
+		cached.RawModTimeNs != info.ModTime().UnixNano() ||
+		cached.MinDurationMs <= 0 ||
+		cached.MinDurationMs > minDurationMs {
+		return nil
+	}
+	return normalizeStaticSpans(cached.Spans, durationMs, minDurationMs)
+}
+
 func sumStaticSpansMs(spans []StaticSpan) int64 {
 	var total int64
 	for _, sp := range spans {

@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -542,10 +543,68 @@ func (s *RecorderService) StartRecording(ctx context.Context, opts recorder.Star
 	}
 	summary, err := mgr.StartRecording(ctx, opts)
 	if err != nil {
-		return recorder.TakeSummary{}, err
+		return recorder.TakeSummary{}, s.wrapStartRecordingError(ctx, err)
 	}
 	s.notifyState(mgr)
 	return summary, nil
+}
+
+func looksLikeRecorderPermissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "screen recording") ||
+		strings.Contains(low, "permission") ||
+		strings.Contains(low, "declined") ||
+		strings.Contains(low, "relaunch") ||
+		strings.Contains(low, "tcc") ||
+		strings.Contains(low, "screencapturekit")
+}
+
+func (s *RecorderService) wrapStartRecordingError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	var domain *model.Error
+	if errors.As(err, &domain) {
+		return err
+	}
+
+	needsRelaunch := false
+	isPermErr := looksLikeRecorderPermissionError(err)
+	if isPermErr {
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if perms, pErr := s.CheckPermissions(checkCtx); pErr == nil && perms.NeedsRelaunch {
+			needsRelaunch = true
+		}
+		cancel()
+	}
+
+	msg := strings.TrimSpace(err.Error())
+	low := strings.ToLower(msg)
+	if needsRelaunch {
+		return &model.Error{
+			Code:    model.ErrUnavailable,
+			Message: "Screen Recording permission requires quitting and reopening Edzet (toggle Edzet off and on in System Settings after rebuilding).",
+		}
+	}
+	if isPermErr {
+		if (strings.Contains(low, "relaunch") || strings.Contains(low, "system settings")) && !strings.ContainsAny(msg, `/\`) {
+			return &model.Error{Code: model.ErrUnavailable, Message: msg}
+		}
+		return &model.Error{
+			Code:    model.ErrUnavailable,
+			Message: "Screen Recording permission requires quitting and reopening Edzet (toggle Edzet off and on in System Settings after rebuilding).",
+		}
+	}
+	if strings.Contains(low, "recorder is busy") {
+		return &model.Error{Code: model.ErrBusy, Message: "A screen recording is already in progress."}
+	}
+	if msg != "" && !strings.ContainsAny(msg, `/\`) {
+		return &model.Error{Code: model.ErrUnavailable, Message: msg}
+	}
+	return &model.Error{Code: model.ErrUnavailable, Message: "Could not start screen recording."}
 }
 
 func (s *RecorderService) PauseRecording(ctx context.Context) (recorder.RecorderState, error) {

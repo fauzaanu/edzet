@@ -761,7 +761,8 @@ func (m *Manager) ListTakes() ([]TakeSummary, error) {
 	return m.store.ListTakes()
 }
 
-// GetTake loads full take metadata, markers, cuts, and preview URL.
+// GetTake loads full take metadata, markers, cuts, detected categories (fast,
+// using cached visual static spans when present), and preview URL.
 func (m *Manager) GetTake(takeID string) (TakeDetail, error) {
 	meta, err := m.store.LoadMeta(takeID)
 	if err != nil {
@@ -775,11 +776,14 @@ func (m *Manager) GetTake(takeID string) (TakeDetail, error) {
 	if err != nil {
 		return TakeDetail{}, err
 	}
+	cachedStatic := LoadCachedStaticSpans(m.store, takeID, meta.DurationMediaMs, defaultStaticDetectMinMs)
+	categories := AnalyzeCategories(meta, markers, cachedStatic, AutoTrimOptions{})
 	previewURL, _ := m.media.URLForTake(takeID)
 	return TakeDetail{
 		Meta:       meta,
 		Markers:    markers,
 		Cuts:       cuts,
+		Categories: categories,
 		PreviewURL: previewURL,
 	}, nil
 }
@@ -806,13 +810,18 @@ func (m *Manager) SaveCuts(takeID string, cuts CutsSpec) (CutsSpec, error) {
 	return norm, nil
 }
 
-// AnalyzeTakeActivity runs (or returns cached) visual zero-activity / static-screen detection.
+// AnalyzeTakeActivity runs (or returns cached) visual zero-activity / static-screen
+// detection and computes per-take detected activity categories.
 func (m *Manager) AnalyzeTakeActivity(ctx context.Context, takeID string) (TakeActivityAnalysis, error) {
 	meta, err := m.store.LoadMeta(takeID)
 	if err != nil {
 		return TakeActivityAnalysis{}, err
 	}
-	return DetectStaticSpans(ctx, m.store, takeID, meta.DurationMediaMs, defaultStaticDetectMinMs)
+	analysis, detectErr := DetectStaticSpans(ctx, m.store, takeID, meta.DurationMediaMs, defaultStaticDetectMinMs)
+	if markers, mErr := m.store.LoadMarkers(takeID); mErr == nil {
+		analysis.Categories = AnalyzeCategories(meta, markers, analysis.StaticSpans, AutoTrimOptions{})
+	}
+	return analysis, detectErr
 }
 
 // AutoTrim computes and saves non-destructive cuts for takeID.
@@ -838,19 +847,17 @@ func (m *Manager) AutoTrimContext(ctx context.Context, takeID string, opts AutoT
 
 	var staticSpans []StaticSpan
 	useVisual := opts.UseVisualStatic == nil || *opts.UseVisualStatic
-	if useVisual && opts.Preset != "raw" {
-		rules := resolveAutoTrimRules(opts)
-		if rules.idle.Action != ActionKeep {
-			minMs := rules.idle.MinMs
-			if minMs <= 0 {
-				minMs = defaultStaticDetectMinMs
-			}
-			detectCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			if analysis, dErr := DetectStaticSpans(detectCtx, m.store, takeID, meta.DurationMediaMs, minMs); dErr == nil {
-				staticSpans = analysis.StaticSpans
-			}
-			cancel()
+	rules := resolveAutoTrimRules(opts)
+	if useVisual && !(opts.Preset == "raw" && rules.allKeep()) {
+		minMs := rules.idle.MinMs
+		if minMs <= 0 {
+			minMs = defaultStaticDetectMinMs
 		}
+		detectCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		if analysis, dErr := DetectStaticSpans(detectCtx, m.store, takeID, meta.DurationMediaMs, minMs); dErr == nil {
+			staticSpans = analysis.StaticSpans
+		}
+		cancel()
 	}
 
 	updated := AutoTrimWithStaticSpans(meta, markers, current, opts, staticSpans)

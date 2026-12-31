@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +44,7 @@ type stubRecorderEngine struct {
 	session     *stubRecorderSession
 	unsupported bool
 	perms       *recorder.PermissionStatus
+	startErr    error
 	lastCfg     recorder.CaptureConfig
 }
 
@@ -62,6 +64,9 @@ func (e *stubRecorderEngine) OpenScreenRecordingSettings() error { return nil }
 func (e *stubRecorderEngine) SetWindowProvider(func() uintptr)   {}
 func (e *stubRecorderEngine) StartCapture(_ context.Context, cfg recorder.CaptureConfig, cb recorder.CaptureCallbacks) (recorder.CaptureSession, error) {
 	e.lastCfg = cfg
+	if e.startErr != nil {
+		return nil, e.startErr
+	}
 	_ = os.WriteFile(cfg.OutputMovPath, []byte("fake-mov"), 0o600)
 	if cb.OnFrame0 != nil {
 		cb.OnFrame0(1_000_000_000, 1920, 1080, 2.0)
@@ -762,5 +767,92 @@ func TestAttachRecorderShellBrowserFocusTelemetry(t *testing.T) {
 	}
 	if !foundFocus || !foundBlur {
 		t.Fatalf("expected browser_focus_rect + browser_focus_blur markers, got %+v", detail.Markers)
+	}
+}
+
+func TestRecorderServiceStartRecordingPermissionErrorIsHumanReadable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: Electron reports screen=granted while native preflight is false (NeedsRelaunch)
+	// and native StartCapture returns a raw ScreenCaptureKit permission error.
+	eng := &stubRecorderEngine{
+		perms: &recorder.PermissionStatus{
+			Granted:         false,
+			ScreenRecording: "denied",
+			Microphone:      "granted",
+			IsAdHocSigned:   true,
+		},
+		startErr: errors.New("ScreenCaptureKit declined permission"),
+	}
+	mgr := recorder.NewManager(dir, eng, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	shell := newMockRecorderShell()
+	shell.callHandler = func(method string, _ any) (any, error) {
+		if method == "recorder.checkPermissions" {
+			return electronPermissionResponse{
+				Screen:     "granted",
+				Microphone: "granted",
+				Platform:   "darwin",
+			}, nil
+		}
+		return nil, nil
+	}
+
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+	AttachRecorderShell(svc, shell)
+
+	_, err = svc.StartRecording(ctx, recorder.StartOptions{Title: "Permission Test"})
+	if err == nil {
+		t.Fatal("expected StartRecording error when Screen Recording permission requires relaunch")
+	}
+	var domainErr *model.Error
+	if !errors.As(err, &domainErr) {
+		t.Fatalf("expected *model.Error so RPC never falls back to 'workspace operation failed', got %T: %v", err, err)
+	}
+	if domainErr.Code != model.ErrUnavailable {
+		t.Fatalf("expected ErrUnavailable, got %q", domainErr.Code)
+	}
+	if domainErr.Message == "workspace operation failed" || !strings.Contains(domainErr.Message, "Screen Recording permission") {
+		t.Fatalf("expected clean Screen Recording permission message, got %q", domainErr.Message)
+	}
+
+	// Case 2: Raw permission error without Electron shell still returns clean *model.Error.
+	eng2 := &stubRecorderEngine{
+		startErr: errors.New("Screen Recording permission is required. Enable Edzet in System Settings, then quit and relaunch Edzet."),
+	}
+	mgr2 := recorder.NewManager(t.TempDir(), eng2, nil)
+	t.Cleanup(func() { _ = mgr2.Close() })
+	svc2 := NewRecorderService(NewTestCoreGate(), mgr2, pm, nil, nil)
+
+	_, err2 := svc2.StartRecording(ctx, recorder.StartOptions{Title: "Permission Test 2"})
+	var domainErr2 *model.Error
+	if !errors.As(err2, &domainErr2) {
+		t.Fatalf("expected *model.Error without shell, got %T: %v", err2, err2)
+	}
+	if domainErr2.Message == "workspace operation failed" || !strings.Contains(domainErr2.Message, "Screen Recording") {
+		t.Fatalf("expected readable Screen Recording error, got %q", domainErr2.Message)
+	}
+
+	// Case 3: Path-containing internal failure never leaks filesystem path.
+	eng3 := &stubRecorderEngine{
+		startErr: errors.New("open /Users/secret/raw.mov: permission denied"),
+	}
+	mgr3 := recorder.NewManager(t.TempDir(), eng3, nil)
+	t.Cleanup(func() { _ = mgr3.Close() })
+	svc3 := NewRecorderService(NewTestCoreGate(), mgr3, pm, nil, nil)
+	_, err3 := svc3.StartRecording(ctx, recorder.StartOptions{Title: "Path Leak Test"})
+	var domainErr3 *model.Error
+	if !errors.As(err3, &domainErr3) || strings.Contains(domainErr3.Message, "/Users/secret") {
+		t.Fatalf("expected sanitized *model.Error without raw path, got %v", err3)
 	}
 }

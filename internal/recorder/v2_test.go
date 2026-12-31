@@ -108,7 +108,7 @@ func TestAutoTrimGranularRulesAndPresets(t *testing.T) {
 		if seg.Reason == "typing" && seg.Action == ActionCut && seg.SrcStartMs == 1100 && seg.SrcEndMs == 3750 {
 			foundChatCut = true
 		}
-		if seg.Reason == "typing" && seg.SrcStartMs >= 10000 && seg.SrcEndMs <= 14000 {
+		if seg.Reason == "typing" && seg.Action != ActionKeep && seg.SrcStartMs >= 10000 && seg.SrcEndMs <= 14000 {
 			foundWorkspaceTypingEdit = true
 		}
 		if seg.Reason == "ai_thinking" && seg.Action == ActionCut && seg.SrcStartMs == 5100 && seg.SrcEndMs == 8800 {
@@ -134,7 +134,7 @@ func TestAutoTrimGranularRulesAndPresets(t *testing.T) {
 		if seg.Reason == "typing" && seg.Action == ActionCut && seg.SrcStartMs == 10100 && seg.SrcEndMs == 14000 {
 			foundWSHardCut = true
 		}
-		if seg.Reason == "typing" && seg.SrcEndMs <= 4000 {
+		if seg.Reason == "typing" && seg.Action != ActionKeep && seg.SrcEndMs <= 4000 {
 			foundChatEdit = true
 		}
 	}
@@ -148,7 +148,7 @@ func TestAutoTrimGranularRulesAndPresets(t *testing.T) {
 		Typing: &AutoTrimRule{Action: ActionKeep},
 	})
 	for _, seg := range keepTyping.Segments {
-		if seg.Reason == "typing" {
+		if seg.Reason == "typing" && seg.Action != ActionKeep {
 			t.Fatalf("expected no typing edits when Action=keep, got %+v", seg)
 		}
 	}
@@ -1119,5 +1119,332 @@ func TestOutroSpecValidationEDLAndSizeEstimate(t *testing.T) {
 	bad.Canvas.Outro = &OutroSpec{Enabled: true, Variant: OutroVariantEmeraldBloom, Theme: "neon"}
 	if _, err := ValidateAndNormalizeCuts(bad, meta.DurationMediaMs); err == nil {
 		t.Fatal("expected error for unsupported outro theme")
+	}
+}
+
+func TestAutoTrimPartitionAndZeroHiddenKeepInvariant(t *testing.T) {
+	t.Parallel()
+
+	validReasons := map[string]bool{
+		CategoryTyping:        true,
+		CategoryAIThinking:    true,
+		CategoryAgentBrowsing: true,
+		CategoryAgentTools:    true,
+		CategoryUnfocused:     true,
+		CategoryIdle:          true,
+		CategoryBrowsing:      true,
+		CategoryActivity:      true,
+	}
+
+	cases := []struct {
+		name            string
+		dur             int64
+		markers         []Marker
+		staticSpans     []StaticSpan
+		hasManualMarker bool
+	}{
+		{
+			name: "short_activity_only",
+			dur:  1500,
+			markers: []Marker{
+				{Seq: 1, TMs: 300, Type: "click", Zone: "workspace"},
+			},
+		},
+		{
+			name:    "no_markers_mostly_idle",
+			dur:     10000,
+			markers: nil,
+		},
+		{
+			name: "manual_doc_with_typing_and_idle",
+			dur:  15000,
+			markers: []Marker{
+				{Seq: 1, TMs: 500, Type: "click", Zone: "workspace"},
+				{Seq: 2, TMs: 1000, Type: "typing_start", Zone: "workspace"},
+				{Seq: 3, TMs: 4000, Type: "typing_end", Zone: "workspace"},
+				{Seq: 4, TMs: 11000, Type: "click", Zone: "workspace"},
+			},
+		},
+		{
+			name:            "full_ai_browsing_tools_unfocused_and_manual_marker",
+			dur:             36000,
+			hasManualMarker: true,
+			markers: []Marker{
+				{Seq: 1, TMs: 500, Type: "typing_start", Zone: "chat"},
+				{Seq: 2, TMs: 3000, Type: "typing_end", Zone: "chat"},
+				{Seq: 3, TMs: 3100, Type: "ai_start", Zone: "chat", RunID: "run_1"},
+				{Seq: 4, TMs: 3200, Type: "ai_thinking_start", Zone: "chat", RunID: "run_1"},
+				{Seq: 5, TMs: 5200, Type: "ai_thinking_end", Zone: "chat", RunID: "run_1"},
+				{Seq: 6, TMs: 5400, Type: "tool_start", Zone: "workspace", RunID: "run_1", Tool: "edzet_browser_navigate"},
+				{Seq: 7, TMs: 7000, Type: "tool_end", Zone: "workspace", RunID: "run_1", Tool: "edzet_browser_navigate"},
+				{Seq: 8, TMs: 9000, Type: "tool_start", Zone: "workspace", RunID: "run_1", Tool: "edzet_browser_act"},
+				{Seq: 9, TMs: 10500, Type: "tool_end", Zone: "workspace", RunID: "run_1", Tool: "edzet_browser_act"},
+				{Seq: 10, TMs: 11500, Type: "tool_start", Zone: "workspace", RunID: "run_1", Tool: "edzet_edit_document"},
+				{Seq: 11, TMs: 13500, Type: "tool_end", Zone: "workspace", RunID: "run_1", Tool: "edzet_edit_document"},
+				{Seq: 12, TMs: 14000, Type: "ai_end", Zone: "chat", RunID: "run_1"},
+				{Seq: 13, TMs: 15000, Type: "browser_focus_rect", Zone: "workspace", Pane: "workspace"},
+				{Seq: 14, TMs: 17500, Type: "browser_focus_blur", Zone: "workspace", Pane: "workspace"},
+				{Seq: 15, TMs: 19000, Type: "app_blur"},
+				{Seq: 16, TMs: 24000, Type: "app_focus"},
+				{Seq: 17, TMs: 30000, Type: "manual_marker", Zone: "workspace", Label: "Highlight"},
+			},
+			staticSpans: []StaticSpan{
+				{StartMs: 7200, EndMs: 8800},
+				{StartMs: 24500, EndMs: 34500},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := TakeMeta{
+				TakeID:          "rec_20261231_000000_part",
+				DurationMediaMs: tc.dur,
+			}
+			cats := AnalyzeCategories(meta, tc.markers, tc.staticSpans, AutoTrimOptions{})
+			if len(cats) == 0 {
+				t.Fatalf("expected non-empty DetectedCategories for dur=%d", tc.dur)
+			}
+
+			var totalMs int64
+			allSpeedRules := make(map[string]AutoTrimRule, len(cats))
+			allCutRules := make(map[string]AutoTrimRule, len(cats))
+			for _, c := range cats {
+				if c.SpanCount <= 0 || c.TotalMs <= 0 {
+					t.Fatalf("DetectedCategory must only include present categories with positive count/ms: %+v", c)
+				}
+				if !validReasons[c.ID] {
+					t.Fatalf("unexpected category ID %q", c.ID)
+				}
+				totalMs += c.TotalMs
+				allSpeedRules[c.ID] = AutoTrimRule{Action: ActionSpeed, Speed: 2.5}
+				allCutRules[c.ID] = AutoTrimRule{Action: ActionCut}
+			}
+			if totalMs != tc.dur {
+				t.Fatalf("partition invariant violated: sum(TotalMs)=%d != dur=%d (cats=%+v)", totalMs, tc.dur, cats)
+			}
+
+			base := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+
+			// 1. Setting EVERY detected category to speed must leave ZERO ActionKeep segments
+			//    (even when manual_marker events exist!).
+			sped := AutoTrimWithStaticSpans(meta, tc.markers, base, AutoTrimOptions{
+				Preset:     "balanced",
+				Categories: allSpeedRules,
+			}, tc.staticSpans)
+			var coveredMs int64
+			for _, seg := range sped.Segments {
+				if !validReasons[seg.Reason] {
+					t.Fatalf("segment missing canonical category reason: %+v", seg)
+				}
+				if seg.Action == ActionKeep {
+					t.Fatalf("hidden ActionKeep segment survived when all detected categories set to speed: %+v (cats=%+v)", seg, cats)
+				}
+				coveredMs += seg.SrcEndMs - seg.SrcStartMs
+			}
+			if coveredMs != tc.dur {
+				t.Fatalf("segments covered %dms != dur %dms (%+v)", coveredMs, tc.dur, sped.Segments)
+			}
+
+			// 2. Setting EVERY detected category to cut (when no manual_marker protection exists)
+			//    must leave ZERO ActionKeep segments.
+			if !tc.hasManualMarker {
+				cutAll := AutoTrimWithStaticSpans(meta, tc.markers, base, AutoTrimOptions{
+					Preset:     "balanced",
+					Categories: allCutRules,
+				}, tc.staticSpans)
+				for _, seg := range cutAll.Segments {
+					if !validReasons[seg.Reason] {
+						t.Fatalf("cut-all segment missing canonical category reason: %+v", seg)
+					}
+					if seg.Action == ActionKeep {
+						t.Fatalf("hidden ActionKeep segment survived when all detected categories set to cut: %+v (cats=%+v)", seg, cats)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAutoTrimAgentBrowsingAndToolsClassification(t *testing.T) {
+	t.Parallel()
+	meta := TakeMeta{
+		TakeID:          "rec_20261231_000000_abrw",
+		DurationMediaMs: 30000,
+	}
+	markers := []Marker{
+		{Seq: 1, TMs: 500, Type: "ai_start", Zone: "chat", RunID: "r_browse"},
+		{Seq: 2, TMs: 1000, Type: "tool_start", Zone: "workspace", RunID: "r_browse", Tool: "edzet_browser_open"},
+		{Seq: 3, TMs: 2200, Type: "tool_end", Zone: "workspace", RunID: "r_browse", Tool: "edzet_browser_open"},
+		// 2.0s pause while page renders (must NOT become idle!)
+		{Seq: 4, TMs: 4200, Type: "tool_start", Zone: "workspace", RunID: "r_browse", Tool: "edzet_browser_snapshot"},
+		{Seq: 5, TMs: 4700, Type: "tool_end", Zone: "workspace", RunID: "r_browse", Tool: "edzet_browser_snapshot"},
+		// 2.3s pause while model picks element + Electron browser_focus_rect
+		{Seq: 6, TMs: 7000, Type: "tool_start", Zone: "workspace", RunID: "r_browse", Tool: "edzet_browser_act"},
+		{Seq: 7, TMs: 7300, Type: "browser_focus_rect", Zone: "workspace", Pane: "workspace"},
+		{Seq: 8, TMs: 8500, Type: "tool_end", Zone: "workspace", RunID: "r_browse", Tool: "edzet_browser_act"},
+		// Non-browser AI tool action after browsing
+		{Seq: 9, TMs: 10000, Type: "tool_start", Zone: "workspace", RunID: "r_browse", Tool: "edzet_edit_document"},
+		{Seq: 10, TMs: 12000, Type: "tool_end", Zone: "workspace", RunID: "r_browse", Tool: "edzet_edit_document"},
+		{Seq: 11, TMs: 12500, Type: "ai_end", Zone: "chat", RunID: "r_browse"},
+		// Unclosed browser tool call at 15000 followed by 15s of freeze -> capped at 6000ms ([15000..21000]), rest is idle!
+		{Seq: 12, TMs: 15000, Type: "tool_start", Zone: "workspace", RunID: "r_hung", Tool: "edzet_browser_navigate"},
+	}
+	// Visual static spans during the 2s inter-step pause AND during the trailing freeze.
+	staticSpans := []StaticSpan{
+		{StartMs: 2300, EndMs: 4100},
+		{StartMs: 4800, EndMs: 6900},
+		{StartMs: 21500, EndMs: 29500},
+	}
+
+	base := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	trimmed := AutoTrimWithStaticSpans(meta, markers, base, AutoTrimOptions{
+		Preset: "balanced",
+		Categories: map[string]AutoTrimRule{
+			CategoryAgentBrowsing: {Action: ActionSpeed, Speed: 3.0},
+			CategoryAgentTools:    {Action: ActionSpeed, Speed: 4.0},
+		},
+	}, staticSpans)
+
+	var foundFullAgentBrowsing bool
+	var foundAgentTools bool
+	var foundTrailingIdle bool
+	for _, seg := range trimmed.Segments {
+		// Nothing in [1000..8500] may ever be classified as idle or manual browsing!
+		if seg.SrcStartMs < 8500 && seg.SrcEndMs > 1000 {
+			if seg.Reason == CategoryIdle || seg.Reason == CategoryBrowsing {
+				t.Fatalf("agent browsing window [1000..8500] misclassified as %q: %+v", seg.Reason, seg)
+			}
+		}
+		if seg.Reason == CategoryAgentBrowsing && seg.Action == ActionSpeed && seg.Speed == 3.0 &&
+			seg.SrcStartMs <= 1000 && seg.SrcEndMs >= 8500 {
+			foundFullAgentBrowsing = true
+		}
+		if seg.Reason == CategoryAgentTools && seg.Action == ActionSpeed && seg.Speed == 4.0 &&
+			seg.SrcStartMs == 10000 && seg.SrcEndMs == 12000 {
+			foundAgentTools = true
+		}
+		if seg.Reason == CategoryIdle && seg.Action == ActionCut && seg.SrcStartMs >= 21000 {
+			foundTrailingIdle = true
+		}
+	}
+	if !foundFullAgentBrowsing {
+		t.Fatalf("expected entire coalesced agent_browsing [1000..8500] sped at 3.0x, got %+v", trimmed.Segments)
+	}
+	if !foundAgentTools {
+		t.Fatalf("expected agent_tools [10000..12000] sped at 4.0x, got %+v", trimmed.Segments)
+	}
+	if !foundTrailingIdle {
+		t.Fatalf("expected trailing dead silence after capped unclosed browser tool to be idle cut, got %+v", trimmed.Segments)
+	}
+}
+
+func TestAutoTrimTwoDistinctTakesDynamicCategories(t *testing.T) {
+	t.Parallel()
+	mgr := NewManager(t.TempDir(), &captureExportEngine{reqCh: make(chan EngineExportRequest, 1)}, nil)
+	defer mgr.Close()
+
+	// Take 1: Manual document-only take (only typing, idle, activity).
+	docID := "rec_20261231_000000_doc1"
+	docMeta := TakeMeta{
+		TakeID:          docID,
+		Title:           "Manual Doc Edit",
+		Status:          TakeStatusReady,
+		DurationMediaMs: 12000,
+	}
+	if _, err := mgr.store.CreateTake(docID, docMeta); err != nil {
+		t.Fatalf("CreateTake doc: %v", err)
+	}
+	if err := mgr.store.AppendMarkers(docID, []Marker{
+		{Seq: 1, TMs: 500, Type: "click", Zone: "workspace"},
+		{Seq: 2, TMs: 1000, Type: "typing_start", Zone: "workspace"},
+		{Seq: 3, TMs: 4000, Type: "typing_end", Zone: "workspace"},
+		// Idle gap 4000..10000
+		{Seq: 4, TMs: 10000, Type: "click", Zone: "workspace"},
+	}); err != nil {
+		t.Fatalf("AppendMarkers doc: %v", err)
+	}
+
+	docDetail, err := mgr.GetTake(docID)
+	if err != nil {
+		t.Fatalf("GetTake doc: %v", err)
+	}
+	docAnalysis, err := mgr.AnalyzeTakeActivity(context.Background(), docID)
+	if err != nil {
+		t.Fatalf("AnalyzeTakeActivity doc: %v", err)
+	}
+
+	checkCats := func(label string, dur int64, got []DetectedCategory, wantIDs []string) {
+		t.Helper()
+		var sum int64
+		gotIDs := make([]string, 0, len(got))
+		for _, c := range got {
+			gotIDs = append(gotIDs, c.ID)
+			sum += c.TotalMs
+		}
+		if sum != dur {
+			t.Fatalf("%s: sum(TotalMs)=%d != dur=%d (%+v)", label, sum, dur, got)
+		}
+		if len(gotIDs) != len(wantIDs) {
+			t.Fatalf("%s: got categories %v, want %v", label, gotIDs, wantIDs)
+		}
+		for i := range wantIDs {
+			if gotIDs[i] != wantIDs[i] {
+				t.Fatalf("%s: got categories %v, want %v", label, gotIDs, wantIDs)
+			}
+		}
+	}
+
+	wantDoc := []string{CategoryTyping, CategoryIdle, CategoryActivity}
+	checkCats("doc GetTake", docMeta.DurationMediaMs, docDetail.Categories, wantDoc)
+	checkCats("doc AnalyzeTakeActivity", docMeta.DurationMediaMs, docAnalysis.Categories, wantDoc)
+	if docDetail.Categories[0].HasChatScope || !docDetail.Categories[0].HasWorkScope {
+		t.Fatalf("expected doc typing HasWorkScope=true HasChatScope=false, got %+v", docDetail.Categories[0])
+	}
+
+	// Take 2: Full AI-browsing take (typing, ai_thinking, agent_browsing, unfocused, idle, activity).
+	aiID := "rec_20261231_000000_aib1"
+	aiMeta := TakeMeta{
+		TakeID:          aiID,
+		Title:           "AI Browser Demo",
+		Status:          TakeStatusReady,
+		DurationMediaMs: 25000,
+	}
+	if _, err := mgr.store.CreateTake(aiID, aiMeta); err != nil {
+		t.Fatalf("CreateTake ai: %v", err)
+	}
+	if err := mgr.store.AppendMarkers(aiID, []Marker{
+		{Seq: 1, TMs: 500, Type: "typing_start", Zone: "chat"},
+		{Seq: 2, TMs: 3000, Type: "typing_end", Zone: "chat"},
+		{Seq: 3, TMs: 3100, Type: "ai_start", Zone: "chat", RunID: "r1"},
+		{Seq: 4, TMs: 3200, Type: "ai_thinking_start", Zone: "chat", RunID: "r1"},
+		{Seq: 5, TMs: 5500, Type: "ai_thinking_end", Zone: "chat", RunID: "r1"},
+		{Seq: 6, TMs: 5700, Type: "tool_start", Zone: "workspace", RunID: "r1", Tool: "edzet_browser_navigate"},
+		{Seq: 7, TMs: 7500, Type: "tool_end", Zone: "workspace", RunID: "r1", Tool: "edzet_browser_navigate"},
+		{Seq: 8, TMs: 9500, Type: "tool_start", Zone: "workspace", RunID: "r1", Tool: "edzet_browser_act"},
+		{Seq: 9, TMs: 11000, Type: "tool_end", Zone: "workspace", RunID: "r1", Tool: "edzet_browser_act"},
+		{Seq: 10, TMs: 11500, Type: "ai_end", Zone: "chat", RunID: "r1"},
+		{Seq: 11, TMs: 12500, Type: "app_blur"},
+		{Seq: 12, TMs: 16000, Type: "app_focus"},
+		// Idle gap 16000..24000
+		{Seq: 13, TMs: 24000, Type: "click", Zone: "workspace"},
+	}); err != nil {
+		t.Fatalf("AppendMarkers ai: %v", err)
+	}
+
+	aiDetail, err := mgr.GetTake(aiID)
+	if err != nil {
+		t.Fatalf("GetTake ai: %v", err)
+	}
+	aiAnalysis, err := mgr.AnalyzeTakeActivity(context.Background(), aiID)
+	if err != nil {
+		t.Fatalf("AnalyzeTakeActivity ai: %v", err)
+	}
+
+	wantAI := []string{CategoryTyping, CategoryAIThinking, CategoryAgentBrowsing, CategoryUnfocused, CategoryIdle, CategoryActivity}
+	checkCats("ai GetTake", aiMeta.DurationMediaMs, aiDetail.Categories, wantAI)
+	checkCats("ai AnalyzeTakeActivity", aiMeta.DurationMediaMs, aiAnalysis.Categories, wantAI)
+	if !aiDetail.Categories[0].HasChatScope || aiDetail.Categories[0].HasWorkScope {
+		t.Fatalf("expected ai typing HasChatScope=true HasWorkScope=false, got %+v", aiDetail.Categories[0])
 	}
 }
