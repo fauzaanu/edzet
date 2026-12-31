@@ -3622,7 +3622,7 @@ func RegisterPresentationServiceTyped(d *rpc.Dispatcher, s *PresentationService)
 	})
 }
 
-// RegisterRecorderServiceTyped registers all 26 exported RPC methods of *RecorderService without runtime reflection.
+// RegisterRecorderServiceTyped registers all 27 exported RPC methods of *RecorderService without runtime reflection.
 func RegisterRecorderServiceTyped(d *rpc.Dispatcher, s *RecorderService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
@@ -3703,6 +3703,16 @@ func RegisterRecorderServiceTyped(d *rpc.Dispatcher, s *RecorderService) error {
 				return nil, err
 			}
 			return s.EstimateExport(ctx, a0)
+		},
+		"ExtractFrame": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "RecorderService", "ExtractFrame"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[recorder.ExtractFrameRequest](args, 0, "RecorderService", "ExtractFrame")
+			if err != nil {
+				return nil, err
+			}
+			return s.ExtractFrame(ctx, a0)
 		},
 		"GenerateCamera": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 3, "RecorderService", "GenerateCamera"); err != nil {

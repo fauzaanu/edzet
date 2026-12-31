@@ -193,10 +193,79 @@ func ResolveExportProfile(req ExportRequest, meta TakeMeta, cuts CutsSpec, ff FF
 	return ResolveExportProfileWithMarkers(req, meta, cuts, nil, ff)
 }
 
+// ApplyExportProfile expands a Recorder v2 exportProfile ("studio", "balanced",
+// "web", "compact", "tiny", or "custom") onto req without overriding any explicit
+// Quality, Resolution, FPS, or CRF values supplied by the caller.
+func ApplyExportProfile(req ExportRequest) (ExportRequest, error) {
+	out := req
+	quality := strings.ToLower(strings.TrimSpace(req.Quality))
+	resolution := strings.ToLower(strings.TrimSpace(req.Resolution))
+	fps := req.FPS
+	crf := req.CRF
+
+	profile := strings.ToLower(strings.TrimSpace(req.ExportProfile))
+	switch profile {
+	case "":
+		return out, nil
+	case "studio":
+		if quality == "" {
+			quality = "high"
+		}
+	case "balanced":
+		if quality == "" {
+			quality = "balanced"
+		}
+	case "web":
+		if quality == "" {
+			quality = "balanced"
+		}
+		if resolution == "" {
+			resolution = "1080p"
+		}
+		if fps == 0 {
+			fps = 30
+		}
+	case "compact":
+		if quality == "" {
+			quality = "custom"
+		}
+		if crf == 0 && quality == "custom" {
+			crf = 26
+		}
+		if fps == 0 {
+			fps = 30
+		}
+	case "tiny":
+		if quality == "" {
+			quality = "tiny"
+		}
+		if fps == 0 {
+			fps = 30
+		}
+	case "custom":
+		if quality == "" {
+			quality = "custom"
+		}
+	default:
+		return ExportRequest{}, fmt.Errorf("unsupported exportProfile %q (expected studio, balanced, web, compact, tiny, or custom)", req.ExportProfile)
+	}
+	out.Quality = quality
+	out.Resolution = resolution
+	out.FPS = fps
+	out.CRF = crf
+	return out, nil
+}
+
 // ResolveExportProfileWithMarkers validates ExportRequest, builds the CompiledEDL
 // using recorded markers for PaneOverride resolution, selects the encoder, and
 // computes calibrated bitrates.
 func ResolveExportProfileWithMarkers(req ExportRequest, meta TakeMeta, cuts CutsSpec, markers []Marker, ff FFmpegInfo) (ExportProfile, CompiledEDL, error) {
+	var profileErr error
+	req, profileErr = ApplyExportProfile(req)
+	if profileErr != nil {
+		return ExportProfile{}, CompiledEDL{}, profileErr
+	}
+
 	format := strings.ToLower(strings.TrimSpace(req.Format))
 	if format == "" {
 		format = ExportFormatMP4

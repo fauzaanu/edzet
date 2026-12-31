@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -516,14 +519,25 @@ func reconcileElectronPermissions(native recorder.PermissionStatus, shellResp el
 		out.Granted = false
 		out.ScreenRecording = "denied"
 		out.NeedsRelaunch = true
+		nativeHint := strings.TrimSpace(native.Hint)
+		out.NativeHint = nativeHint
+		var baseHint string
 		if out.IsAdHocSigned {
-			out.Hint = "Screen Recording is enabled in System Settings, but Edzet needs a relaunch to activate capture (for local ad-hoc builds, toggle Edzet off and on after rebuilding)."
+			baseHint = "Screen Recording is enabled in System Settings, but Edzet needs a relaunch to activate capture (for local ad-hoc builds, toggle Edzet off and on after rebuilding)."
 		} else {
-			out.Hint = "Screen Recording is enabled in System Settings. Quit and relaunch Edzet for capture permission to take effect."
+			baseHint = "Screen Recording is enabled in System Settings. Quit and relaunch Edzet for capture permission to take effect."
+		}
+		if nativeHint != "" && !strings.Contains(baseHint, nativeHint) {
+			out.Hint = baseHint + " Native probe: " + nativeHint
+		} else {
+			out.Hint = baseHint
 		}
 	case screen != "unknown":
 		out.Granted = false
 		out.ScreenRecording = screen
+		if nativeHint := strings.TrimSpace(native.Hint); nativeHint != "" {
+			out.NativeHint = nativeHint
+		}
 		if shellResp.Hint != "" {
 			out.Hint = shellResp.Hint
 		} else if out.Hint == "" {
@@ -968,6 +982,10 @@ func (s *RecorderService) StartExport(ctx context.Context, req recorder.ExportRe
 	if !mgr.Capabilities().Supported {
 		return recorder.ExportJob{}, &model.Error{Code: model.ErrUnavailable, Message: "screen recorder export is not supported on this platform"}
 	}
+	req, err = recorder.ApplyExportProfile(req)
+	if err != nil {
+		return recorder.ExportJob{}, &model.Error{Code: model.ErrValidation, Message: err.Error()}
+	}
 	if strings.TrimSpace(req.OutputPath) == "" {
 		if s.choose == nil {
 			return recorder.ExportJob{}, &model.Error{Code: model.ErrUnavailable, Message: "save dialog is unavailable"}
@@ -1011,6 +1029,260 @@ func (s *RecorderService) CancelExport(ctx context.Context, jobID string) error 
 		return err
 	}
 	return mgr.CancelExport(jobID)
+}
+
+func (s *RecorderService) ExtractFrame(ctx context.Context, req recorder.ExtractFrameRequest) (recorder.FrameExtractResult, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	srcPath, baseName, err := s.resolveExtractSource(mgr, req.TakeID, req.SourcePath)
+	if err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	atMs, fromEnd, err := parseRecorderExtractAtMs(req.AtMs)
+	if err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	outPath, err := resolveRecorderConfinedPNGPath(mgr.ExportsDir(), baseName+"_frame", req.OutputPath)
+	if err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	res, err := mgr.ExtractFramePNG(ctx, srcPath, outPath, atMs, fromEnd)
+	if err != nil {
+		return recorder.FrameExtractResult{}, err
+	}
+	s.rememberExport(res.OutputPath)
+	return res, nil
+}
+
+func (s *RecorderService) isSessionExport(cleanPath string) bool {
+	s.mu.RLock()
+	allowed := s.exported[cleanPath]
+	s.mu.RUnlock()
+	return allowed
+}
+
+func (s *RecorderService) resolveExtractSource(mgr *recorder.Manager, takeIDRaw, sourcePathRaw string) (srcPath, baseName string, err error) {
+	sourcePath := strings.TrimSpace(sourcePathRaw)
+	if sourcePath != "" {
+		if strings.HasPrefix(sourcePath, "~") || strings.ContainsAny(sourcePath, "\x00") {
+			return "", "", &model.Error{Code: model.ErrValidation, Message: "sourcePath must be a confined video path inside the recorder exports directory"}
+		}
+		for _, seg := range strings.FieldsFunc(sourcePath, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if seg == ".." {
+				return "", "", &model.Error{Code: model.ErrValidation, Message: "sourcePath must not contain '..' path traversal"}
+			}
+		}
+		switch strings.ToLower(filepath.Ext(sourcePath)) {
+		case ".mp4", ".mov", ".webm":
+		default:
+			return "", "", &model.Error{Code: model.ErrValidation, Message: "sourcePath must be a .mp4, .mov, or .webm video"}
+		}
+
+		exportsDir := mgr.ExportsDir()
+		var candidate string
+		if filepath.IsAbs(sourcePath) {
+			candidate = filepath.Clean(sourcePath)
+		} else {
+			candidate = filepath.Join(exportsDir, filepath.Clean(sourcePath))
+		}
+		info, lErr := os.Lstat(candidate)
+		if lErr != nil || !info.Mode().IsRegular() {
+			return "", "", &model.Error{Code: model.ErrNotFound, Message: "sourcePath video file does not exist"}
+		}
+		resolvedSrc, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return "", "", &model.Error{Code: model.ErrValidation, Message: "sourcePath could not be resolved"}
+		}
+
+		allowed := false
+		if s.isSessionExport(candidate) && resolvedSrc == candidate {
+			allowed = true
+		} else if resolvedRoot, rErr := filepath.EvalSymlinks(exportsDir); rErr == nil {
+			rel, relErr := filepath.Rel(resolvedRoot, resolvedSrc)
+			if relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return "", "", &model.Error{Code: model.ErrValidation, Message: "sourcePath must be strictly inside the recorder exports directory or exported in this session"}
+		}
+		stem := strings.TrimSuffix(filepath.Base(resolvedSrc), filepath.Ext(resolvedSrc))
+		if stem == "" {
+			stem = "video"
+		}
+		return resolvedSrc, stem, nil
+	}
+
+	takeID := strings.TrimSpace(takeIDRaw)
+	if takeID == "" {
+		return "", "", &model.Error{Code: model.ErrValidation, Message: "takeId or sourcePath is required"}
+	}
+	rawMov, err := mgr.RawMovPath(takeID)
+	if err != nil {
+		return "", "", &model.Error{Code: model.ErrValidation, Message: err.Error()}
+	}
+	info, lErr := os.Lstat(rawMov)
+	if lErr != nil || !info.Mode().IsRegular() {
+		return "", "", &model.Error{Code: model.ErrNotFound, Message: fmt.Sprintf("raw recording for take %q is unavailable", takeID)}
+	}
+	return rawMov, takeID, nil
+}
+
+func parseRecorderExtractAtMs(raw any) (atMs int64, fromEnd bool, err error) {
+	if raw == nil {
+		return 0, true, nil
+	}
+	switch v := raw.(type) {
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" || strings.EqualFold(s, "end") {
+			return 0, true, nil
+		}
+		n, parseErr := strconv.ParseInt(s, 10, 64)
+		if parseErr != nil || n < 0 {
+			return 0, false, &model.Error{Code: model.ErrValidation, Message: "atMs must be a non-negative integer or \"end\""}
+		}
+		return n, false, nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return 0, false, &model.Error{Code: model.ErrValidation, Message: "atMs must be a non-negative integer or \"end\""}
+		}
+		return int64(math.Round(v)), false, nil
+	case int:
+		if v < 0 {
+			return 0, false, &model.Error{Code: model.ErrValidation, Message: "atMs must be a non-negative integer or \"end\""}
+		}
+		return int64(v), false, nil
+	case int64:
+		if v < 0 {
+			return 0, false, &model.Error{Code: model.ErrValidation, Message: "atMs must be a non-negative integer or \"end\""}
+		}
+		return v, false, nil
+	case json.Number:
+		n, parseErr := v.Int64()
+		if parseErr == nil && n >= 0 {
+			return n, false, nil
+		}
+		f, fErr := v.Float64()
+		if fErr != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+			return 0, false, &model.Error{Code: model.ErrValidation, Message: "atMs must be a non-negative integer or \"end\""}
+		}
+		return int64(math.Round(f)), false, nil
+	default:
+		return 0, false, &model.Error{Code: model.ErrValidation, Message: "atMs must be a non-negative integer or \"end\""}
+	}
+}
+
+func resolveRecorderConfinedPNGPath(exportsDir, nameStem, rawOutput string) (string, error) {
+	if strings.TrimSpace(exportsDir) == "" {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "recorder export directory is unavailable"}
+	}
+	raw := strings.TrimSpace(rawOutput)
+	if raw == "" {
+		if err := os.MkdirAll(exportsDir, 0o700); err != nil {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "could not create recorder exports directory"}
+		}
+		resolvedDir, err := filepath.EvalSymlinks(exportsDir)
+		if err != nil {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "could not resolve recorder exports directory"}
+		}
+		safeStem := strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+				return r
+			}
+			return '_'
+		}, nameStem)
+		if safeStem == "" {
+			safeStem = "frame"
+		}
+		return filepath.Join(resolvedDir, fmt.Sprintf("%s_%d.png", safeStem, time.Now().UTC().UnixNano())), nil
+	}
+
+	if strings.HasPrefix(raw, "~") || strings.ContainsAny(raw, "\x00") {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must be a confined .png path inside the recorder exports directory"}
+	}
+	for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must not contain '..' path traversal"}
+		}
+	}
+	if !strings.EqualFold(filepath.Ext(raw), ".png") {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must have a .png extension"}
+	}
+
+	var candidate string
+	if filepath.IsAbs(raw) {
+		candidate = filepath.Clean(raw)
+	} else {
+		candidate = filepath.Join(exportsDir, filepath.Clean(raw))
+	}
+	if _, err := os.Lstat(candidate); err == nil {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath already exists and will not be overwritten"}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath could not be inspected"}
+	}
+
+	if err := os.MkdirAll(exportsDir, 0o700); err != nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "could not create recorder exports directory"}
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(exportsDir)
+	if err != nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "could not resolve recorder exports directory"}
+	}
+	resolvedTarget, err := resolveDesktopPathWithoutSymlinks(candidate)
+	if err != nil {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath contains an invalid or symlinked directory"}
+	}
+	rel, err := filepath.Rel(resolvedRoot, resolvedTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must be strictly inside the recorder exports directory"}
+	}
+	if err := os.MkdirAll(filepath.Dir(resolvedTarget), 0o700); err != nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "could not create export directory"}
+	}
+	if _, err := os.Lstat(resolvedTarget); err == nil {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath already exists and will not be overwritten"}
+	}
+	return resolvedTarget, nil
+}
+
+func resolveDesktopPathWithoutSymlinks(target string) (string, error) {
+	clean := filepath.Clean(target)
+	var suffix []string
+	cur := clean
+	for {
+		info, err := os.Lstat(cur)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return "", errors.New("symlink not allowed")
+			}
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func (s *RecorderService) DeleteTake(ctx context.Context, takeID string) error {

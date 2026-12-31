@@ -805,6 +805,16 @@ func (m *Manager) RawMovPath(takeID string) (string, error) {
 	return m.store.RawMovPath(takeID)
 }
 
+// ExportsDir returns the absolute path to the confined recorder exports directory.
+func (m *Manager) ExportsDir() string {
+	return m.store.ExportsDir()
+}
+
+// ExtractFramePNG extracts a crisp lossless PNG frame from videoPath into outputPath.
+func (m *Manager) ExtractFramePNG(ctx context.Context, videoPath, outputPath string, atMs int64, fromEnd bool) (FrameExtractResult, error) {
+	return ExtractFramePNG(ctx, videoPath, outputPath, atMs, fromEnd)
+}
+
 // SaveCuts validates, normalizes, and persists cuts.json for takeID.
 func (m *Manager) SaveCuts(takeID string, cuts CutsSpec) (CutsSpec, error) {
 	meta, err := m.store.LoadMeta(takeID)

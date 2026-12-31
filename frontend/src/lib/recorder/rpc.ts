@@ -1,7 +1,7 @@
 import { Call, Events } from '../core/runtime'
 import type {
   TakeActivityAnalysis, ExportEstimate, AutoTrimOptions, CameraKeyframe, Capabilities, CutsSpec, ExportJob, ExportProgressEvent,
-  ExportRequest, MarkerInput, PermissionRequest, PermissionStatus, RecorderState, StartOptions,
+  ExportRequest, ExtractFrameRequest, FrameExtractResult, MarkerInput, PermissionRequest, PermissionStatus, RecorderState, StartOptions,
   TakeDetail, TakeSummary,
 } from './types'
 
@@ -54,6 +54,7 @@ export const recorderRpc = {
   GenerateCamera: (id: string, ratio: string, mode: string) => invoke<CameraKeyframe[]>('GenerateCamera', id, ratio, mode),
   StartExport: (req: ExportRequest) => invoke<ExportJob>('StartExport', req),
   CancelExport: (id: string) => invoke<void>('CancelExport', id),
+  ExtractFrame: (req: ExtractFrameRequest) => invoke<FrameExtractResult>('ExtractFrame', req),
   DeleteTake: (id: string) => invoke<void>('DeleteTake', id),
   RevealFile: (path: string) => invoke<void>('RevealFile', path),
 }

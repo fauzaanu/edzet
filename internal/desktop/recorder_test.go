@@ -41,11 +41,13 @@ func (s *stubRecorderSession) Stop() (recorder.CaptureStopResult, error) {
 func (s *stubRecorderSession) Cancel() error { s.cancelled = true; return nil }
 
 type stubRecorderEngine struct {
-	session     *stubRecorderSession
-	unsupported bool
-	perms       *recorder.PermissionStatus
-	startErr    error
-	lastCfg     recorder.CaptureConfig
+	session       *stubRecorderSession
+	unsupported   bool
+	perms         *recorder.PermissionStatus
+	startErr      error
+	lastCfg       recorder.CaptureConfig
+	lastExportReq recorder.EngineExportRequest
+	exportDone    chan recorder.EngineExportRequest
 }
 
 func (e *stubRecorderEngine) Capabilities() recorder.Capabilities {
@@ -75,10 +77,17 @@ func (e *stubRecorderEngine) StartCapture(_ context.Context, cfg recorder.Captur
 	return e.session, nil
 }
 func (e *stubRecorderEngine) ExportTake(_ context.Context, req recorder.EngineExportRequest, onProgress func(float64)) (recorder.EngineExportResult, error) {
+	e.lastExportReq = req
 	if onProgress != nil {
 		onProgress(1.0)
 	}
 	_ = os.WriteFile(req.OutputPath, []byte("fake-mp4"), 0o600)
+	if e.exportDone != nil {
+		select {
+		case e.exportDone <- req:
+		default:
+		}
+	}
 	return recorder.EngineExportResult{OutputPath: req.OutputPath, DurationMs: 4200, Bytes: 8, Width: 1920, Height: 1080}, nil
 }
 
@@ -192,6 +201,7 @@ func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"GenerateCamera",
 		"StartExport",
 		"CancelExport",
+		"ExtractFrame",
 		"DeleteTake",
 		"RevealFile",
 	}
@@ -301,6 +311,9 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	}
 	if _, err := svc.StartExport(ctx, recorder.ExportRequest{TakeID: "rec_1"}); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("StartExport disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.ExtractFrame(ctx, recorder.ExtractFrameRequest{TakeID: "rec_1"}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("ExtractFrame disabled = %v, want ErrUnavailable", err)
 	}
 	if err := svc.DeleteTake(ctx, "rec_1"); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("DeleteTake disabled = %v, want ErrUnavailable", err)
@@ -922,5 +935,155 @@ func TestRecorderServiceHideFloatingHUDAndAIRunMarkers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotTypes, wantTypes) {
 		t.Fatalf("marker sequence = %v, want %v", gotTypes, wantTypes)
+	}
+}
+
+func TestReconcileElectronPermissionsPreservesNativeHint(t *testing.T) {
+	t.Parallel()
+	native := recorder.PermissionStatus{
+		Granted:         false,
+		ScreenRecording: "denied",
+		Microphone:      "granted",
+		IsAdHocSigned:   false,
+		Hint:            "SCShareableContent failed: The user declined TCCs for application, window, display capture",
+	}
+	shellResp := electronPermissionResponse{
+		Screen:     "granted",
+		Microphone: "granted",
+		Platform:   "darwin",
+	}
+	got := reconcileElectronPermissions(native, shellResp)
+	if got.Granted || !got.NeedsRelaunch {
+		t.Fatalf("expected Granted=false NeedsRelaunch=true, got %+v", got)
+	}
+	if got.NativeHint != native.Hint {
+		t.Fatalf("NativeHint = %q, want %q", got.NativeHint, native.Hint)
+	}
+	if !strings.Contains(got.Hint, native.Hint) {
+		t.Fatalf("Hint = %q, expected it to preserve native hint %q", got.Hint, native.Hint)
+	}
+}
+
+func TestRecorderServiceStartExportProfileAndIncludeAudio(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+	eng := &stubRecorderEngine{exportDone: make(chan recorder.EngineExportRequest, 1)}
+	mgr := recorder.NewManager(dir, eng, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+
+	summary, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Profile Demo", FPS: 60})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if _, err := svc.StopRecording(ctx); err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+
+	// Invalid exportProfile is rejected cleanly with ErrValidation.
+	if _, err := svc.StartExport(ctx, recorder.ExportRequest{
+		TakeID:        summary.TakeID,
+		OutputPath:    filepath.Join(dir, "bad.mp4"),
+		ExportProfile: "invalid_profile",
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("invalid exportProfile = %v, want ErrValidation", err)
+	}
+
+	// Valid exportProfile="web" and includeAudio=false propagate cleanly.
+	includeAudio := false
+	outPath := filepath.Join(dir, "web.mp4")
+	job, err := svc.StartExport(ctx, recorder.ExportRequest{
+		TakeID:        summary.TakeID,
+		OutputPath:    outPath,
+		ExportProfile: "web",
+		Codec:         "h264",
+		IncludeAudio:  &includeAudio,
+	})
+	if err != nil || job.JobID == "" {
+		t.Fatalf("StartExport(web) = (%+v, %v)", job, err)
+	}
+
+	select {
+	case req := <-eng.exportDone:
+		if req.Plan.FPS != 30 {
+			t.Fatalf("web profile FPS = %d, want 30", req.Plan.FPS)
+		}
+		if req.Quality != "balanced" {
+			t.Fatalf("web profile Quality = %q, want balanced", req.Quality)
+		}
+		if req.IncludeAudio == nil || *req.IncludeAudio {
+			t.Fatalf("expected IncludeAudio=false, got %v", req.IncludeAudio)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for export to reach engine")
+	}
+}
+
+func TestRecorderServiceExtractFrameConfinement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+	mgr := recorder.NewManager(dir, &stubRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+
+	summary, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Frame Confinement"})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if _, err := svc.StopRecording(ctx); err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+
+	// Rejects missing source/takeId.
+	if _, err := svc.ExtractFrame(ctx, recorder.ExtractFrameRequest{}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExtractFrame(empty) = %v, want ErrValidation", err)
+	}
+	// Rejects path traversal in outputPath.
+	if _, err := svc.ExtractFrame(ctx, recorder.ExtractFrameRequest{
+		TakeID:     summary.TakeID,
+		OutputPath: "../escape.png",
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExtractFrame(traversal) = %v, want ErrValidation", err)
+	}
+	// Rejects non-.png outputPath.
+	if _, err := svc.ExtractFrame(ctx, recorder.ExtractFrameRequest{
+		TakeID:     summary.TakeID,
+		OutputPath: "frame.jpg",
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExtractFrame(non-png) = %v, want ErrValidation", err)
+	}
+	// Rejects outputPath outside recorder exports directory.
+	if _, err := svc.ExtractFrame(ctx, recorder.ExtractFrameRequest{
+		TakeID:     summary.TakeID,
+		OutputPath: filepath.Join(dir, "outside.png"),
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExtractFrame(outside) = %v, want ErrValidation", err)
+	}
+	// Rejects unexported sourcePath outside exports dir.
+	outsideMP4 := filepath.Join(dir, "other.mp4")
+	if err := os.WriteFile(outsideMP4, []byte("fake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ExtractFrame(ctx, recorder.ExtractFrameRequest{
+		SourcePath: outsideMP4,
+		OutputPath: "ok.png",
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExtractFrame(unexported sourcePath) = %v, want ErrValidation", err)
 	}
 }

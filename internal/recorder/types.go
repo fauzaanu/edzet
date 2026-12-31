@@ -135,6 +135,7 @@ type PermissionStatus struct {
 	IsAdHocSigned   bool   `json:"isAdHocSigned"`
 	NeedsRelaunch   bool   `json:"needsRelaunch,omitempty"`
 	Hint            string `json:"hint,omitempty"`
+	NativeHint      string `json:"nativeHint,omitempty"`
 }
 
 // PermissionRequest asks the desktop host to trigger OS TCC prompts for
@@ -525,19 +526,29 @@ type AutoTrimOptions struct {
 
 // ExportRequest asks the recorder to render a take to a media file.
 type ExportRequest struct {
-	TakeID       string       `json:"takeId"`
-	OutputPath   string       `json:"outputPath,omitempty"`
-	AspectRatio  string       `json:"aspectRatio,omitempty"`  // optional override of cuts.canvas.aspectRatio ("16:9"|"9:16"|"1:1"|"4:3"|"source")
-	Format       string       `json:"format,omitempty"`       // "mp4" | "webm" | "gif" | "webp" (default "mp4")
-	Codec        string       `json:"codec,omitempty"`        // "h264" | "hevc" | "vp9" | "gif" | "webp" (default "h264")
-	Quality      string       `json:"quality,omitempty"`      // "tiny" | "balanced" | "standard" | "high" | "custom" | "target_size"
-	CRF          int          `json:"crf,omitempty"`          // 14..36 when quality == "custom"
-	TargetSizeMB float64      `json:"targetSizeMb,omitempty"` // when quality == "target_size"
-	Resolution   string       `json:"resolution,omitempty"`   // "original" | "source" | "1080p" | "720p"
-	Encoder      string       `json:"encoder,omitempty"`      // "auto" | "ffmpeg" | "videotoolbox"
-	FPS          int          `json:"fps,omitempty"`          // 10..60 (default: source fps, capped at 60)
-	EndCard      *EndCardSpec `json:"endCard,omitempty"`      // optional per-export end card override
-	IncludeAudio *bool        `json:"includeAudio,omitempty"` // nil/true includes audio tracks; false strips audio
+	TakeID        string       `json:"takeId"`
+	OutputPath    string       `json:"outputPath,omitempty"`
+	AspectRatio   string       `json:"aspectRatio,omitempty"`   // optional override of cuts.canvas.aspectRatio ("16:9"|"9:16"|"1:1"|"4:3"|"source")
+	Format        string       `json:"format,omitempty"`        // "mp4" | "webm" | "gif" | "webp" (default "mp4")
+	Codec         string       `json:"codec,omitempty"`         // "h264" | "hevc" | "vp9" | "gif" | "webp" (default "h264")
+	ExportProfile string       `json:"exportProfile,omitempty"` // "studio" | "balanced" | "web" | "compact" | "tiny" | "custom"
+	Quality       string       `json:"quality,omitempty"`       // "tiny" | "balanced" | "standard" | "high" | "custom" | "target_size"
+	CRF           int          `json:"crf,omitempty"`           // 14..36 when quality == "custom"
+	TargetSizeMB  float64      `json:"targetSizeMb,omitempty"`  // when quality == "target_size"
+	Resolution    string       `json:"resolution,omitempty"`    // "original" | "source" | "1080p" | "720p"
+	Encoder       string       `json:"encoder,omitempty"`       // "auto" | "ffmpeg" | "videotoolbox"
+	FPS           int          `json:"fps,omitempty"`           // 10..60 (default: source fps, capped at 60)
+	EndCard       *EndCardSpec `json:"endCard,omitempty"`       // optional per-export end card override
+	IncludeAudio  *bool        `json:"includeAudio,omitempty"`  // nil/true includes audio tracks; false strips audio
+}
+
+// ExtractFrameRequest asks the recorder to extract a single crisp lossless PNG
+// frame from a take's raw.mov or a confined exported video file.
+type ExtractFrameRequest struct {
+	TakeID     string `json:"takeId,omitempty"`
+	SourcePath string `json:"sourcePath,omitempty"`
+	AtMs       any    `json:"atMs,omitempty"` // integer ms or "end" (default "end")
+	OutputPath string `json:"outputPath,omitempty"`
 }
 
 // FrameExtractResult holds metadata for a PNG frame extracted from a take or exported video.

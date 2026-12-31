@@ -25,6 +25,7 @@ export interface PermissionStatus {
   isAdHocSigned: boolean
   needsRelaunch?: boolean
   hint?: string
+  nativeHint?: string
 }
 
 export interface StartOptions {
@@ -307,18 +308,38 @@ export interface ExportEstimate {
   rawBytes: number
 }
 
+export type ExportProfile = 'studio' | 'balanced' | 'web' | 'compact' | 'tiny' | 'custom'
+
 export interface ExportRequest {
   takeId: string
   outputPath?: string
   aspectRatio?: AspectRatio
   format?: ExportFormat
   codec?: ExportCodec
+  exportProfile?: ExportProfile
   quality?: 'tiny' | 'balanced' | 'standard' | 'high' | 'custom' | 'target_size'
   crf?: number
   targetSizeMb?: number
   resolution?: 'original' | 'source' | '1080p' | '720p'
   encoder?: 'auto' | Encoder
   fps?: number
+  endCard?: OutroSpec | null
+  includeAudio?: boolean
+}
+
+export interface ExtractFrameRequest {
+  takeId?: string
+  sourcePath?: string
+  atMs?: number | 'end'
+  outputPath?: string
+}
+
+export interface FrameExtractResult {
+  outputPath: string
+  width: number
+  height: number
+  bytes: number
+  atMs: number
 }
 
 export interface ExportJob {

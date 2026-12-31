@@ -220,76 +220,29 @@ func buildRecorderExportRequest(takeID, outPath string, in recorderExportInput) 
 	if format == "" {
 		format = recorder.ExportFormatMP4
 	}
-	quality := strings.ToLower(strings.TrimSpace(in.Quality))
-	resolution := strings.ToLower(strings.TrimSpace(in.Resolution))
-	fps := in.FPS
-	crf := in.CRF
-
-	profile := strings.ToLower(strings.TrimSpace(in.ExportProfile))
-	switch profile {
-	case "":
-		// No exportProfile override.
-	case "studio":
-		if quality == "" {
-			quality = "high"
-		}
-	case "balanced":
-		if quality == "" {
-			quality = "balanced"
-		}
-	case "web":
-		if quality == "" {
-			quality = "balanced"
-		}
-		if resolution == "" {
-			resolution = "1080p"
-		}
-		if fps == 0 {
-			fps = 30
-		}
-	case "compact":
-		if quality == "" {
-			quality = "custom"
-		}
-		if crf == 0 && quality == "custom" {
-			crf = 26
-		}
-		if fps == 0 {
-			fps = 30
-		}
-	case "tiny":
-		if quality == "" {
-			quality = "tiny"
-		}
-		if fps == 0 {
-			fps = 30
-		}
-	case "custom":
-		if quality == "" {
-			quality = "custom"
-		}
-	default:
+	req, err := recorder.ApplyExportProfile(recorder.ExportRequest{
+		TakeID:        takeID,
+		OutputPath:    outPath,
+		AspectRatio:   strings.TrimSpace(in.AspectRatio),
+		Format:        format,
+		Codec:         strings.TrimSpace(in.Codec),
+		ExportProfile: strings.TrimSpace(in.ExportProfile),
+		Quality:       strings.TrimSpace(in.Quality),
+		CRF:           in.CRF,
+		TargetSizeMB:  in.TargetSizeMB,
+		Resolution:    strings.TrimSpace(in.Resolution),
+		Encoder:       strings.TrimSpace(in.Encoder),
+		FPS:           in.FPS,
+		EndCard:       in.EndCard,
+		IncludeAudio:  in.IncludeAudio,
+	})
+	if err != nil {
 		return recorder.ExportRequest{}, &model.Error{
 			Code:    model.ErrValidation,
-			Message: fmt.Sprintf("unsupported exportProfile %q (expected studio, balanced, web, compact, tiny, or custom)", in.ExportProfile),
+			Message: err.Error(),
 		}
 	}
-
-	return recorder.ExportRequest{
-		TakeID:       takeID,
-		OutputPath:   outPath,
-		AspectRatio:  strings.TrimSpace(in.AspectRatio),
-		Format:       format,
-		Codec:        strings.TrimSpace(in.Codec),
-		Quality:      quality,
-		CRF:          crf,
-		TargetSizeMB: in.TargetSizeMB,
-		Resolution:   resolution,
-		Encoder:      strings.TrimSpace(in.Encoder),
-		FPS:          fps,
-		EndCard:      in.EndCard,
-		IncludeAudio: in.IncludeAudio,
-	}, nil
+	return req, nil
 }
 
 func registerRecorderTools(cat *toolCatalog, rec *recorder.Manager) {

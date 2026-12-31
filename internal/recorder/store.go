@@ -63,6 +63,11 @@ func (s *Store) TakesDir() string {
 	return s.takesDir
 }
 
+// ExportsDir returns the absolute path to the confined recorder exports directory.
+func (s *Store) ExportsDir() string {
+	return filepath.Join(filepath.Dir(s.takesDir), "exports")
+}
+
 func (s *Store) openTakesRoot(create bool) (*os.Root, error) {
 	if create {
 		if err := os.MkdirAll(s.takesDir, 0o700); err != nil {
