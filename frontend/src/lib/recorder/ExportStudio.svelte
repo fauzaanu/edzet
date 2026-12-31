@@ -54,14 +54,16 @@
     if (running || done) return
     estimating = true
     message = ''
-    if (!valid) { estimate = undefined; message = 'Enter at least 0.5 MB.'; return }
+    if (!valid) { estimating = false; estimate = undefined; message = 'Enter at least 0.5 MB.'; return }
     let active = true
     const timer = setTimeout(async () => {
       try {
         const result = await recorderRpc.EstimateExport(req)
-        if (active) { estimate = result; estimating = false }
+        if (active) estimate = result
       } catch (error) {
         if (active) { estimate = undefined; message = errorMessage(error) }
+      } finally {
+        if (active) estimating = false
       }
     }, 120)
     return () => { active = false; clearTimeout(timer) }
@@ -104,7 +106,7 @@
     {:else}
       <div class="summary" role="status" aria-busy={estimating && !message}>
         <div class="line">
-          <strong>Estimated size</strong>
+          <strong>{starting ? 'Choosing save location…' : 'Estimated size'}</strong>
           {#if estimate && raw}<span>Raw {fileSize(raw)} → <em>{savings(raw, estimate.estimatedBytes)}</em></span>{/if}
         </div>
         {#if estimate}
@@ -179,7 +181,7 @@
       <Button variant="primary" onclick={onclose}>Done</Button>
     {:else}
       <Button disabled={starting} onclick={onclose}>Cancel</Button>
-      <Button variant="primary" class="export-action" disabled={starting || estimating || !estimate || !valid} onclick={start}><Download size={15}/>Export {formats.find(o => o.id === format)?.label}</Button>
+      <Button variant="primary" class="export-action" disabled={starting || estimating || !valid} onclick={start}><Download size={15}/>Export {formats.find(o => o.id === format)?.label}</Button>
     {/if}
   {/snippet}
 </Modal>

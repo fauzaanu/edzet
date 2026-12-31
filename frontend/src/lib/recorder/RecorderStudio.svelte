@@ -258,7 +258,8 @@
         {#key meta.takeId}
           <PreviewStage bind:this={preview} {take} cuts={draft} bind:time {selected} {showFocus} bind:cropping oncrop={applyCrop}/>
           <TimelineTrack outroMs={outroDuration(canvas.outro)} {cropping} {editCrop} segments={draft.segments} markers={take.markers} duration={meta.durationMediaMs} {time}
-            takeId={draft.takeId} portrait={canvas.aspectRatio === '9:16'} available={!!store.capabilities?.ffmpegAvailable}
+            detected={take.categories} scan={() => store.analyzeTakeActivity(meta.takeId)}
+            portrait={canvas.aspectRatio === '9:16'} available={!!store.capabilities?.ffmpegAvailable}
             fit={canvas.verticalFraming === 'fit'} seek={ms => preview?.seek(ms)} {applying} {edit} {trim}/>
         {/key}
       </div>

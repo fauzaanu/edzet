@@ -390,6 +390,16 @@ class RecorderStore {
     })
   }
 
+  async analyzeTakeActivity(id: string) {
+    const take = this.activeTake
+    const analysis = await rpc.AnalyzeTakeActivity(id)
+    // A scan can finish after the user has switched takes or reopened this one.
+    if (take && take === this.activeTake && take.meta.takeId === analysis.takeId && analysis.categories) {
+      take.categories = analysis.categories
+    }
+    return analysis
+  }
+
   private updateCuts(id: string, action: () => Promise<CutsSpec>) {
     return this.run(async current => {
       const cuts = await action()

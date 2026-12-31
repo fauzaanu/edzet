@@ -2,24 +2,27 @@
   import { Button, Select, Slider } from '../ui'
   import Disclosure from '../ui/Disclosure.svelte'
   import { Crop, Flag, Scissors, WandSparkles, RotateCcw, SlidersHorizontal } from '@lucide/svelte'
-  import TrimRulesPanel from './TrimRulesPanel.svelte'
-  import { presets, presetRules, segmentLabel, speeds, trimOptions, type TrimRules } from './trim'
+  import AutoTrimRules from './AutoTrimRules.svelte'
+  import { presets, presetRules, segmentLabel, speeds, takeCategories, trimOptions, type TrimRules } from './trim'
   import { clock } from './PreviewStage.svelte'
-  import type { AutoTrimOptions, CutSegment, Marker, TrimPreset } from './types'
+  import type { AutoTrimCategoryId, AutoTrimOptions, CutSegment, DetectedCategory, Marker, TakeActivityAnalysis, TrimPreset } from './types'
 
-  let { segments, markers, duration, time, seek, edit, trim, takeId, portrait, fit, available, applying, cropping, editCrop, outroMs }: {
+  let { segments, markers, duration, time, seek, edit, trim, detected, scan, portrait, fit, available, applying, cropping, editCrop, outroMs }: {
     cropping:boolean; editCrop:()=>void; outroMs:number
-    takeId: string; portrait: boolean; fit: boolean; available: boolean; applying: boolean
+    detected?: DetectedCategory[]; scan: () => Promise<TakeActivityAnalysis>
+    portrait: boolean; fit: boolean; available: boolean; applying: boolean
     segments: CutSegment[]; markers: Marker[]; duration: number; time: number
     seek: (ms: number) => void; edit: (segments: CutSegment[]) => void; trim: (options: AutoTrimOptions) => void
   } = $props()
 
+  const categories = $derived(takeCategories(detected, duration))
+  let hoveredCategory = $state<AutoTrimCategoryId>()
   let preset = $state<TrimPreset>('balanced')
   let custom = $state<{ base: TrimPreset; rules: TrimRules }>()
   let customized = $state(false)
   let expanded = $state(false)
   const rules = $derived(customized && custom ? custom.rules : presetRules(preset, available))
-  function apply() { trim(trimOptions(preset, rules)) }
+  function apply() { trim(trimOptions(preset, rules, categories)) }
   function change(next: TrimRules) {
     custom = { base:preset, rules:next }
     customized = true
@@ -43,6 +46,7 @@
     return segments.length > 0 && !outroMs && time >= duration ? segments.length - 1 : -1
   })
   const selected = $derived(segments[index])
+  const selectedLabel = $derived(selected ? segmentLabel(selected) : '')
   const splitMs = $derived(Math.round(time))
   const canSplit = $derived(selected && splitMs > selected.srcStartMs && splitMs < selected.srcEndMs)
   const actions = [1, 0, ...speeds]
@@ -103,7 +107,7 @@
 <svelte:window onkeydown={shortcut} />
 <div class="timeline" dir="ltr" inert={cropping}>
   <Disclosure open={expanded}>
-    <TrimRulesPanel {takeId} {available} {rules} {change} {apply}/>
+    <AutoTrimRules {categories} {scan} {available} {rules} {change} {apply} highlight={id => hoveredCategory = id}/>
   </Disclosure>
   <div class="tools">
     <Button size="sm" disabled={applying} onclick={apply}><WandSparkles size={14}/>Auto-Trim</Button>
@@ -138,7 +142,7 @@
     <Button size="sm" class="crop-button" disabled={applying || !selected || selected.action === 'cut'} onclick={editCrop}>
       <Crop size={14}/>{selected?.customCropRect ? 'Edit crop' : 'Custom crop'}
     </Button>
-    <span role="status">{applying ? 'Trimming…' : selected && selected.action !== 'keep' ? segmentLabel(selected) : ''}</span>
+    <span role="status" title={selectedLabel}>{applying ? 'Trimming…' : selectedLabel === 'keep' ? '' : selectedLabel}</span>
   </div>
   <div class="rail" bind:this={rail} role="group" tabindex="-1" aria-label="Recording timeline"
     onpointerdown={e => {
@@ -171,12 +175,12 @@
       {/if}
       {#each segments as segment, i}
         {@const name = segmentLabel(segment)}
-        <Button variant="plain" class={[segment.action, { current: index === i }]} aria-current={index === i ? 'true' : undefined}
+        <Button variant="plain" class={[segment.action, { current: index === i, highlighted: expanded && hoveredCategory && segment.reason === hoveredCategory }]} aria-current={index === i ? 'true' : undefined}
           style="inset-inline-start: {percent(segment.srcStartMs)}; width: {percent(segment.srcEndMs - segment.srcStartMs)}"
           title={name + ' · ' + clock(segment.srcStartMs) + ' – ' + clock(segment.srcEndMs)}
           aria-label={name + ' segment ' + (i + 1)}
           onclick={e => { if (!e.detail) seek(segment.srcStartMs) }}>
-          {#if segment.action !== 'keep'}<span>{name}</span>{/if}
+          {#if name !== 'keep'}<span>{name}</span>{/if}
         </Button>
       {/each}
     </div>
@@ -201,7 +205,7 @@
   .tools :global(.ui-select) { min-block-size:28px; font-size:var(--fs-12) }
   .tools :global(.rules[aria-expanded=true]) { color:var(--accent); background:radial-gradient(ellipse closest-side,var(--rail-active-bg),transparent) }
   .tools label { display:flex; align-items:center; gap:5px; color:var(--muted) }
-  .tools span { font-size:var(--fs-11); color:var(--muted); inline-size:95px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .tools span { font-size:var(--fs-11); color:var(--muted); inline-size:116px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
   .tools :global(.ui-button) { padding-inline:7px }
   .rail { position:relative; touch-action:none; cursor:crosshair }
   .ruler { justify-content:space-between; font-size:var(--fs-11); font-variant-numeric:tabular-nums; color:var(--muted) }
@@ -220,6 +224,8 @@
   .clips :global(.speed) { background:color-mix(in srgb,var(--ai-teal) 38%,var(--surface)) }
   .clips :global(.cut) { background:repeating-linear-gradient(120deg,var(--pill) 0 4px,var(--line) 4px 6px); color:var(--muted) }
   .clips :global(.current) { border-color:var(--accent) }
+  .clips :global(button.highlighted) { background:color-mix(in srgb,var(--accent-solid) 44%,var(--surface)); border-color:var(--accent); color:var(--ink) }
+  .clips :global(button.highlighted span) { background:var(--accent-solid); color:var(--on-accent) }
   .clips span { max-inline-size:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; background:var(--surface); padding:2px 5px; border-radius:var(--r-option); font-size:var(--fs-11) }
   @container (max-width:34px) { .clips span { display:none } }
   .head { position:absolute; top:18px; bottom:-4px; width:2px; margin-inline-start:-1px; background:var(--ink); pointer-events:none }

@@ -355,25 +355,115 @@ test('Recorder v2 contain-fits director crops and upper split full width while b
   assert.deepEqual(cameraCards({ ...canvas, verticalFraming: 'fit' }, { cropRect: chatRect }, 1920, 1080, 1080, 1920)[0].source, [0, 0, 1, 1])
 })
 
-test('Recorder v2 rules preserve preset thresholds, hard cuts, scope and visual static preference', async () => {
+const categoryLabels = {
+  typing: 'Typing', ai_thinking: 'AI Thinking', agent_browsing: 'Agent Browsing', agent_tools: 'AI Tool Actions',
+  unfocused: 'Away from Edzet', idle: 'Idle & Static Screen', browsing: 'Manual Browsing', activity: 'General Activity',
+}
+const detected = ids => ids.map(id => ({
+  id, label: categoryLabels[id], spanCount: 1, totalMs: 42000, defaultAction: 'keep', defaultSpeed: 2,
+}))
+
+test('Auto-Trim renders only this take’s categories, metadata and applicable controls', async () => {
+  const Timeline = (await server.ssrLoadModule('/src/lib/recorder/TimelineTrack.svelte')).default
+  function panel(categories) {
+    return render(Timeline, { props: {
+      detected: categories, available: true, segments: [], markers: [], duration: 120000, time: 0, outroMs: 0,
+    } }).body
+  }
+  const ai = detected(['typing', 'ai_thinking', 'agent_browsing', 'unfocused', 'idle', 'activity'])
+  Object.assign(ai[0], { hasChatScope: true, hasWorkScope: true, spanCount: 6 })
+  const manual = detected(['typing', 'idle', 'activity'])
+  manual[0].hasWorkScope = true
+  for (const take of [ai, manual]) {
+    const html = panel(take)
+    const labels = [...html.matchAll(/role="group" aria-label="([^"]+)"/g)].map(m => m[1].replaceAll('&amp;', '&'))
+    assert.deepEqual(labels, take.map(cat => cat.label))
+    assert.equal(html.includes('Typing scope'), take === ai)
+    assert.match(html, /Scan Now/)
+    assert.match(html, /1 span · 42s/)
+    assert.equal(html.includes('6 spans · 42s'), take === ai)
+  }
+  const fallback = panel(undefined)
+  assert.match(fallback, /General Activity/)
+  assert.match(fallback, /Scan Static/)
+  assert.doesNotMatch(fallback, /Scan Now|Typing scope|AI Thinking/)
+})
+
+test('Static analysis updates the active take only and ignores a stale response', async () => {
+  const prevWindow = globalThis.window
+  const categories = detected(['idle', 'activity'])
+  globalThis.window = { __EDZET_RECORDER_MOCK__: {
+    AnalyzeTakeActivity: takeId => ({ takeId, categories, totalStaticMs: 42000, ffmpegAvailable: true }),
+  } }
+  try {
+    recorderStore.activeTake = { meta: { takeId: 'a' } }
+    const stale = recorderStore.analyzeTakeActivity('a')
+    recorderStore.activeTake = { meta: { takeId: 'b' } }
+    await stale
+    assert.equal(recorderStore.activeTake.categories, undefined)
+    assert.equal((await recorderStore.analyzeTakeActivity('b')).totalStaticMs, 42000)
+    assert.deepEqual(recorderStore.activeTake.categories, categories)
+  } finally {
+    recorderStore.activeTake = null
+    globalThis.window = prevWindow
+  }
+})
+
+test('All six presets send exactly the detected categories including agent and manual activity', async () => {
+  const { presetRules, trimOptions } = await server.ssrLoadModule('/src/lib/recorder/trim.ts')
+  const all = detected(Object.keys(categoryLabels))
+  for (const [preset, typing, thinking, agent, pause] of [
+    ['punchy', 0, 0, 3, 1500], ['balanced', 3, 5, 2.5, 2000], ['tutorial', 2, 4, 2, 2500],
+    ['tight', 6, 8, 4, 1200], ['gentle', 2.5, 4, 1.5, 4000], ['raw', 1, 1, 1, 2000],
+  ]) {
+    const rules = presetRules(preset)
+    const { categories } = trimOptions(preset, rules, all)
+    assert.deepEqual(Object.keys(categories), all.map(cat => cat.id))
+    for (const [id, rate] of Object.entries({ typing, ai_thinking: thinking, agent_browsing: agent, agent_tools: agent })) {
+      assert.equal(categories[id].action, rate === 1 ? 'keep' : rate ? 'speed' : 'cut')
+      assert.equal(categories[id].speed, rate > 1 ? rate : undefined)
+    }
+    assert.equal(categories.idle.minMs, pause)
+    for (const id of ['idle', 'unfocused']) assert.equal(categories[id].action, preset === 'raw' ? 'keep' : 'cut')
+    for (const id of ['browsing', 'activity']) assert.deepEqual(categories[id], { action: 'keep' })
+    const manual = detected(['typing', 'idle', 'activity'])
+    assert.deepEqual(Object.keys(trimOptions(preset, rules, manual).categories), ['typing', 'idle', 'activity'])
+  }
+})
+
+test('Custom rules preserve hard cuts, applicable scope, static preference and timeline labels', async () => {
   const { presetRules, trimOptions, segmentLabel } = await server.ssrLoadModule('/src/lib/recorder/trim.ts')
   const rules = presetRules('punchy')
-  assert.equal(trimOptions('punchy', rules).typing.endBufferMs, 250)
+  const present = detected(['typing', 'ai_thinking', 'unfocused', 'idle'])
+  assert.equal(trimOptions('punchy', rules, present).categories.typing.endBufferMs, 250)
   rules.typing.scope = 'chat'
   rules.typing.endBufferMs = 0
   rules.unfocused = { action: 'speed', speed: 1.5 }
   rules.useVisualStatic = false
-  const opts = trimOptions('punchy', rules)
-  assert.deepEqual(opts.typing, { action: 'cut', scope: 'chat', endBufferMs: 0 })
-  assert.deepEqual(opts.aiThinking, { action: 'cut', endBufferMs: 200 })
-  assert.deepEqual(opts.unfocused, { action: 'speed', speed: 1.5 })
-  assert.equal(opts.idle.minMs, 1500)
+  assert.equal(trimOptions('punchy', rules, present).categories.typing.scope, 'all')
+  Object.assign(present[0], { hasChatScope: true, hasWorkScope: true })
+  const opts = trimOptions('punchy', rules, present)
+  assert.deepEqual(opts.categories.typing, { action: 'cut', scope: 'chat', endBufferMs: 0 })
+  assert.deepEqual(opts.categories.ai_thinking, { action: 'cut', endBufferMs: 200 })
+  assert.deepEqual(opts.categories.unfocused, { action: 'speed', speed: 1.5 })
   assert.equal(opts.preset, 'punchy')
   assert.equal(opts.useVisualStatic, false)
-  assert.equal(presetRules('balanced').aiThinking.speed, 5)
-  assert.equal(presetRules('raw').idle.action, 'keep')
-  assert.equal(segmentLabel({ action: 'cut', reason: 'unfocused' }), 'cut: away')
-  assert.equal(segmentLabel({ action: 'speed', speed: 2, reason: 'typing' }), '2× typing')
+  for (const [reason, name] of Object.entries({ unfocused: 'away', idle: 'static', typing: 'typing' })) {
+    assert.equal(segmentLabel({ action: 'cut', reason }), 'cut: ' + name)
+  }
+  for (const [reason, name] of Object.entries({
+    agent_browsing: 'Agent Browsing', agent_tools: 'AI Tools', browsing: 'Manual Browsing', activity: 'Activity',
+  })) {
+    assert.equal(segmentLabel({ action: 'keep', reason }), name)
+    assert.equal(segmentLabel({ action: 'speed', speed: 3, reason }), '3× ' + name)
+  }
+})
+
+test('Export Studio releases the pending estimate on failure and allows saving without an estimate', () => {
+  const source = read('../src/lib/recorder/ExportStudio.svelte')
+  assert.match(source, /await recorderRpc\.EstimateExport\(req\)[\s\S]*?catch \(error\)[\s\S]*?finally \{\s*if \(active\) estimating = false/)
+  assert.match(source, /class="export-action" disabled=\{starting \|\| estimating \|\| !valid\}/)
+  assert.match(source, /starting \? 'Choosing save location…'/)
 })
 
 test('Recorder v2 export settings choose compatible codecs, rates and only active compression fields', async () => {

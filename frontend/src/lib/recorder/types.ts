@@ -100,7 +100,22 @@ export interface TakeSummary {
   markerCount: number
 }
 
+export type AutoTrimCategoryId = 'typing' | 'ai_thinking' | 'agent_browsing' | 'agent_tools'
+  | 'unfocused' | 'idle' | 'browsing' | 'activity'
+
+export interface DetectedCategory {
+  id: AutoTrimCategoryId
+  label: string
+  spanCount: number
+  totalMs: number
+  defaultAction: CutSegment['action']
+  defaultSpeed: number
+  hasChatScope?: boolean
+  hasWorkScope?: boolean
+}
+
 export interface TakeDetail {
+  categories?: DetectedCategory[]
   meta: TakeMeta
   markers: Marker[]
   cuts: CutsSpec
@@ -233,7 +248,8 @@ export interface CutsSpec {
   camera: CameraKeyframe[]
 }
 
-export interface ActivityAnalysis {
+export interface TakeActivityAnalysis {
+  categories?: DetectedCategory[]
   takeId: string
   staticSpans: { startMs: number; endMs: number }[]
   totalStaticMs: number
@@ -254,6 +270,7 @@ export type TrimPreset = 'punchy' | 'balanced' | 'tutorial' | 'tight' | 'gentle'
 
 export interface AutoTrimOptions {
   preset?: TrimPreset
+  categories?: Partial<Record<AutoTrimCategoryId, AutoTrimRule>>
   typing?: AutoTrimRule
   aiThinking?: AutoTrimRule
   idle?: AutoTrimRule
