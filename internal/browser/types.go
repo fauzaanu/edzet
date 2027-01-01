@@ -260,11 +260,12 @@ type ActionRequest struct {
 
 // ActionResult summarizes the outcome of an ActionRequest.
 type ActionResult struct {
-	OK      bool   `json:"ok"`
-	URL     string `json:"url,omitempty"`
-	Title   string `json:"title,omitempty"`
-	Epoch   uint64 `json:"epoch"`
-	Message string `json:"message,omitempty"`
+	OK        bool             `json:"ok"`
+	URL       string           `json:"url,omitempty"`
+	Title     string           `json:"title,omitempty"`
+	Epoch     uint64           `json:"epoch"`
+	Message   string           `json:"message,omitempty"`
+	Downloads []DownloadRecord `json:"downloads,omitempty"`
 }
 
 // WaitRequest describes a wait condition for a tab.
@@ -287,10 +288,11 @@ type EvalRequest struct {
 
 // EvalResult holds the serialized result of an EvalRequest.
 type EvalResult struct {
-	Value     any    `json:"value,omitempty"`
-	Type      string `json:"type,omitempty"`
-	Exception string `json:"exception,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Value     any              `json:"value,omitempty"`
+	Type      string           `json:"type,omitempty"`
+	Exception string           `json:"exception,omitempty"`
+	Truncated bool             `json:"truncated,omitempty"`
+	Downloads []DownloadRecord `json:"downloads,omitempty"`
 }
 
 // FindResult summarizes an in-page text search match state.
@@ -331,24 +333,44 @@ type Cookie struct {
 }
 
 // DownloadRequest describes a streaming asset/file download into the open
-// vault's assets/ folder.
+// vault's .edzet-assets/ folder.
 type DownloadRequest struct {
 	URL       string `json:"url"`
 	TabID     string `json:"tabId,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
 	Filename  string `json:"filename,omitempty"`
 	AssetsDir string `json:"assetsDir,omitempty"`
 }
 
 // DownloadResult describes a completed streaming download saved inside the
-// open vault's assets/ directory.
+// open vault's .edzet-assets/ directory.
 type DownloadResult struct {
 	VaultPath string `json:"vaultPath"`
+	FullPath  string `json:"fullPath,omitempty"`
 	Filename  string `json:"filename"`
 	MimeType  string `json:"mimeType"`
 	SizeBytes int64  `json:"sizeBytes"`
 	URL       string `json:"url"`
 	FinalURL  string `json:"finalUrl"`
 	Markdown  string `json:"markdown"`
+}
+
+// DownloadRecord tracks a browser download (native or agent-initiated) saved
+// inside the folder's .edzet-assets/ directory or rejected/failed.
+type DownloadRecord struct {
+	ID          string `json:"id"`
+	TabID       string `json:"tabId,omitempty"`
+	ProjectID   string `json:"projectId,omitempty"`
+	Filename    string `json:"filename,omitempty"`
+	VaultPath   string `json:"vaultPath,omitempty"`
+	FullPath    string `json:"fullPath,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+	SizeBytes   int64  `json:"sizeBytes,omitempty"`
+	State       string `json:"state"`
+	Error       string `json:"error,omitempty"`
+	StartedAt   string `json:"startedAt"`
+	CompletedAt string `json:"completedAt,omitempty"`
+	seq         uint64
 }
 
 // ChangedEvent is emitted as browser:changed whenever tab, plugin,
@@ -359,12 +381,17 @@ type ChangedEvent struct {
 	AgentProjectID  string   `json:"agentProjectId,omitempty"`
 	Operation       string   `json:"operation"`
 	TabID           string   `json:"tabId,omitempty"`
+	ProjectID       string   `json:"projectId,omitempty"`
 	Epoch           uint64   `json:"epoch,omitempty"`
 	Engine          EngineID `json:"engine,omitempty"`
 	PluginEnabled   *bool    `json:"pluginEnabled,omitempty"`
 	Filename        string   `json:"filename,omitempty"`
 	VaultPath       string   `json:"vaultPath,omitempty"`
+	FullPath        string   `json:"fullPath,omitempty"`
+	MimeType        string   `json:"mimeType,omitempty"`
 	SizeBytes       int64    `json:"sizeBytes,omitempty"`
+	State           string   `json:"state,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 const (

@@ -24,12 +24,16 @@ import (
 )
 
 type mcpStubBrowserBackend struct {
+	mu            sync.Mutex
+	cfg           browser.BackendConfig
 	tabs          map[string]browser.TabState
 	lastActReq    browser.ActionRequest
 	lastActTabID  string
 	lastSnapTabID string
 	lastEvalTabID string
 	lastWaitTabID string
+	onAct         func(tabID string, req browser.ActionRequest)
+	onEval        func(tabID string, req browser.EvalRequest)
 	extensions    []browser.ExtensionSummary
 	openExtTab    func(ctx context.Context, extURL string) (string, error)
 	popup         browser.ExtensionPopupInfo
@@ -117,7 +121,12 @@ func (b *mcpStubBrowserBackend) TriggerExtension(ctx context.Context, extensionI
 	return browser.ExtensionTriggerResult{}, browser.NewError(model.ErrNotFound, "Chrome extension not found: "+extensionID)
 }
 
-func (b *mcpStubBrowserBackend) Init(context.Context, browser.BackendConfig) error { return nil }
+func (b *mcpStubBrowserBackend) Init(_ context.Context, cfg browser.BackendConfig) error {
+	b.mu.Lock()
+	b.cfg = cfg
+	b.mu.Unlock()
+	return nil
+}
 func (b *mcpStubBrowserBackend) Shutdown(context.Context) error                    { return nil }
 func (b *mcpStubBrowserBackend) OpenTab(_ context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
 	st := browser.TabState{
@@ -187,13 +196,26 @@ func (b *mcpStubBrowserBackend) Snapshot(_ context.Context, tabID string, opts b
 	return res, nil
 }
 func (b *mcpStubBrowserBackend) Act(_ context.Context, tabID string, req browser.ActionRequest) (browser.ActionResult, error) {
+	b.mu.Lock()
 	b.lastActReq = req
-	return browser.ActionResult{OK: true, URL: b.tabs[tabID].URL, Message: "acted:" + req.Action}, nil
+	onAct := b.onAct
+	url := b.tabs[tabID].URL
+	b.mu.Unlock()
+	if onAct != nil {
+		onAct(tabID, req)
+	}
+	return browser.ActionResult{OK: true, URL: url, Message: "acted:" + req.Action}, nil
 }
 func (b *mcpStubBrowserBackend) WaitFor(context.Context, string, browser.WaitRequest) error {
 	return nil
 }
-func (b *mcpStubBrowserBackend) Evaluate(_ context.Context, _ string, req browser.EvalRequest) (browser.EvalResult, error) {
+func (b *mcpStubBrowserBackend) Evaluate(_ context.Context, tabID string, req browser.EvalRequest) (browser.EvalResult, error) {
+	b.mu.Lock()
+	onEval := b.onEval
+	b.mu.Unlock()
+	if onEval != nil {
+		onEval(tabID, req)
+	}
 	return browser.EvalResult{Value: "eval:" + req.Expression, Type: "string"}, nil
 }
 func (b *mcpStubBrowserBackend) HandleDialog(context.Context, string, bool, string) error { return nil }
@@ -230,6 +252,20 @@ func setupBrowserMCPWithEvents(t *testing.T, backend browser.Backend, changed fu
 		AppDataDir:  dir,
 		Backend:     backend,
 		OnChanged:   changed,
+		DownloadDirProvider: func() string {
+			d, err := w.BrowserAssetsDir()
+			if err != nil {
+				return ""
+			}
+			return d
+		},
+		DownloadDirForProjectProvider: func(projectID string) string {
+			d, err := w.BrowserAssetsDirForProject(context.Background(), projectID)
+			if err != nil {
+				return ""
+			}
+			return d
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1932,5 +1968,111 @@ func TestBrowserOpenHonorsDefaultAgentViewportSetting(t *testing.T) {
 	}
 	if overrideTab.Viewport.Preset != "responsive" || overrideTab.Viewport.Mobile {
 		t.Fatalf("expected explicit Viewport override to win over DefaultAgentViewport, got %+v", overrideTab.Viewport)
+	}
+}
+
+func TestBrowserMCPActEvaluateAndStatusSurfaceDownloads(t *testing.T) {
+	t.Parallel()
+	be := newMCPStubBrowserBackend()
+	loop, _, _ := setupBrowserMCPTest(t, be)
+	sess := overHTTP(t, loop.URL, loop.Token)
+
+	var opened browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"MIB Statements","url":"https://faisanet.mib.com.mv/statements"}`)), &opened); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate clicking Export CSV triggering an async blob: CSV download into .edzet-assets/.
+	be.mu.Lock()
+	be.onAct = func(tabID string, req browser.ActionRequest) {
+		if req.Action != "click" {
+			return
+		}
+		go func() {
+			be.mu.Lock()
+			cfg := be.cfg
+			be.mu.Unlock()
+			dest, ok := cfg.OnBeforeDownload(browser.BeforeDownloadRequest{
+				TabID:         tabID,
+				URL:           "blob:https://faisanet.mib.com.mv/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+				PageURL:       "https://faisanet.mib.com.mv/statements",
+				SuggestedName: "mib-statement.csv",
+				MimeType:      "text/csv",
+			})
+			if !ok {
+				return
+			}
+			_ = os.WriteFile(dest, []byte("Date,Amount\n2026-01-01,1000\n"), 0o644)
+			cfg.OnDownloadUpdated(browser.DownloadUpdateEvent{
+				TabID:         tabID,
+				FullPath:      dest,
+				Filename:      filepath.Base(dest),
+				MimeType:      "text/csv",
+				State:         "complete",
+				ReceivedBytes: 28,
+			})
+		}()
+	}
+	be.onEval = func(tabID string, _ browser.EvalRequest) {
+		go func() {
+			be.mu.Lock()
+			cfg := be.cfg
+			be.mu.Unlock()
+			dest, ok := cfg.OnBeforeDownload(browser.BeforeDownloadRequest{
+				TabID:   tabID,
+				URL:     "data:text/csv;charset=utf-8,Col1,Col2%0A1,2",
+				PageURL: "https://faisanet.mib.com.mv/statements",
+			})
+			if !ok {
+				return
+			}
+			_ = os.WriteFile(dest, []byte("Col1,Col2\n1,2\n"), 0o644)
+			cfg.OnDownloadUpdated(browser.DownloadUpdateEvent{
+				TabID:         tabID,
+				FullPath:      dest,
+				Filename:      filepath.Base(dest),
+				MimeType:      "text/csv",
+				State:         "complete",
+				ReceivedBytes: 14,
+			})
+		}()
+	}
+	be.mu.Unlock()
+
+	// 1. edzet_browser_act(click) surfaces the completed blob: CSV download in res.Downloads!
+	var actOut browser.ActionResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_act", `{"tabId":"`+opened.ID+`","action":"click","ref":"aria-ref=t1-1-1"}`)), &actOut); err != nil {
+		t.Fatal(err)
+	}
+	if !actOut.OK || len(actOut.Downloads) != 1 {
+		t.Fatalf("expected 1 download in edzet_browser_act result, got %+v", actOut)
+	}
+	dl := actOut.Downloads[0]
+	if dl.Filename != "mib-statement.csv" || dl.VaultPath != ".edzet-assets/mib-statement.csv" || dl.State != "complete" || dl.SizeBytes != 28 {
+		t.Fatalf("unexpected download record from click: %+v", dl)
+	}
+	if _, err := os.Stat(dl.FullPath); err != nil {
+		t.Fatalf("downloaded CSV missing on disk at %q: %v", dl.FullPath, err)
+	}
+
+	// 2. edzet_browser_evaluate also surfaces triggered data: CSV downloads!
+	var evalOut browser.EvalResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_evaluate", `{"tabId":"`+opened.ID+`","expression":"triggerExport()"}`)), &evalOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(evalOut.Downloads) != 1 || evalOut.Downloads[0].VaultPath != ".edzet-assets/download.csv" || evalOut.Downloads[0].State != "complete" {
+		t.Fatalf("expected data: CSV download in edzet_browser_evaluate result, got %+v", evalOut)
+	}
+
+	// 3. edzet_browser_status includes recentDownloads for the project!
+	var statusOut browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(statusOut.RecentDownloads) < 2 {
+		t.Fatalf("expected at least 2 recentDownloads in edzet_browser_status, got %+v", statusOut.RecentDownloads)
+	}
+	if statusOut.RecentDownloads[0].VaultPath != ".edzet-assets/download.csv" || statusOut.RecentDownloads[1].VaultPath != ".edzet-assets/mib-statement.csv" {
+		t.Fatalf("unexpected recentDownloads order/contents: %+v", statusOut.RecentDownloads)
 	}
 }

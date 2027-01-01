@@ -21,6 +21,7 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { exportPlatform } from '../api/exports'
   import { EXPORT_CHANNEL, type ExportBoard, type ExportMessage } from '../canvas/detachedExport'
+  import BrowserDownloadToasts from '../browser/BrowserDownloadToasts.svelte'
   import ExportToast from './ExportToast.svelte'
   import { coreReady } from '../core/capability'
   import { dockDetachedPanelBack, isMacPlatform } from '../core/detachedBridge'
@@ -163,6 +164,7 @@
   onMount(() => {
     let unmounted = false
     const disconnectWorkspace = studio.connect()
+    if (panelId === 'browser') void exportPlatform().then(value => { platform = value }).catch(() => undefined)
     const disconnectAI = panelId === 'chat' ? assistant.connect() : () => {}
     if (panelId === 'chat') void assistant.detect()
     let disconnectPlugins = () => {}
@@ -344,6 +346,9 @@
       <canvas class="panel-chrome" width="768" height="88" hidden aria-hidden="true" use:chromeShader></canvas>
     </div>
 
+    {#if panelId === 'browser'}
+      <div class="export-notice"><BrowserDownloadToasts {platform} /></div>
+    {/if}
     {#if exported}
       {#key exported}
         <div class="export-notice">
@@ -371,7 +376,8 @@
     inset-inline: 12px;
     inset-block-end: 12px;
     display: flex;
-    justify-content: end;
+    flex-direction: column;
+    gap: 8px;
     pointer-events: none;
   }
   .detached-shell {

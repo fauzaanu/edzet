@@ -135,7 +135,7 @@
   import { accentPalette } from '../accent'
   import { ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, PanelRight, Pencil, PictureInPicture2, Plus, Presentation, RefreshCw, Search, Sheet, Table, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
-  import { Events } from '../core/runtime'
+  import { onBrowserAssetSaved } from '../browser/downloads'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { documentFormats } from '../export/formats'
@@ -406,9 +406,7 @@
     })
     let stopBrowser: (() => void) | undefined
     try {
-      stopBrowser = Events.On('browser:changed', event => {
-        if (event?.data?.operation === 'download_completed') assetsRevision++
-      })
+      stopBrowser = onBrowserAssetSaved(() => { assetsRevision++ })
     } catch { /* Event runtime may be unavailable in isolated component tests. */ }
     return () => { stop(); stopBrowser?.() }
   })

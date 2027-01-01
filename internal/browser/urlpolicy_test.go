@@ -331,3 +331,54 @@ func TestValidateFaviconURL(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateNativeDownloadURL(t *testing.T) {
+	t.Parallel()
+	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
+
+	allowed := []struct {
+		url     string
+		pageURL string
+	}{
+		{"https://faisanet.mib.com.mv/statements/export.csv", "https://faisanet.mib.com.mv/statements"},
+		{"http://localhost:3000/export.csv", "http://localhost:3000/"},
+		{"blob:https://faisanet.mib.com.mv/a1b2c3d4-e5f6-7890-abcd-ef1234567890", "https://faisanet.mib.com.mv/statements"},
+		{"blob:http://localhost:3000/1234", "http://localhost:3000/"},
+		{"data:text/csv;charset=utf-8,Date,Amount%0A2026-01-01,100", "https://faisanet.mib.com.mv/statements"},
+		{"data:text/csv;base64,RGF0ZSxBbW91bnQ=", ""},
+		{"data:application/pdf;base64,JVBERi0=", "about:blank"},
+	}
+	for _, tc := range allowed {
+		if _, err := policy.ValidateNativeDownloadURL(tc.url, tc.pageURL); err != nil {
+			t.Fatalf("ValidateNativeDownloadURL(%q, %q) unexpected error: %v", tc.url, tc.pageURL, err)
+		}
+	}
+
+	blocked := []struct {
+		url     string
+		pageURL string
+	}{
+		{"", ""},
+		{"about:blank", ""},
+		{"file:///etc/passwd", "https://example.com"},
+		{"javascript:alert(1)", "https://example.com"},
+		{"chrome://settings", "https://example.com"},
+		{"http://127.0.0.1:49152/mcp", "https://example.com"},
+		{"http://localhost:49152/secret", "https://example.com"},
+		{"blob:http://127.0.0.1:49152/uuid", "https://example.com"},
+		{"blob:http://localhost:49152/uuid", "https://example.com"},
+		{"blob:http://[::1]:49152/uuid", "https://example.com"},
+		{"blob:null", "https://example.com"},
+		{"blob:null/a1b2c3", "https://example.com"},
+		{"blob:file:///etc/passwd", "https://example.com"},
+		{"blob:javascript:alert(1)", "https://example.com"},
+		{"data:text/csv", "https://example.com"},
+		{"data:text/csv,a,b", "http://127.0.0.1:49152/mcp"},
+		{"data:text/csv,a,b", "file:///etc/passwd"},
+	}
+	for _, tc := range blocked {
+		if got, err := policy.ValidateNativeDownloadURL(tc.url, tc.pageURL); err == nil {
+			t.Fatalf("ValidateNativeDownloadURL(%q, %q) unexpectedly succeeded with %q", tc.url, tc.pageURL, got)
+		}
+	}
+}

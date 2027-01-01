@@ -109,7 +109,34 @@ func (w *Workspace) BrowserAssetsDir() (string, error) {
 		return "", err
 	}
 	defer disk.Close()
-	dirPath := filepath.Join(disk.Path, vault.BrowserAssetsDir)
+	return validateBrowserAssetsDir(disk.Path)
+}
+
+// BrowserAssetsDirForProject returns the canonical path to projectID's
+// .edzet-assets/ directory when projectID is the open folder or a visible
+// sidebar folder. When projectID is empty, it falls back to BrowserAssetsDir().
+func (w *Workspace) BrowserAssetsDirForProject(ctx context.Context, projectID string) (string, error) {
+	trimmed := strings.TrimSpace(projectID)
+	if trimmed == "" {
+		return w.BrowserAssetsDir()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	folder, err := w.SidebarFolder(ctx, trimmed)
+	if err != nil {
+		return "", err
+	}
+	disk, err := vault.Open(folder.Path)
+	if err != nil {
+		return "", vaultFailure(err)
+	}
+	defer disk.Close()
+	return validateBrowserAssetsDir(disk.Path)
+}
+
+func validateBrowserAssetsDir(vaultPath string) (string, error) {
+	dirPath := filepath.Join(vaultPath, vault.BrowserAssetsDir)
 	if info, statErr := os.Lstat(dirPath); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return "", invalid("%s must be a real directory inside the vault", vault.BrowserAssetsDir)
@@ -585,18 +612,33 @@ func classifyBinaryAssetKind(ext string) string {
 
 // NotifyMediaAdded emits a workspace:changed media delta so open vault Files
 // and Media views refresh automatically when an asset is saved directly into
-// assets/ (such as by an embedded browser download).
+// .edzet-assets/ or assets/ (such as by an embedded browser download).
 func (w *Workspace) NotifyMediaAdded(vaultPath string) {
+	w.NotifyMediaAddedForProject("", vaultPath)
+}
+
+// NotifyMediaAddedForProject emits a workspace:changed media delta for the
+// specified project (or the active open project when projectID is empty) so
+// sidebar Files/Assets views refresh immediately for the right folder.
+func (w *Workspace) NotifyMediaAddedForProject(projectID, vaultPath string) {
+	if strings.TrimSpace(vaultPath) == "" {
+		return
+	}
 	w.vaultMu.Lock()
-	project := w.activeProject
+	activeProject := w.activeProject
 	opened := w.opened
 	w.vaultMu.Unlock()
-	if opened == "" || strings.TrimSpace(vaultPath) == "" {
-		return
+
+	targetProject := strings.TrimSpace(projectID)
+	if targetProject == "" {
+		if opened == "" {
+			return
+		}
+		targetProject = activeProject
 	}
 	event := change("import_media")
 	event.media = vaultPath
-	event.project(project)
+	event.project(targetProject)
 	w.emit(event)
 }
 

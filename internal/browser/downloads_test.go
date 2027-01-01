@@ -500,13 +500,13 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 
 	// 1. Blocked URLs are rejected.
 	for _, blocked := range []string{"http://localhost:54321/mcp", "file:///etc/passwd", "javascript:alert(1)", "about:blank"} {
-		if p, ok := cfg.OnBeforeDownload(tab.ID, blocked, "evil.pdf"); ok || p != "" {
+		if p, ok := cfg.OnBeforeDownload(BeforeDownloadRequest{TabID: tab.ID, URL: blocked, SuggestedName: "evil.pdf"}); ok || p != "" {
 			t.Fatalf("expected blocked download for %q, got (%q, %v)", blocked, p, ok)
 		}
 	}
 
 	// 2. Traversal suggestedName is sanitized and confined inside vault assets/, with collision-safe reservations.
-	dest1, ok1 := cfg.OnBeforeDownload(tab.ID, "https://example.com/files/doc.pdf", "../../doc.pdf")
+	dest1, ok1 := cfg.OnBeforeDownload(BeforeDownloadRequest{TabID: tab.ID, URL: "https://example.com/files/doc.pdf", SuggestedName: "../../doc.pdf"})
 	if !ok1 || filepath.Base(dest1) != "doc.pdf" {
 		t.Fatalf("unexpected dest1: (%q, %v)", dest1, ok1)
 	}
@@ -519,7 +519,7 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 	}
 
 	// Second concurrent reservation for same filename gets doc-2.pdf.
-	dest2, ok2 := cfg.OnBeforeDownload(tab.ID, "https://example.com/files/doc.pdf", "doc.pdf")
+	dest2, ok2 := cfg.OnBeforeDownload(BeforeDownloadRequest{TabID: tab.ID, URL: "https://example.com/files/doc.pdf", SuggestedName: "doc.pdf"})
 	if !ok2 || filepath.Base(dest2) != "doc-2.pdf" {
 		t.Fatalf("expected collision-safe concurrent dest2 doc-2.pdf, got (%q, %v)", dest2, ok2)
 	}
@@ -528,15 +528,15 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 	if err := os.WriteFile(dest1, []byte("pdf-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg.OnDownloadUpdated(tab.ID, dest2, "canceled", 0)
-	cfg.OnDownloadUpdated(tab.ID, dest1, "complete", 9)
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: tab.ID, FullPath: dest2, State: "canceled"})
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: tab.ID, FullPath: dest1, State: "complete", ReceivedBytes: 9})
 
 	// Re-reserving after dest2 was canceled can reuse doc-2.pdf (since dest2 wasn't written to disk).
-	dest3, ok3 := cfg.OnBeforeDownload(tab.ID, "https://example.com/files/doc.pdf", "doc.pdf")
+	dest3, ok3 := cfg.OnBeforeDownload(BeforeDownloadRequest{TabID: tab.ID, URL: "https://example.com/files/doc.pdf", SuggestedName: "doc.pdf"})
 	if !ok3 || filepath.Base(dest3) != "doc-2.pdf" {
 		t.Fatalf("expected canceled slot doc-2.pdf reusable, got (%q, %v)", dest3, ok3)
 	}
-	cfg.OnDownloadUpdated(tab.ID, dest3, "canceled", 0)
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: tab.ID, FullPath: dest3, State: "canceled"})
 
 	// Verify browser:changed and OnDownloadCompleted fired for dest1.
 	deadline := time.Now().Add(time.Second)
@@ -562,13 +562,13 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 	if len(gotCompleted) != 1 || gotCompleted[0] != "assets/doc.pdf" {
 		t.Fatalf("unexpected OnDownloadCompleted paths: %v", gotCompleted)
 	}
-	if gotEv == nil || gotEv.Filename != "doc.pdf" || gotEv.VaultPath != "assets/doc.pdf" || gotEv.SizeBytes != 9 {
+	if gotEv == nil || gotEv.Filename != "doc.pdf" || gotEv.VaultPath != "assets/doc.pdf" || gotEv.SizeBytes != 9 || gotEv.FullPath != dest1 {
 		t.Fatalf("unexpected download_completed event: %+v", gotEv)
 	}
 
 	// 3. When no vault is open, downloads are safely canceled.
 	currentAssets = ""
-	if p, ok := cfg.OnBeforeDownload(tab.ID, "https://example.com/ok.pdf", "ok.pdf"); ok || p != "" {
+	if p, ok := cfg.OnBeforeDownload(BeforeDownloadRequest{TabID: tab.ID, URL: "https://example.com/ok.pdf", SuggestedName: "ok.pdf"}); ok || p != "" {
 		t.Fatalf("expected download canceled when no vault open, got (%q, %v)", p, ok)
 	}
 }
@@ -644,19 +644,253 @@ func TestDownloadAssetIntoEdzetAssetsDir(t *testing.T) {
 	cfg := be.cfg
 	be.mu.Unlock()
 
-	dest, ok := cfg.OnBeforeDownload(tab.ID, "https://example.com/archive.zip", "archive.zip")
+	dest, ok := cfg.OnBeforeDownload(BeforeDownloadRequest{TabID: tab.ID, URL: "https://example.com/archive.zip", SuggestedName: "archive.zip"})
 	if !ok || filepath.Base(filepath.Dir(dest)) != ".edzet-assets" || filepath.Base(dest) != "archive.zip" {
 		t.Fatalf("unexpected native dest: (%q, %v)", dest, ok)
 	}
 	if err := os.WriteFile(dest, []byte("PK\x03\x04"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg.OnDownloadUpdated(tab.ID, dest, "complete", 4)
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: tab.ID, FullPath: dest, State: "complete", ReceivedBytes: 4})
 
 	mu.Lock()
 	got := append([]string(nil), completedPaths...)
 	mu.Unlock()
 	if len(got) != 1 || got[0] != ".edzet-assets/archive.zip" {
 		t.Fatalf("OnDownloadCompleted = %v, want [.edzet-assets/archive.zip]", got)
+	}
+}
+
+func TestNativeDownloadsAlwaysTargetTabProjectOrCurrentFolderEdzetAssets(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	projARoot := t.TempDir()
+	projBRoot := t.TempDir()
+	projAAssets := filepath.Join(projARoot, ".edzet-assets")
+	projBAssets := filepath.Join(projBRoot, ".edzet-assets")
+
+	// Intentionally do NOT pre-create .edzet-assets/ in either folder so we verify auto-creation!
+	var (
+		mu      sync.Mutex
+		saved   []DownloadRecord
+		events  []ChangedEvent
+	)
+	be := newMockBackend()
+	mgr, err := NewManager(ManagerOptions{
+		ResolveFile: func(_ context.Context, project, doc string) (string, string, error) {
+			if project == "" {
+				project = "proj-b"
+			}
+			if doc == "" {
+				doc = "doc-" + project
+			}
+			return project, doc, nil
+		},
+		AppDataDir: t.TempDir(),
+		Backend:    be,
+		DownloadDirProvider: func() string {
+			return projBAssets
+		},
+		DownloadDirForProjectProvider: func(projectID string) string {
+			switch projectID {
+			case "proj-a":
+				return projAAssets
+			case "proj-b":
+				return projBAssets
+			default:
+				return ""
+			}
+		},
+		OnDownloadSaved: func(rec DownloadRecord) {
+			mu.Lock()
+			saved = append(saved, rec)
+			mu.Unlock()
+		},
+		OnChanged: func(ev ChangedEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	if err := mgr.BlockLoopbackURL("http://127.0.0.1:54321/mcp"); err != nil {
+		t.Fatal(err)
+	}
+
+	tabA, err := mgr.OpenTab(ctx, OpenTabOptions{
+		ProjectID:  "proj-a",
+		DocumentID: "doc-proj-a",
+		URL:        "https://faisanet.mib.com.mv/statements",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	be.mu.Lock()
+	cfg := be.cfg
+	be.mu.Unlock()
+
+	// 1. Tab A blob: CSV export with extensionless UUID suggestedName + MIME type with charset
+	// MUST auto-create proj-a/.edzet-assets/ and preserve .csv extension!
+	beforeSeq := mgr.DownloadSequence()
+	dest1, ok1 := cfg.OnBeforeDownload(BeforeDownloadRequest{
+		TabID:         tabA.ID,
+		URL:           "blob:https://faisanet.mib.com.mv/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+		PageURL:       "https://faisanet.mib.com.mv/statements",
+		SuggestedName: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+		MimeType:      "text/csv; charset=utf-8",
+	})
+	if !ok1 {
+		t.Fatalf("expected blob: CSV download to be allowed")
+	}
+	canonA, err := filepath.EvalSymlinks(projAAssets)
+	if err != nil {
+		t.Fatalf("expected proj-a .edzet-assets to be auto-created: %v", err)
+	}
+	if filepath.Dir(dest1) != canonA {
+		t.Fatalf("download saved to %q, want dir %q (tab project .edzet-assets)", dest1, canonA)
+	}
+	if filepath.Base(dest1) != "a1b2c3d4-e5f6-7890-abcd-ef1234567890.csv" {
+		t.Fatalf("expected .csv extension preserved on blob UUID filename, got %q", filepath.Base(dest1))
+	}
+
+	if err := os.WriteFile(dest1, []byte("Date,Amount\n2026-01-01,500\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{
+		TabID:         tabA.ID,
+		FullPath:      dest1,
+		Filename:      filepath.Base(dest1),
+		MimeType:      "text/csv",
+		State:         "complete",
+		ReceivedBytes: 27,
+	})
+
+	// 2. data: CSV download with empty suggestedName & empty mimeType infers .csv from data: URI
+	dest2, ok2 := cfg.OnBeforeDownload(BeforeDownloadRequest{
+		TabID:   tabA.ID,
+		URL:     "data:text/csv;charset=utf-8,Date,Amount%0A2026-01-02,200",
+		PageURL: "https://faisanet.mib.com.mv/statements",
+	})
+	if !ok2 || filepath.Base(dest2) != "download.csv" || filepath.Dir(dest2) != canonA {
+		t.Fatalf("unexpected data: CSV dest: (%q, %v)", dest2, ok2)
+	}
+	if err := os.WriteFile(dest2, []byte("Date,Amount\n2026-01-02,200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: tabA.ID, FullPath: dest2, State: "complete", ReceivedBytes: 27})
+
+	// 3. Duplicate filename gets -2 suffix
+	dest3, ok3 := cfg.OnBeforeDownload(BeforeDownloadRequest{
+		TabID:         tabA.ID,
+		URL:           "data:text/csv;base64,YSxi",
+		PageURL:       "https://faisanet.mib.com.mv/statements",
+		SuggestedName: "download.csv",
+	})
+	if !ok3 || filepath.Base(dest3) != "download-2.csv" {
+		t.Fatalf("expected duplicate suffix download-2.csv, got (%q, %v)", dest3, ok3)
+	}
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: tabA.ID, FullPath: dest3, State: "canceled"})
+
+	// 4. Unbound tab (no matching project dir) falls back to foreground folder .edzet-assets/
+	destB, okB := cfg.OnBeforeDownload(BeforeDownloadRequest{
+		TabID:         "unbound-tab",
+		URL:           "https://example.com/statement.csv",
+		SuggestedName: "statement.csv",
+		MimeType:      "text/csv",
+	})
+	if !okB {
+		t.Fatalf("expected unbound tab download to fall back to foreground folder .edzet-assets")
+	}
+	canonB, err := filepath.EvalSymlinks(projBAssets)
+	if err != nil {
+		t.Fatalf("expected proj-b .edzet-assets to be auto-created: %v", err)
+	}
+	if filepath.Dir(destB) != canonB || filepath.Base(destB) != "statement.csv" {
+		t.Fatalf("unexpected foreground fallback dest: %q (want dir %q)", destB, canonB)
+	}
+	if err := os.WriteFile(destB, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.OnDownloadUpdated(DownloadUpdateEvent{TabID: "unbound-tab", FullPath: destB, State: "complete", ReceivedBytes: 2})
+
+	// 5. Blocked blob:http://127.0.0.1:54321/... is rejected and emits download_failed!
+	if p, ok := cfg.OnBeforeDownload(BeforeDownloadRequest{
+		TabID:         tabA.ID,
+		URL:           "blob:http://127.0.0.1:54321/secret",
+		SuggestedName: "secret.csv",
+	}); ok || p != "" {
+		t.Fatalf("expected blocked loopback blob download, got (%q, %v)", p, ok)
+	}
+
+	// Verify RecentDownloads, DownloadsSince, OnDownloadSaved, and download_failed event.
+	since := mgr.DownloadsSince(beforeSeq, tabA.ID)
+	if len(since) != 4 {
+		t.Fatalf("expected 4 tracked downloads for tabA, got %d: %+v", len(since), since)
+	}
+	if since[0].State != "complete" || since[0].VaultPath != ".edzet-assets/a1b2c3d4-e5f6-7890-abcd-ef1234567890.csv" || since[0].ProjectID != "proj-a" {
+		t.Fatalf("unexpected first download record: %+v", since[0])
+	}
+	if since[3].State != "blocked" || !strings.Contains(since[3].Error, "blocked by policy") {
+		t.Fatalf("unexpected blocked download record: %+v", since[3])
+	}
+
+	projARecent := mgr.RecentDownloads("", "proj-a")
+	if len(projARecent) != 4 || projARecent[0].State != "blocked" {
+		t.Fatalf("unexpected proj-a recent downloads (newest-first): %+v", projARecent)
+	}
+
+	mu.Lock()
+	gotSaved := append([]DownloadRecord(nil), saved...)
+	var gotFailed bool
+	var gotCompletedFullPath string
+	for _, ev := range events {
+		if ev.Operation == "download_failed" && ev.State == "blocked" && ev.Error != "" {
+			gotFailed = true
+		}
+		if ev.Operation == "download_completed" && ev.FullPath == dest1 {
+			gotCompletedFullPath = ev.FullPath
+		}
+	}
+	mu.Unlock()
+	if len(gotSaved) != 3 {
+		t.Fatalf("expected 3 OnDownloadSaved callbacks, got %d: %+v", len(gotSaved), gotSaved)
+	}
+	if gotCompletedFullPath != dest1 {
+		t.Fatalf("expected download_completed event with FullPath=%q", dest1)
+	}
+	if !gotFailed {
+		t.Fatalf("expected download_failed event for blocked blob loopback URL")
+	}
+
+	// 6. Symlink .edzet-assets is strictly rejected!
+	symlinkVault := t.TempDir()
+	outside := t.TempDir()
+	symlinkAssets := filepath.Join(symlinkVault, ".edzet-assets")
+	if err := os.Symlink(outside, symlinkAssets); err != nil {
+		t.Fatal(err)
+	}
+	symMgr, err := NewManager(ManagerOptions{
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     newMockBackend(),
+		DownloadDirProvider: func() string {
+			return symlinkAssets
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer symMgr.Close()
+	if p, ok := symMgr.handleBeforeDownload(BeforeDownloadRequest{
+		URL:           "https://example.com/a.csv",
+		SuggestedName: "a.csv",
+	}); ok || p != "" {
+		t.Fatalf("expected symlink .edzet-assets to be rejected, got (%q, %v)", p, ok)
 	}
 }

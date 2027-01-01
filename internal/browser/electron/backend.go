@@ -960,19 +960,29 @@ func (b *Backend) handleBeforeDownloadRequest(_ context.Context, params json.Raw
 		TabID         string `json:"tabId"`
 		URL           string `json:"url"`
 		OriginalURL   string `json:"originalUrl,omitempty"`
+		PageURL       string `json:"pageUrl,omitempty"`
 		SuggestedName string `json:"suggestedName,omitempty"`
 		MimeType      string `json:"mimeType,omitempty"`
 	}
 	if err := json.Unmarshal(params, &req); err != nil {
-		return map[string]any{"allow": false}, nil
+		return map[string]any{"allow": false, "state": "interrupted", "error": "invalid browser.beforeDownload payload"}, nil
 	}
 
-	if _, err := b.urlPolicy().ValidateDownloadURL(req.URL); err != nil {
-		return map[string]any{"allow": false}, nil
+	pageURL := strings.TrimSpace(req.PageURL)
+	if pageURL == "" && strings.TrimSpace(req.TabID) != "" {
+		b.mu.RLock()
+		if tab, ok := b.tabs[req.TabID]; ok {
+			pageURL = strings.TrimSpace(tab.state.URL)
+		}
+		b.mu.RUnlock()
+	}
+
+	if _, err := b.urlPolicy().ValidateNativeDownloadURL(req.URL, pageURL); err != nil {
+		return map[string]any{"allow": false, "state": "blocked", "error": err.Error()}, nil
 	}
 	if strings.TrimSpace(req.OriginalURL) != "" && req.OriginalURL != req.URL {
-		if _, err := b.urlPolicy().ValidateDownloadURL(req.OriginalURL); err != nil {
-			return map[string]any{"allow": false}, nil
+		if _, err := b.urlPolicy().ValidateNativeDownloadURL(req.OriginalURL, pageURL); err != nil {
+			return map[string]any{"allow": false, "state": "blocked", "error": err.Error()}, nil
 		}
 	}
 
@@ -980,7 +990,7 @@ func (b *Backend) handleBeforeDownloadRequest(_ context.Context, params json.Raw
 	cb := b.cfg.OnBeforeDownload
 	b.mu.RUnlock()
 	if cb == nil {
-		return map[string]any{"allow": false}, nil
+		return map[string]any{"allow": false, "state": "interrupted", "error": "download handler is not configured"}, nil
 	}
 
 	suggested := strings.TrimSpace(req.SuggestedName)
@@ -988,10 +998,17 @@ func (b *Backend) handleBeforeDownloadRequest(_ context.Context, params json.Raw
 		suggested = browser.SanitizeDownloadFilename(suggested, req.MimeType)
 	}
 
-	destPath, allow := cb(req.TabID, req.URL, suggested)
+	destPath, allow := cb(browser.BeforeDownloadRequest{
+		TabID:         req.TabID,
+		URL:           req.URL,
+		OriginalURL:   req.OriginalURL,
+		PageURL:       pageURL,
+		SuggestedName: suggested,
+		MimeType:      req.MimeType,
+	})
 	cleaned := strings.TrimSpace(destPath)
 	if !allow || cleaned == "" || strings.ContainsRune(cleaned, 0) || !filepath.IsAbs(cleaned) {
-		return map[string]any{"allow": false}, nil
+		return map[string]any{"allow": false, "reported": true}, nil
 	}
 	return map[string]any{
 		"allow":    true,
@@ -1003,8 +1020,11 @@ func (b *Backend) handleDownloadUpdatedNotification(params json.RawMessage) {
 	var req struct {
 		TabID         string `json:"tabId"`
 		FullPath      string `json:"fullPath"`
+		Filename      string `json:"filename,omitempty"`
+		MimeType      string `json:"mimeType,omitempty"`
 		State         string `json:"state"`
 		ReceivedBytes int64  `json:"receivedBytes"`
+		Error         string `json:"error,omitempty"`
 	}
 	if err := json.Unmarshal(params, &req); err != nil {
 		return
@@ -1013,7 +1033,15 @@ func (b *Backend) handleDownloadUpdatedNotification(params json.RawMessage) {
 	cb := b.cfg.OnDownloadUpdated
 	b.mu.RUnlock()
 	if cb != nil {
-		cb(req.TabID, req.FullPath, req.State, req.ReceivedBytes)
+		cb(browser.DownloadUpdateEvent{
+			TabID:         req.TabID,
+			FullPath:      req.FullPath,
+			Filename:      req.Filename,
+			MimeType:      req.MimeType,
+			State:         req.State,
+			ReceivedBytes: req.ReceivedBytes,
+			Error:         req.Error,
+		})
 	}
 }
 

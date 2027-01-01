@@ -299,6 +299,64 @@ func (p *URLPolicy) ValidateDownloadURL(rawURL string) (string, error) {
 	return validated, nil
 }
 
+// ValidateNativeDownloadURL verifies that a native browser download URL (from
+// Electron's will-download) is safe to save into the current folder's
+// .edzet-assets/ directory. In addition to http:// and https:// URLs, it allows:
+//   - blob:http://... and blob:https://... when the embedded inner URL passes
+//     ValidateDownloadURL (strictly blocking blob:null, blob:file://, and
+//     blocked loopback/origin URLs).
+//   - data:... URLs (must contain a comma separator) when pageURL is empty,
+//     about:blank, or a non-blocked http://, https://, or allowed
+//     chrome-extension:// page.
+func (p *URLPolicy) ValidateNativeDownloadURL(downloadURL, pageURL string) (string, error) {
+	trimmed := strings.TrimSpace(downloadURL)
+	if trimmed == "" {
+		return "", NewError(model.ErrValidation, "download URL cannot be empty")
+	}
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", NewError(ErrURLBlocked, "download URL contains control characters")
+	}
+
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", NewError(model.ErrValidation, "invalid download URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	switch scheme {
+	case "http", "https":
+		return p.ValidateDownloadURL(trimmed)
+	case "blob":
+		if strings.ContainsRune(trimmed, '\\') {
+			return "", NewError(ErrURLBlocked, "download URL contains backslashes")
+		}
+		inner := trimmed[len("blob:"):]
+		lowerInner := strings.ToLower(inner)
+		if inner == "" || lowerInner == "null" || strings.HasPrefix(lowerInner, "null/") {
+			return "", NewError(ErrURLBlocked, "blob:null download URL is blocked")
+		}
+		validatedInner, err := p.ValidateDownloadURL(inner)
+		if err != nil {
+			return "", err
+		}
+		return "blob:" + validatedInner, nil
+	case "data":
+		if !strings.Contains(trimmed, ",") {
+			return "", NewError(model.ErrValidation, "data download URL must contain a comma separator")
+		}
+		trimmedPage := strings.TrimSpace(pageURL)
+		if trimmedPage != "" && !strings.EqualFold(trimmedPage, "about:blank") {
+			if _, err := p.ValidateDownloadURL(trimmedPage); err != nil {
+				if _, extErr := ValidateExtensionPageURL(trimmedPage); extErr != nil {
+					return "", err
+				}
+			}
+		}
+		return trimmed, nil
+	default:
+		return "", NewError(ErrURLBlocked, fmt.Sprintf("download URL scheme %q is blocked", scheme))
+	}
+}
+
 // ValidateFaviconURL validates a tab favicon URL before storing it or rendering
 // it inside the trusted desktop UI. Only non-loopback http:// or https:// URLs
 // and safe raster data:image/ URLs (excluding SVG) are permitted.

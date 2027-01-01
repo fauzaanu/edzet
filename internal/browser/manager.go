@@ -34,9 +34,11 @@ type ManagerOptions struct {
 	OnChanged                  func(ChangedEvent)
 	OnFindResult               func(tabID string, result FindResult)
 	OnAnnotation               func(AnnotationEvent)
-	OnDiagnostic               func(tabID string, ev DiagnosticEvent)
-	DownloadDirProvider        func() string
-	OnDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
+	OnDiagnostic                  func(tabID string, ev DiagnosticEvent)
+	DownloadDirProvider           func() string
+	DownloadDirForProjectProvider func(projectID string) string
+	OnDownloadCompleted           func(vaultPath, filename string, sizeBytes int64)
+	OnDownloadSaved               func(record DownloadRecord)
 }
 
 // OpenTabOptions configures opening a new tab through Manager.
@@ -66,11 +68,13 @@ type Manager struct {
 	parentWindowHandleProvider func() uintptr
 	onChanged                  func(ChangedEvent)
 	onFindResult               func(tabID string, result FindResult)
-	onAnnotation               func(AnnotationEvent)
-	downloadDirProvider        func() string
-	onDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
-	pdfExtractor               func(context.Context, []byte) ([]string, error)
-	aiCDPIdleTimeout           time.Duration
+	onAnnotation                  func(AnnotationEvent)
+	downloadDirProvider           func() string
+	downloadDirForProjectProvider func(projectID string) string
+	onDownloadCompleted           func(vaultPath, filename string, sizeBytes int64)
+	onDownloadSaved               func(record DownloadRecord)
+	pdfExtractor                  func(context.Context, []byte) ([]string, error)
+	aiCDPIdleTimeout              time.Duration
 
 	agentOpenMu  sync.Mutex
 	visibilityMu sync.Mutex
@@ -78,6 +82,9 @@ type Manager struct {
 
 	downloadMu        sync.Mutex
 	reservedDownloads map[string]struct{}
+	downloadSeq       uint64
+	recentDownloads   []DownloadRecord
+	downloadNotify    chan struct{}
 
 	mu             sync.RWMutex
 	backend        Backend
@@ -130,11 +137,14 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		onChanged:                  opts.OnChanged,
 		onFindResult:               opts.OnFindResult,
 		onAnnotation:               opts.OnAnnotation,
-		onDiagnostic:               opts.OnDiagnostic,
-		downloadDirProvider:        opts.DownloadDirProvider,
-		onDownloadCompleted:        opts.OnDownloadCompleted,
-		aiCDPIdleTimeout:           aiIdleTimeout,
-		reservedDownloads:          make(map[string]struct{}),
+		onDiagnostic:                  opts.OnDiagnostic,
+		downloadDirProvider:           opts.DownloadDirProvider,
+		downloadDirForProjectProvider: opts.DownloadDirForProjectProvider,
+		onDownloadCompleted:           opts.OnDownloadCompleted,
+		onDownloadSaved:               opts.OnDownloadSaved,
+		aiCDPIdleTimeout:              aiIdleTimeout,
+		reservedDownloads:             make(map[string]struct{}),
+		downloadNotify:                make(chan struct{}),
 		backend:                    opts.Backend,
 		cdp:                        opts.CDP,
 		pluginEnabled:              true,

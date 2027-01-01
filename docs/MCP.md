@@ -50,6 +50,7 @@ Direct in desktop Search Mode while `browser` is enabled (category `browser`). P
 - **Read-only (5):** `edzet_browser_status`, `edzet_browser_engines`, `edzet_browser_diagnostics`, `edzet_browser_list_annotations`, `edzet_browser_snapshot` (works under human control).
 - **Interactive/mutating (11; rejected with `human_control` or `ai_disabled`):** `edzet_browser_open`, `edzet_browser_navigate`, `edzet_browser_act`, `edzet_browser_wait_for`, `edzet_browser_evaluate`, `edzet_browser_resize`, `edzet_browser_set_appearance`, `edzet_browser_dialog`, `edzet_browser_close`, `edzet_browser_download`, `edzet_browser_switch_engine`.
 - **Workspace edits (1; writable runs only):** `edzet_browser_add_annotation`.
+- **Downloads:** All browser downloads (including `blob:` and `data:` exports from allowed origins) always save into the tab's project or active folder `.edzet-assets/` directory. `edzet_browser_act` (`click`/`press`) and `edzet_browser_evaluate` return triggered `downloads` (`filename`, `vaultPath`, `fullPath`, `mimeType`, `sizeBytes`, `state`, `error`), and `edzet_browser_status` surfaces `recentDownloads`.
 
 ### Multi-engine capabilities & switching policy
 

@@ -607,6 +607,7 @@ func runDesktop() error {
 
 	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
 	browserSyncDone := make(chan struct{})
+	var exportServiceRef atomic.Pointer[desktop.ExportService]
 	electronBackend := electron.NewBackend(server.Shell())
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
 		ResolveFile: domain.ResolveBrowserFile,
@@ -644,8 +645,18 @@ func runDesktop() error {
 			}
 			return assetsDir
 		},
-		OnDownloadCompleted: func(vaultPath, _ string, _ int64) {
-			domain.NotifyMediaAdded(vaultPath)
+		DownloadDirForProjectProvider: func(projectID string) string {
+			assetsDir, err := domain.BrowserAssetsDirForProject(context.Background(), projectID)
+			if err != nil {
+				return ""
+			}
+			return assetsDir
+		},
+		OnDownloadSaved: func(rec browser.DownloadRecord) {
+			domain.NotifyMediaAddedForProject(rec.ProjectID, rec.VaultPath)
+			if es := exportServiceRef.Load(); es != nil && rec.FullPath != "" {
+				desktop.RememberExportedFile(es, rec.FullPath)
+			}
 		},
 	}); bmErr != nil {
 		slog.Warn("embedded browser manager is unavailable on this host", "error", bmErr)
@@ -822,6 +833,7 @@ func runDesktop() error {
 	}
 
 	exportService := desktop.NewExportService(coreGate, exports, saveExport)
+	exportServiceRef.Store(exportService)
 	desktop.AttachExportWorkspace(exportService, domain)
 	desktop.AttachExportMailMerge(exportService, chooseDir, openDataFile, func(progress desktop.MailMergeProgress) {
 		server.Events().Emit(desktop.MailMergeProgressEvent, progress)

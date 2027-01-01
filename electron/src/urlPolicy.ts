@@ -164,6 +164,90 @@ export class OriginPolicy {
 
     return this.isBlockedOrigin(trimmed);
   }
+
+  /**
+   * Validates whether a browser download URL may proceed.
+   * - http:/https:: must have a hostname and not target a blocked origin.
+   * - blob:: allowed only when the embedded inner URL uses http:/https: and is
+   *   not blocked. Strictly blocks blob:null, blob:file://, blob:http://<blocked>, etc.
+   * - data:: allowed only when non-empty (includes a comma separator) and pageUrl
+   *   (when present and non-about:blank) is an allowed non-blocked http:/https:
+   *   (or allowed chrome-extension:) page.
+   * - chrome-extension:: allowed only for explicitly allowed installed extensions.
+   * - All other schemes (file:, javascript:, chrome:, about:, ftp:, etc.) are blocked.
+   */
+  isBlockedDownloadRequest(downloadUrl: string, pageUrl?: string): boolean {
+    const trimmed = String(downloadUrl ?? '').trim();
+    if (!trimmed) return true;
+    if (/[\r\n\0]/.test(trimmed)) return true;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return true;
+    }
+
+    const scheme = parsed.protocol.toLowerCase();
+    if (scheme === 'http:' || scheme === 'https:') {
+      if (trimmed.includes('\\')) return true;
+      return !parsed.hostname || this.isBlockedOrigin(trimmed);
+    }
+    if (scheme === 'chrome-extension:') {
+      if (trimmed.includes('\\')) return true;
+      return !this.isAllowedExtensionUrl(trimmed);
+    }
+    if (scheme === 'blob:') {
+      if (trimmed.includes('\\')) return true;
+      const inner = trimmed.slice('blob:'.length);
+      const innerLower = inner.toLowerCase();
+      if (!inner || innerLower === 'null' || innerLower.startsWith('null/')) {
+        return true;
+      }
+      let innerParsed: URL;
+      try {
+        innerParsed = new URL(inner);
+      } catch {
+        return true;
+      }
+      const innerScheme = innerParsed.protocol.toLowerCase();
+      if (innerScheme !== 'http:' && innerScheme !== 'https:') {
+        return true;
+      }
+      if (!innerParsed.hostname) {
+        return true;
+      }
+      return this.isBlockedRequest(inner, true);
+    }
+    if (scheme === 'data:') {
+      if (!trimmed.includes(',')) {
+        return true;
+      }
+      const trimmedPage = String(pageUrl ?? '').trim();
+      if (trimmedPage && trimmedPage.toLowerCase() !== 'about:blank') {
+        if (/[\r\n\0\\]/.test(trimmedPage)) return true;
+        let pageParsed: URL;
+        try {
+          pageParsed = new URL(trimmedPage);
+        } catch {
+          return true;
+        }
+        const pageScheme = pageParsed.protocol.toLowerCase();
+        if (pageScheme === 'chrome-extension:') {
+          return !this.isAllowedExtensionUrl(trimmedPage);
+        }
+        if (pageScheme !== 'http:' && pageScheme !== 'https:') {
+          return true;
+        }
+        if (!pageParsed.hostname || this.isBlockedRequest(trimmedPage, true)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    return true;
+  }
 }
 
 /**

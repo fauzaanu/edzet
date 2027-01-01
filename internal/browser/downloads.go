@@ -28,6 +28,7 @@ import (
 const (
 	maxDownloadRedirects   = 10
 	maxDownloadFilenameLen = 180
+	maxRecentDownloads     = 50
 	cookieFetchTimeout     = 2 * time.Second
 )
 
@@ -58,17 +59,6 @@ func (m *Manager) DownloadAsset(ctx context.Context, req DownloadRequest) (Downl
 		return DownloadResult{}, err
 	}
 
-	assetsDir := m.resolveDownloadAssetsDir(req.AssetsDir)
-	if assetsDir == "" {
-		return DownloadResult{}, NewError(model.ErrUnavailable, "no vault is open; open a vault to download files into assets/")
-	}
-
-	root, _, err := openDownloadAssetsRoot(assetsDir)
-	if err != nil {
-		return DownloadResult{}, err
-	}
-	defer root.Close()
-
 	tabID := strings.TrimSpace(req.TabID)
 	if tabID == "" {
 		tabID = m.ActiveTabID()
@@ -81,6 +71,21 @@ func (m *Manager) DownloadAsset(ctx context.Context, req DownloadRequest) (Downl
 			tabID = ""
 		}
 	}
+
+	assetsDir, tabProjectID := m.resolveDownloadAssetsDirForTab(tabID, req.AssetsDir)
+	if assetsDir == "" {
+		return DownloadResult{}, NewError(model.ErrUnavailable, "no vault is open; open a vault to download files into .edzet-assets/")
+	}
+	projectID := strings.TrimSpace(req.ProjectID)
+	if projectID == "" {
+		projectID = tabProjectID
+	}
+
+	root, canonicalAssetsDir, err := openDownloadAssetsRoot(assetsDir)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+	defer root.Close()
 
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
@@ -240,8 +245,10 @@ func (m *Manager) DownloadAsset(ctx context.Context, req DownloadRequest) (Downl
 	committed = true
 
 	vaultPath := vaultAssetDirPrefix(assetsDir) + "/" + finalName
+	fullPath := filepath.Join(canonicalAssetsDir, finalName)
 	result := DownloadResult{
 		VaultPath: vaultPath,
+		FullPath:  fullPath,
 		Filename:  finalName,
 		MimeType:  mimeType,
 		SizeBytes: totalBytes,
@@ -250,81 +257,498 @@ func (m *Manager) DownloadAsset(ctx context.Context, req DownloadRequest) (Downl
 		Markdown:  formatDownloadMarkdown(finalName, vaultPath, mimeType),
 	}
 
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := m.appendDownloadRecord(DownloadRecord{
+		ID:          uuid.NewString(),
+		TabID:       tabID,
+		ProjectID:   projectID,
+		Filename:    finalName,
+		VaultPath:   vaultPath,
+		FullPath:    fullPath,
+		MimeType:    mimeType,
+		SizeBytes:   totalBytes,
+		State:       "complete",
+		StartedAt:   now,
+		CompletedAt: now,
+	})
+
 	m.emitChanged(ChangedEvent{
 		Operation: "download_completed",
 		TabID:     tabID,
+		ProjectID: projectID,
 		Filename:  finalName,
 		VaultPath: vaultPath,
+		FullPath:  fullPath,
+		MimeType:  mimeType,
 		SizeBytes: totalBytes,
+		State:     "complete",
 	})
+	if m.onDownloadSaved != nil {
+		m.onDownloadSaved(rec)
+	}
 	return result, nil
 }
 
 // handleBeforeDownload is wired to BackendConfig.OnBeforeDownload for native
-// CEF downloads (clicked download links, Content-Disposition: attachment).
-func (m *Manager) handleBeforeDownload(_ string, downloadURL, suggestedName string) (string, bool) {
+// browser downloads (clicked download links, blob:/data: exports,
+// Content-Disposition: attachment). Downloads are ALWAYS confined to the tab's
+// project .edzet-assets/ directory (or the currently open folder's
+// .edzet-assets/ directory when unbound).
+func (m *Manager) handleBeforeDownload(req BeforeDownloadRequest) (string, bool) {
+	tabID := strings.TrimSpace(req.TabID)
+	pageURL := strings.TrimSpace(req.PageURL)
+	projectID := ""
+	if tabID != "" {
+		if tab, err := m.GetTab(tabID); err == nil {
+			projectID = strings.TrimSpace(tab.ProjectID)
+			if pageURL == "" {
+				pageURL = strings.TrimSpace(tab.URL)
+			}
+		}
+	}
+
+	mimeType := strings.TrimSpace(req.MimeType)
+	if mimeType == "" {
+		mimeType = mimeFromDataURL(req.URL)
+	}
+	displayName := strings.TrimSpace(req.SuggestedName)
+
+	recordFailure := func(state, errMsg string) (string, bool) {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		safeErr := RedactSecrets(strings.TrimSpace(errMsg))
+		rec := m.appendDownloadRecord(DownloadRecord{
+			ID:          uuid.NewString(),
+			TabID:       tabID,
+			ProjectID:   projectID,
+			Filename:    displayName,
+			MimeType:    mimeType,
+			State:       state,
+			Error:       safeErr,
+			StartedAt:   now,
+			CompletedAt: now,
+		})
+		m.emitChanged(ChangedEvent{
+			Operation: "download_failed",
+			TabID:     rec.TabID,
+			ProjectID: rec.ProjectID,
+			Filename:  rec.Filename,
+			MimeType:  rec.MimeType,
+			State:     rec.State,
+			Error:     rec.Error,
+		})
+		return "", false
+	}
+
 	if err := m.requirePluginEnabled(); err != nil {
-		return "", false
+		return recordFailure("interrupted", "Browser plugin is disabled")
 	}
-	if _, err := m.policy.ValidateDownloadURL(downloadURL); err != nil {
-		return "", false
+	if _, err := m.policy.ValidateNativeDownloadURL(req.URL, pageURL); err != nil {
+		return recordFailure("blocked", "Download URL blocked by policy: "+err.Error())
 	}
-	assetsDir := m.resolveDownloadAssetsDir("")
+	if orig := strings.TrimSpace(req.OriginalURL); orig != "" && orig != strings.TrimSpace(req.URL) {
+		if _, err := m.policy.ValidateNativeDownloadURL(orig, pageURL); err != nil {
+			return recordFailure("blocked", "Download URL blocked by policy: "+err.Error())
+		}
+	}
+
+	assetsDir, resolvedProjectID := m.resolveDownloadAssetsDirForTab(tabID, "")
+	if resolvedProjectID != "" {
+		projectID = resolvedProjectID
+	}
 	if assetsDir == "" {
-		return "", false
+		return recordFailure("interrupted", "No folder is open; open a folder to save downloads into .edzet-assets/")
 	}
-	destPath, err := m.reserveDownloadDestination(assetsDir, suggestedName, downloadURL, "")
+	destPath, err := m.reserveDownloadDestination(assetsDir, req.SuggestedName, req.URL, mimeType)
 	if err != nil {
-		return "", false
+		return recordFailure("interrupted", err.Error())
 	}
+
+	filename := filepath.Base(destPath)
+	vaultPath := vaultAssetDirPrefix(filepath.Dir(destPath)) + "/" + filename
+	m.appendDownloadRecord(DownloadRecord{
+		ID:        uuid.NewString(),
+		TabID:     tabID,
+		ProjectID: projectID,
+		Filename:  filename,
+		VaultPath: vaultPath,
+		FullPath:  destPath,
+		MimeType:  mimeType,
+		State:     "in_progress",
+		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	})
 	return destPath, true
 }
 
 // handleDownloadUpdated is wired to BackendConfig.OnDownloadUpdated for native
-// CEF downloads. On completion, it releases the path reservation, emits
-// browser:changed, and triggers the optional OnDownloadCompleted callback so
-// workspace Files/Media views refresh automatically.
-func (m *Manager) handleDownloadUpdated(tabID, fullPath, state string, receivedBytes int64) {
-	normalizedState := strings.ToLower(strings.TrimSpace(state))
-	cleanedPath := strings.TrimSpace(fullPath)
-	if cleanedPath != "" && (normalizedState == "complete" || normalizedState == "canceled" || normalizedState == "interrupted") {
+// browser downloads. On completion, it releases the path reservation, updates
+// recent download tracking, emits browser:changed, and triggers OnDownloadSaved
+// / OnDownloadCompleted so workspace Files/Assets views refresh and the file is
+// allowlisted for Open / Reveal. On block/interruption/failure, it records the
+// failure and emits browser:changed with operation "download_failed".
+func (m *Manager) handleDownloadUpdated(ev DownloadUpdateEvent) {
+	normalizedState := normalizeNativeDownloadState(ev.State)
+	cleanedPath := strings.TrimSpace(ev.FullPath)
+	tabID := strings.TrimSpace(ev.TabID)
+	projectID := ""
+	if tabID != "" {
+		if tab, err := m.GetTab(tabID); err == nil {
+			projectID = strings.TrimSpace(tab.ProjectID)
+		}
+	}
+
+	if cleanedPath != "" && normalizedState != "in_progress" {
 		m.releaseReservedDownload(cleanedPath)
 	}
-	if normalizedState != "complete" || cleanedPath == "" {
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if normalizedState == "complete" {
+		if cleanedPath == "" {
+			normalizedState = "interrupted"
+			if strings.TrimSpace(ev.Error) == "" {
+				ev.Error = "Download completed without a destination path"
+			}
+		} else {
+			filename := filepath.Base(cleanedPath)
+			if filename == "" || filename == "." || filename == string(filepath.Separator) {
+				return
+			}
+			sizeBytes := ev.ReceivedBytes
+			if sizeBytes <= 0 {
+				if info, err := os.Stat(cleanedPath); err == nil {
+					sizeBytes = info.Size()
+				}
+			}
+			vaultPath := vaultAssetDirPrefix(filepath.Dir(cleanedPath)) + "/" + filename
+			mimeType := strings.TrimSpace(ev.MimeType)
+			if mimeType == "" {
+				mimeType = mimeFromExtension(filepath.Ext(filename))
+			}
+
+			rec := m.updateOrAppendDownloadRecord(cleanedPath, tabID, func(r *DownloadRecord) {
+				if r.TabID == "" {
+					r.TabID = tabID
+				}
+				if r.ProjectID == "" {
+					r.ProjectID = projectID
+				}
+				r.Filename = filename
+				r.VaultPath = vaultPath
+				r.FullPath = cleanedPath
+				if mimeType != "" {
+					r.MimeType = mimeType
+				}
+				r.SizeBytes = sizeBytes
+				r.State = "complete"
+				r.Error = ""
+				r.CompletedAt = now
+			})
+
+			m.emitChanged(ChangedEvent{
+				Operation: "download_completed",
+				TabID:     rec.TabID,
+				ProjectID: rec.ProjectID,
+				Filename:  rec.Filename,
+				VaultPath: rec.VaultPath,
+				FullPath:  rec.FullPath,
+				MimeType:  rec.MimeType,
+				SizeBytes: rec.SizeBytes,
+				State:     "complete",
+			})
+			if m.onDownloadSaved != nil {
+				m.onDownloadSaved(rec)
+			}
+			if m.onDownloadCompleted != nil {
+				m.onDownloadCompleted(rec.VaultPath, rec.Filename, rec.SizeBytes)
+			}
+			return
+		}
+	}
+
+	if normalizedState == "in_progress" {
 		return
 	}
 
-	filename := filepath.Base(cleanedPath)
-	if filename == "" || filename == "." || filename == string(filepath.Separator) {
-		return
-	}
-	sizeBytes := receivedBytes
-	if sizeBytes <= 0 {
-		if info, err := os.Stat(cleanedPath); err == nil {
-			sizeBytes = info.Size()
+	errMsg := RedactSecrets(strings.TrimSpace(ev.Error))
+	if errMsg == "" {
+		switch normalizedState {
+		case "blocked":
+			errMsg = "Download URL blocked by policy"
+		case "canceled":
+			errMsg = "Download cancelled"
+		default:
+			errMsg = "Download interrupted"
 		}
 	}
-	vaultPath := vaultAssetDirPrefix(filepath.Dir(cleanedPath)) + "/" + filename
-	m.emitChanged(ChangedEvent{
-		Operation: "download_completed",
-		TabID:     tabID,
-		Filename:  filename,
-		VaultPath: vaultPath,
-		SizeBytes: sizeBytes,
+	filename := strings.TrimSpace(ev.Filename)
+	if filename == "" && cleanedPath != "" {
+		filename = filepath.Base(cleanedPath)
+	}
+	mimeType := strings.TrimSpace(ev.MimeType)
+
+	rec := m.updateOrAppendDownloadRecord(cleanedPath, tabID, func(r *DownloadRecord) {
+		if r.TabID == "" {
+			r.TabID = tabID
+		}
+		if r.ProjectID == "" {
+			r.ProjectID = projectID
+		}
+		if filename != "" && filename != "." && filename != string(filepath.Separator) {
+			r.Filename = filename
+		}
+		if mimeType != "" {
+			r.MimeType = mimeType
+		}
+		r.State = normalizedState
+		r.Error = errMsg
+		r.CompletedAt = now
 	})
-	if m.onDownloadCompleted != nil {
-		m.onDownloadCompleted(vaultPath, filename, sizeBytes)
+
+	if normalizedState == "blocked" || normalizedState == "interrupted" || normalizedState == "failed" || (normalizedState == "canceled" && strings.TrimSpace(ev.Error) != "") {
+		m.emitChanged(ChangedEvent{
+			Operation: "download_failed",
+			TabID:     rec.TabID,
+			ProjectID: rec.ProjectID,
+			Filename:  rec.Filename,
+			MimeType:  rec.MimeType,
+			State:     rec.State,
+			Error:     rec.Error,
+		})
 	}
 }
 
+func normalizeNativeDownloadState(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "complete", "completed":
+		return "complete"
+	case "canceled", "cancelled":
+		return "canceled"
+	case "blocked":
+		return "blocked"
+	case "failed":
+		return "failed"
+	case "in_progress", "progressing":
+		return "in_progress"
+	default:
+		return "interrupted"
+	}
+}
+
+// DownloadSequence returns a monotonically increasing sequence number bumped
+// whenever any download starts, updates, completes, or fails.
+func (m *Manager) DownloadSequence() uint64 {
+	m.downloadMu.Lock()
+	defer m.downloadMu.Unlock()
+	return m.downloadSeq
+}
+
+// RecentDownloads returns a newest-first snapshot of recent downloads,
+// optionally filtered by tabID and/or projectID.
+func (m *Manager) RecentDownloads(tabID, projectID string) []DownloadRecord {
+	tabFilter := strings.TrimSpace(tabID)
+	projFilter := strings.TrimSpace(projectID)
+
+	m.downloadMu.Lock()
+	defer m.downloadMu.Unlock()
+	if len(m.recentDownloads) == 0 {
+		return nil
+	}
+	out := make([]DownloadRecord, 0, len(m.recentDownloads))
+	for i := len(m.recentDownloads) - 1; i >= 0; i-- {
+		rec := m.recentDownloads[i]
+		if tabFilter != "" && rec.TabID != tabFilter {
+			continue
+		}
+		if projFilter != "" && rec.ProjectID != projFilter {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// DownloadsSince returns downloads created or updated after seq (chronological
+// order), optionally filtered by tabID.
+func (m *Manager) DownloadsSince(seq uint64, tabID string) []DownloadRecord {
+	tabFilter := strings.TrimSpace(tabID)
+
+	m.downloadMu.Lock()
+	defer m.downloadMu.Unlock()
+	var out []DownloadRecord
+	for _, rec := range m.recentDownloads {
+		if rec.seq <= seq {
+			continue
+		}
+		if tabFilter != "" && rec.TabID != tabFilter {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// WaitForDownloadsSince checks for downloads triggered after seq on tabID.
+// If none have appeared yet and initialSettle > 0, it waits up to initialSettle
+// for a download event. Once at least one download is observed, if any record
+// is still in_progress it waits up to completionWait for completion.
+func (m *Manager) WaitForDownloadsSince(ctx context.Context, seq uint64, tabID string, initialSettle, completionWait time.Duration) []DownloadRecord {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	records, notifyCh := m.downloadsSinceWithNotify(seq, tabID)
+	if len(records) == 0 && initialSettle > 0 {
+		timer := time.NewTimer(initialSettle)
+		defer timer.Stop()
+		for len(records) == 0 {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-timer.C:
+				return m.DownloadsSince(seq, tabID)
+			case <-notifyCh:
+				records, notifyCh = m.downloadsSinceWithNotify(seq, tabID)
+			}
+		}
+	}
+	if len(records) == 0 {
+		return nil
+	}
+
+	if completionWait > 0 && hasInProgressDownload(records) {
+		timer := time.NewTimer(completionWait)
+		defer timer.Stop()
+		for hasInProgressDownload(records) {
+			select {
+			case <-ctx.Done():
+				return m.DownloadsSince(seq, tabID)
+			case <-timer.C:
+				return m.DownloadsSince(seq, tabID)
+			case <-notifyCh:
+				records, notifyCh = m.downloadsSinceWithNotify(seq, tabID)
+			}
+		}
+	}
+	return records
+}
+
+func hasInProgressDownload(records []DownloadRecord) bool {
+	for _, rec := range records {
+		if rec.State == "in_progress" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) downloadsSinceWithNotify(seq uint64, tabID string) ([]DownloadRecord, <-chan struct{}) {
+	tabFilter := strings.TrimSpace(tabID)
+	m.downloadMu.Lock()
+	defer m.downloadMu.Unlock()
+	if m.downloadNotify == nil {
+		m.downloadNotify = make(chan struct{})
+	}
+	var out []DownloadRecord
+	for _, rec := range m.recentDownloads {
+		if rec.seq <= seq {
+			continue
+		}
+		if tabFilter != "" && rec.TabID != tabFilter {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out, m.downloadNotify
+}
+
+func (m *Manager) appendDownloadRecord(rec DownloadRecord) DownloadRecord {
+	m.downloadMu.Lock()
+	defer m.downloadMu.Unlock()
+	m.downloadSeq++
+	rec.seq = m.downloadSeq
+	if rec.ID == "" {
+		rec.ID = uuid.NewString()
+	}
+	if rec.StartedAt == "" {
+		rec.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	m.recentDownloads = append(m.recentDownloads, rec)
+	if len(m.recentDownloads) > maxRecentDownloads {
+		m.recentDownloads = append([]DownloadRecord(nil), m.recentDownloads[len(m.recentDownloads)-maxRecentDownloads:]...)
+	}
+	m.broadcastDownloadNotifyLocked()
+	return rec
+}
+
+func (m *Manager) updateOrAppendDownloadRecord(fullPath, tabID string, mutate func(*DownloadRecord)) DownloadRecord {
+	m.downloadMu.Lock()
+	defer m.downloadMu.Unlock()
+	m.downloadSeq++
+
+	if fullPath != "" {
+		for i := len(m.recentDownloads) - 1; i >= 0; i-- {
+			if m.recentDownloads[i].FullPath == fullPath && m.recentDownloads[i].State == "in_progress" {
+				mutate(&m.recentDownloads[i])
+				m.recentDownloads[i].seq = m.downloadSeq
+				rec := m.recentDownloads[i]
+				m.broadcastDownloadNotifyLocked()
+				return rec
+			}
+		}
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := DownloadRecord{
+		ID:        uuid.NewString(),
+		TabID:     tabID,
+		FullPath:  fullPath,
+		StartedAt: now,
+		seq:       m.downloadSeq,
+	}
+	mutate(&rec)
+	m.recentDownloads = append(m.recentDownloads, rec)
+	if len(m.recentDownloads) > maxRecentDownloads {
+		m.recentDownloads = append([]DownloadRecord(nil), m.recentDownloads[len(m.recentDownloads)-maxRecentDownloads:]...)
+	}
+	m.broadcastDownloadNotifyLocked()
+	return rec
+}
+
+func (m *Manager) broadcastDownloadNotifyLocked() {
+	if m.downloadNotify != nil {
+		close(m.downloadNotify)
+	}
+	m.downloadNotify = make(chan struct{})
+}
+
 func (m *Manager) resolveDownloadAssetsDir(explicit string) string {
+	dir, _ := m.resolveDownloadAssetsDirForTab("", explicit)
+	return dir
+}
+
+// resolveDownloadAssetsDirForTab resolves the target .edzet-assets/ directory
+// in strict priority order:
+//  1. explicit caller-provided path (if non-empty)
+//  2. downloading tab's bound project folder .edzet-assets/ (via DownloadDirForProjectProvider)
+//  3. currently open foreground folder's .edzet-assets/ (via DownloadDirProvider)
+func (m *Manager) resolveDownloadAssetsDirForTab(tabID, explicit string) (string, string) {
+	projectID := ""
+	if trimmedTabID := strings.TrimSpace(tabID); trimmedTabID != "" {
+		if tab, err := m.GetTab(trimmedTabID); err == nil {
+			projectID = strings.TrimSpace(tab.ProjectID)
+		}
+	}
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		return trimmed
+		return trimmed, projectID
+	}
+	if projectID != "" && m.downloadDirForProjectProvider != nil {
+		if dir := strings.TrimSpace(m.downloadDirForProjectProvider(projectID)); dir != "" {
+			return dir, projectID
+		}
 	}
 	if m.downloadDirProvider != nil {
-		return strings.TrimSpace(m.downloadDirProvider())
+		return strings.TrimSpace(m.downloadDirProvider()), projectID
 	}
-	return ""
+	return "", projectID
 }
 
 func (m *Manager) reserveDownloadDestination(assetsDir, suggestedName, downloadURL, mimeType string) (string, error) {
@@ -715,6 +1139,11 @@ var mimeToExtension = map[string]string{
 	"image/x-icon":    ".ico",
 	"application/pdf": ".pdf",
 	"text/csv":        ".csv",
+	"application/csv": ".csv",
+	"text/comma-separated-values": ".csv",
+	"application/vnd.ms-excel":    ".xls",
+	"application/xml":             ".xml",
+	"text/xml":                    ".xml",
 	"application/json": ".json",
 	"text/plain":      ".txt",
 	"text/html":       ".html",
@@ -764,7 +1193,16 @@ var extensionToMIME = map[string]string{
 }
 
 func extensionForMIME(mimeType string) string {
-	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	trimmed := strings.TrimSpace(mimeType)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if mediaType, _, err := mime.ParseMediaType(trimmed); err == nil && strings.TrimSpace(mediaType) != "" {
+		lower = strings.ToLower(strings.TrimSpace(mediaType))
+	} else if idx := strings.IndexByte(lower, ';'); idx >= 0 {
+		lower = strings.TrimSpace(lower[:idx])
+	}
 	if ext, ok := mimeToExtension[lower]; ok {
 		return ext
 	}
@@ -780,6 +1218,35 @@ func extensionForMIME(mimeType string) string {
 		}
 	}
 	return ""
+}
+
+func mimeFromDataURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "data:") {
+		return ""
+	}
+	comma := strings.IndexByte(trimmed, ',')
+	if comma <= 5 {
+		return ""
+	}
+	meta := strings.TrimSpace(trimmed[5:comma])
+	if meta == "" {
+		return ""
+	}
+	// Strip trailing ";base64" token if present.
+	if idx := strings.LastIndex(strings.ToLower(meta), ";base64"); idx >= 0 && idx+len(";base64") == len(meta) {
+		meta = strings.TrimSpace(meta[:idx])
+	}
+	if meta == "" {
+		return ""
+	}
+	if mediaType, _, err := mime.ParseMediaType(meta); err == nil && strings.TrimSpace(mediaType) != "" {
+		return strings.ToLower(strings.TrimSpace(mediaType))
+	}
+	if idx := strings.IndexByte(meta, ';'); idx >= 0 {
+		meta = strings.TrimSpace(meta[:idx])
+	}
+	return strings.ToLower(meta)
 }
 
 func mimeFromExtension(ext string) string {

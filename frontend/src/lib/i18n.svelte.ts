@@ -36,6 +36,7 @@ const messages = {
   snapshotSaved: "Snapshot saved",
   revisionRestored: "Version restored",
   exportSaved: "Saved {filename}",
+  downloadSaved: "Downloaded {filename}",
   openExport: "Open",
   showInFinder: "Show in Finder",
   showInExplorer: "Show in File Explorer",

@@ -204,6 +204,32 @@ func (s *ExportService) remember(result model.ExportResult, err error) (model.Ex
 	return result, err
 }
 
+// RememberExportedFile registers an existing regular file written during this
+// session (such as a browser download saved into .edzet-assets/) so the UI can
+// invoke OpenExportedFile and RevealExportedFile on it safely. Kept as a
+// package function (not a method on ExportService) so it is never exposed over
+// frontend RPC.
+func RememberExportedFile(s *ExportService, path string) {
+	if s == nil {
+		return
+	}
+	cleaned := strings.TrimSpace(path)
+	if cleaned == "" || !filepath.IsAbs(cleaned) {
+		return
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	s.mu.Lock()
+	s.exported[resolved] = struct{}{}
+	s.mu.Unlock()
+}
+
 func (s *ExportService) Platform(ctx context.Context) string {
 	if err := s.check(ctx); err != nil {
 		return ""

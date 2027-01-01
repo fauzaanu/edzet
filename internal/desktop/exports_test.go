@@ -448,3 +448,43 @@ func TestExportServicePrintDocumentDelegatesToPrinter(t *testing.T) {
 		t.Fatalf("locked PrintDocument = (%v, %v), want error", ok, err)
 	}
 }
+
+func TestRememberExportedFileForBrowserDownloads(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	workspace := app.NewWorkspace(db, nil)
+	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), nil)
+
+	assetsDir := filepath.Join(dir, ".edzet-assets")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	csvPath := filepath.Join(assetsDir, "statement.csv")
+	if err := os.WriteFile(csvPath, []byte("Date,Amount\n2026-01-01,100\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before remembering, Open/Reveal reject the path.
+	assertExportActionsRejected(t, service, csvPath)
+
+	// RememberExportedFile allowlists regular files while ignoring directories and relative paths.
+	RememberExportedFile(service, assetsDir)
+	RememberExportedFile(service, "relative.csv")
+	RememberExportedFile(service, csvPath)
+
+	if err := service.checkExportedFile(csvPath); err != nil {
+		t.Fatalf("expected remembered download path to pass checkExportedFile, got %v", err)
+	}
+	if err := service.checkExportedFile(assetsDir); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected directory rejected, got %v", err)
+	}
+}

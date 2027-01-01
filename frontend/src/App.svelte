@@ -62,6 +62,7 @@
   import PluginWorkspacePage from './lib/components/PluginWorkspacePage.svelte'
   import DesignRenderRequests from './lib/design/DesignRenderRequests.svelte'
   import AppearanceRequests from './lib/appearance/AppearanceRequests.svelte'
+  import BrowserDownloadToasts from './lib/browser/BrowserDownloadToasts.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
   import { voice } from './lib/voice/voiceController.svelte'
@@ -3635,6 +3636,7 @@
                 <div class="canvas-notices-anchor">
                   <div class="canvas-notices">
                     <PluginToasts />
+                    <BrowserDownloadToasts {platform} enabled={!layout.isDetached('browser')} />
                     {#if exported && exportToast.component}
                       {#key exported}
                         <exportToast.component file={exported} {platform} onclose={() => { exported = null }} />

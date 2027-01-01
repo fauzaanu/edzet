@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
@@ -77,12 +78,13 @@ type browserStatusInput struct {
 }
 
 type browserStatusResult struct {
-	Files          []browserFileInfo           `json:"files,omitempty"`
-	Engine         browser.EngineStatus        `json:"engine"`
-	Tabs           []browser.TabState          `json:"tabs"`
-	ActiveTabID    string                      `json:"activeTabId,omitempty"`
-	AllowAIAccess  bool                        `json:"allowAIAccess"`
-	ExtensionPopup *browser.ExtensionPopupInfo `json:"extensionPopup,omitempty"`
+	Files           []browserFileInfo           `json:"files,omitempty"`
+	Engine          browser.EngineStatus        `json:"engine"`
+	Tabs            []browser.TabState          `json:"tabs"`
+	ActiveTabID     string                      `json:"activeTabId,omitempty"`
+	AllowAIAccess   bool                        `json:"allowAIAccess"`
+	ExtensionPopup  *browser.ExtensionPopupInfo `json:"extensionPopup,omitempty"`
+	RecentDownloads []browser.DownloadRecord    `json:"recentDownloads,omitempty"`
 }
 
 type browserDiagnosticsInput struct {
@@ -456,13 +458,18 @@ func registerBrowserTools(cat *toolCatalog) {
 			pCopy := popup
 			extPopup = &pCopy
 		}
+		recentDownloads := mgr.RecentDownloads("", project)
+		if len(recentDownloads) > 10 {
+			recentDownloads = recentDownloads[:10]
+		}
 		return browserStatusResult{
-			Engine:         mgr.EngineStatus(),
-			Tabs:           tabs,
-			Files:          files,
-			ActiveTabID:    activeID,
-			AllowAIAccess:  true,
-			ExtensionPopup: extPopup,
+			Engine:          mgr.EngineStatus(),
+			Tabs:            tabs,
+			Files:           files,
+			ActiveTabID:     activeID,
+			AllowAIAccess:   true,
+			ExtensionPopup:  extPopup,
+			RecentDownloads: recentDownloads,
 		}, nil
 	})
 
@@ -596,12 +603,13 @@ func registerBrowserTools(cat *toolCatalog) {
 		return mgr.AgentNavigate(ctx, tabID, in.URL)
 	})
 
-	tool(cat, category, "browser_act", "Perform an interactive action (click, fill, type, hover, select, drag, press, scroll) on a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed) using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
+	tool(cat, category, "browser_act", "Perform an interactive action (click, fill, type, hover, select, drag, press, scroll) on a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed) using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates. When a click or keypress triggers a browser download into .edzet-assets/, the returned downloads array reports the saved filename, vaultPath, sizeBytes, and state.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
 		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return browser.ActionResult{}, err
 		}
-		return mgr.AgentAct(ctx, tabID, browser.ActionRequest{
+		beforeSeq := mgr.DownloadSequence()
+		res, err := mgr.AgentAct(ctx, tabID, browser.ActionRequest{
 			Action:     in.Action,
 			Ref:        in.Ref,
 			Selector:   in.Selector,
@@ -623,6 +631,18 @@ func registerBrowserTools(cat *toolCatalog) {
 			Epoch:      in.Epoch,
 			TimeoutMs:  in.TimeoutMs,
 		})
+		if err != nil {
+			return browser.ActionResult{}, err
+		}
+		var initialSettle time.Duration
+		switch strings.ToLower(strings.TrimSpace(in.Action)) {
+		case "click", "press":
+			initialSettle = 150 * time.Millisecond
+		}
+		if dls := mgr.WaitForDownloadsSince(ctx, beforeSeq, tabID, initialSettle, 1200*time.Millisecond); len(dls) > 0 {
+			res.Downloads = dls
+		}
+		return res, nil
 	})
 
 	tool(cat, category, "browser_wait_for", "Wait for a selector, aria-ref, visible text substring, or URL pattern on a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed) until matched or timeout expires.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserWaitForInput) (operationResult, error) {
@@ -641,7 +661,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
-	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed; return value serialized as JSON, capped at 64 KB).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
+	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (or an open AI-authorized Chrome extension popup when its tabId is passed; return value serialized as JSON, capped at 64 KB). When evaluation triggers a browser download into .edzet-assets/, the returned downloads array reports the saved file.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
 		tabID, err := resolveBrowserTabID(ctx, mgr, pickBrowserTabID(in.TabID, in.TabIDSnake))
 		if err != nil {
 			return browser.EvalResult{}, err
@@ -650,12 +670,22 @@ func registerBrowserTools(cat *toolCatalog) {
 		if in.ReturnByValue != nil {
 			returnByValue = *in.ReturnByValue
 		}
-		return mgr.AgentEvaluate(ctx, tabID, browser.EvalRequest{
+		beforeSeq := mgr.DownloadSequence()
+		res, err := mgr.AgentEvaluate(ctx, tabID, browser.EvalRequest{
 			Expression:    in.Expression,
 			AwaitPromise:  in.AwaitPromise,
 			ReturnByValue: returnByValue,
 			TimeoutMs:     in.TimeoutMs,
 		})
+		if err != nil {
+			return browser.EvalResult{}, err
+		}
+		if res.Exception == "" {
+			if dls := mgr.WaitForDownloadsSince(ctx, beforeSeq, tabID, 150*time.Millisecond, 1200*time.Millisecond); len(dls) > 0 {
+				res.Downloads = dls
+			}
+		}
+		return res, nil
 	})
 
 	tool(cat, category, "browser_resize", "Resize or apply a responsive device viewport preset on a browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserResizeInput) (browser.TabState, error) {
@@ -739,7 +769,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if w == nil {
 			return browser.DownloadResult{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
 		}
-		_, folderPath, _, err := browserProjectFolder(ctx, w)
+		projectID, folderPath, _, err := browserProjectFolder(ctx, w)
 		if err != nil {
 			return browser.DownloadResult{}, err
 		}
@@ -759,13 +789,14 @@ func registerBrowserTools(cat *toolCatalog) {
 		res, err := mgr.AgentDownloadAsset(ctx, browser.DownloadRequest{
 			URL:       in.URL,
 			TabID:     tabID,
+			ProjectID: projectID,
 			Filename:  in.Filename,
 			AssetsDir: assetsDir,
 		})
 		if err != nil {
 			return browser.DownloadResult{}, err
 		}
-		w.NotifyMediaAdded(res.VaultPath)
+		w.NotifyMediaAddedForProject(projectID, res.VaultPath)
 		return res, nil
 	})
 

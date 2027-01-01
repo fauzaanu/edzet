@@ -51,6 +51,29 @@ type PopupRequest struct {
 	PreserveOpener bool
 }
 
+// BeforeDownloadRequest carries metadata from the native browser engine when a
+// download is about to start.
+type BeforeDownloadRequest struct {
+	TabID         string
+	URL           string
+	OriginalURL   string
+	PageURL       string
+	SuggestedName string
+	MimeType      string
+}
+
+// DownloadUpdateEvent carries completion, cancellation, block, or failure
+// updates from the native browser engine.
+type DownloadUpdateEvent struct {
+	TabID         string
+	FullPath      string
+	Filename      string
+	MimeType      string
+	State         string
+	ReceivedBytes int64
+	Error         string
+}
+
 // BackendConfig supplies runtime paths, policy, and callbacks to Backend.Init.
 type BackendConfig struct {
 	EngineID                   EngineID
@@ -62,8 +85,8 @@ type BackendConfig struct {
 	OnTabEvent                 func(TabEvent)
 	OnPopupRequested           func(PopupRequest)
 	OnContextMenuAddNote       func(tabID string, x, y int)
-	OnBeforeDownload           func(tabID, downloadURL, suggestedName string) (destPath string, allow bool)
-	OnDownloadUpdated          func(tabID, fullPath, state string, receivedBytes int64)
+	OnBeforeDownload           func(req BeforeDownloadRequest) (destPath string, allow bool)
+	OnDownloadUpdated          func(ev DownloadUpdateEvent)
 	OnDiagnostic               func(tabID, instanceToken string, ev DiagnosticEvent)
 }
 

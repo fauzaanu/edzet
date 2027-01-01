@@ -642,3 +642,62 @@ func TestReadVaultAssetConfinementFormatsAndPaging(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserAssetsDirForProjectAndNotifyMediaAdded(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	var events []WorkspaceChangedEvent
+	w := NewWorkspace(db, EventPublisher(func(ev WorkspaceChangedEvent) {
+		events = append(events, ev)
+	}))
+
+	folderA, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderB, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Folder B is foreground, Folder A is a sidebar folder card.
+	dirA, err := w.BrowserAssetsDirForProject(ctx, folderA.Workspace.ID)
+	if err != nil {
+		t.Fatalf("BrowserAssetsDirForProject(A): %v", err)
+	}
+	if dirA != filepath.Join(folderA.Path, vault.BrowserAssetsDir) {
+		t.Fatalf("BrowserAssetsDirForProject(A) = %q, want %q", dirA, filepath.Join(folderA.Path, vault.BrowserAssetsDir))
+	}
+
+	// Empty projectID falls back to foreground folder B.
+	dirFallback, err := w.BrowserAssetsDirForProject(ctx, "")
+	if err != nil {
+		t.Fatalf("BrowserAssetsDirForProject(empty): %v", err)
+	}
+	if dirFallback != filepath.Join(folderB.Path, vault.BrowserAssetsDir) {
+		t.Fatalf("BrowserAssetsDirForProject(empty) = %q, want %q", dirFallback, filepath.Join(folderB.Path, vault.BrowserAssetsDir))
+	}
+
+	// Symlink .edzet-assets inside Folder A is rejected.
+	if err := os.Symlink(t.TempDir(), filepath.Join(folderA.Path, vault.BrowserAssetsDir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.BrowserAssetsDirForProject(ctx, folderA.Workspace.ID); err == nil {
+		t.Fatalf("expected symlink .edzet-assets to be rejected")
+	}
+
+	// NotifyMediaAddedForProject emits an import_media event tagged with the target project.
+	w.NotifyMediaAddedForProject(folderA.Workspace.ID, ".edzet-assets/statement.csv")
+	if len(events) == 0 {
+		t.Fatalf("expected workspace change event")
+	}
+	last := events[len(events)-1]
+	if last.Operation != "import_media" || len(last.ProjectIDs) != 1 || last.ProjectIDs[0] != folderA.Workspace.ID || len(last.Changes) != 1 || last.Changes[0].ID != ".edzet-assets/statement.csv" {
+		t.Fatalf("unexpected NotifyMediaAddedForProject event: %+v", last)
+	}
+}

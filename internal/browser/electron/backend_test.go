@@ -274,11 +274,11 @@ func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
 		OnPopupRequested: func(req browser.PopupRequest) {
 			popupCh <- req
 		},
-		OnBeforeDownload: func(tabID, downloadURL, suggestedName string) (string, bool) {
-			return filepath.Join(assetsDir, suggestedName), true
+		OnBeforeDownload: func(req browser.BeforeDownloadRequest) (string, bool) {
+			return filepath.Join(assetsDir, req.SuggestedName), true
 		},
-		OnDownloadUpdated: func(tabID, fullPath, state string, receivedBytes int64) {
-			downloadUpdCh <- state + ":" + fullPath
+		OnDownloadUpdated: func(ev browser.DownloadUpdateEvent) {
+			downloadUpdCh <- ev.State + ":" + ev.FullPath
 		},
 		OnContextMenuAddNote: func(tabID string, x, y int) {
 			addNoteCh <- [2]int{x, y}
@@ -1005,5 +1005,141 @@ func TestBackendExtensionPopupCDPAndClose(t *testing.T) {
 	afterInfo, err := backend.GetAIExtensionPopup(ctx)
 	if err != nil || afterInfo.Open {
 		t.Fatalf("expected popup closed after CloseTab, got (%+v, %v)", afterInfo, err)
+	}
+}
+
+func TestElectronBackendNativeBlobAndDataDownloads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	shell := newMockElectronShell(t)
+
+	shell.onCall("browser.init", func(json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.shutdown", func(json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.openTab", func(json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"url": "https://faisanet.mib.com.mv/statements", "status": "loaded"}, nil
+	})
+
+	assetsDir := filepath.Join(t.TempDir(), ".edzet-assets")
+	policy := browser.NewURLPolicy("http://127.0.0.1:41234")
+
+	var (
+		mu       sync.Mutex
+		gotReqs  []browser.BeforeDownloadRequest
+		gotUpds  []browser.DownloadUpdateEvent
+		updReady = make(chan struct{}, 4)
+	)
+
+	be := electron.NewBackend(shell.bridge)
+	if err := be.Init(ctx, browser.BackendConfig{
+		EngineID:     browser.EngineChromium,
+		ProfilesRoot: t.TempDir(),
+		URLPolicy:    policy,
+		OnBeforeDownload: func(req browser.BeforeDownloadRequest) (string, bool) {
+			mu.Lock()
+			gotReqs = append(gotReqs, req)
+			mu.Unlock()
+			name := browser.SanitizeDownloadFilename(req.SuggestedName, req.MimeType)
+			return filepath.Join(assetsDir, name), true
+		},
+		OnDownloadUpdated: func(ev browser.DownloadUpdateEvent) {
+			mu.Lock()
+			gotUpds = append(gotUpds, ev)
+			mu.Unlock()
+			updReady <- struct{}{}
+		},
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer func() { _ = be.Shutdown(ctx) }()
+
+	if _, err := be.OpenTab(ctx, browser.OpenTabRequest{
+		TabID: "tab-mib",
+		URL:   "https://faisanet.mib.com.mv/statements",
+	}); err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+
+	// 1. blob:https://faisanet.mib.com.mv/... with extensionless UUID + text/csv mimeType
+	rawBlob := shell.sendRequest(t, "dl-blob", "browser.beforeDownload", map[string]any{
+		"tabId":         "tab-mib",
+		"url":           "blob:https://faisanet.mib.com.mv/9f8e7d6c-5b4a-3210-fedc-ba9876543210",
+		"pageUrl":       "https://faisanet.mib.com.mv/statements",
+		"suggestedName": "9f8e7d6c-5b4a-3210-fedc-ba9876543210",
+		"mimeType":      "text/csv",
+	})
+	var blobRes struct {
+		Allow    bool   `json:"allow"`
+		DestPath string `json:"destPath"`
+	}
+	if err := json.Unmarshal(rawBlob, &blobRes); err != nil || !blobRes.Allow || filepath.Base(blobRes.DestPath) != "9f8e7d6c-5b4a-3210-fedc-ba9876543210.csv" {
+		t.Fatalf("unexpected blob beforeDownload response: %s", rawBlob)
+	}
+
+	// 2. data:text/csv,... from allowed page
+	rawData := shell.sendRequest(t, "dl-data", "browser.beforeDownload", map[string]any{
+		"tabId":         "tab-mib",
+		"url":           "data:text/csv;charset=utf-8,Date,Amount%0A2026-01-01,100",
+		"pageUrl":       "https://faisanet.mib.com.mv/statements",
+		"suggestedName": "statement",
+		"mimeType":      "text/csv",
+	})
+	var dataRes struct {
+		Allow    bool   `json:"allow"`
+		DestPath string `json:"destPath"`
+	}
+	if err := json.Unmarshal(rawData, &dataRes); err != nil || !dataRes.Allow || filepath.Base(dataRes.DestPath) != "statement.csv" {
+		t.Fatalf("unexpected data beforeDownload response: %s", rawData)
+	}
+
+	// 3. Blocked blob:http://127.0.0.1:41234/... and blob:null return allow=false, state=blocked, error
+	for _, bad := range []string{
+		"blob:http://127.0.0.1:41234/secret",
+		"blob:null/1234",
+		"blob:file:///etc/passwd",
+		"file:///etc/passwd",
+	} {
+		rawBad := shell.sendRequest(t, "dl-bad-"+bad, "browser.beforeDownload", map[string]any{
+			"tabId":         "tab-mib",
+			"url":           bad,
+			"pageUrl":       "https://faisanet.mib.com.mv/statements",
+			"suggestedName": "bad.csv",
+		})
+		var badRes struct {
+			Allow bool   `json:"allow"`
+			State string `json:"state"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(rawBad, &badRes); err != nil || badRes.Allow || badRes.State != "blocked" || badRes.Error == "" {
+			t.Fatalf("expected blocked response for %q, got %s", bad, rawBad)
+		}
+	}
+
+	// 4. downloadUpdated forwards filename, mimeType, state, and error
+	shell.sendNotification(t, "browser.downloadUpdated", map[string]any{
+		"tabId":         "tab-mib",
+		"fullPath":      "",
+		"filename":      "bad.csv",
+		"mimeType":      "text/csv",
+		"state":         "blocked",
+		"receivedBytes": 0,
+		"error":         "Download URL blocked by policy",
+	})
+	select {
+	case <-updReady:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for downloadUpdated")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotReqs) != 2 || gotReqs[0].MimeType != "text/csv" || gotReqs[0].PageURL != "https://faisanet.mib.com.mv/statements" {
+		t.Fatalf("unexpected OnBeforeDownload requests: %+v", gotReqs)
+	}
+	if len(gotUpds) != 1 || gotUpds[0].State != "blocked" || gotUpds[0].Filename != "bad.csv" || gotUpds[0].Error != "Download URL blocked by policy" {
+		t.Fatalf("unexpected OnDownloadUpdated event: %+v", gotUpds)
 	}
 }

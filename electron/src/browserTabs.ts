@@ -201,6 +201,7 @@ export interface BrowserTabManagerOptions {
   /** Optional dependency injection hooks for headless unit tests. */
   createWebContentsView?: (options: Electron.WebContentsViewConstructorOptions) => WebContentsView;
   getSessionFromPartition?: (partition: string) => Session;
+  moveDownloadFile?: (src: string, dest: string) => Promise<void>;
   now?: () => number;
   cdpFocusLeaseIdleMs?: number;
   resizeEmulationDebounceMs?: number;
@@ -569,6 +570,7 @@ export class BrowserTabManager {
     options: Electron.WebContentsViewConstructorOptions,
   ) => WebContentsView;
   private readonly getSessionFromPartition: (partition: string) => Session;
+  private readonly moveDownloadFileFn: (src: string, dest: string) => Promise<void>;
   private readonly now: () => number;
   private readonly cdpFocusLeaseIdleMs: number;
   private readonly resizeEmulationDebounceMs: number;
@@ -618,6 +620,7 @@ export class BrowserTabManager {
       options.createWebContentsView ?? ((viewOpts) => new WebContentsView(viewOpts));
     this.getSessionFromPartition =
       options.getSessionFromPartition ?? ((partition) => session.fromPartition(partition));
+    this.moveDownloadFileFn = options.moveDownloadFile ?? moveFileWithRetry;
     this.now = options.now ?? (() => Date.now());
     this.cdpFocusLeaseIdleMs =
       typeof options.cdpFocusLeaseIdleMs === 'number' &&
@@ -5160,17 +5163,30 @@ export class BrowserTabManager {
       }
 
       const downloadUrl = item.getURL();
-      const urlChain = item.getURLChain();
+      const urlChain = typeof item.getURLChain === 'function' ? item.getURLChain() : [];
       const originalUrl = urlChain.length > 0 ? urlChain[0] : downloadUrl;
       const suggestedName = item.getFilename();
       const mimeType = item.getMimeType();
+      const pageUrl =
+        tab.url || (typeof webContents.getURL === 'function' ? webContents.getURL() : '');
 
       // Enforce URLPolicy synchronously before touching disk or calling Go.
       if (
-        this.originPolicy.isBlockedRequest(downloadUrl, true) ||
-        (originalUrl && this.originPolicy.isBlockedRequest(originalUrl, true))
+        this.originPolicy.isBlockedDownloadRequest(downloadUrl, pageUrl) ||
+        (originalUrl &&
+          originalUrl !== downloadUrl &&
+          this.originPolicy.isBlockedDownloadRequest(originalUrl, pageUrl))
       ) {
         item.cancel();
+        this.bridge.notify('browser.downloadUpdated', {
+          tabId: tab.tabId,
+          fullPath: '',
+          filename: suggestedName,
+          mimeType,
+          state: 'blocked',
+          receivedBytes: 0,
+          error: 'Download URL blocked by policy',
+        });
         return;
       }
 
@@ -5182,20 +5198,72 @@ export class BrowserTabManager {
         : path.join(os.tmpdir(), 'edzet-downloads');
       try {
         fs.mkdirSync(stagingDir, { recursive: true });
-      } catch {
+      } catch (mkdirErr) {
         item.cancel();
+        this.bridge.notify('browser.downloadUpdated', {
+          tabId: tab.tabId,
+          fullPath: '',
+          filename: suggestedName,
+          mimeType,
+          state: 'interrupted',
+          receivedBytes: 0,
+          error:
+            mkdirErr instanceof Error
+              ? `Failed to prepare download staging directory: ${mkdirErr.message}`
+              : 'Failed to prepare download staging directory',
+        });
         return;
       }
       const stagingPath = path.join(
         stagingDir,
         `dl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`,
       );
-      item.setSavePath(stagingPath);
-      item.pause();
 
       let finalDestPath = '';
       let allowed = false;
       let finished = false;
+      let resolveDone: ((res: { state: string; receivedBytes: number }) => void) | null = null;
+
+      const donePromise = new Promise<{ state: string; receivedBytes: number }>((resolve) => {
+        resolveDone = resolve;
+      });
+      const finishDownload = (state: string, receivedBytes: number) => {
+        if (finished) return;
+        finished = true;
+        resolveDone?.({ state, receivedBytes });
+      };
+      const checkAlreadyFinished = () => {
+        if (finished) return;
+        if (typeof item.getState === 'function') {
+          const currentState = item.getState();
+          if (
+            currentState === 'completed' ||
+            currentState === 'cancelled' ||
+            currentState === 'interrupted'
+          ) {
+            const bytes = typeof item.getReceivedBytes === 'function' ? item.getReceivedBytes() : 0;
+            finishDownload(currentState, bytes);
+          }
+        }
+      };
+
+      // Register 'done' BEFORE setSavePath() and pause() so instant in-memory
+      // blob:/data: downloads that complete synchronously never race or hang.
+      item.once('done', (_doneEvent, state) => {
+        const bytes = typeof item.getReceivedBytes === 'function' ? item.getReceivedBytes() : 0;
+        finishDownload(String(state || 'interrupted'), bytes);
+      });
+
+      item.setSavePath(stagingPath);
+      checkAlreadyFinished();
+      if (!finished) {
+        try {
+          item.pause();
+        } catch {
+          // ignore if already completed
+        }
+        checkAlreadyFinished();
+      }
 
       const cleanupStaging = () => {
         try {
@@ -5207,21 +5275,24 @@ export class BrowserTabManager {
         }
       };
 
-      const donePromise = new Promise<{ state: string; receivedBytes: number }>((resolve) => {
-        item.once('done', (_doneEvent, state) => {
-          finished = true;
-          resolve({ state, receivedBytes: item.getReceivedBytes() });
-        });
-      });
-
       void (async () => {
+        let rejectError = '';
+        let rejectState = 'interrupted';
+        let rejectReported = false;
         try {
-          const resp = await this.bridge.call<{ destPath?: string; allow?: boolean }>(
+          const resp = await this.bridge.call<{
+            destPath?: string;
+            allow?: boolean;
+            error?: string;
+            state?: string;
+            reported?: boolean;
+          }>(
             'browser.beforeDownload',
             {
               tabId: tab.tabId,
               url: downloadUrl,
               originalUrl,
+              pageUrl,
               suggestedName,
               mimeType,
             },
@@ -5229,8 +5300,25 @@ export class BrowserTabManager {
           );
           finalDestPath = typeof resp?.destPath === 'string' ? resp.destPath.trim() : '';
           allowed = Boolean(resp?.allow) && finalDestPath.length > 0;
-        } catch {
+          if (!allowed) {
+            rejectError =
+              typeof resp?.error === 'string' && resp.error.trim()
+                ? resp.error.trim()
+                : 'Download was not permitted';
+            rejectState =
+              typeof resp?.state === 'string' && resp.state.trim()
+                ? resp.state.trim()
+                : 'interrupted';
+            rejectReported = Boolean(resp?.reported);
+          }
+        } catch (callErr) {
           allowed = false;
+          rejectError =
+            callErr instanceof Error
+              ? `Download preparation failed: ${callErr.message}`
+              : 'Download preparation failed';
+          rejectState = 'interrupted';
+          rejectReported = false;
         }
 
         if (!allowed) {
@@ -5242,43 +5330,83 @@ export class BrowserTabManager {
             }
           }
           cleanupStaging();
+          if (!rejectReported) {
+            this.bridge.notify('browser.downloadUpdated', {
+              tabId: tab.tabId,
+              fullPath: '',
+              filename: suggestedName,
+              mimeType,
+              state: rejectState,
+              receivedBytes: 0,
+              error: rejectError,
+            });
+          }
           return;
         }
 
+        checkAlreadyFinished();
         if (!finished) {
           try {
             item.resume();
           } catch {
             // ignore if already completed/canceled
           }
+          checkAlreadyFinished();
         }
 
-        const { state, receivedBytes } = await donePromise;
+        const { state, receivedBytes: rawReceivedBytes } = await donePromise;
         const normalizedState = mapDownloadState(state);
+        let receivedBytes = rawReceivedBytes;
 
         if (normalizedState === 'complete') {
           try {
-            fs.mkdirSync(path.dirname(finalDestPath), { recursive: true });
-            moveFileSync(stagingPath, finalDestPath);
-          } catch {
-            cleanupStaging();
+            await fs.promises.mkdir(path.dirname(finalDestPath), { recursive: true });
+            await this.moveDownloadFileFn(stagingPath, finalDestPath);
+            if (receivedBytes <= 0) {
+              try {
+                const st = await fs.promises.stat(finalDestPath);
+                receivedBytes = st.size;
+              } catch {
+                // ignore stat fallback error
+              }
+            }
+          } catch (moveErr) {
+            // Never delete stagingPath when finalDestPath could not be verified.
             this.bridge.notify('browser.downloadUpdated', {
               tabId: tab.tabId,
               fullPath: finalDestPath,
+              filename: path.basename(finalDestPath) || suggestedName,
+              mimeType,
               state: 'interrupted',
               receivedBytes,
+              error:
+                moveErr instanceof Error
+                  ? `Failed to save download into .edzet-assets/: ${moveErr.message}`
+                  : 'Failed to save download into .edzet-assets/',
             });
             return;
           }
-        } else {
-          cleanupStaging();
+
+          this.bridge.notify('browser.downloadUpdated', {
+            tabId: tab.tabId,
+            fullPath: finalDestPath,
+            filename: path.basename(finalDestPath) || suggestedName,
+            mimeType,
+            state: 'complete',
+            receivedBytes,
+          });
+          return;
         }
 
+        cleanupStaging();
         this.bridge.notify('browser.downloadUpdated', {
           tabId: tab.tabId,
           fullPath: finalDestPath,
+          filename: path.basename(finalDestPath) || suggestedName,
+          mimeType,
           state: normalizedState,
           receivedBytes,
+          error: normalizedState === 'canceled' ? 'Download cancelled' : 'Download interrupted',
         });
       })();
     });
@@ -5591,16 +5719,71 @@ function mapDownloadState(electronState: string): string {
   }
 }
 
-function moveFileSync(src: string, dest: string): void {
-  try {
-    fs.renameSync(src, dest);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === 'EXDEV') {
-      fs.copyFileSync(src, dest);
-      fs.unlinkSync(src);
-      return;
+export interface MoveFileOps {
+  rename?: (src: string, dest: string) => Promise<void>;
+  copyFile?: (src: string, dest: string) => Promise<void>;
+  unlink?: (target: string) => Promise<void>;
+  stat?: (target: string) => Promise<{ size: number }>;
+  sleep?: (ms: number) => Promise<void>;
+  retryDelaysMs?: number[];
+}
+
+const DEFAULT_MOVE_RETRY_DELAYS_MS = [40, 80, 120, 200, 300, 500];
+const TRANSIENT_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+/**
+ * Moves a staged download file to its final destination, handling cross-device
+ * EXDEV moves immediately and retrying transient Windows file-lock errors
+ * (EBUSY, EPERM, EACCES) with backoff before falling back to copy + verify +
+ * best-effort unlink so a completed download is never lost.
+ */
+export async function moveFileWithRetry(
+  src: string,
+  dest: string,
+  ops: MoveFileOps = {},
+): Promise<void> {
+  const rename = ops.rename ?? fs.promises.rename;
+  const copyFile = ops.copyFile ?? fs.promises.copyFile;
+  const unlink = ops.unlink ?? fs.promises.unlink;
+  const stat = ops.stat ?? fs.promises.stat;
+  const sleep = ops.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const delays = ops.retryDelaysMs ?? DEFAULT_MOVE_RETRY_DELAYS_MS;
+
+  const copyThenBestEffortUnlink = async (): Promise<void> => {
+    await copyFile(src, dest);
+    await stat(dest);
+    try {
+      await unlink(src);
+    } catch {
+      // Destination is safely written and verified; ignore staging unlink lock.
     }
-    throw err;
+  };
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      await rename(src, dest);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code ?? '';
+      if (code === 'EXDEV') {
+        await copyThenBestEffortUnlink();
+        return;
+      }
+      if (!TRANSIENT_LOCK_CODES.has(code)) {
+        throw err;
+      }
+      if (attempt < delays.length) {
+        await sleep(delays[attempt]);
+      }
+    }
+  }
+
+  try {
+    await copyThenBestEffortUnlink();
+    return;
+  } catch {
+    throw lastErr;
   }
 }
