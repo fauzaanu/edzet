@@ -33,20 +33,25 @@ import {
   seedInitialWindowState,
 } from './lib/cdp.mjs'
 import {
+  activateHtmlDesignPreview,
   buildAppearanceOverrides,
   buildAutoTrimOptions,
   chunkPromptText,
   classifyShowcaseKind,
+  collapseWorkspaceToolsRail,
   computeCutsBreakdown,
   ensureWindowFocused,
   findDocumentBySeedPath,
+  fitCanvasToView,
   formatElapsedClock,
   isSubagentActiveStatus,
   isTerminalAiRunEvent,
   normalizeAccentHex,
   orderShowcaseFiles,
+  prepareSpreadsheetShowcase,
   protectRangeInCuts,
   selectShowcaseFiles,
+  smoothScrollHtmlDesignIframe,
   typePromptViaDomInput,
   waitForAIComplete,
   waitForAiRunCompletion,
@@ -1089,6 +1094,292 @@ test('waitForAiRunCompletion enforces process/WS liveness, waits for sub-agents 
     )
   } finally {
     fs.rmSync(tmpProjDir, { recursive: true, force: true })
+  }
+})
+
+test('showcase helpers: Canvas Fit all objects, HTML Design toggle (collapsed + expanded rail), Spreadsheet breathing room, and sandboxed iframe scroll', async () => {
+  const noSleep = async () => {}
+
+  // Helper to run evaluate functions against a minimal mock DOM in Node.
+  function runWithMockDocument(mockDoc, fn, args = []) {
+    const prev = globalThis.document
+    globalThis.document = mockDoc
+    try {
+      return fn(...args)
+    } finally {
+      if (prev === undefined) delete globalThis.document
+      else globalThis.document = prev
+    }
+  }
+
+  function makeBtn({ ariaLabel = '', title = '', text = '', ariaPressed = null, ariaExpanded = null, onClick = null } = {}) {
+    const attrs = new Map()
+    if (ariaLabel) attrs.set('aria-label', ariaLabel)
+    if (title) attrs.set('title', title)
+    if (ariaPressed !== null) attrs.set('aria-pressed', String(ariaPressed))
+    if (ariaExpanded !== null) attrs.set('aria-expanded', String(ariaExpanded))
+    return {
+      disabled: false,
+      offsetParent: {},
+      textContent: text,
+      clicked: 0,
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val))
+      },
+      click() {
+        this.clicked += 1
+        onClick?.(this)
+      },
+    }
+  }
+
+  // 1. Canvas Fit all objects: collapses expanded tools rail, then clicks button[aria-label="Fit all objects"].
+  {
+    let railExpanded = true
+    const collapseBtn = makeBtn({
+      ariaLabel: 'Collapse workspace tools',
+      ariaExpanded: 'true',
+      onClick(el) {
+        railExpanded = false
+        el.setAttribute('aria-expanded', 'false')
+      },
+    })
+    const fitBtn = makeBtn({ ariaLabel: 'Fit all objects', title: 'Fit all (1)' })
+    const countLabel = { textContent: '9 objects' }
+    const mockDoc = {
+      querySelector(sel) {
+        if (sel.includes('Fit all objects') || sel.includes('Fit all')) return fitBtn
+        if (sel === '.canvas-workspace .count-label') return countLabel
+        if (sel.includes('rail-toggle[aria-expanded="true"]') || sel.includes('Collapse workspace tools')) {
+          return railExpanded ? collapseBtn : null
+        }
+        return null
+      },
+      querySelectorAll() {
+        return []
+      },
+    }
+    const cdp = {
+      async evaluate(fn, args = []) {
+        return runWithMockDocument(mockDoc, fn, args)
+      },
+    }
+    const res = await fitCanvasToView(cdp, { sleepFn: noSleep, timeoutMs: 500 })
+    assert.deepEqual(res, { fitted: true, railCollapsed: true, objectCount: 9 })
+    assert.equal(collapseBtn.clicked, 1)
+    assert.equal(fitBtn.clicked, 1)
+    assert.equal(railExpanded, false)
+  }
+
+  // 2a. HTML Design toggle on collapsed icon-only rail (aria-label="HTML", no text shown) mounts designer + iframe.
+  {
+    let designerVisible = false
+    let iframeMounted = false
+    let pollCount = 0
+    const htmlBtn = makeBtn({
+      ariaLabel: 'HTML',
+      title: 'HTML',
+      text: 'HTML',
+      ariaPressed: 'false',
+      onClick(el) {
+        el.setAttribute('aria-pressed', 'true')
+        designerVisible = true
+      },
+    })
+    const designerEl = {
+      querySelector(sel) {
+        if (sel === 'iframe') return iframeMounted ? { tagName: 'IFRAME' } : null
+        return null
+      },
+    }
+    const mockDoc = {
+      querySelector(sel) {
+        if (sel === 'section.designer:not([hidden])') {
+          if (designerVisible) {
+            pollCount += 1
+            if (pollCount >= 2) iframeMounted = true
+            return designerEl
+          }
+          return null
+        }
+        return null
+      },
+      querySelectorAll(sel) {
+        if (sel.includes('header.masthead')) return [htmlBtn]
+        return [htmlBtn]
+      },
+    }
+    const cdp = {
+      async evaluate(fn, args = []) {
+        return runWithMockDocument(mockDoc, fn, args)
+      },
+    }
+    const res = await activateHtmlDesignPreview(cdp, { sleepFn: noSleep, timeoutMs: 1000 })
+    assert.deepEqual(res, { ok: true, alreadyOpen: false, clicked: true, hasIframe: true })
+    assert.equal(htmlBtn.clicked, 1)
+  }
+
+  // 2b. HTML Design toggle expands rail if HTML button is hidden until rail expands.
+  {
+    let railExpanded = false
+    let designerOpen = false
+    const expandBtn = makeBtn({
+      ariaLabel: 'Expand workspace tools',
+      ariaExpanded: 'false',
+      onClick(el) {
+        railExpanded = true
+        el.setAttribute('aria-expanded', 'true')
+      },
+    })
+    const htmlBtn = makeBtn({
+      ariaLabel: 'HTML',
+      title: 'HTML',
+      text: 'HTML',
+      ariaPressed: 'false',
+      onClick(el) {
+        el.setAttribute('aria-pressed', 'true')
+        designerOpen = true
+      },
+    })
+    const designerEl = { querySelector: sel => (sel === 'iframe' ? { tagName: 'IFRAME' } : null) }
+    const mockDoc = {
+      querySelector(sel) {
+        if (sel === 'section.designer:not([hidden])') return designerOpen ? designerEl : null
+        if (sel.includes('aria-expanded="false"') || sel.includes('Expand workspace tools')) {
+          return railExpanded ? null : expandBtn
+        }
+        return null
+      },
+      querySelectorAll() {
+        return railExpanded ? [htmlBtn] : []
+      },
+    }
+    const cdp = {
+      async evaluate(fn, args = []) {
+        return runWithMockDocument(mockDoc, fn, args)
+      },
+    }
+    const res = await activateHtmlDesignPreview(cdp, { sleepFn: noSleep, timeoutMs: 1000 })
+    assert.deepEqual(res, { ok: true, alreadyOpen: false, clicked: true, hasIframe: true })
+    assert.equal(expandBtn.clicked, 1)
+    assert.equal(htmlBtn.clicked, 1)
+  }
+
+  // 3. Spreadsheet showcase: expands collapsed Charts drawer AND collapses Document tools rail for horizontal room.
+  {
+    let chartsOpen = false
+    let railExpanded = true
+    const chartsToggle = makeBtn({
+      text: 'Charts (2)',
+      onClick() {
+        chartsOpen = true
+      },
+    })
+    const collapseBtn = makeBtn({
+      ariaLabel: 'Collapse workspace tools',
+      ariaExpanded: 'true',
+      onClick(el) {
+        railExpanded = false
+        el.setAttribute('aria-expanded', 'false')
+      },
+    })
+    const mockDoc = {
+      querySelector(sel) {
+        if (sel === '.spreadsheet aside.charts.collapsed') return chartsOpen ? null : {}
+        if (sel === '.spreadsheet aside.charts:not(.collapsed)') return chartsOpen ? {} : null
+        if (sel.includes('rail-toggle[aria-expanded="true"]') || sel.includes('Collapse workspace tools')) {
+          return railExpanded ? collapseBtn : null
+        }
+        return null
+      },
+      querySelectorAll(sel) {
+        if (sel === '.spreadsheet .status-row button') return [chartsToggle]
+        return []
+      },
+    }
+    const cdp = {
+      async evaluate(fn, args = []) {
+        return runWithMockDocument(mockDoc, fn, args)
+      },
+    }
+    const res = await prepareSpreadsheetShowcase(cdp, { sleepFn: noSleep })
+    assert.deepEqual(res, { chartsExpanded: true, hasChartsOpen: true, railCollapsed: true })
+    assert.equal(chartsToggle.clicked, 1)
+    assert.equal(collapseBtn.clicked, 1)
+
+    // Without charts open, tools rail is left untouched.
+    let railExpanded2 = true
+    const collapseBtn2 = makeBtn({
+      ariaLabel: 'Collapse workspace tools',
+      ariaExpanded: 'true',
+      onClick() {
+        railExpanded2 = false
+      },
+    })
+    const noChartsCdp = {
+      async evaluate(fn, args = []) {
+        return runWithMockDocument(
+          {
+            querySelector(sel) {
+              if (sel.includes('Collapse workspace tools') || sel.includes('rail-toggle[aria-expanded="true"]')) {
+                return railExpanded2 ? collapseBtn2 : null
+              }
+              return null
+            },
+            querySelectorAll: () => [],
+          },
+          fn,
+          args,
+        )
+      },
+    }
+    const noChartsRes = await prepareSpreadsheetShowcase(noChartsCdp, { sleepFn: noSleep })
+    assert.deepEqual(noChartsRes, { chartsExpanded: false, hasChartsOpen: false, railCollapsed: false })
+    assert.equal(collapseBtn2.clicked, 0)
+  }
+
+  // 4. collapseWorkspaceToolsRail + smoothScrollHtmlDesignIframe use pure DOM / mouseWheel (zero keyboard events).
+  {
+    const wheelEvents = []
+    const iframeEl = {
+      getBoundingClientRect: () => ({ left: 200, top: 80, width: 900, height: 700 }),
+    }
+    const cdp = {
+      async evaluate(fn, args = []) {
+        return runWithMockDocument(
+          {
+            querySelector(sel) {
+              if (sel === 'section.designer:not([hidden]) iframe') return iframeEl
+              return null
+            },
+            querySelectorAll: () => [],
+          },
+          fn,
+          args,
+        )
+      },
+      async send(method, params) {
+        wheelEvents.push({ method, params })
+        return {}
+      },
+    }
+    const scrollRes = await smoothScrollHtmlDesignIframe(cdp, {
+      scrollStepMs: 400,
+      totalDeltaY: 600,
+      steps: 8,
+      sleepFn: noSleep,
+    })
+    assert.equal(scrollRes.scrolled, true)
+    assert.ok(wheelEvents.length >= 6)
+    assert.ok(wheelEvents.every(e => e.method === 'Input.dispatchMouseEvent' && e.params.type === 'mouseWheel'))
+    assert.equal(wheelEvents[0].params.x, 650)
+    assert.equal(wheelEvents[0].params.y, 430)
+    const totalScrolled = wheelEvents.reduce((sum, e) => sum + e.params.deltaY, 0)
+    assert.ok(totalScrolled >= 580 && totalScrolled <= 620, `expected ~600px scrolled, got ${totalScrolled}`)
+    assert.equal(typeof collapseWorkspaceToolsRail, 'function')
   }
 })
 

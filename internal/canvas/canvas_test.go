@@ -849,3 +849,82 @@ func TestExtractAssetPathsFromRichMarkdownNotesAndText(t *testing.T) {
 		t.Fatalf("ExtractAssetPaths = %v, want %v", got, want)
 	}
 }
+
+func TestNormalizeCardKindAndOpsAliasNormalization(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"  ", ""},
+		{"spreadsheet", CardSpreadsheet},
+		{"sheet", CardSpreadsheet},
+		{"sheets", CardSpreadsheet},
+		{"workbook", CardSpreadsheet},
+		{"  SHEET ", CardSpreadsheet},
+		{"document", CardDocument},
+		{"doc", CardDocument},
+		{"docs", CardDocument},
+		{"note", CardDocument},
+		{"presentation", CardPresentation},
+		{"slide", CardPresentation},
+		{"slides", CardPresentation},
+		{"deck", CardPresentation},
+		{"design", CardDesign},
+		{"media", CardMedia},
+		{"url", CardURL},
+		{"link", CardURL},
+		{"browser", CardBrowser},
+		{"FutureCustomKind", "FutureCustomKind"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeCardKind(tc.in); got != tc.want {
+			t.Errorf("NormalizeCardKind(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	scene, _, err := ApplyOps(NewScene(), []Op{
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "c1", Type: TypeCard, X: 0, Y: 0, Width: 280, Height: 180,
+				CardKind: "sheet", DocID: "wb-1", Title: "Budget",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "c2", Type: TypeCard, X: 320, Y: 0, Width: 280, Height: 180,
+				CardKind: "doc", DocID: "doc-1", Title: "Plan",
+			},
+		},
+		{
+			Op:    OpUpdateObject,
+			ID:    "c2",
+			Patch: json.RawMessage(`{"cardKind":"workbook"}`),
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOps: %v", err)
+	}
+	if scene.Objects[0].CardKind != CardSpreadsheet {
+		t.Fatalf("added c1.CardKind = %q, want %q", scene.Objects[0].CardKind, CardSpreadsheet)
+	}
+	if scene.Objects[1].CardKind != CardSpreadsheet {
+		t.Fatalf("patched c2.CardKind = %q, want %q", scene.Objects[1].CardKind, CardSpreadsheet)
+	}
+
+	// ParseBody also normalizes legacy/alias cardKind values on disk while preserving unknown future kinds.
+	rawLegacy := "```edzet-canvas\n" + `{"version":1,"objects":[{"id":"legacy_sheet","type":"card","x":0,"y":0,"width":240,"height":160,"cardKind":"sheet","docId":"wb-1"},{"id":"future_card","type":"card","x":0,"y":200,"width":240,"height":160,"cardKind":"FutureWidget"}]}` + "\n```\n"
+	parsed := ParseBody(rawLegacy)
+	if parsed.Corrupt || parsed.ReadOnly || len(parsed.Scene.Objects) != 2 {
+		t.Fatalf("ParseBody legacy = %+v", parsed)
+	}
+	if parsed.Scene.Objects[0].CardKind != CardSpreadsheet {
+		t.Fatalf("parsed legacy_sheet.CardKind = %q, want %q", parsed.Scene.Objects[0].CardKind, CardSpreadsheet)
+	}
+	if parsed.Scene.Objects[1].CardKind != "FutureWidget" {
+		t.Fatalf("parsed future_card.CardKind = %q, want FutureWidget", parsed.Scene.Objects[1].CardKind)
+	}
+}

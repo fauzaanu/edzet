@@ -93,6 +93,9 @@ func (o canvasObjectInput) toCanvasObject() canvas.Object {
 		CardKind: o.CardKind, DocID: o.DocID, Asset: o.Asset, URL: o.URL,
 		Description: o.Description, Target: o.Target,
 	}
+	if obj.Type == canvas.TypeCard && obj.CardKind != "" {
+		obj.CardKind = canvas.NormalizeCardKind(obj.CardKind)
+	}
 	return obj.Clone()
 }
 
@@ -191,7 +194,7 @@ func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
 		if h == 0 {
 			h = 180
 		}
-		kind := strings.TrimSpace(c.CardKind)
+		kind := canvas.NormalizeCardKind(c.CardKind)
 		if kind == "" {
 			switch {
 			case c.URL != "":

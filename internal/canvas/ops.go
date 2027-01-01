@@ -181,6 +181,9 @@ func applyAddObject(scene *Scene, op Op, requireStroke bool) (*Op, error) {
 		return nil, errors.New("object id is required")
 	}
 	normalizeObjectTextAliases(&obj)
+	if obj.Type == TypeCard && obj.CardKind != "" {
+		obj.CardKind = NormalizeCardKind(obj.CardKind)
+	}
 	byID := indexByID(scene.Objects)
 	if _, exists := byID[obj.ID]; exists {
 		return nil, fmt.Errorf("object id %q already exists", obj.ID)
@@ -249,6 +252,9 @@ func applyUpdateObject(scene *Scene, op Op) (*Op, error) {
 		clearObjectTextAliases(&merged)
 	} else {
 		normalizeObjectTextAliases(&merged)
+	}
+	if merged.Type == TypeCard && merged.CardKind != "" {
+		merged.CardKind = NormalizeCardKind(merged.CardKind)
 	}
 	if merged.Type == TypeStroke && (patchMap["points"] != nil) {
 		normalizeStrokeBounds(&merged)

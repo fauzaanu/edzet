@@ -53,6 +53,35 @@ const (
 	CardBrowser      = "browser"
 )
 
+// NormalizeCardKind maps canonical card kinds and common LLM aliases (such as
+// "sheet"/"sheets"/"workbook" -> "spreadsheet", "doc"/"docs"/"note" -> "document",
+// "slide"/"slides"/"deck" -> "presentation", "link" -> "url") to their canonical
+// Canvas card kind. Unknown non-empty card kinds are returned trimmed as-is so
+// future card kinds round-trip cleanly.
+func NormalizeCardKind(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch strings.ToLower(trimmed) {
+	case "":
+		return ""
+	case CardSpreadsheet, "sheet", "sheets", "workbook":
+		return CardSpreadsheet
+	case CardDocument, "doc", "docs", "note":
+		return CardDocument
+	case CardPresentation, "slide", "slides", "deck":
+		return CardPresentation
+	case CardDesign:
+		return CardDesign
+	case CardMedia:
+		return CardMedia
+	case CardURL, "link":
+		return CardURL
+	case CardBrowser:
+		return CardBrowser
+	default:
+		return trimmed
+	}
+}
+
 // SceneMeta holds board-level presentation metadata stored inside the canvas file.
 // Camera and selection are local per device and are never stored here.
 type SceneMeta struct {
@@ -608,6 +637,11 @@ func ParseBody(body string) ParseResult {
 	}
 	if scene.Objects == nil {
 		scene.Objects = []Object{}
+	}
+	for i := range scene.Objects {
+		if scene.Objects[i].Type == TypeCard && scene.Objects[i].CardKind != "" {
+			scene.Objects[i].CardKind = NormalizeCardKind(scene.Objects[i].CardKind)
+		}
 	}
 	if len(scene.Objects) > MaxObjects {
 		return ParseResult{

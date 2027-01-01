@@ -709,3 +709,96 @@ func TestCanvasParitySlidesChartsBrowserAndListCanvases(t *testing.T) {
 		t.Fatalf("ListCanvases = %+v, err=%v", canvases, err)
 	}
 }
+
+func TestCanvasResolveCardPreviewCardKindAliases(t *testing.T) {
+	t.Parallel()
+	w, _, projectID, _ := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Alias Resolution Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wbDoc, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{ProjectID: projectID, Title: "Nikkah Budget", SheetName: "Budget"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteRange(ctx, WriteRangeRequest{
+		ID: wbDoc.ID, Version: wbDoc.Version, Sheet: "Budget", Range: "A1:B2",
+		Values: [][]string{
+			{"Item", "Cost"},
+			{"Venue", "25000"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	noteDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentNote, Title: "Nikkah Plan",
+		Body: "# Schedule\nCeremony at 4 PM.\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deck := presentations.Deck{
+		Settings: presentations.DefaultSettings(presentations.Size16x9),
+		Slides: []presentations.Slide{
+			{ID: "s1", Layout: presentations.LayoutTitle, Elements: []presentations.Element{{ID: "t1", Type: presentations.ElementText, Placeholder: "title", Text: "Overview"}}},
+		},
+	}
+	deckDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentPresentation, Title: "Event Deck",
+		Body: presentations.Serialize(deck),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Spreadsheet aliases ("sheet", "sheets", "workbook", uppercase "Sheet") all resolve cleanly as live spreadsheet cards.
+	for _, alias := range []string{"sheet", "sheets", "workbook", "Sheet"} {
+		prev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c_" + alias, Type: canvas.TypeCard, CardKind: alias, DocID: wbDoc.ID,
+			Target: &canvas.CardTarget{SheetName: "Budget", RangeRef: "A1:B2"},
+		})
+		if err != nil {
+			t.Fatalf("ResolveCardPreview(%q) error: %v", alias, err)
+		}
+		if prev.Status != CardStatusOK || prev.CardKind != canvas.CardSpreadsheet || prev.Spreadsheet == nil {
+			t.Fatalf("ResolveCardPreview(%q) = %+v, want live spreadsheet preview", alias, prev)
+		}
+		if strings.Contains(prev.Message, "unsupported card kind") {
+			t.Fatalf("ResolveCardPreview(%q) returned unsupported card kind warning: %q", alias, prev.Message)
+		}
+		if len(prev.Spreadsheet.Cells) < 2 || prev.Spreadsheet.Cells[1][1].Display != "25000" {
+			t.Fatalf("ResolveCardPreview(%q) cells = %+v", alias, prev.Spreadsheet.Cells)
+		}
+	}
+
+	// Document & presentation aliases resolve cleanly too.
+	for _, alias := range []string{"doc", "docs", "note"} {
+		prev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c_" + alias, Type: canvas.TypeCard, CardKind: alias, DocID: noteDoc.ID,
+		})
+		if err != nil || prev.Status != CardStatusOK || prev.CardKind != canvas.CardDocument || prev.Document == nil {
+			t.Fatalf("ResolveCardPreview(%q) = %+v, err=%v", alias, prev, err)
+		}
+	}
+	for _, alias := range []string{"slide", "slides", "deck"} {
+		prev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c_" + alias, Type: canvas.TypeCard, CardKind: alias, DocID: deckDoc.ID,
+		})
+		if err != nil || prev.Status != CardStatusOK || prev.CardKind != canvas.CardPresentation || prev.Presentation == nil {
+			t.Fatalf("ResolveCardPreview(%q) = %+v, err=%v", alias, prev, err)
+		}
+	}
+
+	// Unknown card kind still reports unavailable with unsupported card kind.
+	bad, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_bad", Type: canvas.TypeCard, CardKind: "nonexistent_kind", DocID: wbDoc.ID,
+	})
+	if err != nil || bad.Status != CardStatusUnavailable || !strings.Contains(bad.Message, "unsupported card kind") {
+		t.Fatalf("ResolveCardPreview(nonexistent_kind) = %+v, err=%v", bad, err)
+	}
+}

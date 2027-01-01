@@ -804,7 +804,7 @@ func (w *Workspace) ResolveCardPreview(ctx context.Context, canvasID string, car
 	if err != nil {
 		return CardPreview{}, err
 	}
-	kind := strings.ToLower(strings.TrimSpace(card.CardKind))
+	kind := strings.ToLower(canvas.NormalizeCardKind(card.CardKind))
 	if kind == "" {
 		switch {
 		case card.URL != "":

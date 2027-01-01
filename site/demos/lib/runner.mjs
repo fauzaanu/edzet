@@ -653,11 +653,12 @@ export async function openDeclarativeView(cdp, viewName) {
 
     switch (view) {
       case 'html-design': {
-        if (clickByText('button', '^HTML Design$')) return true
-        // Expand workspace tools rail if collapsed, then click HTML Design view button.
-        clickByText('button', 'Expand workspace tools')
+        if (document.querySelector('section.designer:not([hidden])')) return true
+        if (clickByText('header.masthead button.plugin-button, header.masthead button', '^(HTML|HTML Design)$')) return true
+        // Expand workspace tools rail if collapsed, then click the HTML Design view button.
+        clickByText('header.masthead button.rail-toggle[aria-expanded="false"], button', 'Expand workspace tools')
         await wait(250)
-        return clickByText('button', 'HTML Design')
+        return clickByText('header.masthead button.plugin-button, header.masthead button, button', '^(HTML|HTML Design)$')
       }
       case 'citations': {
         if (document.querySelector('.citations-panel')) return true
@@ -1914,6 +1915,314 @@ export async function getRecordingElapsedMs(cdp, recordingStartedAtMs) {
 }
 
 /**
+ * Collapses the expanded workspace tools rail (Document tools / Canvas tools)
+ * via its pure DOM `«` toggle button (`header.masthead.docked.expanded button.rail-toggle[aria-expanded="true"]`)
+ * so wide views such as Spreadsheet + Charts or Canvas get ~130px more horizontal room.
+ */
+export async function collapseWorkspaceToolsRail(cdp, { sleepFn = sleep } = {}) {
+  const res = await cdp
+    .evaluate(() => {
+      const btn =
+        document.querySelector('header.masthead.docked.expanded button.rail-toggle[aria-expanded="true"]') ||
+        document.querySelector('header.masthead button.rail-toggle[aria-expanded="true"]') ||
+        document.querySelector('header.masthead button[aria-label="Collapse workspace tools"]') ||
+        document.querySelector('button[aria-label="Collapse workspace tools"]')
+      if (!btn || btn.disabled || btn.offsetParent === null) {
+        return { collapsed: false }
+      }
+      btn.click()
+      return { collapsed: true }
+    })
+    .catch(() => ({ collapsed: false }))
+
+  if (res?.collapsed) {
+    await sleepFn(250)
+  }
+  return { collapsed: Boolean(res?.collapsed) }
+}
+
+/**
+ * Activates Edzet's HTML Design rendered preview for a document with saved `htmlCss`.
+ * Handles both the collapsed icon-only rail (`header.masthead button.plugin-button[aria-label="HTML"]`)
+ * and the expanded `Document tools` rail via pure DOM `.click()`, then waits for
+ * `section.designer:not([hidden]) iframe` to mount.
+ */
+export async function activateHtmlDesignPreview(cdp, { sleepFn = sleep, timeoutMs = 3500 } = {}) {
+  const initial = await cdp
+    .evaluate(() => {
+      const designer = document.querySelector('section.designer:not([hidden])')
+      const iframe = designer?.querySelector('iframe') || null
+      if (designer && iframe) {
+        return { alreadyOpen: true, clicked: false, hasDesigner: true, hasIframe: true }
+      }
+
+      const findHtmlBtn = () => {
+        const scoped = [...document.querySelectorAll('header.masthead button.plugin-button, header.masthead button')]
+        const pool = scoped.length > 0 ? scoped : [...document.querySelectorAll('button')]
+        return pool.find(el => {
+          if (el.disabled || el.offsetParent === null) return false
+          const aria = (el.getAttribute('aria-label') || '').trim()
+          const title = (el.getAttribute('title') || '').trim()
+          const text = (el.textContent || '').trim()
+          return (
+            /^(HTML|HTML Design)$/i.test(aria) ||
+            /^(HTML|HTML Design)$/i.test(title) ||
+            /^(HTML|HTML Design)$/i.test(text)
+          )
+        })
+      }
+
+      const btn = findHtmlBtn()
+      if (btn) {
+        const wasPressed = btn.getAttribute('aria-pressed') === 'true'
+        if (!wasPressed) {
+          btn.click()
+          return { alreadyOpen: false, clicked: true, needExpand: false }
+        }
+        return { alreadyOpen: true, clicked: false, needExpand: false }
+      }
+      return { alreadyOpen: false, clicked: false, needExpand: true }
+    })
+    .catch(() => ({ alreadyOpen: false, clicked: false, needExpand: false }))
+
+  if (initial?.alreadyOpen && initial?.hasIframe) {
+    return { ok: true, alreadyOpen: true, clicked: false, hasIframe: true }
+  }
+
+  let clicked = Boolean(initial?.clicked)
+  if (initial?.needExpand) {
+    const expanded = await cdp
+      .evaluate(() => {
+        const expand =
+          document.querySelector('header.masthead button.rail-toggle[aria-expanded="false"]') ||
+          document.querySelector('button[aria-label="Expand workspace tools"]')
+        if (!expand || expand.disabled || expand.offsetParent === null) return false
+        expand.click()
+        return true
+      })
+      .catch(() => false)
+
+    if (expanded) {
+      await sleepFn(250)
+      const secondTry = await cdp
+        .evaluate(() => {
+          const scoped = [...document.querySelectorAll('header.masthead button.plugin-button, header.masthead button')]
+          const pool = scoped.length > 0 ? scoped : [...document.querySelectorAll('button')]
+          const btn = pool.find(el => {
+            if (el.disabled || el.offsetParent === null) return false
+            const aria = (el.getAttribute('aria-label') || '').trim()
+            const title = (el.getAttribute('title') || '').trim()
+            const text = (el.textContent || '').trim()
+            return (
+              /^(HTML|HTML Design)$/i.test(aria) ||
+              /^(HTML|HTML Design)$/i.test(title) ||
+              /^(HTML|HTML Design)$/i.test(text)
+            )
+          })
+          if (!btn) return { clicked: false }
+          if (btn.getAttribute('aria-pressed') !== 'true') {
+            btn.click()
+            return { clicked: true }
+          }
+          return { clicked: false, pressed: true }
+        })
+        .catch(() => ({ clicked: false }))
+      if (secondTry?.clicked) clicked = true
+    }
+  }
+
+  const deadline = Date.now() + Math.max(200, Number(timeoutMs) || 3500)
+  let state = { hasDesigner: false, hasIframe: false }
+  while (Date.now() < deadline) {
+    state = await cdp
+      .evaluate(() => {
+        const designer = document.querySelector('section.designer:not([hidden])')
+        const iframe = designer?.querySelector('iframe') || null
+        return {
+          hasDesigner: Boolean(designer),
+          hasIframe: Boolean(iframe),
+        }
+      })
+      .catch(() => ({ hasDesigner: false, hasIframe: false }))
+    if (state.hasDesigner && state.hasIframe) {
+      await sleepFn(350)
+      return { ok: true, alreadyOpen: Boolean(initial?.alreadyOpen), clicked, hasIframe: true }
+    }
+    await sleepFn(120)
+  }
+
+  return {
+    ok: Boolean(state.hasDesigner),
+    alreadyOpen: Boolean(initial?.alreadyOpen),
+    clicked,
+    hasIframe: Boolean(state.hasIframe),
+  }
+}
+
+/**
+ * Smoothly scrolls a sandboxed HTML Design preview `<iframe sandbox="" srcdoc="...">`
+ * using Node-paced CDP `mouseWheel` events (zero CDP key events).
+ */
+export async function smoothScrollHtmlDesignIframe(
+  cdp,
+  { scrollStepMs = 1400, totalDeltaY = 720, steps = 16, sleepFn = sleep } = {},
+) {
+  if (typeof cdp?.send !== 'function') return { scrolled: false, reason: 'no-cdp-send' }
+  const rect = await cdp
+    .evaluate(() => {
+      const iframe = document.querySelector('section.designer:not([hidden]) iframe')
+      if (!iframe) return null
+      const r = iframe.getBoundingClientRect()
+      if (!r || r.width < 40 || r.height < 40) return null
+      return {
+        x: Math.round(r.left + r.width / 2),
+        y: Math.round(r.top + r.height / 2),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      }
+    })
+    .catch(() => null)
+
+  if (!rect) return { scrolled: false, reason: 'no-iframe' }
+
+  const stepCount = Math.max(4, Math.min(32, Math.round(steps)))
+  const stepDelayMs = Math.max(25, Math.round(scrollStepMs / stepCount))
+  const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+
+  let prevPos = 0
+  for (let i = 1; i <= stepCount; i++) {
+    const nextPos = ease(i / stepCount) * totalDeltaY
+    const dy = Math.round(nextPos - prevPos)
+    prevPos = nextPos
+    if (dy > 0) {
+      await cdp
+        .send('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x: rect.x,
+          y: rect.y,
+          deltaX: 0,
+          deltaY: dy,
+        })
+        .catch(() => {})
+    }
+    if (i < stepCount) {
+      await sleepFn(stepDelayMs)
+    }
+  }
+  return { scrolled: true, rect }
+}
+
+/**
+ * Prepares a Spreadsheet showcase view:
+ * 1. Expands the embedded Charts drawer when collapsed.
+ * 2. When Charts are open (`aside.charts:not(.collapsed)`), collapses the expanded
+ *    left `Document tools` rail via pure DOM `.click()` so the grid + Charts drawer
+ *    gain ~130px more horizontal breathing room.
+ */
+export async function prepareSpreadsheetShowcase(cdp, { sleepFn = sleep } = {}) {
+  const expandedRes = await cdp
+    .evaluate(() => {
+      const collapsedCharts = document.querySelector('.spreadsheet aside.charts.collapsed')
+      if (!collapsedCharts) return { chartsExpanded: false }
+      const chartsBtn = [...document.querySelectorAll('.spreadsheet .status-row button')].find(el =>
+        /charts/i.test((el.textContent || el.getAttribute('aria-label') || '').trim()),
+      )
+      if (chartsBtn && !chartsBtn.disabled) {
+        chartsBtn.click()
+        return { chartsExpanded: true }
+      }
+      return { chartsExpanded: false }
+    })
+    .catch(() => ({ chartsExpanded: false }))
+
+  if (expandedRes?.chartsExpanded) {
+    await sleepFn(300)
+  }
+
+  const hasChartsOpen = await cdp
+    .evaluate(() => Boolean(document.querySelector('.spreadsheet aside.charts:not(.collapsed)')))
+    .catch(() => false)
+
+  let railCollapsed = false
+  if (hasChartsOpen) {
+    const collapsed = await collapseWorkspaceToolsRail(cdp, { sleepFn })
+    railCollapsed = Boolean(collapsed?.collapsed)
+  }
+
+  return {
+    chartsExpanded: Boolean(expandedRes?.chartsExpanded),
+    hasChartsOpen: Boolean(hasChartsOpen),
+    railCollapsed,
+  }
+}
+
+/**
+ * Fits all objects on an active Canvas board cleanly into the viewport by:
+ * 1. Waiting for CanvasWorkspace's toolbar (`button[aria-label="Fit all objects"]`)
+ *    and board objects to finish mounting.
+ * 2. Collapsing the expanded tools rail (if open) so the board has maximum width.
+ * 3. Clicking Canvas's native Fit-all toolbar button via pure DOM `.click()` (zero keyboard events).
+ */
+export async function fitCanvasToView(cdp, { sleepFn = sleep, timeoutMs = 2500 } = {}) {
+  const deadline = Date.now() + Math.max(300, Number(timeoutMs) || 2500)
+  let ready = { hasButton: false, objectCount: null }
+  let firstButtonAt = 0
+
+  while (Date.now() < deadline) {
+    ready = await cdp
+      .evaluate(() => {
+        const btn =
+          document.querySelector('.canvas-workspace button[aria-label="Fit all objects"]') ||
+          document.querySelector('button[aria-label="Fit all objects"]') ||
+          document.querySelector('.canvas-workspace button[title^="Fit all"]')
+        const hasButton = Boolean(btn && !btn.disabled && btn.offsetParent !== null)
+        const countEl = document.querySelector('.canvas-workspace .count-label')
+        const countText = (countEl?.textContent || '').trim()
+        const match = /(\d+)\s+objects?\b/i.exec(countText)
+        const objectCount = match ? Number(match[1]) : null
+        return { hasButton, objectCount }
+      })
+      .catch(() => ({ hasButton: false, objectCount: null }))
+
+    if (ready.hasButton) {
+      if (!firstButtonAt) firstButtonAt = Date.now()
+      // Once objects have loaded (count > 0), or after a brief settle for empty boards, proceed.
+      if ((ready.objectCount !== null && ready.objectCount > 0) || Date.now() - firstButtonAt >= 600) {
+        break
+      }
+    }
+    await sleepFn(120)
+  }
+
+  if (!ready.hasButton) {
+    return { fitted: false, railCollapsed: false, objectCount: ready.objectCount }
+  }
+
+  const collapsed = await collapseWorkspaceToolsRail(cdp, { sleepFn })
+  const clicked = await cdp
+    .evaluate(() => {
+      const btn =
+        document.querySelector('.canvas-workspace button[aria-label="Fit all objects"]') ||
+        document.querySelector('button[aria-label="Fit all objects"]') ||
+        document.querySelector('.canvas-workspace button[title^="Fit all"]')
+      if (!btn || btn.disabled || btn.offsetParent === null) return false
+      btn.click()
+      return true
+    })
+    .catch(() => false)
+
+  if (clicked) {
+    await sleepFn(350)
+  }
+
+  return {
+    fitted: Boolean(clicked),
+    railCollapsed: Boolean(collapsed?.collapsed),
+    objectCount: ready.objectCount,
+  }
+}
+
+/**
  * Automatic End-of-Take Showcase Walkthrough of every LLM-created or newly
  * modified non-browser workspace file, driven 100% by pure DOM sidebar clicks
  * and eased requestAnimationFrame scrolling (zero keyboard events).
@@ -2006,62 +2315,30 @@ export async function showcaseCreatedFiles(
     await sleep(350)
 
     // If this document has a saved HTML Design stylesheet, ensure its rendered HTML preview is visible.
+    let htmlDesignState = null
     if (file.showcaseKind === 'html-design') {
-      const openedHtml = await cdp
-        .evaluate(async () => {
-          const wait = ms => new Promise(r => setTimeout(r, ms))
-          const isDesignerVisible = () => Boolean(document.querySelector('section.designer:not([hidden])'))
-          if (isDesignerVisible()) return { ok: true, alreadyOpen: true }
+      htmlDesignState = await activateHtmlDesignPreview(cdp)
+      logger.log(
+        `[${demoId || 'showcase'}] HTML Design preview for "${file.title || file.id}": ok=${htmlDesignState.ok}, hasIframe=${htmlDesignState.hasIframe}, clicked=${htmlDesignState.clicked}`,
+      )
+    }
 
-          const findHtmlBtn = () =>
-            [...document.querySelectorAll('button')].find(el => {
-              if (el.disabled || el.offsetParent === null) return false
-              const label = (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').trim()
-              return /^HTML Design$/i.test(label)
-            })
-
-          let btn = findHtmlBtn()
-          if (!btn) {
-            const expand = [...document.querySelectorAll('button')].find(el => {
-              if (el.disabled || el.offsetParent === null) return false
-              const label = (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').trim()
-              return /Expand workspace tools/i.test(label)
-            })
-            if (expand) {
-              expand.click()
-              await wait(250)
-              btn = findHtmlBtn()
-            }
-          }
-          if (btn && btn.getAttribute('aria-pressed') !== 'true') {
-            btn.click()
-            await wait(450)
-          }
-          return { ok: isDesignerVisible() }
-        })
-        .catch(() => ({ ok: false }))
-      if (openedHtml?.ok) {
-        await sleep(350)
+    // For spreadsheets, expand the embedded Charts drawer and collapse Document tools rail for horizontal breathing room.
+    if (file.showcaseKind === 'spreadsheet') {
+      const sheetState = await prepareSpreadsheetShowcase(cdp)
+      if (sheetState.railCollapsed || sheetState.chartsExpanded) {
+        logger.log(
+          `[${demoId || 'showcase'}] Spreadsheet framing for "${file.title || file.id}": chartsOpen=${sheetState.hasChartsOpen}, chartsExpanded=${sheetState.chartsExpanded}, railCollapsed=${sheetState.railCollapsed}`,
+        )
       }
     }
 
-    // For spreadsheets, make sure the embedded Charts side panel is expanded when charts exist.
-    if (file.showcaseKind === 'spreadsheet') {
-      await cdp
-        .evaluate(async () => {
-          const collapsedCharts = document.querySelector('.spreadsheet aside.charts.collapsed')
-          if (!collapsedCharts) return false
-          const chartsBtn = [...document.querySelectorAll('.spreadsheet .status-row button')].find(el =>
-            /charts/i.test((el.textContent || el.getAttribute('aria-label') || '').trim()),
-          )
-          if (chartsBtn && !chartsBtn.disabled) {
-            chartsBtn.click()
-            await new Promise(r => setTimeout(r, 300))
-            return true
-          }
-          return false
-        })
-        .catch(() => false)
+    // For Canvas boards, collapse expanded tools rail (if open) and click Fit all objects so the entire board frames cleanly.
+    if (file.showcaseKind === 'canvas') {
+      const canvasState = await fitCanvasToView(cdp)
+      logger.log(
+        `[${demoId || 'showcase'}] Canvas fit-to-view for "${file.title || file.id}": fitted=${canvasState.fitted}, railCollapsed=${canvasState.railCollapsed}, objects=${canvasState.objectCount ?? 'unknown'}`,
+      )
     }
 
     // Reset primary scroll position to top and let the viewer take in the top cleanly (~900ms).
@@ -2192,7 +2469,15 @@ export async function showcaseCreatedFiles(
       )
       .catch(() => ({ scrolled: false }))
 
-    if (scrollResult?.scrolled) {
+    let didScroll = Boolean(scrollResult?.scrolled)
+    if (!didScroll && file.showcaseKind === 'html-design' && htmlDesignState?.hasIframe) {
+      const iframeScroll = await smoothScrollHtmlDesignIframe(cdp, { scrollStepMs: cfg.scrollStepMs })
+      if (iframeScroll?.scrolled) {
+        didScroll = true
+      }
+    }
+
+    if (didScroll) {
       await sleep(1200)
     } else {
       await sleep(Math.max(400, cfg.holdMs - topPauseMs))
@@ -2203,7 +2488,7 @@ export async function showcaseCreatedFiles(
       title: file.title || file.id,
       kind: file.kind || 'document',
       showcaseKind: file.showcaseKind,
-      scrolled: Boolean(scrollResult?.scrolled),
+      scrolled: didScroll,
     })
   }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"edzet/internal/ai"
+	"edzet/internal/app"
 	"edzet/internal/canvas"
 )
 
@@ -267,5 +268,94 @@ func TestCanvasMCPAliasNormalizationAndSchemaDocs(t *testing.T) {
 	}
 	if o := afterObjs["c1"]; o.Title != "Renamed Card" || o.Description != "Preserved Description" || o.Label != "" || o.Text != "" {
 		t.Fatalf("patched c1 = %+v", o)
+	}
+}
+
+func TestCanvasMCPCardKindSheetAliasNormalizationAndLivePreview(t *testing.T) {
+	t.Parallel()
+	loop, workspace, _, _, _ := hybridLoopback(t)
+	loop.SetSubagents(nil)
+	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
+
+	projectID, err := targetProject(t.Context(), workspace, "")
+	if err != nil {
+		t.Fatalf("targetProject: %v", err)
+	}
+	wbDoc, err := workspace.CreateSpreadsheet(t.Context(), app.CreateSpreadsheetRequest{
+		ProjectID: projectID,
+		Title:     "Budget Workbook",
+		SheetName: "Costs",
+	})
+	if err != nil {
+		t.Fatalf("CreateSpreadsheet: %v", err)
+	}
+	if _, err := workspace.WriteRange(t.Context(), app.WriteRangeRequest{
+		ID: wbDoc.ID, Version: wbDoc.Version, Sheet: "Costs", Range: "A1:B2",
+		Values: [][]string{
+			{"Category", "MVR"},
+			{"Catering", "18000"},
+		},
+	}); err != nil {
+		t.Fatalf("WriteRange: %v", err)
+	}
+
+	// 1. create_canvas with cardKind: "sheet" normalizes to "spreadsheet".
+	rawCreated := successful(t, session, "create_canvas", `{
+		"title": "Sheet Alias Board",
+		"objects": [
+			{"id": "card_create_sheet", "type": "card", "x": 0, "y": 0, "width": 320, "height": 220, "cardKind": "sheet", "docId": "`+wbDoc.ID+`", "title": "Budget"}
+		]
+	}`)
+	var created canvasSummaryResult
+	if err := json.Unmarshal(rawCreated, &created); err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Objects) != 1 || created.Objects[0].CardKind != canvas.CardSpreadsheet {
+		t.Fatalf("create_canvas normalized cardKind = %+v, want %q", created.Objects, canvas.CardSpreadsheet)
+	}
+
+	// 2. edit_canvas with add_card (sheet/sheets/workbook/doc/slides) and update_object patching cardKind: "sheet".
+	successful(t, session, "edit_canvas", `{
+		"id": "`+created.ID+`",
+		"version": 2,
+		"operations": [
+			{"op": "add_card", "id": "card_add_sheet", "x": 360, "y": 0, "cardKind": "sheet", "docId": "`+wbDoc.ID+`", "title": "Added Sheet"},
+			{"op": "add_card", "id": "card_add_sheets", "x": 720, "y": 0, "cardKind": "sheets", "docId": "`+wbDoc.ID+`", "title": "Added Sheets"},
+			{"op": "add_card", "id": "card_add_workbook", "x": 0, "y": 260, "cardKind": "workbook", "docId": "`+wbDoc.ID+`", "title": "Added Workbook"},
+			{"op": "add_card", "id": "card_add_doc", "x": 360, "y": 260, "cardKind": "doc", "title": "Doc Alias"},
+			{"op": "add_card", "id": "card_add_slides", "x": 720, "y": 260, "cardKind": "slides", "title": "Slides Alias"},
+			{"op": "update_object", "id": "card_add_doc", "patch": {"cardKind": "sheet", "docId": "`+wbDoc.ID+`"}}
+		]
+	}`)
+
+	var after canvasSummaryResult
+	if err := json.Unmarshal(successful(t, session, "get_canvas", `{"id":"`+created.ID+`"}`), &after); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]canvas.Object{}
+	for _, o := range after.Objects {
+		byID[o.ID] = o
+	}
+	for _, id := range []string{"card_create_sheet", "card_add_sheet", "card_add_sheets", "card_add_workbook", "card_add_doc"} {
+		obj, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing object %q in canvas", id)
+		}
+		if obj.CardKind != canvas.CardSpreadsheet {
+			t.Fatalf("object %q cardKind = %q, want %q", id, obj.CardKind, canvas.CardSpreadsheet)
+		}
+		prev, err := workspace.ResolveCardPreview(t.Context(), created.ID, obj)
+		if err != nil {
+			t.Fatalf("ResolveCardPreview(%s): %v", id, err)
+		}
+		if prev.Status != app.CardStatusOK || prev.CardKind != canvas.CardSpreadsheet || prev.Spreadsheet == nil {
+			t.Fatalf("ResolveCardPreview(%s) = %+v, want live spreadsheet preview", id, prev)
+		}
+		if strings.Contains(prev.Message, "unsupported card kind") {
+			t.Fatalf("ResolveCardPreview(%s) returned unsupported card kind warning: %q", id, prev.Message)
+		}
+	}
+	if byID["card_add_slides"].CardKind != canvas.CardPresentation {
+		t.Fatalf("card_add_slides cardKind = %q, want %q", byID["card_add_slides"].CardKind, canvas.CardPresentation)
 	}
 }
