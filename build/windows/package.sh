@@ -40,6 +40,10 @@ if [ ! -f build/windows/patch-pe.mjs ]; then
     echo "build/windows/patch-pe.mjs is missing." >&2
     exit 1
 fi
+if [ ! -f build/windows/stage-app.mjs ]; then
+    echo "build/windows/stage-app.mjs is missing." >&2
+    exit 1
+fi
 if [ ! -f build/windows/Edzet.ico ]; then
     echo "build/windows/Edzet.ico is missing." >&2
     exit 1
@@ -63,31 +67,7 @@ esac
 version4=$(printf '%s.0.0.0' "$num_version" | cut -d. -f1-4)
 
 resolve_electron_version() {
-    node - <<'NODE'
-const fs = require('fs');
-let ver = '';
-if (fs.existsSync('electron/package-lock.json')) {
-  const lock = JSON.parse(fs.readFileSync('electron/package-lock.json', 'utf8'));
-  ver =
-    (lock.packages &&
-      lock.packages['node_modules/electron'] &&
-      lock.packages['node_modules/electron'].version) ||
-    '';
-}
-if (!ver && fs.existsSync('electron/package.json')) {
-  const pkg = JSON.parse(fs.readFileSync('electron/package.json', 'utf8'));
-  ver =
-    (pkg.devDependencies && pkg.devDependencies.electron) ||
-    (pkg.dependencies && pkg.dependencies.electron) ||
-    '';
-  ver = ver.replace(/^[~^=v]+/, '');
-}
-if (!/^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$/.test(ver)) {
-  console.error(`Unable to resolve Electron version from electron/package.json (got "${ver}")`);
-  process.exit(1);
-}
-process.stdout.write(ver);
-NODE
+    node build/windows/stage-app.mjs --print-electron-version --electron-dir electron
 }
 
 electron_version=$(resolve_electron_version)
@@ -211,51 +191,7 @@ unpack_zip() { # unpack_zip <zip-path> <dest-dir>
 }
 
 stage_electron_app() { # stage_electron_app <app-res-dir>
-    mkdir -p "$1"
-    install -m 644 electron/package.json "$1/package.json"
-    cp -R electron/dist "$1/dist"
-
-    node - "electron" "$1/node_modules" <<'NODE'
-const fs = require('fs');
-const path = require('path');
-
-const electronRoot = path.resolve(process.argv[2]);
-const destModules = path.resolve(process.argv[3]);
-const srcModules = path.join(electronRoot, 'node_modules');
-const pkg = JSON.parse(fs.readFileSync(path.join(electronRoot, 'package.json'), 'utf8'));
-
-const forbidden = new Set(['electron', 'typescript', 'resedit', 'pe-library']);
-const queue = Object.keys(pkg.dependencies || {}).map((name) => ({ name, optional: false }));
-const visited = new Set();
-
-while (queue.length > 0) {
-  const { name, optional } = queue.shift();
-  if (visited.has(name)) continue;
-  if (forbidden.has(name) || name.startsWith('@types/')) {
-    throw new Error(`Refusing to bundle dev-only dependency: ${name}`);
-  }
-  const srcDir = path.join(srcModules, ...name.split('/'));
-  if (!fs.existsSync(srcDir)) {
-    if (optional) continue;
-    throw new Error(`Missing production dependency in electron/node_modules: ${name}`);
-  }
-  visited.add(name);
-  const dstDir = path.join(destModules, ...name.split('/'));
-  fs.mkdirSync(path.dirname(dstDir), { recursive: true });
-  fs.cpSync(srcDir, dstDir, { recursive: true, dereference: true });
-
-  const depPkgPath = path.join(srcDir, 'package.json');
-  if (fs.existsSync(depPkgPath)) {
-    const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf8'));
-    for (const child of Object.keys(depPkg.dependencies || {})) {
-      queue.push({ name: child, optional: false });
-    }
-    for (const child of Object.keys(depPkg.optionalDependencies || {})) {
-      queue.push({ name: child, optional: true });
-    }
-  }
-}
-NODE
+    node build/windows/stage-app.mjs --electron-dir electron --out "$1"
 }
 
 makensis_bin=""

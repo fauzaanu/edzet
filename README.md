@@ -61,6 +61,14 @@ make build
 
 This builds the current working tree and replaces the signed, verified `release/Edzet.app`. If Edzet is running, quit it and relaunch that same app to use the new build. A failed build leaves the previous app in place.
 
+For a native local Windows 10/11 build in PowerShell (no Git Bash, WSL, Cygwin, NSIS, or C compiler needed):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build/windows/build.ps1
+```
+
+Or via npm: `npm run build:win --prefix electron`. Useful flags: `-Run` (launches `release\Edzet-windows-<arch>\Edzet.exe` in an isolated `%TEMP%\edzet-local-dev` profile without touching personal Edzet data), `-CleanProfile`, `-Test`, `-SkipFrontend`, `-SkipGo`, `-PrebuiltCore <path>`, `-CleanDeps`, `-Zip`, and `-Arch amd64|arm64`.
+
 For contributor setup, tests and distribution packages, use the relevant targets below.
 
 ```sh

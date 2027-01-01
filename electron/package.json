@@ -6,6 +6,7 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:win": "powershell -ExecutionPolicy Bypass -File ../build/windows/build.ps1",
     "check": "tsc --noEmit -p tsconfig.json",
     "postinstall": "install-electron",
     "start": "electron .",

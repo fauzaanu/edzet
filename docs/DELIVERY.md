@@ -15,6 +15,12 @@ Rules for headless verification, wave coordination, macOS packaging, self-update
 - `make package-macos`: builds disk image (`.dmg`). `make release-macos`: builds, signs, packages `.zip`/`.dmg`, merges `SHA256SUMS.txt`, and uploads macOS release assets.
 - `sh build/macos/test-build.sh`: packaging smoke test (first build, replacement, DMG, failure preservation). Stage arm64, lint `Info.plist`, ad-hoc sign, pass `codesign --verify --strict`, and preserve last valid app on failure.
 
+## Windows local build & packaging
+
+- Native PowerShell local build (Windows PowerShell 5.1+ / `pwsh`, zero Bash/WSL/Cygwin/NSIS/CGO dependencies): `powershell -ExecutionPolicy Bypass -File build/windows/build.ps1` (or `npm run build:win --prefix electron`).
+- Output layout mirrors `build/windows/package.sh` at `release\Edzet-windows-<arch>\` (`Edzet.exe` PE-stamped/verified with `build/windows/patch-pe.mjs`, `resources\app\` staged via the shared `build/windows/stage-app.mjs`, `resources\bin\edzet-core.exe` built with `CGO_ENABLED=0`, `Edzet.ico`, `README.txt`).
+- Reuses `electron\node_modules\electron\dist` when version & PE32+ arch match `electron/package-lock.json` (falling back to SHA-256-verified official Electron zip download). Fast flags: `-SkipFrontend`, `-SkipGo`, `-PrebuiltCore <path>`, `-CleanDeps`, `-Test`, `-Zip`, `-Arch amd64|arm64`, `-Run` (isolated `%TEMP%\edzet-local-dev` profile via `EDZET_DATA_DIR`, `EDZET_USER_DATA`, `EDZET_VAULT_DIR`), and `-CleanProfile`. Fails cleanly if `release\Edzet-windows-<arch>\Edzet.exe` is locked by a running local test window.
+
 ## Self-update (`internal/updater`)
 
 - Official `fauzaanu/edzet` GitHub releases only: anonymous HTTPS (redirects allowed), no configurable repo/token.
