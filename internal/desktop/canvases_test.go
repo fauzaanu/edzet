@@ -387,11 +387,13 @@ func TestCanvasServiceFlushCanvas(t *testing.T) {
 		t.Fatalf("flushed disk content mismatch: %+v", parsed)
 	}
 
-	// Simulate disk persistence error (read-only vault directory), then recover via Retry Save (FlushCanvas).
-	if err := os.Chmod(vaultDir, 0500); err != nil {
-		t.Fatalf("chmod vaultDir read-only: %v", err)
+	// Simulate disk persistence error (temporarily unavailable vault directory), then recover via Retry Save (FlushCanvas).
+	// Using os.Rename instead of os.Chmod works identically on POSIX and Windows.
+	offlineVaultDir := filepath.Join(t.TempDir(), "vault-offline")
+	if err := os.Rename(vaultDir, offlineVaultDir); err != nil {
+		t.Fatalf("move vaultDir offline: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(vaultDir, 0700) })
+	t.Cleanup(func() { _ = os.Rename(offlineVaultDir, vaultDir) })
 
 	scene2 := scene.Clone()
 	scene2.Objects[0].Text = "Retry after permission fix"
@@ -400,15 +402,15 @@ func TestCanvasServiceFlushCanvas(t *testing.T) {
 		t.Fatalf("SaveCanvas 2: %v", err)
 	}
 	if _, err := svc.FlushCanvas(ctx, board.ID); err == nil {
-		t.Fatal("expected FlushCanvas to return persistence error while vaultDir is read-only")
+		t.Fatal("expected FlushCanvas to return persistence error while vaultDir is unavailable")
 	}
 	if workspace.CanvasFlushError(board.ID) == nil {
 		t.Fatal("expected CanvasFlushError to be recorded after failed FlushCanvas")
 	}
 
-	// Restore permissions and invoke FlushCanvas via the generated typed RPC dispatcher.
-	if err := os.Chmod(vaultDir, 0700); err != nil {
-		t.Fatalf("chmod vaultDir writable: %v", err)
+	// Restore vault directory and invoke FlushCanvas via the generated typed RPC dispatcher.
+	if err := os.Rename(offlineVaultDir, vaultDir); err != nil {
+		t.Fatalf("restore vaultDir: %v", err)
 	}
 	disp := rpc.NewDispatcher(nil)
 	if err := RegisterCanvasServiceTyped(disp, svc); err != nil {

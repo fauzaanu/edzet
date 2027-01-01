@@ -1118,11 +1118,13 @@ func TestWorkspaceFlushCanvasSavedImmediateAndErrorRecovery(t *testing.T) {
 		t.Fatalf("expected clean FlushCanvasSaved to skip redundant disk write, got flushes=%d", w.canvasSync.flushCount.Load())
 	}
 
-	// 3. Flush error surfacing on read-only vault and clean recovery once writable again.
-	if err := os.Chmod(vaultDir, 0500); err != nil {
-		t.Fatalf("chmod vaultDir read-only: %v", err)
+	// 3. Flush error surfacing when the vault root is temporarily unavailable and clean recovery once restored.
+	// Using os.Rename instead of os.Chmod works identically on POSIX and Windows.
+	offlineVaultDir := filepath.Join(t.TempDir(), "vault-offline")
+	if err := os.Rename(vaultDir, offlineVaultDir); err != nil {
+		t.Fatalf("move vaultDir offline: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(vaultDir, 0700) })
+	t.Cleanup(func() { _ = os.Rename(offlineVaultDir, vaultDir) })
 
 	sc2 := sc1.Clone()
 	sc2.Objects[0].Text = "Recovered after retry"
@@ -1131,7 +1133,7 @@ func TestWorkspaceFlushCanvasSavedImmediateAndErrorRecovery(t *testing.T) {
 		t.Fatalf("SaveCanvas 2: %v", err)
 	}
 	if _, err := w.FlushCanvasSaved(ctx, board.ID); err == nil {
-		t.Fatal("expected FlushCanvasSaved to surface exact persistence error when vault is read-only")
+		t.Fatal("expected FlushCanvasSaved to surface exact persistence error when vault is unavailable")
 	}
 	if w.CanvasFlushError(board.ID) == nil {
 		t.Fatal("expected CanvasFlushError to remain set after failed flush")
@@ -1141,8 +1143,8 @@ func TestWorkspaceFlushCanvasSavedImmediateAndErrorRecovery(t *testing.T) {
 		t.Fatalf("expected GetCanvas to expose FlushError after failed flush, got %+v, err=%v", liveErr, err)
 	}
 
-	if err := os.Chmod(vaultDir, 0700); err != nil {
-		t.Fatalf("chmod vaultDir writable: %v", err)
+	if err := os.Rename(offlineVaultDir, vaultDir); err != nil {
+		t.Fatalf("restore vaultDir: %v", err)
 	}
 	flushed2, err := w.FlushCanvasSaved(ctx, board.ID)
 	if err != nil {

@@ -598,12 +598,13 @@ func TestCanvasSyncBackgroundFlushErrorDurabilityAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Make the vault directory read-only so atomic temp-file creation fails
-	// during background persistence (simulating a non-conflict disk I/O error).
-	if err := os.Chmod(vaultDir, 0500); err != nil {
-		t.Fatalf("chmod vaultDir read-only: %v", err)
+	// Move the vault directory offline so background persistence fails with a
+	// non-conflict disk I/O error across both POSIX and Windows.
+	offlineVaultDir := filepath.Join(t.TempDir(), "vault-offline")
+	if err := os.Rename(vaultDir, offlineVaultDir); err != nil {
+		t.Fatalf("move vaultDir offline: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(vaultDir, 0700) })
+	t.Cleanup(func() { _ = os.Rename(offlineVaultDir, vaultDir) })
 
 	sc1 := board.Scene.Clone()
 	sc1.Objects = []canvas.Object{
@@ -661,9 +662,9 @@ func TestCanvasSyncBackgroundFlushErrorDurabilityAndRecovery(t *testing.T) {
 		t.Fatal("expected GetCanvas to expose unrecovered FlushError")
 	}
 
-	// Restore write permissions so flush can recover cleanly.
-	if err := os.Chmod(vaultDir, 0700); err != nil {
-		t.Fatalf("chmod vaultDir writable: %v", err)
+	// Restore vault directory so flush can recover cleanly.
+	if err := os.Rename(offlineVaultDir, vaultDir); err != nil {
+		t.Fatalf("restore vaultDir: %v", err)
 	}
 	if err := w.FlushCanvas(ctx, board.ID); err != nil {
 		t.Fatalf("FlushCanvas recovery: %v", err)
