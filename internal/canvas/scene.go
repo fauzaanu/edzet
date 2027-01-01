@@ -53,13 +53,31 @@ const (
 	CardBrowser      = "browser"
 )
 
+// IsChartCardKindAlias reports whether raw is a chart card kind alias (such as
+// "chart", "charts", "graph", "graphs", "plot", "plots", "spreadsheet_chart",
+// "spreadsheet-chart", "sheet_chart", or "sheet-chart") that maps to
+// CardSpreadsheet while also implying chart display mode.
+func IsChartCardKindAlias(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "chart", "charts", "graph", "graphs", "plot", "plots",
+		"spreadsheet_chart", "spreadsheet-chart", "sheet_chart", "sheet-chart":
+		return true
+	default:
+		return false
+	}
+}
+
 // NormalizeCardKind maps canonical card kinds and common LLM aliases (such as
-// "sheet"/"sheets"/"workbook" -> "spreadsheet", "doc"/"docs"/"note" -> "document",
+// "sheet"/"sheets"/"workbook"/"chart"/"charts"/"graph"/"plot"/"spreadsheet_chart"/
+// "sheet_chart" -> "spreadsheet", "doc"/"docs"/"note" -> "document",
 // "slide"/"slides"/"deck" -> "presentation", "link" -> "url") to their canonical
 // Canvas card kind. Unknown non-empty card kinds are returned trimmed as-is so
 // future card kinds round-trip cleanly.
 func NormalizeCardKind(raw string) string {
 	trimmed := strings.TrimSpace(raw)
+	if IsChartCardKindAlias(trimmed) {
+		return CardSpreadsheet
+	}
 	switch strings.ToLower(trimmed) {
 	case "":
 		return ""
@@ -79,6 +97,25 @@ func NormalizeCardKind(raw string) string {
 		return CardBrowser
 	default:
 		return trimmed
+	}
+}
+
+// NormalizeCardObject canonicalizes a card object's CardKind and, when CardKind
+// was a chart alias, preserves chart display intent by setting Target.Mode to
+// "chart" if no explicit target mode was provided. Non-card objects and unknown
+// future card kinds are left untouched.
+func NormalizeCardObject(obj *Object) {
+	if obj == nil || obj.Type != TypeCard || obj.CardKind == "" {
+		return
+	}
+	isChartAlias := IsChartCardKindAlias(obj.CardKind)
+	obj.CardKind = NormalizeCardKind(obj.CardKind)
+	if isChartAlias {
+		if obj.Target == nil {
+			obj.Target = &CardTarget{Mode: "chart"}
+		} else if strings.TrimSpace(obj.Target.Mode) == "" {
+			obj.Target.Mode = "chart"
+		}
 	}
 }
 
@@ -639,9 +676,7 @@ func ParseBody(body string) ParseResult {
 		scene.Objects = []Object{}
 	}
 	for i := range scene.Objects {
-		if scene.Objects[i].Type == TypeCard && scene.Objects[i].CardKind != "" {
-			scene.Objects[i].CardKind = NormalizeCardKind(scene.Objects[i].CardKind)
-		}
+		NormalizeCardObject(&scene.Objects[i])
 	}
 	if len(scene.Objects) > MaxObjects {
 		return ParseResult{

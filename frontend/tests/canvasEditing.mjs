@@ -592,7 +592,7 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
   await page.close()
 })
 
-test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVersion echoes have zero snap-back', async (t) => {
+test('Canvas rapid gestures with delayed SaveCanvas and listedVersion echoes', async (t) => {
   const server = await createServer({
     root,
     configFile: false,
@@ -666,6 +666,12 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
                 ],
               }
 
+              if (location.search === '?pen') {
+                storedScene.objects = [
+                  { id: 'image', type: 'card', cardKind: 'media', asset: 'capture.svg', x: 120, y: 128, width: 410, height: 290 },
+                  { id: 'note-1', type: 'note', text: 'Review complete', x: 621, y: 128, width: 240, height: 220 },
+                ]
+              }
               if (location.search === '?recording') {
                 storedScene.objects = [
                   { id: 'image', type: 'card', cardKind: 'media', asset: 'capture.svg', x: 102, y: 195, width: 865, height: 542 },
@@ -867,33 +873,206 @@ test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVe
     'Genuine external reload must preserve our persisted Move 3 coordinates',
   )
 
-  await t.test('Recorded note and screenshot flicks survive capture loss and a coalesced final pointer move', async () => {
-    await page.route('**/edzet-media/capture.svg', route => route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="865" height="542"><rect width="100%" height="100%" fill="#212529"/><text x="150" y="80" fill="white">Conservation Brief</text></svg>',
-    }))
-    // Keep real mouse capture and release, but withhold the last move sample
-    // from the app to exercise hosts that only deliver that point on pointerup.
-    await page.addInitScript(() => {
-      window.addEventListener('pointerdown', e => { window.__pointer = e.pointerId }, true)
-      window.addEventListener('pointermove', e => {
-        if (window.__skipMove) {
-          window.__skipMove = false
-          e.stopImmediatePropagation()
-        }
-      }, true)
+  await page.route('**/edzet-media/capture.svg', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="865" height="542"><rect width="100%" height="100%" fill="#212529"/><text x="150" y="80" fill="white">Conservation Brief</text></svg>',
+  }))
+  // Keep real mouse capture and release, but withhold the last move sample
+  // from the app to exercise hosts that only deliver that point on pointerup.
+  await page.addInitScript(() => {
+    window.addEventListener('pointerdown', e => { window.__pointer = e.pointerId }, true)
+    window.addEventListener('pointerup', e => {
+      if (window.__skipUp) {
+        window.__skipUp = false
+        e.stopImmediatePropagation()
+      }
+    }, true)
+    window.addEventListener('pointermove', e => {
+      if (window.__skipMove) {
+        window.__skipMove = false
+        e.stopImmediatePropagation()
+      }
+    }, true)
+  })
+  const shot = async name => {
+    if (!process.env.EDZET_CANVAS_SCREENSHOTS) return
+    const dir = resolve(process.env.EDZET_CANVAS_SCREENSHOTS)
+    mkdirSync(dir, { recursive: true })
+    await page.screenshot({ path: resolve(dir, name + '.png') })
+  }
+
+  await t.test('Pen keeps strokes through capture loss, outside release and rapid autosaves', async () => {
+    await page.goto(origin + '?pen')
+    await page.setViewportSize({ width: 980, height: 580 })
+    const stage = page.locator('.canvas-stage')
+    await page.locator('[data-object-id="image"] img').waitFor()
+    await note.waitFor()
+    const box = await stage.boundingBox()
+    await page.locator('.canvas-workspace').focus()
+    await page.keyboard.press('p')
+    await page.evaluate(async () => {
+      const { canvasRail } = await import('/src/lib/canvas/canvasRail.svelte.ts')
+      canvasRail.setPenColor('#3788ec')
     })
+    const move = (x, y) => page.mouse.move(box.x + x, box.y + y)
+    const start = async (x, y) => {
+      await move(x, y)
+      await page.mouse.down()
+      assert.ok(await stage.evaluate(el => el.hasPointerCapture(window.__pointer)), 'Pen must capture even over overlays')
+    }
+    const release = () => stage.evaluate(el => el.releasePointerCapture(window.__pointer))
+    const strokes = () => page.evaluate(() => window.__getScene().objects.filter(o => o.type === 'stroke'))
+    const ends = stroke => [stroke.points[0], stroke.points.at(-1)].map(([x, y]) => [stroke.x + x, stroke.y + y])
+
+    // Release real capture mid-stroke on the image, then just before up on the note.
+    await start(225, 305)
+    await move(275, 354)
+    await release()
+    await move(285, 353)
+    await move(355, 258)
+    await page.mouse.up()
+    await start(666, 264)
+    await move(710, 310)
+    await move(720, 309)
+    await move(794, 214)
+    await release()
+    await page.mouse.up()
+    // Only the up event has the endpoint of this quick flick.
+    await start(639, 165)
+    await page.evaluate(() => { window.__skipMove = true })
+    await move(757, 165)
+    await page.mouse.up()
+    assert.match(await page.locator('.count-label').textContent(), /5 objects/)
+    await page.waitForFunction(() => window.__getScene().objects.length === 5)
+    const saved = await strokes()
+    assert.deepEqual(saved.map(ends), [
+      [[225, 305], [355, 258]], [[666, 264], [794, 214]], [[639, 165], [757, 165]],
+    ])
+    assert.equal(saved[0].points.length, 4)
+    await shot('canvas-pen-light')
+    await page.evaluate(() => {
+      const app = document.querySelector('.app')
+      app.dataset.theme = 'dark'
+      app.style.colorScheme = 'dark'
+    })
+    await page.waitForTimeout(150)
+    await shot('canvas-pen-dark')
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    // Once capture is gone the footer receives both move and up outside the stage.
+    const outside = Math.ceil((await stage.boundingBox()).height) + 6
+    await page.locator('.status-strip').evaluate(el => {
+      window.__outsideUps = 0
+      el.addEventListener('pointerup', e => { e.stopPropagation(); window.__outsideUps++ })
+    })
+    for (const x of [380, 940]) {
+      await start(x, 335)
+      await move(x, 430)
+      await release()
+      await move(x + 30, outside)
+      await page.mouse.up()
+    }
+    assert.equal(await page.evaluate(() => window.__outsideUps), 2)
+    await page.waitForFunction(() => window.__getScene().objects.length === 7)
+    const persisted = await strokes()
+    assert.deepEqual(persisted.slice(0, 3), saved)
+    assert.deepEqual(persisted.slice(3).map(ends), [
+      [[380, 335], [410, outside]], [[940, 335], [970, outside]],
+    ])
+
+    // Withhold up from the workspace. A hover must commit the last pressed position.
+    const missUp = async () => {
+      await release()
+      await page.evaluate(() => { window.__skipUp = true })
+      await page.mouse.up()
+    }
+    await start(160, 482)
+    await move(262, 520)
+    await missUp()
+    await move(1150, 80)
+    assert.match(await page.locator('.count-label').textContent(), /8 objects/)
+    await start(300, 510)
+    await move(370, 570)
+    await missUp()
+    // The same pointer presses again without a hover between strokes.
+    await page.mouse.down()
+    await move(460, 520)
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    assert.match(await page.locator('.count-label').textContent(), /10 objects/)
+    await page.mouse.up()
+    await start(480, 482)
+    await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__pointer + 1 })))
+    await move(540, 510)
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    assert.match(await page.locator('.count-label').textContent(), /11 objects/)
+    await page.mouse.up()
+    for (const reason of ['Escape', 'pointercancel']) {
+      await start(500, 520)
+      await move(590, 600)
+      if (reason === 'Escape') await page.keyboard.press(reason)
+      else await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__pointer })))
+      await page.mouse.up()
+    }
+    assert.equal(await page.evaluate(() => window.__flushWs()), true)
+    assert.deepEqual((await strokes()).slice(5).map(ends), [
+      [[160, 482], [262, 520]], [[300, 510], [370, 570]], [[370, 570], [460, 520]], [[480, 482], [540, 510]],
+    ])
+  })
+
+  await t.test('Drawing tools pass through overlays and middle-button pan survives capture loss', async () => {
+    await page.goto(origin + '?pen')
+    const stage = page.locator('.canvas-stage')
+    await page.locator('[data-object-id="image"] img').waitFor()
+    await note.waitFor()
+    await page.locator('.canvas-workspace').focus()
+    const drag = async (x, y, dx, dy, button = 'left') => {
+      await page.mouse.move(x, y)
+      await page.mouse.down({ button })
+      await page.mouse.move(x + dx / 2, y + dy / 2)
+      await stage.evaluate(el => el.releasePointerCapture(window.__pointer))
+      await page.mouse.move(x + dx, y + dy)
+      await page.mouse.up({ button })
+    }
+    for (const key of ['p', 'e', 's', 'f', 'a']) {
+      await page.keyboard.press(key)
+      for (const [x, y] of [[240, 245], [688, 238]]) {
+        const hitsSurface = await stage.evaluate((el, [x, y]) =>
+          document.elementFromPoint(x, y) === el.querySelector('.canvas-surface'), [x, y])
+        assert.ok(hitsSurface, key + ' must reach the stage through image and note overlays')
+      }
+      await drag(240, 245, 120, 80)
+    }
+    assert.equal(await page.evaluate(() => window.__flushWs()), true)
+    const objects = await page.evaluate(() => window.__getScene().objects)
+    assert.deepEqual(objects.map(o => o.type).sort(), ['card', 'connector', 'frame', 'note', 'shape'])
+    const drawn = objects.filter(o => o.type === 'shape' || o.type === 'frame')
+    assert.deepEqual(drawn.map(o => [o.width, o.height]), [[120, 80], [120, 80]])
+
+    // Marquee the note, then resize using its lower-right grip.
+    await page.keyboard.press('v')
+    await drag(600, 105, 300, 280)
+    assert.match(await page.locator('.count-label').textContent(), /1 selected/)
+    const original = await note.boundingBox()
+    await drag(original.x + original.width, original.y + original.height, 40, 30)
+    const before = await note.boundingBox()
+    assert.deepEqual([before.width - original.width, before.height - original.height], [40, 30])
+    await drag(1000, 430, 75, 35, 'middle')
+    const after = await note.boundingBox()
+    assert.deepEqual([after.x - before.x, after.y - before.y], [75, 35])
+    await drag(1075, 465, -75, -35, 'middle')
+  })
+
+  await t.test('Recorded note and screenshot flicks survive capture loss and a coalesced final pointer move', async () => {
     await page.goto(origin + '?recording')
     await note.waitFor()
     const card = page.locator('[data-object-id="image"]')
     await card.locator('img').waitFor()
     const stage = await page.locator('.canvas-stage').boundingBox()
-    const shot = async name => {
-      if (!process.env.EDZET_CANVAS_SCREENSHOTS) return
-      const dir = resolve(process.env.EDZET_CANVAS_SCREENSHOTS)
-      mkdirSync(dir, { recursive: true })
-      await page.screenshot({ path: resolve(dir, name + '.png') })
-    }
     const checkPosition = async (node, x, y) => {
       const box = await node.boundingBox()
       assert.deepEqual([box.x, box.y], [stage.x + x, stage.y + y])

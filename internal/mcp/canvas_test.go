@@ -8,6 +8,8 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/canvas"
+	"edzet/internal/model"
+	"edzet/internal/spreadsheets"
 )
 
 func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
@@ -357,5 +359,147 @@ func TestCanvasMCPCardKindSheetAliasNormalizationAndLivePreview(t *testing.T) {
 	}
 	if byID["card_add_slides"].CardKind != canvas.CardPresentation {
 		t.Fatalf("card_add_slides cardKind = %q, want %q", byID["card_add_slides"].CardKind, canvas.CardPresentation)
+	}
+}
+
+func TestCanvasMCPCardKindChartAliasNormalizationAndLivePreview(t *testing.T) {
+	t.Parallel()
+	loop, workspace, _, _, _ := hybridLoopback(t)
+	loop.SetSubagents(nil)
+	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
+
+	projectID, err := targetProject(t.Context(), workspace, "")
+	if err != nil {
+		t.Fatalf("targetProject: %v", err)
+	}
+
+	// Workbook with two charts (reproducing the Commute vs Scoopy scenario).
+	wb := spreadsheets.NewWorkbook("Projection", false)
+	wb.Sheets[0].Cells = map[string]string{
+		"A1": "Month", "B1": "Commute", "C1": "Scoopy",
+		"A2": "M1", "B2": "1500", "C2": "24000",
+		"A3": "M36", "B3": "54000", "C3": "37000",
+	}
+	wb.Sheets[0].Charts = []spreadsheets.Chart{
+		{ID: "ch_first", Type: "bar", Range: "A1:C3", Title: "Overview"},
+		{ID: "ch_36mo", Type: "line", Range: "A1:C3", Title: "36 months of spending"},
+	}
+	storedWB, err := spreadsheets.StoredValidated(wb)
+	if err != nil {
+		t.Fatalf("StoredValidated: %v", err)
+	}
+	wbDoc, err := workspace.CreateDocument(t.Context(), model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "Commute vs Scoopy",
+		Body:      storedWB,
+	})
+	if err != nil {
+		t.Fatalf("CreateDocument(spreadsheet): %v", err)
+	}
+
+	// Zero-chart workbook for fallback testing.
+	wbNoCharts, err := workspace.CreateSpreadsheet(t.Context(), app.CreateSpreadsheetRequest{
+		ProjectID: projectID,
+		Title:     "Inputs",
+		SheetName: "Sheet1",
+	})
+	if err != nil {
+		t.Fatalf("CreateSpreadsheet(no charts): %v", err)
+	}
+	if _, err := workspace.WriteRange(t.Context(), app.WriteRangeRequest{
+		ID: wbNoCharts.ID, Version: wbNoCharts.Version, Sheet: "Sheet1", Range: "A1:B2",
+		Values: [][]string{{"Item", "MVR"}, {"Taxi", "50"}},
+	}); err != nil {
+		t.Fatalf("WriteRange: %v", err)
+	}
+
+	// 1. create_canvas with cardKind: "chart" normalizes to "spreadsheet" + target.mode: "chart".
+	rawCreated := successful(t, session, "create_canvas", `{
+		"title": "Commute vs Scoopy — decision board",
+		"objects": [
+			{"id": "card_create_chart", "type": "card", "x": 0, "y": 0, "width": 360, "height": 260, "cardKind": "chart", "docId": "`+wbDoc.ID+`", "title": "36 months of spending"}
+		]
+	}`)
+	var created canvasSummaryResult
+	if err := json.Unmarshal(rawCreated, &created); err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Objects) != 1 || created.Objects[0].CardKind != canvas.CardSpreadsheet || created.Objects[0].Target == nil || created.Objects[0].Target.Mode != "chart" {
+		t.Fatalf("create_canvas normalized chart card = %+v, want spreadsheet with target.mode=chart", created.Objects)
+	}
+
+	// 2. edit_canvas with add_card chart aliases, explicit chartId, zero-chart fallback, and update_object patching cardKind: "graph".
+	successful(t, session, "edit_canvas", `{
+		"id": "`+created.ID+`",
+		"version": 2,
+		"operations": [
+			{"op": "add_card", "id": "card_add_chart", "x": 400, "y": 0, "cardKind": "chart", "docId": "`+wbDoc.ID+`", "title": "Auto Chart"},
+			{"op": "add_card", "id": "card_add_charts", "x": 800, "y": 0, "cardKind": "charts", "docId": "`+wbDoc.ID+`", "title": "Explicit Chart", "target": {"chartId": "ch_36mo"}},
+			{"op": "add_card", "id": "card_add_graph", "x": 0, "y": 300, "cardKind": "graph", "docId": "`+wbDoc.ID+`", "title": "Graph Alias"},
+			{"op": "add_card", "id": "card_add_sheet_chart", "x": 400, "y": 300, "cardKind": "sheet_chart", "docId": "`+wbDoc.ID+`", "title": "Sheet Chart Alias"},
+			{"op": "add_card", "id": "card_add_zero_chart", "x": 800, "y": 300, "cardKind": "chart", "docId": "`+wbNoCharts.ID+`", "title": "Zero Chart Fallback"},
+			{"op": "add_card", "id": "card_patch_to_chart", "x": 0, "y": 600, "cardKind": "spreadsheet", "docId": "`+wbDoc.ID+`", "title": "Range To Chart", "target": {"mode": "range", "sheetName": "Projection"}},
+			{"op": "update_object", "id": "card_patch_to_chart", "patch": {"cardKind": "plot"}}
+		]
+	}`)
+
+	var after canvasSummaryResult
+	if err := json.Unmarshal(successful(t, session, "get_canvas", `{"id":"`+created.ID+`"}`), &after); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]canvas.Object{}
+	for _, o := range after.Objects {
+		byID[o.ID] = o
+	}
+
+	chartCards := []struct {
+		id          string
+		wantChartID string
+	}{
+		{"card_create_chart", "ch_36mo"},
+		{"card_add_chart", "ch_first"},
+		{"card_add_charts", "ch_36mo"},
+		{"card_add_graph", "ch_first"},
+		{"card_add_sheet_chart", "ch_first"},
+		{"card_patch_to_chart", "ch_first"},
+	}
+	for _, tc := range chartCards {
+		obj, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("missing object %q in canvas", tc.id)
+		}
+		if obj.CardKind != canvas.CardSpreadsheet {
+			t.Fatalf("object %q cardKind = %q, want %q", tc.id, obj.CardKind, canvas.CardSpreadsheet)
+		}
+		if obj.Target == nil || obj.Target.Mode != "chart" {
+			t.Fatalf("object %q target = %+v, want mode=chart", tc.id, obj.Target)
+		}
+		prev, err := workspace.ResolveCardPreview(t.Context(), created.ID, obj)
+		if err != nil {
+			t.Fatalf("ResolveCardPreview(%s): %v", tc.id, err)
+		}
+		if prev.Status != app.CardStatusOK || prev.CardKind != canvas.CardSpreadsheet || prev.Spreadsheet == nil || prev.Spreadsheet.Chart == nil {
+			t.Fatalf("ResolveCardPreview(%s) = %+v, want live chart preview", tc.id, prev)
+		}
+		if prev.Spreadsheet.Chart.ChartID != tc.wantChartID {
+			t.Fatalf("ResolveCardPreview(%s) chartId = %q, want %q", tc.id, prev.Spreadsheet.Chart.ChartID, tc.wantChartID)
+		}
+		if strings.Contains(prev.Message, "unsupported card kind") {
+			t.Fatalf("ResolveCardPreview(%s) returned unsupported card kind warning: %q", tc.id, prev.Message)
+		}
+	}
+
+	// Zero-chart spreadsheet falls back cleanly to table preview.
+	zeroObj := byID["card_add_zero_chart"]
+	if zeroObj.CardKind != canvas.CardSpreadsheet || zeroObj.Target == nil || zeroObj.Target.Mode != "chart" {
+		t.Fatalf("card_add_zero_chart = %+v, want spreadsheet with mode=chart", zeroObj)
+	}
+	zeroPrev, err := workspace.ResolveCardPreview(t.Context(), created.ID, zeroObj)
+	if err != nil {
+		t.Fatalf("ResolveCardPreview(card_add_zero_chart): %v", err)
+	}
+	if zeroPrev.Status != app.CardStatusOK || zeroPrev.Spreadsheet == nil || zeroPrev.Spreadsheet.Chart != nil || len(zeroPrev.Spreadsheet.Cells) < 2 {
+		t.Fatalf("ResolveCardPreview(card_add_zero_chart) = %+v, want graceful spreadsheet table fallback", zeroPrev)
 	}
 }

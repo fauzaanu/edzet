@@ -181,9 +181,7 @@ func applyAddObject(scene *Scene, op Op, requireStroke bool) (*Op, error) {
 		return nil, errors.New("object id is required")
 	}
 	normalizeObjectTextAliases(&obj)
-	if obj.Type == TypeCard && obj.CardKind != "" {
-		obj.CardKind = NormalizeCardKind(obj.CardKind)
-	}
+	NormalizeCardObject(&obj)
 	byID := indexByID(scene.Objects)
 	if _, exists := byID[obj.ID]; exists {
 		return nil, fmt.Errorf("object id %q already exists", obj.ID)
@@ -243,6 +241,22 @@ func applyUpdateObject(scene *Scene, op Op) (*Op, error) {
 			return nil, errors.New("cannot change object type")
 		}
 	}
+	patchedChartAlias := false
+	if rawKind, ok := patchMap["cardKind"]; ok {
+		var s string
+		if err := json.Unmarshal(rawKind, &s); err == nil && IsChartCardKindAlias(s) {
+			patchedChartAlias = true
+		}
+	}
+	patchHasTargetMode := false
+	if rawTarget, ok := patchMap["target"]; ok {
+		var tm map[string]json.RawMessage
+		if err := json.Unmarshal(rawTarget, &tm); err == nil {
+			if _, hasMode := tm["mode"]; hasMode {
+				patchHasTargetMode = true
+			}
+		}
+	}
 	hasCanonicalText := normalizeObjectPatchAliases(current.Type, patchMap)
 	merged, err := mergeObjectPatch(current, patchMap)
 	if err != nil {
@@ -253,8 +267,15 @@ func applyUpdateObject(scene *Scene, op Op) (*Op, error) {
 	} else {
 		normalizeObjectTextAliases(&merged)
 	}
-	if merged.Type == TypeCard && merged.CardKind != "" {
-		merged.CardKind = NormalizeCardKind(merged.CardKind)
+	if merged.Type == TypeCard {
+		if patchedChartAlias && !patchHasTargetMode {
+			if merged.Target == nil {
+				merged.Target = &CardTarget{Mode: "chart"}
+			} else {
+				merged.Target.Mode = "chart"
+			}
+		}
+		NormalizeCardObject(&merged)
 	}
 	if merged.Type == TypeStroke && (patchMap["points"] != nil) {
 		normalizeStrokeBounds(&merged)

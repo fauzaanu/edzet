@@ -804,7 +804,17 @@ func (w *Workspace) ResolveCardPreview(ctx context.Context, canvasID string, car
 	if err != nil {
 		return CardPreview{}, err
 	}
-	kind := strings.ToLower(canvas.NormalizeCardKind(card.CardKind))
+	rawKind := card.CardKind
+	kind := strings.ToLower(canvas.NormalizeCardKind(rawKind))
+	if canvas.IsChartCardKindAlias(rawKind) {
+		if card.Target == nil {
+			card.Target = &canvas.CardTarget{Mode: "chart"}
+		} else if strings.TrimSpace(card.Target.Mode) == "" {
+			t := *card.Target
+			t.Mode = "chart"
+			card.Target = &t
+		}
+	}
 	if kind == "" {
 		switch {
 		case card.URL != "":
@@ -1147,7 +1157,7 @@ func (w *Workspace) resolveLinkedDocCardPreview(ctx context.Context, canvasDoc m
 	case model.DocumentPresentation:
 		return resolvePresentationCardPreview(targetDoc, card.Target), nil
 	case model.DocumentSpreadsheet:
-		return resolveSpreadsheetCardPreview(targetDoc, card.Target), nil
+		return resolveSpreadsheetCardPreview(targetDoc, card.Target, card.Title), nil
 	case model.DocumentBrowser:
 		return w.resolveBrowserDocCardPreview(canvasDoc, targetDoc, card), nil
 	default:
@@ -1423,7 +1433,7 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 	}
 }
 
-func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget) CardPreview {
+func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget, cardTitle string) CardPreview {
 	wb := spreadsheets.FromStored(doc.Body)
 	if len(wb.Sheets) == 0 {
 		return CardPreview{
@@ -1461,11 +1471,11 @@ func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget
 		sheetName = strings.TrimSpace(target.SheetName)
 		rangeRef = strings.TrimSpace(target.RangeRef)
 		chartID = strings.TrimSpace(target.ChartID)
-		wantChart = target.Mode == "chart" || chartID != ""
+		wantChart = strings.EqualFold(strings.TrimSpace(target.Mode), "chart") || chartID != ""
 	}
 
-	if wantChart {
-		return resolveSpreadsheetChartCardPreview(doc, wb, sheetName, chartID, sheetNames, allCharts)
+	if wantChart && (chartID != "" || len(allCharts) > 0) {
+		return resolveSpreadsheetChartCardPreview(doc, wb, sheetName, chartID, cardTitle, sheetNames, allCharts)
 	}
 
 	if sheetName != "" {
@@ -1568,41 +1578,58 @@ func resolveSpreadsheetChartCardPreview(
 	wb *spreadsheets.Workbook,
 	sheetName string,
 	chartID string,
+	cardTitle string,
 	sheetNames []string,
 	allCharts []CardChartOption,
 ) CardPreview {
 	foundIdx := -1
 	var foundChart *spreadsheets.Chart
 
-	// 1. Try matching inside the specified sheet first.
-	if sheetName != "" {
-		if s, idx := wb.Sheet(sheetName); s != nil {
-			for i := range s.Charts {
-				if chartID == "" || s.Charts[i].ID == chartID {
-					foundIdx = idx
-					foundChart = &s.Charts[i]
-					break
+	matchChart := func(pred func(spreadsheets.Chart) bool) {
+		if foundChart != nil {
+			return
+		}
+		if sheetName != "" {
+			if s, idx := wb.Sheet(sheetName); s != nil {
+				for i := range s.Charts {
+					if pred(s.Charts[i]) {
+						foundIdx = idx
+						foundChart = &s.Charts[i]
+						return
+					}
 				}
 			}
 		}
-	}
-	// 2. Fallback across all sheets (handles sheet renames gracefully).
-	if foundChart == nil {
 		for idx, s := range wb.Sheets {
 			if s == nil {
 				continue
 			}
 			for i := range s.Charts {
-				if chartID == "" || s.Charts[i].ID == chartID {
+				if pred(s.Charts[i]) {
 					foundIdx = idx
 					foundChart = &s.Charts[i]
-					break
+					return
 				}
 			}
-			if foundChart != nil {
-				break
-			}
 		}
+	}
+
+	if chartID != "" {
+		// 1. Exact chart ID match (specified sheet first, then workbook-wide fallback for renamed sheets).
+		matchChart(func(ch spreadsheets.Chart) bool { return ch.ID == chartID })
+		// 2. Fallback: case-insensitive chart title match if caller passed the chart title in chartId.
+		matchChart(func(ch spreadsheets.Chart) bool {
+			return strings.TrimSpace(ch.Title) != "" && strings.EqualFold(strings.TrimSpace(ch.Title), chartID)
+		})
+	} else {
+		// 1. When no chartId was specified, prefer a chart whose title matches the card title.
+		if trimmedTitle := strings.TrimSpace(cardTitle); trimmedTitle != "" {
+			matchChart(func(ch spreadsheets.Chart) bool {
+				return strings.TrimSpace(ch.Title) != "" && strings.EqualFold(strings.TrimSpace(ch.Title), trimmedTitle)
+			})
+		}
+		// 2. Otherwise auto-select the first chart (on the specified sheet if present, else workbook-wide).
+		matchChart(func(spreadsheets.Chart) bool { return true })
 	}
 	if foundChart == nil {
 		return CardPreview{

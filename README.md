@@ -79,6 +79,6 @@ Set `EDZET_VAULT_DIR` to change the document folder or `EDZET_DATA_DIR` to choos
 
 Edzet welcomes fixes, tests and documentation during alpha. Read the [contribution guide](CONTRIBUTING.md) before opening a pull request. For vulnerabilities, follow the [security policy](SECURITY.md).
 
-[Architecture](PLAN.md) · [MCP](docs/MCP.md) · [Plugins](docs/PLUGINS.md) · [Plugin security](docs/PLUGIN_SECURITY.md) · [Changelog](CHANGELOG.md)
+[Architecture](PLAN.md) · [MCP](docs/MCP.md) · [Plugins](docs/PLUGINS.md) · [Plugin security](docs/PLUGIN_SECURITY.md) · [Changelog](CHANGELOG.md) · [CLA](CLA.md) · [Trademark](TRADEMARK.md)
 
 © 2026 Fauzaan Gasim · [GNU Affero General Public License v3.0](LICENSE)

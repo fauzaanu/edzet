@@ -863,6 +863,17 @@ func TestNormalizeCardKindAndOpsAliasNormalization(t *testing.T) {
 		{"sheets", CardSpreadsheet},
 		{"workbook", CardSpreadsheet},
 		{"  SHEET ", CardSpreadsheet},
+		{"chart", CardSpreadsheet},
+		{"charts", CardSpreadsheet},
+		{"graph", CardSpreadsheet},
+		{"graphs", CardSpreadsheet},
+		{"plot", CardSpreadsheet},
+		{"plots", CardSpreadsheet},
+		{"spreadsheet_chart", CardSpreadsheet},
+		{"spreadsheet-chart", CardSpreadsheet},
+		{"sheet_chart", CardSpreadsheet},
+		{"sheet-chart", CardSpreadsheet},
+		{"  CHART ", CardSpreadsheet},
 		{"document", CardDocument},
 		{"doc", CardDocument},
 		{"docs", CardDocument},
@@ -926,5 +937,73 @@ func TestNormalizeCardKindAndOpsAliasNormalization(t *testing.T) {
 	}
 	if parsed.Scene.Objects[1].CardKind != "FutureWidget" {
 		t.Fatalf("parsed future_card.CardKind = %q, want FutureWidget", parsed.Scene.Objects[1].CardKind)
+	}
+
+	// Chart aliases report true via IsChartCardKindAlias and preserve chart display intent
+	// across ApplyOps (add_object + update_object) and ParseBody.
+	for _, alias := range []string{"chart", "charts", "graph", "graphs", "plot", "plots", "spreadsheet_chart", "spreadsheet-chart", "sheet_chart", "sheet-chart", " CHART "} {
+		if !IsChartCardKindAlias(alias) {
+			t.Errorf("IsChartCardKindAlias(%q) = false, want true", alias)
+		}
+	}
+	for _, nonAlias := range []string{"", "spreadsheet", "sheet", "document", "FutureCustomKind"} {
+		if IsChartCardKindAlias(nonAlias) {
+			t.Errorf("IsChartCardKindAlias(%q) = true, want false", nonAlias)
+		}
+	}
+
+	chartScene, _, err := ApplyOps(NewScene(), []Op{
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "ch1", Type: TypeCard, X: 0, Y: 0, Width: 360, Height: 260,
+				CardKind: "chart", DocID: "wb-1", Title: "36 months of spending",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "ch2", Type: TypeCard, X: 400, Y: 0, Width: 360, Height: 260,
+				CardKind: "graph", DocID: "wb-1", Title: "Monthly Breakdown",
+				Target: &CardTarget{SheetName: "Projection", ChartID: "ch_2"},
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "ch3", Type: TypeCard, X: 0, Y: 300, Width: 320, Height: 200,
+				CardKind: CardSpreadsheet, DocID: "wb-1", Title: "Switch Me",
+				Target: &CardTarget{Mode: "range", SheetName: "Projection"},
+			},
+		},
+		{
+			Op:    OpUpdateObject,
+			ID:    "ch3",
+			Patch: json.RawMessage(`{"cardKind":"sheet_chart"}`),
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOps(chart aliases): %v", err)
+	}
+	if chartScene.Objects[0].CardKind != CardSpreadsheet || chartScene.Objects[0].Target == nil || chartScene.Objects[0].Target.Mode != "chart" {
+		t.Fatalf("ch1 = %+v, want spreadsheet card with target.mode=chart", chartScene.Objects[0])
+	}
+	if chartScene.Objects[1].CardKind != CardSpreadsheet || chartScene.Objects[1].Target == nil || chartScene.Objects[1].Target.Mode != "chart" || chartScene.Objects[1].Target.ChartID != "ch_2" || chartScene.Objects[1].Target.SheetName != "Projection" {
+		t.Fatalf("ch2 = %+v, want spreadsheet card with mode=chart preserving sheetName & chartId", chartScene.Objects[1])
+	}
+	if chartScene.Objects[2].CardKind != CardSpreadsheet || chartScene.Objects[2].Target == nil || chartScene.Objects[2].Target.Mode != "chart" || chartScene.Objects[2].Target.SheetName != "Projection" {
+		t.Fatalf("ch3 = %+v, want patched spreadsheet card switched to mode=chart preserving sheetName", chartScene.Objects[2])
+	}
+
+	rawLegacyChart := "```edzet-canvas\n" + `{"version":1,"objects":[{"id":"legacy_chart","type":"card","x":0,"y":0,"width":360,"height":260,"cardKind":"chart","docId":"wb-1","title":"36 months of spending"},{"id":"legacy_sheet_chart","type":"card","x":400,"y":0,"width":360,"height":260,"cardKind":"spreadsheet_chart","docId":"wb-1","target":{"sheetName":"Projection"}}]}` + "\n```\n"
+	parsedChart := ParseBody(rawLegacyChart)
+	if parsedChart.Corrupt || parsedChart.ReadOnly || len(parsedChart.Scene.Objects) != 2 {
+		t.Fatalf("ParseBody legacy chart = %+v", parsedChart)
+	}
+	if parsedChart.Scene.Objects[0].CardKind != CardSpreadsheet || parsedChart.Scene.Objects[0].Target == nil || parsedChart.Scene.Objects[0].Target.Mode != "chart" {
+		t.Fatalf("parsed legacy_chart = %+v, want spreadsheet with target.mode=chart", parsedChart.Scene.Objects[0])
+	}
+	if parsedChart.Scene.Objects[1].CardKind != CardSpreadsheet || parsedChart.Scene.Objects[1].Target == nil || parsedChart.Scene.Objects[1].Target.Mode != "chart" || parsedChart.Scene.Objects[1].Target.SheetName != "Projection" {
+		t.Fatalf("parsed legacy_sheet_chart = %+v, want spreadsheet with target.mode=chart and sheetName=Projection", parsedChart.Scene.Objects[1])
 	}
 }

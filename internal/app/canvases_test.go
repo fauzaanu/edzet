@@ -802,3 +802,134 @@ func TestCanvasResolveCardPreviewCardKindAliases(t *testing.T) {
 		t.Fatalf("ResolveCardPreview(nonexistent_kind) = %+v, err=%v", bad, err)
 	}
 }
+
+func TestCanvasResolveCardPreviewChartKindAliases(t *testing.T) {
+	t.Parallel()
+	w, _, projectID, _ := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Commute vs Scoopy — decision board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Workbook with two charts so we can test auto-select first chart, title matching, and explicit chartId.
+	wb := spreadsheets.NewWorkbook("Projection", false)
+	wb.Sheets[0].Cells = map[string]string{
+		"A1": "Month", "B1": "Commute", "C1": "Scoopy",
+		"A2": "M1", "B2": "1500", "C2": "24000",
+		"A3": "M12", "B3": "18000", "C3": "28500",
+		"A4": "M36", "B4": "54000", "C4": "37000",
+	}
+	wb.Sheets[0].Charts = []spreadsheets.Chart{
+		{ID: "ch_monthly", Type: "bar", Range: "A1:C4", Title: "Monthly Breakdown"},
+		{ID: "ch_36mo", Type: "line", Range: "A1:C4", Title: "36 months of spending"},
+	}
+	storedWB, err := spreadsheets.StoredValidated(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbWithCharts, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "Commute vs Scoopy",
+		Body:      storedWB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Workbook with zero charts to verify graceful table fallback.
+	wbEmptyCharts, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{
+		ProjectID: projectID,
+		Title:     "Raw Assumptions",
+		SheetName: "Inputs",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteRange(ctx, WriteRangeRequest{
+		ID: wbEmptyCharts.ID, Version: wbEmptyCharts.Version, Sheet: "Inputs", Range: "A1:B2",
+		Values: [][]string{
+			{"Metric", "Value"},
+			{"Fuel/mo", "350"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Chart cardKind aliases without chartId auto-select the first chart when title doesn't match.
+	for _, alias := range []string{"chart", "charts", "graph", "plot", "spreadsheet_chart", "sheet_chart", "Chart"} {
+		prev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c_" + alias, Type: canvas.TypeCard, CardKind: alias, DocID: wbWithCharts.ID,
+			Title: "Overview Chart",
+		})
+		if err != nil {
+			t.Fatalf("ResolveCardPreview(%q) error: %v", alias, err)
+		}
+		if prev.Status != CardStatusOK || prev.CardKind != canvas.CardSpreadsheet || prev.Spreadsheet == nil || prev.Spreadsheet.Chart == nil {
+			t.Fatalf("ResolveCardPreview(%q) = %+v, want live chart preview", alias, prev)
+		}
+		if strings.Contains(prev.Message, "unsupported card kind") {
+			t.Fatalf("ResolveCardPreview(%q) returned unsupported card kind warning: %q", alias, prev.Message)
+		}
+		if prev.Spreadsheet.Chart.ChartID != "ch_monthly" {
+			t.Fatalf("ResolveCardPreview(%q) auto-selected chart = %q, want ch_monthly", alias, prev.Spreadsheet.Chart.ChartID)
+		}
+	}
+
+	// 2. When card title matches a chart title (as in "36 months of spending"), select that chart.
+	byTitle, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_title_match", Type: canvas.TypeCard, CardKind: "chart", DocID: wbWithCharts.ID,
+		Title: "36 months of spending",
+	})
+	if err != nil || byTitle.Status != CardStatusOK || byTitle.Spreadsheet == nil || byTitle.Spreadsheet.Chart == nil {
+		t.Fatalf("ResolveCardPreview(title match) = %+v, err=%v", byTitle, err)
+	}
+	if byTitle.Spreadsheet.Chart.ChartID != "ch_36mo" || byTitle.Spreadsheet.Chart.Type != "line" {
+		t.Fatalf("ResolveCardPreview(title match) chart = %+v, want ch_36mo line chart", byTitle.Spreadsheet.Chart)
+	}
+	if len(byTitle.Spreadsheet.Chart.Labels) != 3 || len(byTitle.Spreadsheet.Chart.Series) != 2 || byTitle.Spreadsheet.Chart.Series[1].Values[2] != 37000 {
+		t.Fatalf("unexpected evaluated chart data: %+v", byTitle.Spreadsheet.Chart)
+	}
+
+	// 3. Explicit chartId on a "chart" alias card selects that exact chart.
+	explicit, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_explicit", Type: canvas.TypeCard, CardKind: "chart", DocID: wbWithCharts.ID,
+		Title:  "Custom Card Title",
+		Target: &canvas.CardTarget{ChartID: "ch_36mo"},
+	})
+	if err != nil || explicit.Status != CardStatusOK || explicit.Spreadsheet == nil || explicit.Spreadsheet.Chart == nil || explicit.Spreadsheet.Chart.ChartID != "ch_36mo" {
+		t.Fatalf("ResolveCardPreview(explicit chartId) = %+v, err=%v", explicit, err)
+	}
+
+	// 4. Spreadsheet with zero charts falls back gracefully to table preview instead of failing.
+	fallback, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_zero_charts", Type: canvas.TypeCard, CardKind: "chart", DocID: wbEmptyCharts.ID,
+		Title: "No Charts Yet",
+	})
+	if err != nil {
+		t.Fatalf("ResolveCardPreview(zero charts) error: %v", err)
+	}
+	if fallback.Status != CardStatusOK || fallback.CardKind != canvas.CardSpreadsheet || fallback.Spreadsheet == nil {
+		t.Fatalf("ResolveCardPreview(zero charts) = %+v, want graceful spreadsheet table preview", fallback)
+	}
+	if fallback.Spreadsheet.Chart != nil {
+		t.Fatalf("ResolveCardPreview(zero charts) unexpectedly returned Chart = %+v", fallback.Spreadsheet.Chart)
+	}
+	if len(fallback.Spreadsheet.Cells) < 2 || fallback.Spreadsheet.Cells[1][1].Display != "350" {
+		t.Fatalf("ResolveCardPreview(zero charts) cells = %+v", fallback.Spreadsheet.Cells)
+	}
+	if strings.Contains(fallback.Message, "unsupported card kind") {
+		t.Fatalf("ResolveCardPreview(zero charts) returned unsupported card kind warning: %q", fallback.Message)
+	}
+
+	// 5. Explicit deleted chartId still reports missing_target.
+	deletedChart, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_deleted_chart", Type: canvas.TypeCard, CardKind: "chart", DocID: wbWithCharts.ID,
+		Target: &canvas.CardTarget{ChartID: "ch_removed"},
+	})
+	if err != nil || deletedChart.Status != CardStatusMissingTarget {
+		t.Fatalf("ResolveCardPreview(deleted chartId) = %+v, err=%v", deletedChart, err)
+	}
+}

@@ -75,12 +75,12 @@ type canvasObjectInput struct {
 	Routing         string               `json:"routing,omitempty" jsonschema:"For connector: straight, curved, or elbow"`
 	StartArrow      string               `json:"startArrow,omitempty" jsonschema:"For connector: start arrowhead — none, arrow, or dot"`
 	EndArrow        string               `json:"endArrow,omitempty" jsonschema:"For connector: end arrowhead — none, arrow, or dot"`
-	CardKind        string               `json:"cardKind,omitempty" jsonschema:"For card: document, design, presentation, spreadsheet, media, browser, or url"`
+	CardKind        string               `json:"cardKind,omitempty" jsonschema:"For card: document, design, presentation, spreadsheet, media, browser, or url. To embed a spreadsheet chart, use cardKind 'spreadsheet' with target {mode: 'chart', chartId?, sheetName?}"`
 	DocID           string               `json:"docId,omitempty" jsonschema:"For card: linked vault document ID (document, design, presentation, spreadsheet, or browser)"`
 	Asset           string               `json:"asset,omitempty" jsonschema:"For card: vault-relative assets/<file> path (media card)"`
 	URL             string               `json:"url,omitempty" jsonschema:"For card: inert http/https URL (url or browser card; never fetched)"`
 	Description     string               `json:"description,omitempty" jsonschema:"For card: optional caption or description text"`
-	Target          *canvas.CardTarget   `json:"target,omitempty" jsonschema:"For card: optional sub-target (slideId, headingSlug, sheetName/rangeRef/chartId, mediaKind/poster, or browser clip fields)"`
+	Target          *canvas.CardTarget   `json:"target,omitempty" jsonschema:"For card: optional sub-target (slideId, headingSlug, spreadsheet {mode: 'range'|'chart', sheetName, rangeRef, chartId}, mediaKind/poster, or browser clip fields)"`
 }
 
 func (o canvasObjectInput) toCanvasObject() canvas.Object {
@@ -92,11 +92,9 @@ func (o canvasObjectInput) toCanvasObject() canvas.Object {
 		From: o.From, To: o.To, Routing: o.Routing, StartArrow: o.StartArrow, EndArrow: o.EndArrow,
 		CardKind: o.CardKind, DocID: o.DocID, Asset: o.Asset, URL: o.URL,
 		Description: o.Description, Target: o.Target,
-	}
-	if obj.Type == canvas.TypeCard && obj.CardKind != "" {
-		obj.CardKind = canvas.NormalizeCardKind(obj.CardKind)
-	}
-	return obj.Clone()
+	}.Clone()
+	canvas.NormalizeCardObject(&obj)
+	return obj
 }
 
 // canvasEditOp accepts standard canvas.Op payloads plus AI-friendly shortcuts
@@ -128,13 +126,13 @@ type canvasEditOp struct {
 	Width       float64            `json:"width,omitempty" jsonschema:"Width for add_card (defaults to 280)"`
 	Height      float64            `json:"height,omitempty" jsonschema:"Height for add_card (defaults to 180)"`
 	FrameID     string             `json:"frameId,omitempty" jsonschema:"Optional parent frame ID for add_card"`
-	CardKind    string             `json:"cardKind,omitempty" jsonschema:"Card kind for add_card: document, design, presentation, spreadsheet, media, browser, or url"`
+	CardKind    string             `json:"cardKind,omitempty" jsonschema:"Card kind for add_card: document, design, presentation, spreadsheet, media, browser, or url. To place a spreadsheet chart card, use cardKind 'spreadsheet' with target {mode: 'chart', chartId?, sheetName?}"`
 	DocID       string             `json:"docId,omitempty" jsonschema:"Vault document ID for linked document/presentation/spreadsheet/browser card"`
 	Asset       string             `json:"asset,omitempty" jsonschema:"Vault-relative assets/<file> path for media card"`
 	URL         string             `json:"url,omitempty" jsonschema:"Inert URL for url/browser card (never fetched)"`
 	Title       string             `json:"title,omitempty" jsonschema:"Display title for add_card"`
 	Description string             `json:"description,omitempty" jsonschema:"Optional caption/description for add_card"`
-	Target      *canvas.CardTarget `json:"target,omitempty" jsonschema:"Optional sub-target (slideId, headingSlug, sheetName/rangeRef/chartId, mediaKind/poster, or browserDocId/trailNodeId/annotationId/snapshotAsset/excerpt/anchorColor)"`
+	Target      *canvas.CardTarget `json:"target,omitempty" jsonschema:"Optional sub-target (slideId, headingSlug, spreadsheet {mode: 'range'|'chart', sheetName, rangeRef, chartId}, mediaKind/poster, or browserDocId/trailNodeId/annotationId/snapshotAsset/excerpt/anchorColor)"`
 }
 
 func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
@@ -194,18 +192,23 @@ func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
 		if h == 0 {
 			h = 180
 		}
-		kind := canvas.NormalizeCardKind(c.CardKind)
+		kind := strings.TrimSpace(c.CardKind)
 		if kind == "" {
 			switch {
 			case c.URL != "":
 				kind = canvas.CardURL
 			case c.Asset != "":
 				kind = canvas.CardMedia
+			case c.Target != nil && (strings.EqualFold(strings.TrimSpace(c.Target.Mode), "chart") ||
+				strings.TrimSpace(c.Target.ChartID) != "" ||
+				strings.TrimSpace(c.Target.SheetName) != "" ||
+				strings.TrimSpace(c.Target.RangeRef) != ""):
+				kind = canvas.CardSpreadsheet
 			default:
 				kind = canvas.CardDocument
 			}
 		}
-		card := &canvas.Object{
+		card := canvas.Object{
 			ID:          id,
 			Type:        canvas.TypeCard,
 			X:           c.X,
@@ -220,8 +223,9 @@ func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
 			Title:       c.Title,
 			Description: c.Description,
 			Target:      c.Target,
-		}
-		return canvas.Op{Op: canvas.OpAddObject, Object: card}, nil
+		}.Clone()
+		canvas.NormalizeCardObject(&card)
+		return canvas.Op{Op: canvas.OpAddObject, Object: &card}, nil
 
 	default:
 		if c.Op == "restore_objects" || c.Op == "replace_objects" {
@@ -263,7 +267,7 @@ func registerCanvasTools(cat *toolCatalog, w *app.Workspace) {
 		return paginate(items, in.pagination, err)
 	})
 
-	tool(cat, "canvas", "create_canvas", "Create an Edzet Canvas board (.edzet file with kind canvas) in the open folder or a specified folder, optionally seeded with initial objects (notes, text, shapes, frames, connectors, cards). Text fields: text for text/note, label for shape/connector, title for frame/card.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "canvas", "create_canvas", "Create an Edzet Canvas board (.edzet file with kind canvas) in the open folder or a specified folder, optionally seeded with initial objects (notes, text, shapes, frames, connectors, cards). Text fields: text for text/note, label for shape/connector, title for frame/card. For spreadsheet chart cards, set cardKind 'spreadsheet', docId to the spreadsheet ID, and target {mode: 'chart', chartId?, sheetName?}.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string              `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string             `json:"folderId,omitempty" jsonschema:"Direct subfolder ID; omit for the vault root"`
 		Title     string              `json:"title" jsonschema:"Board title"`
@@ -319,7 +323,7 @@ func registerCanvasTools(cat *toolCatalog, w *app.Workspace) {
 		return formatCanvasSummary(doc, in.IncludePoints, in.Offset, limit), nil
 	})
 
-	tool(cat, "canvas", "edit_canvas", "Apply 1 to 100 atomic operations to a canvas board at the expected version: add_object, update_object, move_objects, delete_objects, add_stroke, erase_strokes, reorder_objects, set_locked, connect, or add_card. Text fields: text for text/note, label for shape/connector, title for frame/card.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "canvas", "edit_canvas", "Apply 1 to 100 atomic operations to a canvas board at the expected version: add_object, update_object, move_objects, delete_objects, add_stroke, erase_strokes, reorder_objects, set_locked, connect, or add_card. Text fields: text for text/note, label for shape/connector, title for frame/card. For spreadsheet chart cards, use cardKind 'spreadsheet' with docId and target {mode: 'chart', chartId?, sheetName?}.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ID         string         `json:"id" jsonschema:"Canvas document ID"`
 		Version    int64          `json:"version" jsonschema:"Expected canvas version from edzet_get_canvas; a stale version is a conflict"`
 		ObjectID   string         `json:"objectId,omitempty" jsonschema:"Optional focus object ID for live desktop following"`

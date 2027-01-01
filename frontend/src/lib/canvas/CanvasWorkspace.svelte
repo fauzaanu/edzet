@@ -331,7 +331,7 @@
   let eraserTrail: Point[] | null = null
 
   type GestureState =
-    | { kind: 'pan'; startScreen: Point; startCamera: CameraState; pointerId: number }
+    | { kind: 'pan'; buttonMask: number; startScreen: Point; startCamera: CameraState; pointerId: number }
     | { kind: 'marquee'; startWorld: Point; additive: boolean; baseSelection: Set<string>; pointerId: number }
     | { kind: 'move'; startWorld: Point; beforeScene: CanvasScene; movingIds: Set<string>; moved: boolean; pointerId: number }
     | { kind: 'resize'; handle: HandleKind; startWorld: Point; beforeScene: CanvasScene; targetIds: string[]; originals: Map<string, CanvasObject>; pointerId: number }
@@ -345,11 +345,16 @@
   let gestureActive = $state(false)
   let rafId = 0
 
-  function setGesture(next: GestureState | null) {
+  function beginGesture(next: GestureState, target: Element | null = stageEl) {
     gesture = next
-    const active = next !== null
-    if (gestureActive !== active) gestureActive = active
+    gestureActive = true
+    try {
+      target?.setPointerCapture(next.pointerId)
+    } catch {
+      // Window listeners still track the gesture if the host refuses capture.
+    }
   }
+
   let cameraAnimRaf = 0
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let cameraTimer: ReturnType<typeof setTimeout> | undefined
@@ -1281,41 +1286,39 @@
 
     const onWindowBlur = () => {
       spacePanning = false
-      cancelGesture()
+      if (gesture?.kind === 'pen') finishGesture()
+      else cancelGesture()
     }
     window.addEventListener('blur', onWindowBlur)
 
-    // Keep a move alive through capture transfers, including implicit touch
-    // capture. The owning pointer's up/cancel is authoritative even when a
-    // descendant stops bubbling or the pointer finishes outside the stage.
+    // Capture can transfer or disappear before up. Track the owning pointer
+    // here even outside the stage or when a descendant stops propagation.
+    const onWindowPointerDown = (e: PointerEvent) => {
+      // A fresh press can follow a missed up without any intervening hover.
+      if (gesture?.pointerId === e.pointerId) finishGesture()
+    }
     const onWindowMove = (e: PointerEvent) => {
-      if (gesture?.kind !== 'move' || gesture.pointerId !== e.pointerId) return
-      if (!(e.buttons & 1)) {
-        finishMove(gesture)
-      } else {
-        updateMove(gesture, screenToWorld(localScreenPoint(e), camera))
-      }
+      if (!gesture || gesture.pointerId !== e.pointerId) return
+      const buttonMask = gesture.kind === 'pan' ? gesture.buttonMask : 1
+      // A hover after a missed up isn't a drawing sample. Commit the last preview.
+      if (!(e.buttons & buttonMask)) finishGesture()
+      else updateGesture(gesture, e)
     }
     const onWindowPointerEnd = (e: PointerEvent) => {
-      if (gesture?.kind !== 'move' || gesture.pointerId !== e.pointerId) return
-      if (e.type === 'pointercancel') cancelGesture(e.pointerId)
-      else handleStagePointerUp(e)
+      if (!gesture || gesture.pointerId !== e.pointerId) return
+      if (e.type === 'pointercancel') cancelGesture()
+      else finishGesture(e)
     }
-    const keepMoveOnCaptureLoss = (e: PointerEvent) => {
-      if (gesture?.kind !== 'move' || gesture.pointerId !== e.pointerId) return
-      // Only other tools use the stage's loss-as-cancel behavior.
-      e.stopPropagation()
-    }
+    window.addEventListener('pointerdown', onWindowPointerDown, true)
     window.addEventListener('pointermove', onWindowMove, true)
     window.addEventListener('pointerup', onWindowPointerEnd, true)
     window.addEventListener('pointercancel', onWindowPointerEnd, true)
-    stageEl?.addEventListener('lostpointercapture', keepMoveOnCaptureLoss, true)
 
     pageHidden = document.hidden
     const onVisibilityChange = () => {
       pageHidden = document.hidden
-      spacePanning = false
-      if (document.hidden) cancelGesture()
+      if (document.hidden) onWindowBlur()
+      else spacePanning = false
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
 
@@ -1328,10 +1331,10 @@
       stageEl?.removeEventListener('wheel', onWheelNative)
       window.removeEventListener('paste', onWindowPaste)
       window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('pointerdown', onWindowPointerDown, true)
       window.removeEventListener('pointermove', onWindowMove, true)
       window.removeEventListener('pointerup', onWindowPointerEnd, true)
       window.removeEventListener('pointercancel', onWindowPointerEnd, true)
-      stageEl?.removeEventListener('lostpointercapture', keepMoveOnCaptureLoss, true)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   })
@@ -2920,8 +2923,7 @@
       routing: connectorRouting,
     }
     snappedAnchor = { objectId: obj.id, side, x: edgePt.x, y: edgePt.y }
-    stageEl?.setPointerCapture?.(event.pointerId)
-    setGesture({
+    beginGesture({
       kind: 'connector',
       fromEnd,
       startWorld: edgePt,
@@ -3033,21 +3035,16 @@
     const movable = movableSelection()
     if (movable.size === 0) return
     event.preventDefault()
-    // Capture the original node so clicks and double-clicks still reach its
-    // handlers. Window listeners cover detached targets and capture loss.
-    try {
-      if (event.currentTarget instanceof Element) event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {
-      // The pointer may already have ended in the host.
-    }
-    setGesture({
+    // Preserve clicks and double-clicks on the original node.
+    const target = event.currentTarget instanceof Element ? event.currentTarget : stageEl
+    beginGesture({
       kind: 'move',
       startWorld: worldPt,
       beforeScene: scene,
       movingIds: movable,
       moved: false,
       pointerId: event.pointerId,
-    })
+    }, target)
   }
 
   function handleRichObjectPointerDown(event: PointerEvent, obj: NoteObject | TextObject) {
@@ -3102,8 +3099,7 @@
     if (targets.length === 0) return
     const originals = new Map<string, CanvasObject>()
     for (const o of targets) originals.set(o.id, structuredClone(o))
-    stageEl?.setPointerCapture?.(event.pointerId)
-    setGesture({
+    beginGesture({
       kind: 'resize',
       handle,
       startWorld: worldPt,
@@ -3180,9 +3176,9 @@
     // Middle mouse or Hand tool / Space-pan always pans
     if (event.button === 1 || (event.button === 0 && effectiveTool === 'hand')) {
       event.preventDefault()
-      stageEl?.setPointerCapture?.(event.pointerId)
-      setGesture({
+      beginGesture({
         kind: 'pan',
+        buttonMask: event.button === 1 ? 4 : 1,
         startScreen: screenPt,
         startCamera: { ...camera },
         pointerId: event.pointerId,
@@ -3220,9 +3216,8 @@
           focusedId = null
           showInspector = false
         }
-        stageEl?.setPointerCapture?.(event.pointerId)
         marqueeRect = { x: worldPt.x, y: worldPt.y, width: 0, height: 0 }
-        setGesture({
+        beginGesture({
           kind: 'marquee',
           startWorld: worldPt,
           additive: event.shiftKey,
@@ -3240,8 +3235,7 @@
       const pressure = event.pressure > 0 ? event.pressure : 0.5
       const pts: [number, number, number][] = [[worldPt.x, worldPt.y, pressure]]
       activeStroke = { points: pts, color: penColor, width: penWidth }
-      stageEl?.setPointerCapture?.(event.pointerId)
-      setGesture({ kind: 'pen', points: pts, pointerId: event.pointerId })
+      beginGesture({ kind: 'pen', points: pts, pointerId: event.pointerId })
       scheduleRender()
       return
     }
@@ -3251,8 +3245,7 @@
       const beforeScene = scene
       eraserTrail = [worldPt]
       const erased = eraseStrokesAlongSegment(worldPt, worldPt)
-      stageEl?.setPointerCapture?.(event.pointerId)
-      setGesture({
+      beginGesture({
         kind: 'eraser',
         beforeScene,
         lastWorld: worldPt,
@@ -3330,8 +3323,7 @@
       selectedIds = new Set([obj.id])
       focusedId = obj.id
       rebuildIndex()
-      stageEl?.setPointerCapture?.(event.pointerId)
-      setGesture({
+      beginGesture({
         kind: 'shape',
         startWorld: worldPt,
         beforeScene,
@@ -3359,8 +3351,7 @@
       selectedIds = new Set([obj.id])
       focusedId = obj.id
       rebuildIndex()
-      stageEl?.setPointerCapture?.(event.pointerId)
-      setGesture({
+      beginGesture({
         kind: 'frame',
         startWorld: worldPt,
         beforeScene,
@@ -3382,8 +3373,7 @@
       snappedAnchor = fromEnd.objectId && fromEnd.side && fromEnd.side !== 'auto'
         ? { objectId: fromEnd.objectId, side: fromEnd.side, x: fromEnd.x, y: fromEnd.y }
         : null
-      stageEl?.setPointerCapture?.(event.pointerId)
-      setGesture({
+      beginGesture({
         kind: 'connector',
         fromEnd,
         startWorld: worldPt,
@@ -3433,59 +3423,51 @@
     scheduleRender()
   }
 
-  function finishMove(move: MoveGesture) {
-    setGesture(null)
-    if (move.moved) {
-      draggingIds = new Set()
-      commitScene(scene, 'Move objects', move.beforeScene)
-    } else if (dirty && !flushing) {
-      scheduleSave()
+  function handleStageHover(event: PointerEvent) {
+    if (gesture) return
+    const worldPt = screenToWorld(localScreenPoint(event), camera)
+    // Hover detection for connector anchor indicators & select-mode arrow illumination
+    if (effectiveTool === 'connector') {
+      const hit = hitTestTopObject(worldPt)
+      const nextHover = hit && hit.type !== 'connector' && hit.type !== 'stroke' ? hit.id : null
+      if (nextHover !== hoveredId) hoveredId = nextHover
+      if (hoveredConnectorId !== null) hoveredConnectorId = null
+      const snapR = 24 / Math.max(0.25, camera.zoom)
+      const snap = attachConnectorEnd(worldPt, scene.objects, snapR)
+      snappedAnchor = snap.objectId && snap.side && snap.side !== 'auto'
+        ? { objectId: snap.objectId, side: snap.side, x: snap.x, y: snap.y }
+        : null
+      scheduleRender()
+    } else if (effectiveTool === 'select') {
+      if (hoveredId !== null) {
+        hoveredId = null
+        snappedAnchor = null
+      }
+      const hit = hitTestTopObject(worldPt)
+      const nextConn = hit?.type === 'connector' ? hit.id : null
+      if (nextConn !== hoveredConnectorId) {
+        hoveredConnectorId = nextConn
+        scheduleRender()
+      }
+    } else {
+      if (hoveredId !== null) {
+        hoveredId = null
+        snappedAnchor = null
+      }
+      if (hoveredConnectorId !== null) {
+        hoveredConnectorId = null
+        scheduleRender()
+      }
     }
   }
 
-  function handleStagePointerMove(event: PointerEvent) {
-    if (gesture?.kind === 'move') return // handled during window capture
+  function updateGesture(gesture: GestureState, event: PointerEvent) {
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
-
-    if (!gesture) {
-      // Hover detection for connector anchor indicators & select-mode arrow illumination
-      if (effectiveTool === 'connector') {
-        const hit = hitTestTopObject(worldPt)
-        const nextHover = hit && hit.type !== 'connector' && hit.type !== 'stroke' ? hit.id : null
-        if (nextHover !== hoveredId) hoveredId = nextHover
-        if (hoveredConnectorId !== null) hoveredConnectorId = null
-        const snapR = 24 / Math.max(0.25, camera.zoom)
-        const snap = attachConnectorEnd(worldPt, scene.objects, snapR)
-        snappedAnchor = snap.objectId && snap.side && snap.side !== 'auto'
-          ? { objectId: snap.objectId, side: snap.side, x: snap.x, y: snap.y }
-          : null
-        scheduleRender()
-      } else if (effectiveTool === 'select') {
-        if (hoveredId !== null) {
-          hoveredId = null
-          snappedAnchor = null
-        }
-        const hit = hitTestTopObject(worldPt)
-        const nextConn = hit?.type === 'connector' ? hit.id : null
-        if (nextConn !== hoveredConnectorId) {
-          hoveredConnectorId = nextConn
-          scheduleRender()
-        }
-      } else {
-        if (hoveredId !== null) {
-          hoveredId = null
-          snappedAnchor = null
-        }
-        if (hoveredConnectorId !== null) {
-          hoveredConnectorId = null
-          scheduleRender()
-        }
-      }
+    if (gesture.kind === 'move') {
+      updateMove(gesture, worldPt)
       return
     }
-
-    if (gesture.pointerId !== event.pointerId) return
 
     if (gesture.kind === 'pan') {
       const dx = (screenPt.x - gesture.startScreen.x) / gesture.startCamera.zoom
@@ -3620,11 +3602,9 @@
     }
   }
 
-  function cancelGesture(pointerId?: number) {
-    if (!gesture) return
-    if (pointerId !== undefined && gesture.pointerId !== pointerId) return
-    const current = gesture
-    setGesture(null)
+  function endGesture(current: GestureState) {
+    gesture = null
+    gestureActive = false
     if (stageEl?.hasPointerCapture?.(current.pointerId)) {
       try {
         stageEl.releasePointerCapture(current.pointerId)
@@ -3632,7 +3612,12 @@
         // Ignore if capture was already released by the browser.
       }
     }
+  }
 
+  function cancelGesture() {
+    if (!gesture) return
+    const current = gesture
+    endGesture(current)
     if ('beforeScene' in current) {
       scene = current.beforeScene
       rebuildIndex()
@@ -3655,19 +3640,22 @@
     scheduleRender()
   }
 
-  function handleStagePointerUp(event: PointerEvent) {
-    if (!gesture || gesture.pointerId !== event.pointerId) return
+  function finishGesture(release?: PointerEvent) {
+    if (!gesture) return
     const current = gesture
+    // A quick flick's last sample may only arrive with pointerup.
+    const endpoint = release ? screenToWorld(localScreenPoint(release), camera) : null
+    endGesture(current)
+
     if (current.kind === 'move') {
-      // The final mouse sample may be coalesced into pointerup.
-      updateMove(current, screenToWorld(localScreenPoint(event), camera))
-      finishMove(current)
+      if (endpoint) updateMove(current, endpoint)
+      if (current.moved) {
+        draggingIds = new Set()
+        commitScene(scene, 'Move objects', current.beforeScene)
+      } else if (dirty && !flushing) {
+        scheduleSave()
+      }
       return
-    }
-    setGesture(null)
-    if (draggingIds.size > 0) draggingIds = new Set()
-    if (stageEl?.hasPointerCapture?.(event.pointerId)) {
-      stageEl.releasePointerCapture(event.pointerId)
     }
 
     if (current.kind === 'pan') {
@@ -3692,6 +3680,10 @@
 
     if (current.kind === 'pen') {
       activeStroke = null
+      const last = current.points[current.points.length - 1]
+      if (endpoint && (endpoint.x !== last[0] || endpoint.y !== last[1])) {
+        current.points.push([endpoint.x, endpoint.y, release?.pressure || last[2]])
+      }
       const normalized = normalizeStrokePoints(current.points, 0.55)
       if (normalized.points.length > 0) {
         const stroke: StrokeObject = {
@@ -3756,7 +3748,7 @@
     }
 
     if (current.kind === 'connector') {
-      const worldPt = screenToWorld(localScreenPoint(event), camera)
+      const worldPt = endpoint ?? activeConnector?.to ?? current.startWorld
       const snapR = 24 / Math.max(0.25, camera.zoom)
       const exclude = current.fromEnd.objectId ? new Set([current.fromEnd.objectId]) : undefined
       const toEnd = attachConnectorEnd(worldPt, scene.objects, snapR, exclude)
@@ -4054,7 +4046,7 @@
   function handleKeyDown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return
     if (isEditableTarget(event.target)) return
-    if (gesture?.kind === 'move') {
+    if (gesture) {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -4474,16 +4466,13 @@
     role="region"
     aria-label="Infinite canvas viewport"
     onpointerdown={handleStagePointerDown}
-    onpointermove={handleStagePointerMove}
-    onpointerup={handleStagePointerUp}
+    onpointermove={handleStageHover}
     onpointerleave={() => {
       if (hoveredConnectorId !== null) {
         hoveredConnectorId = null
         scheduleRender()
       }
     }}
-    onpointercancel={(e) => cancelGesture(e.pointerId)}
-    onlostpointercapture={(e) => cancelGesture(e.pointerId)}
     ondblclick={handleStageDoubleClick}
     oncontextmenu={handleStageContextMenu}
     ondragover={handleDragOver}

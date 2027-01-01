@@ -19,16 +19,20 @@ test('H15: CanvasWorkspace clears spacePanning on blur, visibilitychange, and mo
   assert.match(ws, /function handleCardContextMenu[\s\S]*?spacePanning = false/)
 })
 
-test('H16: CanvasWorkspace cancels interrupted gestures without committing partial edits', () => {
+test('H16: CanvasWorkspace tracks gestures through capture loss and rolls back explicit cancellation', () => {
   const ws = read('../src/lib/canvas/CanvasWorkspace.svelte')
-  assert.match(ws, /function cancelGesture\(pointerId\?: number\)/)
+  assert.match(ws, /function cancelGesture\(\)/)
   assert.match(ws, /if \('beforeScene' in current\)\s*\{\s*scene = current\.beforeScene\s*rebuildIndex\(\)/)
   assert.match(ws, /activeStroke = null\s*activeConnector = null\s*snappedAnchor = null\s*marqueeRect = null\s*eraserTrail = null/)
   assert.match(ws, /stageEl\.releasePointerCapture\(current\.pointerId\)/)
-  assert.match(ws, /onpointercancel=\{\(e\) => cancelGesture\(e\.pointerId\)\}/)
-  assert.match(ws, /onlostpointercapture=\{\(e\) => cancelGesture\(e\.pointerId\)\}/)
-  assert.match(ws, /const onWindowBlur = \(\) => \{\s*spacePanning = false\s*cancelGesture\(\)\s*\}/)
-  assert.match(ws, /if \(document\.hidden\) cancelGesture\(\)/)
+  assert.doesNotMatch(ws, /onlostpointercapture=/)
+  for (const type of ['pointermove', 'pointerup', 'pointercancel']) {
+    const handler = type === 'pointermove' ? 'onWindowMove' : 'onWindowPointerEnd'
+    assert.ok(ws.includes(`window.addEventListener('${type}', ${handler}, true)`))
+    assert.ok(ws.includes(`window.removeEventListener('${type}', ${handler}, true)`))
+  }
+  assert.match(ws, /if \(e\.type === 'pointercancel'\) cancelGesture\(\)/)
+  assert.match(ws, /if \(document\.hidden\) onWindowBlur\(\)/)
 })
 
 test('H18b: CanvasWorkspace removes floating CanvasToolbar and keeps Object List and Inspector non-overlapping', () => {

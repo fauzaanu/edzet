@@ -28,7 +28,12 @@ Include your operating system and version, the steps to reproduce it, what you e
 1. Keep it to one fix, and say which issue it solves.
 2. Add a test that fails without your change, where that is practical.
 3. Follow the project rules in [AGENTS.md](AGENTS.md).
-4. Run `make hooks` once. It adds a quick pre-push check for AI credit lines. GitHub Actions runs the CI jobs on your pull request.
-5. Do not add AI credit lines (such as `Co-Authored-By`) to commits. The hook rejects them. You are responsible for everything you submit, however you wrote it.
+4. Review and accept the [Contributor License Agreement (CLA)](CLA.md) by checking the CLA box in the pull request template (required before any external PR can be merged).
+5. Run `make hooks` once. It adds a quick pre-push check for AI credit lines. GitHub Actions runs the CI jobs on your pull request.
+6. Do not add AI credit lines (such as `Co-Authored-By`) to commits. The hook rejects them. You are responsible for everything you submit, however you wrote it.
 
 CI runs lint, frontend checks and Linux amd64 Go tests on qualifying pull requests. Platform-specific paths add corresponding Go tests. All platforms run nightly. Mention any native builds or installer tests you ran in your pull request.
+
+## Trademarks
+
+The AGPL-3.0 code license does not grant rights to the **Edzet** name, logo, or `edzet.com` branding. If you distribute modified builds or forks, see [TRADEMARK.md](TRADEMARK.md).
