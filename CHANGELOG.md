@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.4
+
+- **Windows 11 Integrated Titlebar & Boot Theme Polish:** upgraded the Windows 11 integrated `32px` transparent titlebar overlay with synchronized Light/Dark/plugin themes, persisted the boot theme to eliminate dark-to-light startup flash, and removed the non-macOS native menu bar while preserving keyboard shortcuts (`Ctrl+Shift+I`, zoom, `F11`, and dev reload).
+- **Native Windows PowerShell Local Build & Stager:** added a native Windows PowerShell local build and test script (`build/windows/build.ps1`) backed by a shared Electron app stager (`build/windows/stage-app.mjs`) with `ELECTRON_RUN_AS_NODE` isolation for `-Run` sessions.
+- **Cross-Platform Electron Test Suite:** fixed Windows path handling and shell-less test execution across the Electron test suite.
+- There is no schema change.
+
 ## 0.7.3
 
 - **Infinite Canvas Stabilization:** added an Export Toast with Open & Show in Finder/File Explorer, fixed moved/stacked/detached Export panel routing, added native Copy as PNG & Copy as SVG and Canvas object Copy/Cut/Paste (`Cmd/Ctrl+C/X/V`), added huge-board export clamping with adaptive dot-grid stride, added vector SVG export (`ExportCanvasSVGFile`) and direct `FlushCanvas` retry, enforced fail-closed corrupt-scene recovery and docked Canvas flush on close/move, extracted the gesture state machine, consolidated text edits into single undo transactions, added proportional group resize, strict lock enforcement, 0px center-aligned card rotation, mixed-layer z-order, 60fps drag virtualization, semantic `'auto'` dark/light ink, smooth pressure-weighted strokes, `Intl.Segmenter` Thaana grapheme-safe wrapping, `"sheet"`/`"chart"` card-kind normalization, and universal pointer-capture resilience for Pen & drawing tools.
