@@ -8,7 +8,7 @@
  * `captureCanvasSnapshot`.
  */
 
-import { buildObjectMap, computeConnectorBounds } from './geometry'
+import { buildObjectMap, getObjectBounds } from './geometry'
 import type { DesktopCardPreview } from './api'
 import type {
   CameraState,
@@ -16,7 +16,6 @@ import type {
   CanvasScene,
   CardObject,
   NoteObject,
-  Point,
   Rect,
   TextObject,
 } from './types'
@@ -27,7 +26,7 @@ export const EMPTY_EXPORT_WIDTH = 640
 export const EMPTY_EXPORT_HEIGHT = 400
 export const DEFAULT_EXPORT_PADDING = 48
 
-export type CanvasExportFormat = 'pdf' | 'jpeg' | 'png'
+export type CanvasExportFormat = 'pdf' | 'jpeg' | 'png' | 'svg'
 export type CanvasExportScope = 'all' | 'selection'
 export type CanvasExportScale = 1 | 2 | 3
 
@@ -63,13 +62,26 @@ export interface CanvasExportSnapshotOptions {
   /** Default true. When false (and background is solid), forces plain theme surface without grid/dots. */
   includeGrid?: boolean
   padding?: number
-  format: CanvasExportFormat
+  format: Exclude<CanvasExportFormat, 'svg'>
   jpegQuality?: number
   /** Optional max pixel dimension cap (e.g. for fast live thumbnail previews). */
   maxDimensionPx?: number
 }
 
+export type CardExportReadiness = 'loading' | 'degraded' | 'ready'
+
+export function cardReadiness(card: CardObject, preview?: DesktopCardPreview): CardExportReadiness {
+  if (!preview || preview.status === 'loading') return 'loading'
+  if (preview.status !== 'ok') return 'degraded'
+  if (card.cardKind === 'design' && !preview.design ||
+      card.cardKind === 'document' && !preview.document ||
+      card.cardKind === 'spreadsheet' && !preview.spreadsheet ||
+      card.cardKind === 'presentation' && !preview.presentationDeck) return 'degraded'
+  return 'ready'
+}
+
 export interface CanvasSnapshotResult {
+  readiness: Map<string, CardExportReadiness>
   dataUrl: string
   base64: string
   mimeType: 'image/jpeg' | 'image/png'
@@ -118,80 +130,6 @@ export function selectExportObjects(
   return out
 }
 
-const DEG_TO_RAD = Math.PI / 180
-
-function rotatePt(pt: Point, center: Point, deg: number): Point {
-  const rad = deg * DEG_TO_RAD
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
-  const dx = pt.x - center.x
-  const dy = pt.y - center.y
-  return {
-    x: center.x + dx * cos - dy * sin,
-    y: center.y + dx * sin + dy * cos,
-  }
-}
-
-function measureObjectBounds(
-  obj: CanvasObject,
-  objectMap: ReadonlyMap<string, CanvasObject>,
-): Rect {
-  if (obj.type === 'connector') return computeConnectorBounds(obj, objectMap)
-
-  if (obj.type === 'stroke') {
-    const pad = (obj.style?.strokeWidth ?? 2.5) / 2
-    if (obj.width === 0 && obj.height === 0 && obj.points.length > 0) {
-      let minX = Infinity
-      let minY = Infinity
-      let maxX = -Infinity
-      let maxY = -Infinity
-      for (let i = 0; i < obj.points.length; i++) {
-        const px = obj.x + obj.points[i][0]
-        const py = obj.y + obj.points[i][1]
-        if (px < minX) minX = px
-        if (px > maxX) maxX = px
-        if (py < minY) minY = py
-        if (py > maxY) maxY = py
-      }
-      return {
-        x: minX - pad,
-        y: minY - pad,
-        width: maxX - minX + pad * 2,
-        height: maxY - minY + pad * 2,
-      }
-    }
-    return {
-      x: obj.x - pad,
-      y: obj.y - pad,
-      width: obj.width + pad * 2,
-      height: obj.height + pad * 2,
-    }
-  }
-
-  if (!obj.rotation) {
-    return { x: obj.x, y: obj.y, width: obj.width, height: obj.height }
-  }
-
-  const center: Point = { x: obj.x + obj.width / 2, y: obj.y + obj.height / 2 }
-  const corners = [
-    rotatePt({ x: obj.x, y: obj.y }, center, obj.rotation),
-    rotatePt({ x: obj.x + obj.width, y: obj.y }, center, obj.rotation),
-    rotatePt({ x: obj.x + obj.width, y: obj.y + obj.height }, center, obj.rotation),
-    rotatePt({ x: obj.x, y: obj.y + obj.height }, center, obj.rotation),
-  ]
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const pt of corners) {
-    if (pt.x < minX) minX = pt.x
-    if (pt.x > maxX) maxX = pt.x
-    if (pt.y < minY) minY = pt.y
-    if (pt.y > maxY) maxY = pt.y
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
-}
-
 /**
  * Computes exact world bounds and padded export dimensions for the whole board
  * or current selection. Extends top bounds for frame header pills so frame
@@ -228,15 +166,9 @@ export function computeExportBounds(
 
   for (let i = 0; i < objects.length; i++) {
     const obj = objects[i]
-    const b = measureObjectBounds(obj, fullMap)
-    let topY = b.y
-    if (obj.type === 'frame' && obj.title) {
-      const fontSize = obj.style?.fontSize ?? 13
-      const pillH = Math.max(24, fontSize + 10)
-      topY = Math.min(topY, b.y - pillH - 6)
-    }
+    const b = getObjectBounds(obj, fullMap)
     if (b.x < minX) minX = b.x
-    if (topY < minY) minY = topY
+    if (b.y < minY) minY = b.y
     if (b.x + b.width > maxX) maxX = b.x + b.width
     if (b.y + b.height > maxY) maxY = b.y + b.height
   }
@@ -441,13 +373,13 @@ function isSameOriginUrl(rawUrl: string): boolean {
   }
 }
 
-async function resolveMissingCardPreviews(
+export async function resolveMissingCardPreviews(
   canvasId: string,
   cards: readonly CardObject[],
   existing?: ReadonlyMap<string, DesktopCardPreview>,
 ): Promise<Map<string, DesktopCardPreview>> {
   const merged = new Map<string, DesktopCardPreview>(existing ?? [])
-  const missing = cards.filter(c => !merged.has(c.id))
+  const missing = cards.filter(c => !merged.has(c.id) || merged.get(c.id)?.status === 'loading')
   if (missing.length === 0) return merged
 
   try {
@@ -532,6 +464,7 @@ export async function captureCanvasSnapshot(
       ? await resolveMissingCardPreviews(opts.canvasId, cards, opts.cardPreviews)
       : new Map<string, DesktopCardPreview>(opts.cardPreviews ?? [])
 
+  const readiness = new Map(cards.map(card => [card.id, cardReadiness(card, resolvedPreviews.get(card.id))]))
   const camera: CameraState = {
     x: plan.paddedBounds.x,
     y: plan.paddedBounds.y,
@@ -562,17 +495,19 @@ export async function captureCanvasSnapshot(
   const mounted: Array<{ unmount: () => void }> = []
 
   try {
-    const [{ renderCanvas }, { resolveCanvasThemeFromElement }] = await Promise.all([
+    const [{ renderCanvas, partitionCanvasLayers, paintIntermediateLayers }, { resolveCanvasThemeFromElement }] = await Promise.all([
       import('./renderer'),
       import('./types'),
     ])
     const themeTokens = resolveCanvasThemeFromElement(appWrapper, opts.theme === 'dark')
     const emptySet = new Set<string>()
 
+    const layers = partitionCanvasLayers(plan.objects, domOverlayIds)
+    const targets = buildObjectMap(opts.scene.objects)
     const commonRenderState = {
       camera,
       theme: themeTokens,
-      connectorTargets: opts.scope === 'selection' ? buildObjectMap(opts.scene.objects) : undefined,
+      connectorTargets: targets,
       selectedIds: emptySet,
       hoveredId: null,
       focusedId: null,
@@ -600,6 +535,7 @@ export async function captureCanvasSnapshot(
       exportScene,
       {
         ...commonRenderState,
+        layerObjects: layers.background,
         layer: domOverlayIds.size > 0 ? 'background' : 'all',
         transparentBackground: transparent,
       },
@@ -617,6 +553,10 @@ export async function captureCanvasSnapshot(
       domLayerEl.style.transformOrigin = '0 0'
       domLayerEl.style.transform = `scale(${effectiveScale})`
       appWrapper.appendChild(domLayerEl)
+      const middleHost = document.createElement('div')
+      domLayerEl.appendChild(middleHost)
+      paintIntermediateLayers(middleHost, layers.middle, zIndexMap,
+        { width: exportW, height: exportH, dpr: effectiveScale }, exportScene, commonRenderState, targets)
 
       const [
         svelteMod,
@@ -650,6 +590,7 @@ export async function captureCanvasSnapshot(
             readOnly: true,
             previewsOverride: resolvedPreviews,
             staticExport: true,
+            pixelRatio: effectiveScale,
             oncardpointerdown: NOOP,
             oncardcontextmenu: NOOP,
             onactivate: NOOP,
@@ -696,6 +637,17 @@ export async function captureCanvasSnapshot(
       ])
       await nextFrame()
 
+      for (const node of domLayerEl.querySelectorAll<HTMLElement>('.canvas-card[data-object-id]')) {
+        const id = node.dataset.objectId!
+        const design = node.querySelector<HTMLCanvasElement>('canvas[data-design-card-canvas]')
+        const images = Array.from(node.querySelectorAll('img'))
+        if (node.querySelector('.media-img-placeholder, .broken-state, .skeleton-lines') || design?.dataset.designRenderState === 'error' ||
+          images.some(img => img.complete && !img.naturalWidth)) {
+          readiness.set(id, 'degraded')
+        } else if (design?.dataset.designRenderState === 'pending' || images.some(img => !img.complete)) {
+          readiness.set(id, 'loading')
+        }
+      }
       domCanvas = await modernScreenshot.domToCanvas(appWrapper, {
         scale: 1,
         width: widthPx,
@@ -742,6 +694,7 @@ export async function captureCanvasSnapshot(
           {
             ...commonRenderState,
             layer: 'foreground',
+            layerObjects: layers.foreground,
             transparentBackground: false,
           },
         )
@@ -764,6 +717,7 @@ export async function captureCanvasSnapshot(
     master.width = 0
     if (!dataUrl.startsWith(`data:${mimeType};`)) throw new Error('Could not encode the canvas image.')
     return {
+      readiness,
       dataUrl,
       base64: dataUrlToBase64(dataUrl),
       mimeType,

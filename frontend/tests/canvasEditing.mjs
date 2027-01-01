@@ -132,6 +132,12 @@ async function startEditing(t) {
               window.__saveCount = 0
               window.__getScene = () => structuredClone(storedScene)
               window.__canvasTestCall = async (_service, method, args) => {
+                if (method === 'FlushCanvas') {
+                  window.__flushCount = (window.__flushCount ?? 0) + 1
+                  if (window.__noFlush) throw new ReferenceError('Unknown method')
+                  if (window.__diskError) throw new Error(window.__diskError)
+                  return
+                }
                 if (method === 'ImportJSONCanvas') {
                   window.__importRaw = args.at(-1)
                   throw new Error('Test import stopped')
@@ -155,7 +161,7 @@ async function startEditing(t) {
                     flushError: window.__diskError,
                   }
                 }
-                if (method === 'ResolveCardPreview') return { status: 'ok', cardKind: 'url' }
+                if (method === 'ResolveCardPreview') return window.__previews?.[args[1].id] ?? { status: 'ok', cardKind: 'url' }
                 if (method === 'SaveCanvas') {
                   if (window.__delayConflict) {
                     window.__delayConflict = false
@@ -618,7 +624,7 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
   assert.ok(saved.objects.some((o) => o.type === 'note' && o.text === 'Delayed note continued'), 'Delayed sticky note must persist')
   assert.ok(saved.objects.some((o) => o.type === 'shape' && o.label === 'Review Step'), 'Shape label must persist')
   assert.ok(saved.objects.some((o) => o.type === 'frame' && o.title === 'Roadmap'), 'Frame title must persist')
-  assert.ok(saved.objects.some((o) => o.type === 'stroke'), 'Pen stroke must persist')
+  assert.ok(saved.objects.some(o => o.type === 'stroke' && o.style?.strokeColor === 'auto'), 'Default ink stays semantic on disk')
 
   // 11. Panning (Space-pan) & Zooming (Cmd+wheel)
   await page.mouse.click(stageBox.x + 40, stageBox.y + 500)
@@ -1557,7 +1563,8 @@ test('Canvas Wave 2 interactions, locks, draft conflicts and disk recovery', asy
     await retry.waitFor()
     assert.match(await status.innerText(), /Save failed/)
     assert.equal(await flush(), false)
-    assert.equal(await page.evaluate(() => window.__saveCount), 1)
+    assert.equal(await page.evaluate(() => window.__flushCount), 1)
+    assert.equal(await page.evaluate(() => window.__saveCount), 0)
     assert.equal(await retry.isVisible(), true)
     await page.evaluate(() => { window.__diskError = '' })
     await retry.click()
@@ -1676,7 +1683,7 @@ test('Canvas Wave 2 interactions, locks, draft conflicts and disk recovery', asy
     assert.deepEqual(await selection(), ['english', 'thaana'])
   })
 
-  await t.test('background errors are board-scoped and Retry Save resubmits clean scenes', async () => {
+  await t.test('background errors are board-scoped and Retry Save resubmits on older hosts', async () => {
     const fail = id => page.evaluate(id => window.__emitWorkspace({
       operation: 'canvas_flush_error', documentIds: [id], error: 'Disk full',
     }), id)
@@ -1703,6 +1710,7 @@ test('Canvas Wave 2 interactions, locks, draft conflicts and disk recovery', asy
       await pair.screenshot({ path: process.env.EDZET_CANVAS_INTERACTIONS_SHOT })
       await pair.close()
     }
+    await page.evaluate(() => { window.__noFlush = true })
     const saves = await page.evaluate(() => window.__saveCount)
     await retry.click()
     await status.getByText('Saved', { exact: true }).waitFor()
@@ -1790,6 +1798,239 @@ test('Canvas Wave 2 interactions, locks, draft conflicts and disk recovery', asy
     assert.ok(!await page.evaluate(() => window.__applied))
     assert.equal(await page.getByRole('button', { name: 'Add to Canvas', exact: true }).isEnabled(), true)
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  })
+  assert.deepEqual(errors, [])
+})
+
+test('Canvas Wave 3 geometry, drag culling, semantic ink and SVG', async t => {
+  const { browser, origin } = await startEditing(t)
+  const page = await browser.newPage({ viewport: { width: 1140, height: 740 }, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(8000)
+  const errors = []
+  page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
+  await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+  const paint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const button = name => page.getByRole('button', { name, exact: true })
+
+  await t.test('DOM centers, intermediate pixels, topmost clicks and 500-object drag', async () => {
+    await page.addInitScript(() => {
+      // CDP updates devicePixelRatio and matches but omits the monitor change event.
+      const match = window.matchMedia.bind(window)
+      window.matchMedia = query => {
+        const result = match(query)
+        if (query.startsWith('(resolution:')) window.__resolution = result
+        return result
+      }
+      const card = (id, x, y, rotation = 0) => ({
+        type: 'card', cardKind: 'url', id, title: 'Reef map', url: 'https://example.org/',
+        x, y, rotation, width: 320, height: 200,
+      })
+      window.__boardObjects = [
+        card('a', 50, 80),
+        { id: 'edge', type: 'connector', routing: 'straight', from: { x: 100, y: 200 }, to: { x: 615, y: 200 },
+          x: 100, y: 200, width: 515, height: 1, style: { strokeWidth: 9, strokeColor: '#ff0055' } },
+        card('b', 360, 80),
+        { id: 'ink', type: 'stroke', x: 420, y: 232, width: 180, height: 1,
+          points: [[0, 0, 0.5], [90, 0, 1], [180, 0, 0.5]], style: { strokeWidth: 8, strokeColor: 'auto' } },
+        card('rotated', 680, 100, 90),
+        ...Array.from({ length: 495 }, (_, i) => card('far' + i, 1600 + i * 36, 100)),
+      ]
+    })
+    await page.goto(origin, { timeout: 30000 })
+    await page.waitForSelector('[data-lifecycle="ready"]')
+    const stage = page.locator('.canvas-stage')
+    const box = await stage.boundingBox()
+    const click = (x, y) => page.mouse.click(box.x + x, box.y + y)
+    const selection = () => page.evaluate(() => window.__ws.exportState().selection)
+    const card = page.locator('[data-object-id="rotated"]')
+    await card.waitFor()
+    await paint()
+    const center = async zoom => {
+      const bounds = await card.boundingBox()
+      const x = bounds.x + bounds.width / 2 - box.x
+      const y = bounds.y + bounds.height / 2 - box.y
+      assert.ok(Math.abs(x - (box.width / 2 + (840 - box.width / 2) * zoom)) < 0.01, 'center X ' + x)
+      assert.ok(Math.abs(y - (box.height / 2 + (200 - box.height / 2) * zoom)) < 0.01, 'center Y ' + y)
+    }
+    await center(1)
+    const wheel = (deltaMode, deltaY) => stage.evaluate((el, init) => el.dispatchEvent(
+      new WheelEvent('wheel', { ...init, bubbles: true, cancelable: true }),
+    ), { deltaMode, deltaY })
+    await wheel(1, 2)
+    assert.equal((await card.boundingBox()).y, box.y + 40 - 32)
+    await wheel(2, 0.125)
+    assert.ok(Math.abs((await card.boundingBox()).y - (box.y + 8 - box.height / 8)) < 0.1)
+    await button('Home camera').click()
+    const cdp = await page.context().newCDPSession(page)
+    for (const deviceScaleFactor of [2, 1]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1140, height: 740, mobile: false, deviceScaleFactor })
+      await page.evaluate(() => {
+        if (!window.__resolution.matches) window.__resolution.dispatchEvent(new Event('change'))
+      })
+      await page.waitForFunction(dpr => {
+        const canvas = document.querySelector('.canvas-surface')
+        return canvas.width === canvas.clientWidth * dpr
+      }, deviceScaleFactor)
+    }
+    await cdp.detach()
+    await button('Zoom in').click()
+    await center(1.2)
+    await button('Home camera').click()
+    await paint()
+    const pixels = await stage.screenshot({ animations: 'disabled' })
+    const [front, back] = await page.evaluate(async data => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + data
+      await img.decode()
+      const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      return [205, 530].map(x => [...ctx.getImageData(x, 200, 1, 1).data])
+    }, pixels.toString('base64'))
+    assert.deepEqual(front, [255, 0, 85, 255])
+    assert.notDeepEqual(back, front)
+    const exported = await page.evaluate(async () => {
+      const { captureCanvasSnapshot, computeExportBounds } = await import('/src/lib/canvas/exportSnapshot.ts')
+      const scene = window.__getScene()
+      scene.objects = scene.objects.slice(0, 3)
+      const { paddedBounds } = computeExportBounds(scene, 'all')
+      const snap = await captureCanvasSnapshot({ scene, canvasId: 'canvas-edit-1', scope: 'all', theme: 'light', format: 'png', scale: 1 })
+      const img = new Image()
+      img.src = snap.dataUrl
+      await img.decode()
+      const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      return [205, 530].map(x => [...ctx.getImageData(x - paddedBounds.x, 200 - paddedBounds.y, 1, 1).data])
+    })
+    assert.deepEqual(exported[0], front)
+    assert.notDeepEqual(exported[1], front)
+    await click(205, 200)
+    assert.deepEqual(await selection(), ['edge'])
+    await click(530, 200)
+    assert.deepEqual(await selection(), ['b'])
+    await click(510, 232)
+    assert.deepEqual(await selection(), ['ink'])
+    await page.mouse.move(box.x + 110, box.y + 96)
+    await page.mouse.down()
+    for (const delta of [15, 45, 90]) {
+      await page.mouse.move(box.x + 110 + delta, box.y + 96, { steps: 3 })
+      assert.equal(await stage.locator('.canvas-card').count(), 3)
+      assert.equal((await stage.locator('[data-object-id="a"]').boundingBox()).x, box.x + 50 + delta)
+    }
+    await page.mouse.up()
+    await page.keyboard.press('i')
+    await page.locator('.inspector-panel').waitFor()
+    await button('Toggle object list').click()
+    await page.locator('.object-list-panel').waitFor()
+    await button('Fit all objects').click()
+    await paint()
+    const zoom = parseFloat(await page.locator('.strip-zoom-btn').textContent())
+    assert.ok(zoom > 0 && zoom < 5)
+    const left = await page.locator('.object-list-panel').boundingBox()
+    const right = await page.locator('.inspector-panel').boundingBox()
+    const extent = await page.locator('.canvas-surface').evaluate(canvas => {
+      const ctx = canvas.getContext('2d')
+      const { width, height } = canvas
+      const pixels = ctx.getImageData(0, 0, width, height).data
+      let min = width, max = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] < 160) {
+          const x = (i / 4) % width
+          min = Math.min(min, x)
+          max = Math.max(max, x)
+        }
+      }
+      return [min, max]
+    })
+    assert.ok(extent[1] > extent[0])
+    assert.ok(extent[0] + box.x >= left.x + left.width && extent[1] + box.x <= right.x)
+  })
+
+  await t.test('Card readiness, sheet bidi isolation, HiDPI designs and nonblocking SVG warnings', async () => {
+    const cardsPage = await browser.newPage({ viewport: { width: 1130, height: 775 }, deviceScaleFactor: 2, reducedMotion: 'reduce' })
+    cardsPage.on('pageerror', error => errors.push(error.message))
+    cardsPage.setDefaultTimeout(8000)
+    await cardsPage.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+    await cardsPage.addInitScript(() => {
+      window.__boardObjects = [
+        { type: 'card', cardKind: 'design', id: 'design', title: 'Lagoon', docId: 'd', x: 40, y: 55, width: 590, height: 365 },
+        { type: 'card', cardKind: 'spreadsheet', id: 'sheet', title: 'Survey', docId: 's', x: 680, y: 55, width: 290, height: 154 },
+        { type: 'card', cardKind: 'document', id: 'missing', title: 'Reference', docId: 'm', x: 680, y: 252, width: 290, height: 168 },
+      ]
+      window.__previews = {
+        design: { status: 'ok', cardKind: 'design', design: { version: 1, artboard: {
+          width: 1600, height: 900, backgroundColor: '#bce3ef', presetId: 'custom',
+        }, layers: [] } },
+        sheet: { status: 'ok', cardKind: 'spreadsheet', spreadsheet: {
+          colLabels: ['A', 'B'], rowLabels: ['1'], cells: [[{ display: 'ފަރު' }, { display: 'Reef 12' }]],
+        } },
+        missing: { status: 'missing_source', cardKind: 'document' },
+      }
+    })
+    await cardsPage.goto(origin, { timeout: 30000 })
+    const design = cardsPage.locator('[data-design-render-state=ready]')
+    await design.waitFor()
+    assert.ok(await design.evaluate(el => el.width > 900))
+    const cells = cardsPage.locator('td[dir=auto]')
+    assert.deepEqual(await cells.evaluateAll(nodes => nodes.map(el => getComputedStyle(el).direction)), ['rtl', 'ltr'])
+    await cardsPage.getByRole('button', { name: 'Export', exact: true }).click()
+    await cardsPage.locator('.format-card', { hasText: 'SVG' }).click()
+    await cardsPage.waitForFunction(() => document.querySelector('.preview-img:not(.is-refreshing)')?.src.startsWith('data:image/svg+xml'))
+    await cardsPage.getByText('1 card preview incomplete').waitFor()
+    assert.ok(await cardsPage.getByRole('button', { name: 'Export SVG' }).isEnabled())
+    assert.ok(await cardsPage.locator('.preview-img').evaluate(img => decodeURIComponent(img.src).includes('<image href="data:image/png;base64,')))
+    await cardsPage.setViewportSize({ width: 390, height: 775 })
+    await cardsPage.evaluate(() => {
+      const app = document.querySelector('.app')
+      app.dataset.theme = app.style.colorScheme = 'dark'
+    })
+    await cardsPage.waitForFunction(() => document.querySelector('.preview-img:not(.is-refreshing)')?.naturalWidth > 0)
+    assert.ok(await cardsPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await cardsPage.close()
+  })
+
+  await t.test('Light and Dark ink, SVG copy, desktop file actions and valid XML', async () => {
+    await page.goto(origin + '/?wave=vector', { timeout: 30000 })
+    await page.locator('aside .format-card', { hasText: 'SVG' }).click()
+    const shots = []
+    for (const dark of [false, true]) {
+      if (dark) await page.evaluate(() => window.wave.dark())
+      await paint()
+      await page.waitForFunction(() => {
+        const img = document.querySelector('.preview-img:not(.is-refreshing)')
+        return img?.src.startsWith('data:image/svg+xml') && img.naturalWidth > 0
+      })
+      await page.evaluate(() => document.fonts.ready)
+      const ink = await page.locator('.canvas-foreground').evaluate(canvas => {
+        const pixels = canvas.getContext('2d').getImageData(260, 375, 210, 110).data
+        const opaque = []
+        for (let i = 0; i < pixels.length; i += 4) if (pixels[i+3] === 255) opaque.push(pixels[i])
+        return opaque.length > 1000 ? opaque[0] : null
+      })
+      assert.ok(ink != null && (dark ? ink > 200 : ink < 60), 'auto ink red channel ' + ink)
+      if (process.env.EDZET_CANVAS_VECTOR_SHOT) shots.push((await page.screenshot({ animations: 'disabled' })).toString('base64'))
+    }
+    if (shots.length) {
+      const pair = await browser.newPage({ viewport: { width: 1140, height: 1480 } })
+      await pair.setContent('<body style="margin:0">' + shots.map(data =>
+        '<img style="display:block" src="data:image/png;base64,' + data + '">').join(''))
+      await pair.screenshot({ path: process.env.EDZET_CANVAS_VECTOR_SHOT })
+      await pair.close()
+    }
+    await button('Copy as SVG').click()
+    await page.getByText('Copied SVG', { exact: true }).waitFor()
+    await button('Export SVG').click()
+    await page.locator('.toast').getByText('/Users/demo/Downloads/Research plan.svg').waitFor()
+    const result = await page.evaluate(() => {
+      const [id, content, name] = window.wave.vector
+      const doc = new DOMParser().parseFromString(content, 'image/svg+xml')
+      return { id, name, copied: window.wave.text === content, svg: doc.documentElement.localName,
+        paths: doc.querySelectorAll('path').length, rtl: !!doc.querySelector('text[direction=rtl]'),
+        malformed: !!doc.querySelector('parsererror'), complete: content.endsWith('</svg>') }
+    })
+    assert.deepEqual(result, { id: 'main', name: 'Research plan.svg', copied: true, svg: 'svg',
+      paths: 3, rtl: true, malformed: false, complete: true })
+    for (const name of ['Open', 'Show in Finder']) await page.locator('.toast').getByRole('button', { name, exact: true }).click()
+    assert.equal(await page.evaluate(() => window.wave.launches.length), 2)
   })
   assert.deepEqual(errors, [])
 })

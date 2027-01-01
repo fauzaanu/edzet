@@ -382,3 +382,12 @@ test('frame locks propagate to descendants and Auto-flow pins the whole group ar
     assert.ok(result.movedIds.every(id => id.startsWith('free-')))
   }
 })
+
+test('browser SVG fallback retains Unicode, sanitizes names and reports no desktop flush', async () => {
+  const { exportCanvasSVGFile, flushCanvas } = await server.ssrLoadModule('/src/lib/canvas/api.ts')
+  const result = await exportCanvasSVGFile('id', '<svg><text>ދިވެހި</text></svg>', 'ދިވެހި/notes.svg')
+  assert.equal(result.filename, 'ދިވެހި notes.svg')
+  assert.equal(result.mediaType, 'image/svg+xml')
+  assert.equal(result.path, '')
+  assert.equal(await flushCanvas('id'), false)
+})

@@ -402,7 +402,7 @@ func (w *Workspace) backgroundFlushCanvas(id string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), canvasFlushTimeout)
 	defer cancel()
-	_ = w.flushCanvasEntry(ctx, entry, false)
+	_ = w.flushCanvasEntry(ctx, entry, false, true)
 }
 
 func isStoreClosedErr(err error) bool {
@@ -415,8 +415,9 @@ func isStoreClosedErr(err error) bool {
 
 // flushCanvasEntry persists the latest coalesced in-memory scene for entry to
 // SQLite and the vault file in a single write. When drainAll is true, it loops
-// until no newer in-memory edits remain dirty.
-func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry, drainAll bool) error {
+// until no newer in-memory edits remain dirty. When rearmOnErr is true,
+// transient persistence failures re-arm the background retry timer.
+func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry, drainAll, rearmOnErr bool) error {
 	cs := w.getCanvasSync()
 	if cs == nil || entry == nil {
 		return nil
@@ -428,14 +429,15 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 	for {
 		entry.mu.Lock()
 		entry.stopTimerLocked()
-		if !entry.dirty {
-			entry.firstDirtyAt = time.Time{}
-			entry.mu.Unlock()
-			return nil
-		}
 		if entry.externalConflict {
 			entry.mu.Unlock()
 			return &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
+		}
+		if !entry.dirty {
+			entry.firstDirtyAt = time.Time{}
+			entry.lastFlushErr = nil
+			entry.mu.Unlock()
+			return nil
 		}
 		snapScene := entry.scene
 		projectID := entry.projectID
@@ -475,7 +477,7 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 				entry.firstDirtyAt = time.Time{}
 			} else if errors.Is(err, model.ErrNotFound) || isStoreClosedErr(err) {
 				entry.firstDirtyAt = time.Time{}
-			} else if entry.dirty && !drainAll && !closed {
+			} else if entry.dirty && rearmOnErr && !closed && !entry.closed {
 				w.scheduleCanvasFlushLocked(entry, debounce, maxWait, canvasFlushRetryDelay)
 			}
 			entry.mu.Unlock()
@@ -682,11 +684,51 @@ func (w *Workspace) FlushCanvas(ctx context.Context, id string) error {
 	if entry == nil {
 		return nil
 	}
-	return w.flushCanvasEntry(ctx, entry, true)
+	return w.flushCanvasEntry(ctx, entry, true, true)
+}
+
+// FlushCanvasSaved flushes any pending in-memory edits for canvas id
+// immediately to SQLite and disk, clearing any recovered FlushError and
+// returning the authoritative saved version metadata (or the exact persistence
+// error on failure).
+func (w *Workspace) FlushCanvasSaved(ctx context.Context, id string) (CanvasSaved, error) {
+	if strings.TrimSpace(id) == "" {
+		return CanvasSaved{}, invalid("canvas id is required")
+	}
+	cs := w.getCanvasSync()
+	if cs != nil {
+		if entry := cs.get(id); entry != nil {
+			if err := w.flushCanvasEntry(ctx, entry, true, true); err != nil {
+				return CanvasSaved{}, err
+			}
+			entry.mu.Lock()
+			saved := CanvasSaved{
+				ID:         entry.id,
+				Version:    entry.version,
+				UpdatedAt:  entry.updatedAt,
+				FlushError: flushErrMessage(entry.lastFlushErr),
+			}
+			entry.mu.Unlock()
+			return saved, nil
+		}
+	}
+	doc, err := w.canvasDoc(ctx, id)
+	if err != nil {
+		return CanvasSaved{}, err
+	}
+	return CanvasSaved{
+		ID:        doc.ID,
+		Version:   int64(doc.Version),
+		UpdatedAt: doc.UpdatedAt,
+	}, nil
 }
 
 // FlushAllCanvases flushes every dirty in-memory canvas board to SQLite and disk.
 func (w *Workspace) FlushAllCanvases(ctx context.Context) error {
+	return w.flushAllCanvases(ctx, true)
+}
+
+func (w *Workspace) flushAllCanvases(ctx context.Context, rearmOnErr bool) error {
 	cs := w.getCanvasSync()
 	if cs == nil {
 		return nil
@@ -706,7 +748,7 @@ func (w *Workspace) FlushAllCanvases(ctx context.Context) error {
 		if !dirty {
 			continue
 		}
-		if err := w.flushCanvasEntry(ctx, entry, true); err != nil {
+		if err := w.flushCanvasEntry(ctx, entry, true, rearmOnErr); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -720,7 +762,7 @@ func (w *Workspace) CloseCanvasSync(ctx context.Context) error {
 	if cs == nil {
 		return nil
 	}
-	flushErr := w.FlushAllCanvases(ctx)
+	flushErr := w.flushAllCanvases(ctx, false)
 	cs.mu.Lock()
 	cs.closed = true
 	for _, entry := range cs.entries {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"edzet/internal/canvas"
 	"edzet/internal/model"
@@ -1060,5 +1061,124 @@ func TestCanvasResolveCardPreviewChartTypesAndNullableValues(t *testing.T) {
 		if prev.Spreadsheet.Chart.Type != tc.wantType {
 			t.Fatalf("ResolveCardPreview(%s) type = %q, want %q", tc.id, prev.Spreadsheet.Chart.Type, tc.wantType)
 		}
+	}
+}
+
+func TestWorkspaceFlushCanvasSavedImmediateAndErrorRecovery(t *testing.T) {
+	t.Parallel()
+	w, _, projectID, vaultDir := canvasTestWorkspace(t)
+	ctx := t.Context()
+	t.Cleanup(func() { _ = w.CloseCanvasSync(ctx) })
+
+	// Use a very long debounce so nothing flushes automatically during the test.
+	w.canvasSync.setTimings(30*time.Second, 60*time.Second)
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Direct Flush Board")
+	if err != nil {
+		t.Fatalf("CreateCanvas: %v", err)
+	}
+
+	// 1. FlushCanvasSaved flushes dirty in-memory edits immediately without waiting for debounce.
+	sc1 := board.Scene.Clone()
+	sc1.Objects = []canvas.Object{
+		{ID: "n1", Type: canvas.TypeNote, X: 120, Y: 60, Width: 200, Height: 100, Text: "Flushed synchronously"},
+	}
+	saved1, err := w.SaveCanvas(ctx, board.ID, board.Version, sc1)
+	if err != nil {
+		t.Fatalf("SaveCanvas 1: %v", err)
+	}
+	if w.canvasSync.flushCount.Load() != 0 {
+		t.Fatalf("expected 0 background flushes before FlushCanvasSaved, got %d", w.canvasSync.flushCount.Load())
+	}
+	flushed1, err := w.FlushCanvasSaved(ctx, board.ID)
+	if err != nil {
+		t.Fatalf("FlushCanvasSaved immediate: %v", err)
+	}
+	if flushed1.ID != board.ID || flushed1.Version != saved1.Version || flushed1.UpdatedAt != saved1.UpdatedAt || flushed1.FlushError != "" {
+		t.Fatalf("FlushCanvasSaved = %+v, want id=%s version=%d updatedAt=%s", flushed1, board.ID, saved1.Version, saved1.UpdatedAt)
+	}
+	if w.canvasSync.flushCount.Load() != 1 || w.canvasSync.hasDirty() {
+		t.Fatalf("expected 1 flush and clean state, got flushes=%d dirty=%v", w.canvasSync.flushCount.Load(), w.canvasSync.hasDirty())
+	}
+	diskPath := filepath.Join(vaultDir, "Direct Flush Board.edzet")
+	rawDisk, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatalf("read disk canvas: %v", err)
+	}
+	if parsed := canvas.ParseBody(string(rawDisk)); parsed.Corrupt || len(parsed.Scene.Objects) != 1 || parsed.Scene.Objects[0].Text != "Flushed synchronously" {
+		t.Fatalf("disk body mismatch after FlushCanvasSaved: %+v", parsed)
+	}
+
+	// 2. Clean canvas FlushCanvasSaved succeeds cleanly without unnecessary disk writes.
+	flushedClean, err := w.FlushCanvasSaved(ctx, board.ID)
+	if err != nil || flushedClean.Version != saved1.Version || flushedClean.FlushError != "" {
+		t.Fatalf("clean FlushCanvasSaved = %+v, err=%v", flushedClean, err)
+	}
+	if w.canvasSync.flushCount.Load() != 1 {
+		t.Fatalf("expected clean FlushCanvasSaved to skip redundant disk write, got flushes=%d", w.canvasSync.flushCount.Load())
+	}
+
+	// 3. Flush error surfacing on read-only vault and clean recovery once writable again.
+	if err := os.Chmod(vaultDir, 0500); err != nil {
+		t.Fatalf("chmod vaultDir read-only: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(vaultDir, 0700) })
+
+	sc2 := sc1.Clone()
+	sc2.Objects[0].Text = "Recovered after retry"
+	saved2, err := w.SaveCanvas(ctx, board.ID, saved1.Version, sc2)
+	if err != nil {
+		t.Fatalf("SaveCanvas 2: %v", err)
+	}
+	if _, err := w.FlushCanvasSaved(ctx, board.ID); err == nil {
+		t.Fatal("expected FlushCanvasSaved to surface exact persistence error when vault is read-only")
+	}
+	if w.CanvasFlushError(board.ID) == nil {
+		t.Fatal("expected CanvasFlushError to remain set after failed flush")
+	}
+	liveErr, err := w.GetCanvas(ctx, board.ID)
+	if err != nil || liveErr.FlushError == "" {
+		t.Fatalf("expected GetCanvas to expose FlushError after failed flush, got %+v, err=%v", liveErr, err)
+	}
+
+	if err := os.Chmod(vaultDir, 0700); err != nil {
+		t.Fatalf("chmod vaultDir writable: %v", err)
+	}
+	flushed2, err := w.FlushCanvasSaved(ctx, board.ID)
+	if err != nil {
+		t.Fatalf("FlushCanvasSaved recovery: %v", err)
+	}
+	if flushed2.Version != saved2.Version || flushed2.FlushError != "" {
+		t.Fatalf("recovered FlushCanvasSaved = %+v, want version=%d clean FlushError", flushed2, saved2.Version)
+	}
+	if err := w.CanvasFlushError(board.ID); err != nil {
+		t.Fatalf("expected CanvasFlushError to clear after recovery, got %v", err)
+	}
+	rawDisk2, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatalf("read recovered disk canvas: %v", err)
+	}
+	if parsed2 := canvas.ParseBody(string(rawDisk2)); parsed2.Corrupt || len(parsed2.Scene.Objects) != 1 || parsed2.Scene.Objects[0].Text != "Recovered after retry" {
+		t.Fatalf("recovered disk body mismatch: %+v", parsed2)
+	}
+
+	// 4. Validation errors for empty ID, non-canvas document, and unknown ID.
+	if _, err := w.FlushCanvasSaved(ctx, ""); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("empty ID FlushCanvasSaved error = %v, want ErrValidation", err)
+	}
+	noteDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentNote,
+		Title:     "Plain Note",
+		Body:      "not a canvas",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.FlushCanvasSaved(ctx, noteDoc.ID); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("non-canvas FlushCanvasSaved error = %v, want ErrValidation", err)
+	}
+	if _, err := w.FlushCanvasSaved(ctx, "missing-canvas-id"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("missing ID FlushCanvasSaved error = %v, want ErrNotFound", err)
 	}
 }

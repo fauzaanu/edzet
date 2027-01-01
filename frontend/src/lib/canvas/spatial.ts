@@ -6,21 +6,14 @@
  * Zero Svelte or DOM dependencies.
  */
 
-import type {
-  CanvasObject,
-  ConnectorEnd,
-  ConnectorObject,
-  ConnectorRouting,
-  ConnectorSide,
-  Point,
-  Rect,
-} from './types'
+import type { CanvasObject, Point, Rect } from './types'
+import { getObjectBounds, sampleConnectorPath } from './geometry'
 
 const DEFAULT_CELL_SIZE = 256
 const MAX_CELLS_PER_OBJECT = 64
 const CELL_BIAS = 1048576 // 2^20
 const CELL_STRIDE = 2097152 // 2^21
-const DEG_TO_RAD = Math.PI / 180
+
 
 interface SpatialEntry {
   index: number
@@ -126,236 +119,17 @@ function polylineIntersectsRect(pts: readonly Point[], rect: Rect, pad: number):
   return false
 }
 
-function rotatePoint(pt: Point, center: Point, deg: number): Point {
-  if (!deg) return pt
-  const rad = deg * DEG_TO_RAD
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
-  const dx = pt.x - center.x
-  const dy = pt.y - center.y
-  return {
-    x: center.x + dx * cos - dy * sin,
-    y: center.y + dx * sin + dy * cos,
-  }
-}
-
-function rotateVec(vec: Point, deg: number): Point {
-  if (!deg) return vec
-  const rad = deg * DEG_TO_RAD
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
-  return {
-    x: vec.x * cos - vec.y * sin,
-    y: vec.x * sin + vec.y * cos,
-  }
-}
-
-function sideDefaults(side: Exclude<ConnectorSide, 'auto'>): { ax: number; ay: number; dir: Point } {
-  switch (side) {
-    case 'top':
-      return { ax: 0.5, ay: 0, dir: { x: 0, y: -1 } }
-    case 'right':
-      return { ax: 1, ay: 0.5, dir: { x: 1, y: 0 } }
-    case 'bottom':
-      return { ax: 0.5, ay: 1, dir: { x: 0, y: 1 } }
-    case 'left':
-      return { ax: 0, ay: 0.5, dir: { x: -1, y: 0 } }
-  }
-}
-
-function pickSide(obj: CanvasObject, toward: Point): Exclude<ConnectorSide, 'auto'> {
-  const cx = obj.x + obj.width / 2
-  const cy = obj.y + obj.height / 2
-  const local = rotatePoint(toward, { x: cx, y: cy }, -(obj.rotation ?? 0))
-  const dx = local.x - cx
-  const dy = local.y - cy
-  const hw = Math.max(obj.width / 2, 1)
-  const hh = Math.max(obj.height / 2, 1)
-  if (Math.abs(dx) / hw >= Math.abs(dy) / hh) return dx >= 0 ? 'right' : 'left'
-  return dy >= 0 ? 'bottom' : 'top'
-}
-
-function resolveEnd(
-  end: ConnectorEnd,
-  otherHint: Point,
-  objectMap: ReadonlyMap<string, CanvasObject>,
-): { point: Point; dir: Point | null } {
-  if (end.objectId) {
-    const target = objectMap.get(end.objectId)
-    if (target) {
-      const side: Exclude<ConnectorSide, 'auto'> =
-        end.side && end.side !== 'auto' ? end.side : pickSide(target, otherHint)
-      const def = sideDefaults(side)
-      const ax = end.side && end.side !== 'auto' && end.anchorX !== undefined ? end.anchorX : def.ax
-      const ay = end.side && end.side !== 'auto' && end.anchorY !== undefined ? end.anchorY : def.ay
-      const center: Point = { x: target.x + target.width / 2, y: target.y + target.height / 2 }
-      const rawPt: Point = { x: target.x + ax * target.width, y: target.y + ay * target.height }
-      const rot = target.rotation ?? 0
-      return {
-        point: rotatePoint(rawPt, center, rot),
-        dir: rotateVec(def.dir, rot),
-      }
-    }
-  }
-  return { point: { x: end.x, y: end.y }, dir: null }
-}
-
-function normalize(dx: number, dy: number, fx: number, fy: number): Point {
-  const len = Math.hypot(dx, dy)
-  return len <= 1e-6 ? { x: fx, y: fy } : { x: dx / len, y: dy / len }
-}
-
-function sampleConnectorPolyline(
-  connector: ConnectorObject,
-  objectMap: ReadonlyMap<string, CanvasObject>,
-): Point[] {
-  const fromTarget = connector.from.objectId ? objectMap.get(connector.from.objectId) : undefined
-  const toTarget = connector.to.objectId ? objectMap.get(connector.to.objectId) : undefined
-  const fromHint: Point = fromTarget
-    ? { x: fromTarget.x + fromTarget.width / 2, y: fromTarget.y + fromTarget.height / 2 }
-    : { x: connector.from.x, y: connector.from.y }
-  const toHint: Point = toTarget
-    ? { x: toTarget.x + toTarget.width / 2, y: toTarget.y + toTarget.height / 2 }
-    : { x: connector.to.x, y: connector.to.y }
-
-  const rf = resolveEnd(connector.from, toHint, objectMap)
-  const rt = resolveEnd(connector.to, fromHint, objectMap)
-  const from = rf.point
-  const to = rt.point
-  const fromDir = rf.dir ?? normalize(to.x - from.x, to.y - from.y, 1, 0)
-  const toDir = rt.dir ?? normalize(from.x - to.x, from.y - to.y, -1, 0)
-
-  const routing: ConnectorRouting = connector.routing ?? 'curved'
-  if (routing === 'straight') {
-    return [from, to]
-  }
-
-  if (routing === 'elbow') {
-    const stub = 28
-    const fromHoriz = Math.abs(fromDir.x) >= Math.abs(fromDir.y)
-    const toHoriz = Math.abs(toDir.x) >= Math.abs(toDir.y)
-    const p1: Point = { x: from.x + fromDir.x * stub, y: from.y + fromDir.y * stub }
-    const p2: Point = { x: to.x + toDir.x * stub, y: to.y + toDir.y * stub }
-    if (fromHoriz && toHoriz) {
-      if (fromDir.x * toDir.x < 0 && (to.x - from.x) * fromDir.x >= stub * 1.2) {
-        const midX = (from.x + to.x) / 2
-        return [from, { x: midX, y: from.y }, { x: midX, y: to.y }, to]
-      }
-      const midY = (from.y + to.y) / 2
-      return [from, p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2, to]
-    }
-    if (!fromHoriz && !toHoriz) {
-      if (fromDir.y * toDir.y < 0 && (to.y - from.y) * fromDir.y >= stub * 1.2) {
-        const midY = (from.y + to.y) / 2
-        return [from, { x: from.x, y: midY }, { x: to.x, y: midY }, to]
-      }
-      const midX = (from.x + to.x) / 2
-      return [from, p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2, to]
-    }
-    if (fromHoriz && !toHoriz) {
-      if ((to.x - from.x) * fromDir.x >= stub * 0.5 && (from.y - to.y) * toDir.y >= stub * 0.5) {
-        return [from, { x: to.x, y: from.y }, to]
-      }
-      return [from, p1, { x: p1.x, y: p2.y }, p2, to]
-    }
-    if ((to.y - from.y) * fromDir.y >= stub * 0.5 && (from.x - to.x) * toDir.x >= stub * 0.5) {
-      return [from, { x: from.x, y: to.y }, to]
-    }
-    return [from, p1, { x: p2.x, y: p1.y }, p2, to]
-  }
-
-  // Curved cubic bezier sampled into 16 segments
-  const dist = Math.hypot(to.x - from.x, to.y - from.y)
-  const h = Math.max(32, Math.min(180, dist * 0.42))
-  const cp1: Point = { x: from.x + fromDir.x * h, y: from.y + fromDir.y * h }
-  const cp2: Point = { x: to.x + toDir.x * h, y: to.y + toDir.y * h }
-  const steps = 16
-  const pts: Point[] = [from]
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps
-    const u = 1 - t
-    const uu = u * u
-    const tt = t * t
-    pts.push({
-      x: uu * u * from.x + 3 * uu * t * cp1.x + 3 * u * tt * cp2.x + tt * t * to.x,
-      y: uu * u * from.y + 3 * uu * t * cp1.y + 3 * u * tt * cp2.y + tt * t * to.y,
-    })
-  }
-  pts.push(to)
-  return pts
-}
-
-function computeEntryBounds(
-  obj: CanvasObject,
-  objectMap: ReadonlyMap<string, CanvasObject>,
-): { bounds: Rect; connectorPolyline?: Point[] } {
-  if (obj.type === 'connector') {
-    const poly = sampleConnectorPolyline(obj, objectMap)
-    const pad = Math.max(10, (obj.style?.strokeWidth ?? 2) * 4)
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]
-      if (p.x < minX) minX = p.x
-      if (p.x > maxX) maxX = p.x
-      if (p.y < minY) minY = p.y
-      if (p.y > maxY) maxY = p.y
-    }
-    return {
-      bounds: {
-        x: minX - pad,
-        y: minY - pad,
-        width: Math.max(0, maxX - minX) + pad * 2,
-        height: Math.max(0, maxY - minY) + pad * 2,
-      },
-      connectorPolyline: poly,
-    }
-  }
-
-  if (obj.type === 'stroke') {
-    const pad = (obj.style?.strokeWidth ?? 2.5) / 2
-    return {
-      bounds: {
-        x: obj.x - pad,
-        y: obj.y - pad,
-        width: obj.width + pad * 2,
-        height: obj.height + pad * 2,
-      },
-    }
-  }
-
+function computeEntryBounds(obj: CanvasObject, map: ReadonlyMap<string, CanvasObject>) {
+  const bounds = getObjectBounds(obj, map)
   if (obj.type === 'frame') {
-    // Include top header tab area in spatial bounds so header clicks & renders are never culled
-    return {
-      bounds: {
-        x: obj.x - 4,
-        y: obj.y - 32,
-        width: obj.width + 8,
-        height: obj.height + 36,
-      },
-    }
+    // Include the border hit slop on every side after rotation.
+    bounds.x -= 10
+    bounds.y -= 10
+    bounds.width += 20
+    bounds.height += 20
   }
-
-  if (!obj.rotation) {
-    return {
-      bounds: { x: obj.x, y: obj.y, width: obj.width, height: obj.height },
-    }
-  }
-
-  const center: Point = { x: obj.x + obj.width / 2, y: obj.y + obj.height / 2 }
-  const c0 = rotatePoint({ x: obj.x, y: obj.y }, center, obj.rotation)
-  const c1 = rotatePoint({ x: obj.x + obj.width, y: obj.y }, center, obj.rotation)
-  const c2 = rotatePoint({ x: obj.x + obj.width, y: obj.y + obj.height }, center, obj.rotation)
-  const c3 = rotatePoint({ x: obj.x, y: obj.y + obj.height }, center, obj.rotation)
-  const minX = Math.min(c0.x, c1.x, c2.x, c3.x)
-  const maxX = Math.max(c0.x, c1.x, c2.x, c3.x)
-  const minY = Math.min(c0.y, c1.y, c2.y, c3.y)
-  const maxY = Math.max(c0.y, c1.y, c2.y, c3.y)
-  return {
-    bounds: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
-  }
+  const connectorPolyline = obj.type === 'connector' ? sampleConnectorPath(obj, map).points : undefined
+  return { bounds, connectorPolyline }
 }
 
 export class SpatialIndex {
@@ -367,6 +141,7 @@ export class SpatialIndex {
   private objectMap = new Map<string, CanvasObject>()
   private seen = new Uint32Array(0)
   private stamp = 0
+  private moved = new Set<number>()
 
   constructor(cellSize = DEFAULT_CELL_SIZE) {
     this.cellSize = Math.max(16, cellSize)
@@ -383,6 +158,7 @@ export class SpatialIndex {
 
   rebuild(objects: readonly CanvasObject[]): void {
     this.cells.clear()
+    this.moved.clear()
     this.largeIndices = []
     this.objectMap = new Map()
     const n = objects.length
@@ -429,6 +205,28 @@ export class SpatialIndex {
     }
   }
 
+  /** Immutable drag snapshots retain order. Recompute only replaced objects and
+   * incident paths, then probe these alongside the frozen grid until commit. */
+  update(objects: readonly CanvasObject[]): void {
+    if (objects.length !== this.entries.length) return this.rebuild(objects)
+    const changed = new Set<string>()
+    for (let i = 0; i < objects.length; i++) {
+      const obj = objects[i]
+      if (this.entries[i].obj === obj) continue
+      if (this.entries[i].obj.id !== obj.id) return this.rebuild(objects)
+      changed.add(obj.id)
+      this.objectMap.set(obj.id, obj)
+    }
+    if (!changed.size) return
+    for (let i = 0; i < objects.length; i++) {
+      const obj = objects[i]
+      if (this.entries[i].obj === obj && !(obj.type === 'connector' &&
+        (changed.has(obj.from.objectId ?? '') || changed.has(obj.to.objectId ?? '')))) continue
+      this.entries[i] = { index: i, obj, ...computeEntryBounds(obj, this.objectMap) }
+      this.moved.add(i)
+    }
+  }
+
   private nextStamp(): number {
     this.stamp += 1
     if (this.stamp === 0xffffffff) {
@@ -467,12 +265,13 @@ export class SpatialIndex {
       matchedIndices.push(idx)
     }
 
+    for (const i of this.moved) consider(i)
     for (let i = 0; i < this.largeIndices.length; i++) {
       consider(this.largeIndices[i])
     }
 
     const queryCellCount = (maxCX - minCX + 1) * (maxCY - minCY + 1)
-    if (queryCellCount > this.cells.size * 2 && this.cells.size > 0) {
+    if (queryCellCount > this.cells.size * 2) {
       // Very zoomed-out viewport: scanning entries directly is faster than iterating empty grid cells
       for (let i = 0; i < this.entries.length; i++) {
         consider(i)

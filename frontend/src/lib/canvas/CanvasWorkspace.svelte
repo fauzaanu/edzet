@@ -58,6 +58,7 @@
   import {
     CanvasLoadError,
     getCanvas,
+    flushCanvas,
     saveCanvas,
     type DesktopCardPreview,
   } from './api'
@@ -97,6 +98,7 @@
     fitBounds,
     fitCardToImageRatio,
     getObjectBounds,
+    getObjectAnchors,
     getResizeHandles,
     getViewportWorldRect,
     hitTestObject,
@@ -118,13 +120,15 @@
   import { CanvasHistory, type HistoryMark } from './history'
   import {
     renderCanvas,
+    partitionCanvasLayers,
+    paintIntermediateLayers,
     type ActiveConnectorPreview,
     type ActiveStrokePreview,
     type SnappedAnchorOverlay,
   } from './renderer'
   import { SpatialIndex } from './spatial'
   import {
-    DARK_CANVAS_THEME,
+    AUTO_INK,
     LIGHT_CANVAS_THEME,
     NOTE_PALETTE,
     SHAPE_PALETTE,
@@ -251,7 +255,7 @@
   // Interaction & tool state
   let activeTool = $state<ToolKind>('select')
   let spacePanning = $state(false)
-  let penColor = $state('#1b1d21')
+  let penColor = $state<string>(AUTO_INK)
   let penWidth = $state(3.5)
   let noteColor = $state<NoteColor>('yellow')
   let shapeKind = $state<ShapeKind>('rounded')
@@ -344,6 +348,7 @@
   let rootEl = $state<HTMLDivElement | null>(null)
   let stageEl = $state<HTMLDivElement | null>(null)
   let canvasEl = $state<HTMLCanvasElement | null>(null)
+  let middleHost: HTMLDivElement
   let fgCanvasEl = $state<HTMLCanvasElement | null>(null)
 
   // Transient pointer gesture state (kept non-reactive for 60/120fps drawing)
@@ -381,7 +386,7 @@
   let readyResolve: (() => void) | null = null
   let readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
 
-  // Spatial index rebuilt whenever sceneRevision increments
+  // Immutable snapshots share grid cells throughout an active drag.
   const spatialIndex = new SpatialIndex(256)
 
   const effectiveReadOnly = $derived(Boolean(!loaded || readOnly || boardReadOnly || conflict))
@@ -503,14 +508,7 @@
   })
 
   // Strict back-to-front z-index map shared between CanvasCardOverlay and CanvasRichTextOverlay
-  const objectZIndexMap = $derived.by(() => {
-    void sceneRevision
-    const map = new Map<string, number>()
-    for (let i = 0; i < scene.objects.length; i++) {
-      map.set(scene.objects[i].id, i + 1)
-    }
-    return map
-  })
+  let objectZIndexMap = $state.raw(new Map<string, number>())
 
   // Viewport-culled visible objects when zoom >= LOD threshold
   const visibleViewportObjects = $derived.by((): CanvasObject[] => {
@@ -523,7 +521,7 @@
       width: viewportWidth / camera.zoom + pad * 2,
       height: viewportHeight / camera.zoom + pad * 2,
     }
-    return spatialIndexDirty ? scene.objects : spatialIndex.queryRect(rect)
+    return spatialIndex.queryRect(rect)
   })
 
   // Visible cards for crisp DOM overlay when zoom >= LOD threshold
@@ -544,6 +542,9 @@
     for (const r of visibleRichObjects) set.add(r.id)
     return set
   })
+
+  const canvasLayers = $derived(domOverlayIds.size && fgCanvasEl
+    ? partitionCanvasLayers(visibleViewportObjects, domOverlayIds) : null)
 
   const hasVisibleAnimatedConnector = $derived.by(() => {
     void sceneRevision
@@ -574,17 +575,7 @@
     if (effectiveReadOnly || effectiveTool !== 'select' || editingId) return null
     const resizable = selectedObjects.filter(o => o.type !== 'connector' && !locks.has(o.id))
     if (resizable.length === 0) return null
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    for (const o of resizable) {
-      if (o.x < minX) minX = o.x
-      if (o.y < minY) minY = o.y
-      if (o.x + o.width > maxX) maxX = o.x + o.width
-      if (o.y + o.height > maxY) maxY = o.y + o.height
-    }
-    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+    return resizable.length === 1 ? resizable[0] : computeSceneBounds(resizable, objectMap)
   })
 
   const editingObject = $derived(editingId ? objectMap.get(editingId) ?? null : null)
@@ -609,12 +600,9 @@
     const obj = connectorAnchorTarget
     if (!obj) return []
     const offset = 14 / Math.max(0.25, camera.zoom)
-    return [
-      { side: 'top', x: obj.x + obj.width / 2, y: obj.y - offset },
-      { side: 'right', x: obj.x + obj.width + offset, y: obj.y + obj.height / 2 },
-      { side: 'bottom', x: obj.x + obj.width / 2, y: obj.y + obj.height + offset },
-      { side: 'left', x: obj.x - offset, y: obj.y + obj.height / 2 },
-    ]
+    return getObjectAnchors(obj).map(({ side, x, y, dir }) => ({
+      side, x: x + dir.x * offset, y: y + dir.y * offset,
+    }))
   })
 
   function announce(msg: string) {
@@ -650,10 +638,17 @@
     )
   }
 
-  let spatialIndexDirty = $state(false)
+  let spatialIndexDirty = false
+
+  function updateIndex() {
+    spatialIndex.update(scene.objects)
+    spatialIndexDirty = true
+    sceneRevision++
+  }
 
   function rebuildIndex() {
     spatialIndex.rebuild(scene.objects)
+    objectZIndexMap = new Map(scene.objects.map((obj, i) => [obj.id, i + 1]))
     spatialIndexDirty = false
     sceneRevision++
     scheduleRender()
@@ -679,7 +674,7 @@
       el.height = targetH
     }
 
-    const splitLayers = domOverlayIds.size > 0 && Boolean(fgCanvasEl)
+    const layers = canvasLayers
     // Only draw Canvas2D anchor dots during active connector tool/drag; in select mode
     // the DOM .connector-anchor-handle overlay renders outer grips without overlapping resize handles.
     const canvas2dAnchorId =
@@ -690,7 +685,7 @@
     const baseState = {
       camera,
       theme: canvasTheme,
-      spatialIndex: spatialIndexDirty ? undefined : spatialIndex,
+      spatialIndex,
       selectedIds,
       hoveredId,
       hoveredConnectorId,
@@ -717,8 +712,11 @@
       ctx,
       { width: viewportWidth, height: viewportHeight, dpr },
       scene,
-      splitLayers ? { ...baseState, layer: 'background' } : baseState,
+      layers ? { ...baseState, layer: 'background', layerObjects: layers.background } : baseState,
     )
+
+    if (middleHost) paintIntermediateLayers(middleHost, layers?.middle ?? [], objectZIndexMap,
+      { width: viewportWidth, height: viewportHeight, dpr }, scene, baseState, spatialIndex.getObjectMap())
 
     if (fgCanvasEl) {
       if (fgCanvasEl.width !== targetW || fgCanvasEl.height !== targetH) {
@@ -727,12 +725,12 @@
       }
       const fgCtx = fgCanvasEl.getContext('2d')
       if (fgCtx) {
-        if (splitLayers) {
+        if (layers) {
           renderCanvas(
             fgCtx,
             { width: viewportWidth, height: viewportHeight, dpr },
             scene,
-            { ...baseState, layer: 'foreground' },
+            { ...baseState, layer: 'foreground', layerObjects: layers.foreground },
           )
         } else {
           fgCtx.setTransform(1, 0, 0, 1, 0, 0)
@@ -763,7 +761,7 @@
     camera = {
       x: Number.isFinite(next.x) ? next.x : 0,
       y: Number.isFinite(next.y) ? next.y : 0,
-      zoom: clamp(Number.isFinite(next.zoom) ? next.zoom : 1, 0.1, 5),
+      zoom: clamp(Number.isFinite(next.zoom) ? next.zoom : 1, 1e-8, 5),
     }
     scheduleRender()
     if (persist) scheduleCameraPersist()
@@ -781,7 +779,7 @@
     const goal: CameraState = {
       x: Number.isFinite(target.x) ? target.x : 0,
       y: Number.isFinite(target.y) ? target.y : 0,
-      zoom: clamp(Number.isFinite(target.zoom) ? target.zoom : 1, 0.1, 5),
+      zoom: clamp(Number.isFinite(target.zoom) ? target.zoom : 1, 1e-8, 5),
     }
     const start: CameraState = { ...camera }
     const smallDelta =
@@ -804,6 +802,11 @@
         },
         raw >= 1,
       )
+      // This callback is already in the paint frame. A second RAF would
+      // leave the raster layer one camera position behind the DOM.
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = 0
+      drawNow()
       if (raw < 1) {
         cameraAnimRaf = requestAnimationFrame(step)
       } else {
@@ -827,17 +830,8 @@
         dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
       }
     }
-    const prevDark = isDark
     isDark = dark
     canvasTheme = resolveCanvasThemeFromElement(appEl, dark)
-    // Adapt default pen ink when toggling light/dark if user kept the default ink color
-    if (prevDark !== dark) {
-      if (penColor.toLowerCase() === LIGHT_CANVAS_THEME.ink.toLowerCase() && dark) {
-        penColor = DARK_CANVAS_THEME.ink
-      } else if (penColor.toLowerCase() === DARK_CANVAS_THEME.ink.toLowerCase() && !dark) {
-        penColor = LIGHT_CANVAS_THEME.ink
-      }
-    }
     scheduleRender()
   }
 
@@ -904,6 +898,16 @@
       saveError = ''
       reportStatus()
       try {
+        const dirtyAtStart = dirty
+        const forceDiskWrite = retryFlush
+        if (retryFlush && !dirty) {
+          const requestedAt = flushFailureSeq
+          if (await flushCanvas(targetDocId)) {
+            if (generation !== loadSeq || targetDocId !== documentId) return false
+            applyFlushStatus('', requestedAt)
+            retryFlush = false
+          }
+        }
         while (loaded && (dirty || retryFlush) && !conflict && targetDocId === documentId && !editingId && !gesture) {
           retryFlush = false
           const requestedAt = flushFailureSeq
@@ -919,6 +923,13 @@
           editor.syncExternalVersion(targetDocId, saved.version)
           if (editSeq === seqAtStart) {
             dirty = false
+          }
+        }
+        if (forceDiskWrite && dirtyAtStart && !dirty) {
+          const requestedAt = flushFailureSeq
+          if (await flushCanvas(targetDocId)) {
+            if (generation !== loadSeq || targetDocId !== documentId) return false
+            applyFlushStatus('', requestedAt)
           }
         }
         if (flushError && !dirty && !gesture && !editingId) {
@@ -1090,7 +1101,7 @@
               if (rectsIntersect(bounds, homeRect)) {
                 setCamera(homeCamera(), false)
               } else {
-                setCamera(fitBounds(bounds, viewportWidth, viewportHeight, 72), false)
+                setCamera(fitInView(bounds, 72), false)
               }
             } else {
               setCamera(homeCamera(), false)
@@ -1193,6 +1204,7 @@
     const tickAnim = (now: number) => {
       if (!active) return
       animRafId = requestAnimationFrame(tickAnim)
+      if (cameraAnimRaf || rafId) return
       const minStep = gesture ? 0 : 33
       if (now - lastAnimDrawMs < minStep) return
       lastAnimDrawMs = now
@@ -1327,6 +1339,16 @@
     const detachEditor = standalone ? () => {} : editor.attach(beforeLeave)
     readAppTheme()
 
+    let resolution: MediaQueryList | undefined
+    function watchResolution() {
+      resolution?.removeEventListener('change', watchResolution)
+      dpr = window.devicePixelRatio || 1
+      resolution = window.matchMedia?.(`(resolution: ${dpr}dppx)`)
+      resolution?.addEventListener('change', watchResolution)
+      scheduleRender()
+    }
+    watchResolution()
+
     const ro = new ResizeObserver(entries => {
       for (const entry of entries) {
         const cr = entry.contentRect
@@ -1388,6 +1410,7 @@
     return () => {
       stopWorkspaceEvents()
       detachEditor()
+      resolution?.removeEventListener('change', watchResolution)
       ro.disconnect()
       mo.disconnect()
       mq?.removeEventListener?.('change', onSchemeChange)
@@ -1444,17 +1467,7 @@
     focusedId = objectId
     const b = getObjectBounds(obj, objectMap)
     if (viewportWidth > 0 && viewportHeight > 0) {
-      const targetZoom =
-        b.width > viewportWidth * 0.75 || b.height > viewportHeight * 0.75
-          ? fitBounds(b, viewportWidth, viewportHeight, 84, 0.25, 1.5).zoom
-          : clamp(camera.zoom, 0.6, 1.5)
-      const cx = b.x + b.width / 2
-      const cy = b.y + b.height / 2
-      setCamera({
-        x: cx - viewportWidth / (2 * targetZoom),
-        y: cy - viewportHeight / (2 * targetZoom),
-        zoom: targetZoom,
-      })
+      setCamera(fitInView(b, 84, clamp(camera.zoom, 0.6, 1.5)))
     }
     announce(`Focused ${obj.type}`)
     scheduleRender()
@@ -1582,9 +1595,34 @@
   // Camera & Zoom Helpers
   // ---------------------------------------------------------------------------
 
+  function fitViewport() {
+    const stage = stageEl?.getBoundingClientRect()
+    let left = 0, right = viewportWidth
+    if (stage && stageEl) {
+      for (const panel of stageEl.querySelectorAll('.object-list-panel, .inspector-panel')) {
+        const rect = panel.getBoundingClientRect()
+        if (rect.left - stage.left < stage.right - rect.right) left = Math.max(left, rect.right - stage.left)
+        else right = Math.min(right, rect.left - stage.left)
+      }
+    }
+    return { left, width: Math.max(1, right - left) }
+  }
+
+  function fitInView(bounds: Rect | null, padding: number, maxZoom = 1.5) {
+    const { left, width } = fitViewport()
+    const fit = fitBounds(bounds, width, viewportHeight, padding, 0, maxZoom)
+    return { ...fit, x: fit.x - left / fit.zoom }
+  }
+
+  const boardBounds = $derived(computeSceneBounds(scene.objects, objectMap))
+
+  function minimumZoom() {
+    return Math.min(0.1, camera.zoom, fitInView(boardBounds, 72).zoom)
+  }
+
   function zoomBy(factor: number, center?: Point) {
     const pt = center ?? { x: viewportWidth / 2, y: viewportHeight / 2 }
-    setCamera(zoomCameraAt(camera, factor, pt, 0.1, 5))
+    setCamera(zoomCameraAt(camera, factor, pt, minimumZoom(), 5))
   }
 
   function resetZoom100() {
@@ -1593,15 +1631,14 @@
   }
 
   function fitAllObjects() {
-    const bounds = computeSceneBounds(scene.objects, objectMap)
-    setCamera(fitBounds(bounds, viewportWidth, viewportHeight, 72))
+    setCamera(fitInView(boardBounds, 72))
     announce('Fit all objects in view')
   }
 
   function fitSelectedObjects() {
     if (selectedObjects.length === 0) return
     const bounds = computeSceneBounds(selectedObjects, objectMap)
-    setCamera(fitBounds(bounds, viewportWidth, viewportHeight, 84))
+    setCamera(fitInView(bounds, 84))
     announce('Fit selection in view')
   }
 
@@ -1636,13 +1673,16 @@
     const rect = stageEl?.getBoundingClientRect()
     if (!rect) return
     const pt: Point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    const mode = event.deltaMode
+    const dx = event.deltaX * (mode === 1 ? 16 : mode === 2 ? rect.width : 1)
+    const dy = event.deltaY * (mode === 1 ? 16 : mode === 2 ? rect.height : 1)
     if (event.ctrlKey || event.metaKey) {
-      const factor = Math.exp(-event.deltaY * 0.008)
-      setCamera(zoomCameraAt(camera, factor, pt, 0.1, 5))
+      const factor = Math.exp(-dy * 0.008)
+      setCamera(zoomCameraAt(camera, factor, pt, minimumZoom(), 5))
     } else {
       setCamera({
-        x: camera.x + event.deltaX / camera.zoom,
-        y: camera.y + event.deltaY / camera.zoom,
+        x: camera.x + dx / camera.zoom,
+        y: camera.y + dy / camera.zoom,
         zoom: camera.zoom,
       })
     }
@@ -2048,7 +2088,7 @@
         ...scene,
         objects: recomputeAttachedConnectors(grown, new Set([obj.id])),
       }
-      spatialIndexDirty = true
+      updateIndex()
       scheduleRender()
     }
   }
@@ -3054,7 +3094,7 @@
 
   function hitTestTopObject(worldPt: Point): CanvasObject | null {
     const tol = 8 / Math.max(0.25, camera.zoom)
-    const candidates = spatialIndexDirty ? scene.objects : spatialIndex.queryPoint(worldPt.x, worldPt.y, tol)
+    const candidates = spatialIndex.queryPoint(worldPt.x, worldPt.y, tol)
     for (let i = candidates.length - 1; i >= 0; i--) {
       if (hitTestObject(worldPt, candidates[i], objectMap, tol)) {
         return candidates[i]
@@ -3085,14 +3125,7 @@
     if (gesture || event.button !== 0 || effectiveReadOnly) return
     event.preventDefault()
     event.stopPropagation()
-    const edgePt: Point =
-      side === 'top'
-        ? { x: obj.x + obj.width / 2, y: obj.y }
-        : side === 'right'
-          ? { x: obj.x + obj.width, y: obj.y + obj.height / 2 }
-          : side === 'bottom'
-            ? { x: obj.x + obj.width / 2, y: obj.y + obj.height }
-            : { x: obj.x, y: obj.y + obj.height / 2 }
+    const edgePt = getObjectAnchors(obj).find(anchor => anchor.side === side)!
     const fromEnd: ConnectorEnd = {
       x: edgePt.x,
       y: edgePt.y,
@@ -3195,12 +3228,7 @@
       )
     }
     if (result.bounds) {
-      const targetCam = fitBounds(
-        result.bounds,
-        viewportWidth,
-        viewportHeight,
-        isSel ? 84 : 72,
-      )
+      const targetCam = fitInView(result.bounds, isSel ? 84 : 72)
       animateCameraTo(targetCam, 280)
     }
     if (result.changed) {
@@ -3293,6 +3321,21 @@
       bounds,
       pointerId: event.pointerId,
     })
+  }
+
+  // The transparent annotation surfaces intentionally pass pointer events
+  // through. Intercept before a covered card control can consume the event.
+  function routeOverlayEvent(event: MouseEvent) {
+    if (effectiveTool !== 'select' || !(event.target instanceof Element) || isFloatingChromeTarget(event.target)) return
+    const id = event.target.closest<HTMLElement>('.dom-overlay-stack [data-object-id]')?.dataset.objectId
+    if (!id) return
+    const hit = hitTestTopObject(screenToWorld(localScreenPoint(event), camera))
+    if (!hit || domOverlayIds.has(hit.id) || (objectZIndexMap.get(hit.id) ?? 0) <= (objectZIndexMap.get(id) ?? 0)) return
+    event.stopPropagation()
+    event.preventDefault()
+    if (event.type === 'pointerdown') handleStagePointerDown(event as PointerEvent)
+    if (event.type === 'dblclick') handleStageDoubleClick(event)
+    if (event.type === 'contextmenu') handleStageContextMenu(event)
   }
 
   function handleCardPointerDown(event: PointerEvent, card: CardObject) {
@@ -3585,7 +3628,7 @@
       move.moved = true
     }
     scene = moveObjects(move.beforeScene, move.movingIds, dx, dy)
-    spatialIndexDirty = true
+    updateIndex()
     scheduleRender()
   }
 
@@ -3705,7 +3748,7 @@
             return resizeObject(obj, handle, dx, dy, event.shiftKey, width, height)
           })
       scene = { ...beforeScene, objects: recomputeAttachedConnectors(resized, touched) }
-      spatialIndexDirty = true
+      updateIndex()
       scheduleRender()
       return
     }
@@ -3732,7 +3775,7 @@
           o.id === targetId ? { ...o, x, y, width, height } : o,
         ),
       }
-      spatialIndexDirty = true
+      updateIndex()
       scheduleRender()
       return
     }
@@ -4520,7 +4563,7 @@
     return ''
   })
 
-  const zoomPercent = $derived(Math.round(camera.zoom * 100))
+  const zoomPercent = $derived(camera.zoom < 0.01 ? Number((camera.zoom * 100).toPrecision(2)) : Math.round(camera.zoom * 100))
 
   const HANDLE_CURSORS: Record<HandleKind, string> = {
     nw: 'nwse-resize',
@@ -4659,6 +4702,10 @@
     style:--canvas-panel-top={`${panelTopOffset}px`}
     role="region"
     aria-label="Infinite canvas viewport"
+    onpointerdowncapture={routeOverlayEvent}
+    onclickcapture={routeOverlayEvent}
+    ondblclickcapture={routeOverlayEvent}
+    oncontextmenucapture={routeOverlayEvent}
     onpointerdown={handleStagePointerDown}
     onpointermove={handleStageHover}
     onpointerleave={() => {
@@ -4677,12 +4724,14 @@
 
     <!-- Shared DOM overlay stacking context so cards, sticky notes, and text blocks interleave in exact scene z-order -->
     <div class="dom-overlay-stack">
+      <div bind:this={middleHost} class="canvas-intermediate" aria-hidden="true"></div>
       <CanvasCardOverlay
         bind:this={cardOverlayRef}
         canvasId={documentId}
         {vaultPath}
         {mediaVersion}
         cards={visibleCards}
+        pixelRatio={dpr}
         {locks}
         zIndexMap={objectZIndexMap}
         {camera}
@@ -5063,7 +5112,7 @@
       </Button>
       <Button
         variant="plain" class="strip-text-btn"
-        title="Export canvas (PDF, JPEG, PNG)"
+        title="Export canvas (PDF, JPEG, PNG, SVG)"
         disabled={!loaded || conflict}
         onclick={openExport}
       >

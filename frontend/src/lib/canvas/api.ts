@@ -4,7 +4,7 @@
  */
 
 import * as CanvasService from '../../../bindings/edzet/internal/desktop/canvasservice'
-import { isDesktopRuntime } from '../core/runtime'
+import { Call, isDesktopRuntime } from '../core/runtime'
 import type {
   CanvasDocument as GoCanvasDocument,
   CanvasOpResult as GoCanvasOpResult,
@@ -602,6 +602,38 @@ export async function exportCanvasImageFile(
     path: '',
     cancelled: false,
   }
+}
+
+// Older desktop builds lack these methods. Permission, validation and disk
+// failures must reach the UI instead of triggering a second write.
+function missingCanvasMethod(error: unknown): boolean {
+  return error instanceof ReferenceError || (error instanceof Error &&
+    /unknown (?:rpc )?method|method .*not found|no such method|unsupported method/i.test(error.message))
+}
+
+export async function flushCanvas(id: string): Promise<boolean> {
+  if (!isDesktopRuntime()) return false
+  try {
+    await Call.ByName('CanvasService', 'FlushCanvas', id)
+    return true
+  } catch (error) {
+    if (missingCanvasMethod(error)) return false
+    throw error
+  }
+}
+
+export async function exportCanvasSVGFile(id: string, svgContent: string, suggestedName: string): Promise<ExportResult> {
+  const filename = sanitizeBrowserFilename(suggestedName, '.svg')
+  if (isDesktopRuntime()) {
+    try {
+      return await Call.ByName<ExportResult>('CanvasService', 'ExportCanvasSVGFile', id, svgContent, filename)
+    } catch (error) {
+      if (!missingCanvasMethod(error)) throw error
+    }
+  }
+  const mediaType = 'image/svg+xml'
+  triggerBrowserDownload(filename, new TextEncoder().encode(svgContent), mediaType)
+  return { format: 'svg' as ExportResult['format'], filename, mediaType, path: '', cancelled: false }
 }
 
 export async function exportCanvasPDFFile(

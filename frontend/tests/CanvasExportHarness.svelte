@@ -12,7 +12,7 @@
 
   const fixture = new URLSearchParams(location.search).get('wave')
   let board = $state()
-  let panel = $state(fixture === 'export')
+  let panel = $state(fixture === 'export' || fixture === 'vector')
   let docked = $state(fixture === 'docked')
   let exported = $state.raw(null)
   let theme = $state('light')
@@ -37,6 +37,25 @@
         from: { x: 279, y: 232, objectId: 'a', side: 'right' },
         to: { x: 374, y: 232, objectId: 'b', side: 'left' }, endArrow: 'arrow' },
     ],
+  }
+  if (fixture === 'vector') {
+    const points = Array.from({ length: 90 }, (_, i) => [
+      i * 7, 45 + 36 * Math.sin(i / 10) + 9 * Math.cos(i / 4), Math.sin(Math.PI * i / 89) ** 2,
+    ])
+    scene.objects = [
+      { type: 'text', id: 'title', x: 54, y: 38, width: 600, height: 58,
+        text: 'Reef survey', style: { fontFamily: 'serif', fontSize: 36 } },
+      { type: 'text', id: 'thaana', x: 410, y: 46, width: 280, height: 70,
+        text: 'ފަރުގެ ތަފްޞީލު', dir: 'rtl', style: { fontSize: 26 } },
+      { type: 'card', cardKind: 'document', id: 'log', title: 'Field notes', docId: 'log',
+        x: 70, y: 162, width: 258, height: 166, rotation: -9 },
+      { type: 'connector', id: 'route', routing: 'curved', x: 0, y: 0, width: 0, height: 0,
+        from: { objectId: 'log', side: 'right', x: 320, y: 220 },
+        to: { objectId: 'reef', side: 'left', x: 460, y: 285 } },
+      { type: 'shape', id: 'reef', label: 'North lagoon', shape: 'pill', x: 460, y: 240, width: 210, height: 76 },
+      { type: 'stroke', id: 'tide', x: 56, y: 383, width: 623, height: 90, points,
+        style: { strokeWidth: 16, strokeColor: 'auto' } },
+    ]
   }
   const create = id => ({ id, projectId: 'project', title: 'Research plan', kind: 'canvas', version: 1, scene: structuredClone(scene) })
   const rpc = window.wave = {
@@ -72,6 +91,10 @@
       return { id: doc.id, version: doc.version }
     }
     if (method === 'ImportMediaBytes') { rpc.imports++; return 'pasted.png' }
+    if (method === 'ResolveCardPreview' && fixture === 'vector') return {
+      status: 'ok', cardKind: 'document', title: 'Field notes',
+      document: { excerpt: 'Calm water at high tide. Record coral cover along the northern edge of the reef.' },
+    }
     if (method === 'ResolveCardPreview') return { status: 'unavailable' }
     if (method === 'Platform') return 'darwin'
     if (method === 'OpenExportedFile' || method === 'RevealExportedFile') {
@@ -79,6 +102,10 @@
       return
     }
     if (method === 'InspectJSONCanvasExport') return { lossy: true, items: [], warnings: ['Notes will be converted to text.'] }
+    if (method === 'ExportCanvasSVGFile') {
+      rpc.vector = args
+      return { path: '/Users/demo/Downloads/' + args[2], filename: args[2] }
+    }
     if (method.startsWith('Export')) {
       const ext = method === 'ExportJSONCanvasFile' ? 'canvas' : method === 'ExportCanvasPDFFile' ? 'pdf' : args[1]
       rpc.exports.push([ext, ext === 'canvas' ? args[1] : args[ext === 'pdf' ? 1 : 2].slice(0, 8)])

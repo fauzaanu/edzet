@@ -1027,58 +1027,39 @@ export function getObjectBounds(
     return computeConnectorBounds(obj)
   }
 
+  // The rotation pivot stays at the body center even when the title extends above it.
+  const center = { x: obj.x + obj.width / 2, y: obj.y + obj.height / 2 }
+  let { x, y, width, height } = obj
   if (obj.type === 'stroke') {
-    const pad = (obj.style?.strokeWidth ?? 2.5) / 2
-    if (obj.width === 0 && obj.height === 0 && obj.points.length > 0) {
-      let minX = Infinity
-      let minY = Infinity
-      let maxX = -Infinity
-      let maxY = -Infinity
-      for (let i = 0; i < obj.points.length; i++) {
-        const px = obj.x + obj.points[i][0]
-        const py = obj.y + obj.points[i][1]
-        if (px < minX) minX = px
-        if (px > maxX) maxX = px
-        if (py < minY) minY = py
-        if (py > maxY) maxY = py
+    if (!width && !height && obj.points.length) {
+      let right = -Infinity, bottom = -Infinity
+      x = y = Infinity
+      for (const [px, py] of obj.points) {
+        x = Math.min(x, obj.x + px)
+        y = Math.min(y, obj.y + py)
+        right = Math.max(right, obj.x + px)
+        bottom = Math.max(bottom, obj.y + py)
       }
-      return {
-        x: minX - pad,
-        y: minY - pad,
-        width: maxX - minX + pad * 2,
-        height: maxY - minY + pad * 2,
-      }
+      width = right - x
+      height = bottom - y
     }
-    return {
-      x: obj.x - pad,
-      y: obj.y - pad,
-      width: obj.width + pad * 2,
-      height: obj.height + pad * 2,
-    }
+    const pad = Math.max(0.75, (obj.style?.strokeWidth ?? 2.5) * 0.64)
+    x -= pad
+    y -= pad
+    width += pad * 2
+    height += pad * 2
+  } else if (obj.type === 'frame' && obj.title) {
+    const header = Math.max(24, (obj.style?.fontSize ?? 13) + 10) + 6
+    y -= header
+    height += header
   }
-
-  if (!obj.rotation) {
-    return { x: obj.x, y: obj.y, width: obj.width, height: obj.height }
-  }
-
-  const center: Point = { x: obj.x + obj.width / 2, y: obj.y + obj.height / 2 }
-  const corners: Point[] = [
-    rotatePoint({ x: obj.x, y: obj.y }, center, obj.rotation),
-    rotatePoint({ x: obj.x + obj.width, y: obj.y }, center, obj.rotation),
-    rotatePoint({ x: obj.x + obj.width, y: obj.y + obj.height }, center, obj.rotation),
-    rotatePoint({ x: obj.x, y: obj.y + obj.height }, center, obj.rotation),
-  ]
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (let i = 0; i < corners.length; i++) {
-    if (corners[i].x < minX) minX = corners[i].x
-    if (corners[i].x > maxX) maxX = corners[i].x
-    if (corners[i].y < minY) minY = corners[i].y
-    if (corners[i].y > maxY) maxY = corners[i].y
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+  if (!obj.rotation) return { x, y, width, height }
+  const mid = rotatePoint({ x: x + width / 2, y: y + height / 2 }, center, obj.rotation)
+  const cos = Math.abs(Math.cos(obj.rotation * DEG_TO_RAD))
+  const sin = Math.abs(Math.sin(obj.rotation * DEG_TO_RAD))
+  const w = cos * width + sin * height
+  const h = cos * height + sin * width
+  return { x: mid.x - w / 2, y: mid.y - h / 2, width: w, height: h }
 }
 
 export function computeSceneBounds(
@@ -1114,12 +1095,13 @@ export function fitBounds(
   viewportWidth: number,
   viewportHeight: number,
   padding = 64,
-  minZoom = 0.1,
+  minZoom = 0,
   maxZoom = 1.5,
 ): CameraState {
   if (!bounds || viewportWidth <= 0 || viewportHeight <= 0) {
     return homeCamera()
   }
+  padding = Math.min(padding, viewportWidth / 3, viewportHeight / 3)
   const availW = Math.max(1, viewportWidth - padding * 2)
   const availH = Math.max(1, viewportHeight - padding * 2)
   const bw = Math.max(bounds.width, 1)
@@ -1156,8 +1138,15 @@ function rdpSimplify(
     const a: Point = { x: pts[start][0], y: pts[start][1] }
     const b: Point = { x: pts[end][0], y: pts[end][1] }
 
+    const dx = b.x - a.x, dy = b.y - a.y
     for (let i = start + 1; i < end; i++) {
-      const dSq = pointToSegmentDistSq({ x: pts[i][0], y: pts[i][1] }, a, b)
+      // Keep pressure extrema even on a perfectly straight line.
+      const t = clamp(((pts[i][0] - a.x) * dx + (pts[i][1] - a.y) * dy) /
+        (dx * dx + dy * dy || 1), 0, 1)
+      const predicted = pts[start][2] + (pts[end][2] - pts[start][2]) * t
+      const pressureError = (pts[i][2] - predicted) / 0.055
+      const dSq = Math.max((pts[i][0] - a.x - t * dx) ** 2 + (pts[i][1] - a.y - t * dy) ** 2,
+        pressureError * pressureError * epsSq)
       if (dSq > maxDistSq) {
         maxDistSq = dSq
         maxIdx = i
@@ -1192,7 +1181,7 @@ export function normalizeStrokePoints(
     const prev = filtered[filtered.length - 1]
     const dx = worldPoints[i][0] - prev[0]
     const dy = worldPoints[i][1] - prev[1]
-    if (dx * dx + dy * dy >= minDistSq) {
+    if (dx * dx + dy * dy >= minDistSq || Math.abs(worldPoints[i][2] - prev[2]) >= 0.05) {
       filtered.push(worldPoints[i])
     }
   }
@@ -1230,8 +1219,14 @@ export function normalizeStrokePoints(
   }
 }
 
+function unrotateStrokePoint(pt: Point, stroke: StrokeObject): Point {
+  if (!stroke.rotation) return pt
+  return rotatePoint(pt, { x: stroke.x + stroke.width / 2, y: stroke.y + stroke.height / 2 }, -stroke.rotation)
+}
+
 export function hitTestStroke(pt: Point, stroke: StrokeObject, tolerance = 6): boolean {
-  const halfW = (stroke.style?.strokeWidth ?? 2.5) / 2
+  pt = unrotateStrokePoint(pt, stroke)
+  const halfW = (stroke.style?.strokeWidth ?? 2.5) * 0.64
   const r = tolerance + halfW
   if (
     pt.x < stroke.x - r ||
@@ -1262,7 +1257,9 @@ export function strokeIntersectsSegment(
   b: Point,
   radius = 8,
 ): boolean {
-  const halfW = (stroke.style?.strokeWidth ?? 2.5) / 2
+  a = unrotateStrokePoint(a, stroke)
+  b = unrotateStrokePoint(b, stroke)
+  const halfW = (stroke.style?.strokeWidth ?? 2.5) * 0.64
   const r = radius + halfW
   const segMinX = Math.min(a.x, b.x) - r
   const segMaxX = Math.max(a.x, b.x) + r
@@ -1329,7 +1326,7 @@ export function hitTestObject(
     const inHeader =
       local.x >= -borderTol &&
       local.x <= w + borderTol &&
-      local.y >= -28 &&
+      local.y >= -Math.max(28, (obj.style?.fontSize ?? 13) + 14) &&
       local.y <= 32
     if (inHeader) return true
 
@@ -1449,7 +1446,7 @@ export function expandWithFrameMembers(
   return result
 }
 
-export function getResizeHandles(bounds: Rect): ResizeHandle[] {
+export function getResizeHandles(bounds: Rect & { rotation?: number }): ResizeHandle[] {
   const x0 = bounds.x
   const xm = bounds.x + bounds.width / 2
   const x1 = bounds.x + bounds.width
@@ -1457,7 +1454,7 @@ export function getResizeHandles(bounds: Rect): ResizeHandle[] {
   const ym = bounds.y + bounds.height / 2
   const y1 = bounds.y + bounds.height
 
-  return [
+  const handles: ResizeHandle[] = [
     { kind: 'nw', x: x0, y: y0 },
     { kind: 'n', x: xm, y: y0 },
     { kind: 'ne', x: x1, y: y0 },
@@ -1467,6 +1464,9 @@ export function getResizeHandles(bounds: Rect): ResizeHandle[] {
     { kind: 'sw', x: x0, y: y1 },
     { kind: 'w', x: x0, y: ym },
   ]
+  if (!bounds.rotation) return handles
+  const center = { x: xm, y: ym }
+  return handles.map(handle => ({ ...handle, ...rotatePoint(handle, center, bounds.rotation!) }))
 }
 
 export const MAX_CANVAS_COORD = 1e6

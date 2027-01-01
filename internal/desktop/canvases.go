@@ -5,11 +5,16 @@ import (
 	"context"
 	"encoding/base64"
 	"strings"
+	"unicode/utf8"
 
 	"edzet/internal/app"
 	"edzet/internal/canvas"
+	"edzet/internal/export"
 	"edzet/internal/model"
 )
+
+// MaxExportSVGBytes caps incoming canvas SVG vector export payloads (25 MiB).
+const MaxExportSVGBytes = 25 << 20
 
 // CanvasService is the desktop's Wails binding for Edzet Canvas boards.
 // Every exported method enforces the CoreGate capability check.
@@ -61,6 +66,16 @@ func (s *CanvasService) SaveCanvas(ctx context.Context, id string, version int64
 		return app.CanvasSaved{}, err
 	}
 	return s.workspace.SaveCanvas(ctx, id, version, scene)
+}
+
+// FlushCanvas synchronously flushes pending in-memory edits for a canvas board
+// to disk and SQLite immediately, clearing FlushError on success or returning
+// the exact persistence error on failure.
+func (s *CanvasService) FlushCanvas(ctx context.Context, id string) (app.CanvasSaved, error) {
+	if err := s.check(ctx); err != nil {
+		return app.CanvasSaved{}, err
+	}
+	return s.workspace.FlushCanvasSaved(ctx, id)
 }
 
 func (s *CanvasService) ApplyCanvasOps(ctx context.Context, id string, version int64, opID string, ops []canvas.Op) (app.CanvasOpResult, error) {
@@ -213,6 +228,89 @@ func (s *CanvasService) ExportCanvasPDFFile(ctx context.Context, title string, j
 	if err == nil {
 		res.Format = model.ExportPDF
 		res.MediaType = "application/pdf"
+	}
+	return s.rememberExport(res, err)
+}
+
+func isSVGTagBoundary(b byte) bool {
+	return b == '>' || b == '/' || b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func hasSVGOpenTagAt(s string) bool {
+	if len(s) < 5 || !strings.EqualFold(s[:4], "<svg") || !isSVGTagBoundary(s[4]) {
+		return false
+	}
+	return strings.IndexByte(s[4:], '>') >= 0
+}
+
+func containsSVGOpenTag(s string) bool {
+	lower := strings.ToLower(s)
+	offset := 0
+	for {
+		idx := strings.Index(lower[offset:], "<svg")
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		if hasSVGOpenTagAt(s[pos:]) {
+			return true
+		}
+		offset = pos + 4
+	}
+}
+
+func validateCanvasSVG(svgContent string) ([]byte, error) {
+	if len(svgContent) > MaxExportSVGBytes {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export SVG exceeds 25 MiB limit"}
+	}
+	if !utf8.ValidString(svgContent) || strings.IndexByte(svgContent, 0) >= 0 {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export SVG content must be valid UTF-8"}
+	}
+	trimmed := strings.TrimSpace(strings.TrimPrefix(svgContent, "\uFEFF"))
+	if trimmed == "" {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export SVG content is empty"}
+	}
+	validPrefix := hasSVGOpenTagAt(trimmed)
+	if !validPrefix && len(trimmed) >= 5 && strings.EqualFold(trimmed[:5], "<?xml") {
+		validPrefix = containsSVGOpenTag(trimmed)
+	}
+	if !validPrefix {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export SVG content must start with <svg or <?xml containing <svg"}
+	}
+	return []byte(svgContent), nil
+}
+
+// ExportCanvasSVGFile validates a rendered UTF-8 SVG vector canvas export and
+// saves it through the native file dialog with .svg extension handling and
+// ExportService allowlist registration.
+func (s *CanvasService) ExportCanvasSVGFile(ctx context.Context, id string, svgContent string, suggestedName string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
+	raw, err := validateCanvasSVG(svgContent)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	title := strings.TrimSpace(suggestedName)
+	if title == "" && strings.TrimSpace(id) != "" && s.workspace != nil {
+		if doc, err := s.workspace.GetCanvas(ctx, id); err == nil {
+			title = doc.Title
+		}
+	}
+	filename := canvas.SanitizeExportFilename(title, ".svg")
+	chooseSVG := s.choose
+	if chooseSVG != nil {
+		baseChoose := s.choose
+		chooseSVG = func(ctx context.Context, name string, format export.FormatInfo) (string, error) {
+			format.Extension = ".svg"
+			format.MediaType = "image/svg+xml"
+			format.Binary = false
+			return baseChoose(ctx, name, format)
+		}
+	}
+	res, err := s.exports.SaveCustomMax(ctx, filename, raw, MaxExportSVGBytes, chooseSVG)
+	if err == nil {
+		res.MediaType = "image/svg+xml"
 	}
 	return s.rememberExport(res, err)
 }

@@ -64,6 +64,12 @@ export type BackgroundStyle = 'cover' | 'ratio' | 'repeat'
 export type CardKind = 'design' | 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser' | (string & {})
 export type KnownObjectType = 'stroke' | 'text' | 'note' | 'shape' | 'frame' | 'connector' | 'card'
 
+// Explicit colors, including legacy default hex values, stay fixed across themes.
+export const AUTO_INK = 'auto'
+export function resolveInk(color: string | undefined, theme: CanvasTheme): string {
+  return !color || color === AUTO_INK ? theme.ink : color
+}
+
 export interface CanvasStyle {
   strokeColor?: string
   fillColor?: string

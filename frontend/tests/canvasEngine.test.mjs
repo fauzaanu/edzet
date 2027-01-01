@@ -22,7 +22,8 @@ import {
   parseCanvasBody,
   serializeCanvasBody,
 } from '../src/lib/canvas/codec.ts'
-import { SpatialIndex } from '../src/lib/canvas/spatial.ts'
+import { loadTsModule } from './tsLoader.mjs'
+const { SpatialIndex } = await loadTsModule('/src/lib/canvas/spatial.ts')
 import {
   CARD_CHROME_WIDTH,
   CARD_DEFAULT_CHROME_HEIGHT,
@@ -59,7 +60,7 @@ import {
   zoomCameraAt,
 } from '../src/lib/canvas/geometry.ts'
 import { CanvasHistory } from '../src/lib/canvas/history.ts'
-import { renderCanvas } from '../src/lib/canvas/renderer.ts'
+const { renderCanvas, wrapTextLinesWithDir, partitionCanvasLayers } = await loadTsModule('/src/lib/canvas/renderer.ts')
 
 // ---------------------------------------------------------------------------
 // 1. Types & Palettes
@@ -1732,4 +1733,74 @@ describe('Canvas interaction transactions', () => {
     assert.equal(attachConnectorEnd({ x: 95, y: 20 }, objects).objectId, 'front')
     assert.equal(attachConnectorEnd({ x: 95, y: 20 }, objects, 24, new Set(['front'])).objectId, 'back')
   })
+})
+
+test('rotated frame header and rotated ink share bounds, hit and eraser geometry', () => {
+  const stroke = { type: 'stroke', id: 'ink', x: 100, y: 100, width: 200, height: 0,
+    rotation: 90, points: [[0, 0, 0.3], [200, 0, 0.9]] }
+  const frame = { type: 'frame', id: 'frame', title: 'Plan', x: 500, y: 200, width: 240, height: 80, rotation: 90 }
+  const index = new SpatialIndex()
+  index.rebuild([stroke, frame])
+  for (const [obj, pt] of [[stroke, { x: 200, y: 10 }], [frame, { x: 682, y: 135 }]]) {
+    assert.deepEqual(index.queryPoint(pt.x, pt.y, 0), [obj])
+    assert.ok(hitTestObject(pt, obj))
+    const bounds = computeSceneBounds([obj])
+    assert.ok(pt.x >= bounds.x && pt.x <= bounds.x + bounds.width)
+    assert.ok(pt.y >= bounds.y && pt.y <= bounds.y + bounds.height)
+  }
+  assert.equal(hitTestStroke({ x: 110, y: 100 }, stroke), false)
+  assert.ok(strokeIntersectsSegment(stroke, { x: 190, y: 15 }, { x: 210, y: 15 }))
+})
+
+test('moved entries retain exact z-order, refresh attached paths and leave distant cards culled', () => {
+  const objects = Array.from({ length: 499 }, (_, i) => ({
+    id: String(i), type: 'card', x: i * 500, y: 20, width: 120, height: 80,
+  }))
+  objects.splice(1, 0, { id: 'edge', type: 'connector', from: { objectId: '0', x: 120, y: 60, side: 'right' },
+    to: { objectId: '1', x: 500, y: 60, side: 'left' }, routing: 'straight' })
+  const index = new SpatialIndex()
+  index.rebuild(objects)
+  const query = () => index.queryRect({ x: 0, y: 0, width: 680, height: 180 })
+  const layers = partitionCanvasLayers(query(), new Set(['0', '1']))
+  assert.deepEqual(layers.middle, [[objects[1]]])
+  assert.deepEqual(layers.background, [])
+  assert.deepEqual(layers.foreground, [])
+  const moved = [...objects]
+  moved[0] = { ...objects[0], x: 900 }
+  index.update(moved)
+  assert.deepEqual(index.queryPoint(50, 60), [])
+  assert.deepEqual(index.queryPoint(810, 60), [objects[1]])
+  assert.deepEqual(query().map(o => o.id), ['edge', '1'])
+  index.update(objects)
+  assert.equal(query().length, 3)
+})
+
+test('20,000-unit fit is centered and uncropped even in a narrow viewport', () => {
+  const rect = { x: -12000, y: 50, width: 20000, height: 250 }
+  const camera = fitBounds(rect, 660, 440, 72)
+  assert.ok(camera.zoom < 0.1)
+  assert.ok(Math.abs(worldToScreen(rect, camera).x - 72) < 1e-6)
+  assert.ok(Math.abs(worldToScreen({ x: 8000, y: 300 }, camera).x - 588) < 1e-6)
+})
+
+test('pressure peaks survive both distance filtering and RDP, and auto ink remains legible', async () => {
+  const { resolveInk } = await loadTsModule('/src/lib/canvas/types.ts')
+  const stroke = normalizeStrokePoints([[0, 0, 0.1], [0.2, 0, 1], [0.4, 0, 0.1], [90, 0, 0.1]])
+  assert.ok(stroke.points.some(p => p[2] === 1))
+  const luminance = hex => hex.slice(1).match(/../g).map(v => parseInt(v, 16) / 255)
+    .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+  for (const theme of [LIGHT_CANVAS_THEME, DARK_CANVAS_THEME]) {
+    const a = luminance(resolveInk('auto', theme)), b = luminance(theme.background)
+    assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 7)
+    assert.equal(resolveInk('#1b1d21', theme), '#1b1d21')
+  }
+})
+
+test('Thaana fili and emoji sequences survive hard breaks following another word', () => {
+  const ctx = { measureText: text => ({ width: [...text].length * 10 }) }
+  const clusters = ['ދި', 'ވެ', 'ހި', '👩🏽‍💻', 'ދި']
+  const lines = wrapTextLinesWithDir(ctx, 'ދި ' + clusters.join(''), 24, 'auto')
+  assert.deepEqual(lines.map(l => l.text), ['ދި', ...clusters])
+  assert.ok(lines.every(l => l.dir === 'rtl'))
 })

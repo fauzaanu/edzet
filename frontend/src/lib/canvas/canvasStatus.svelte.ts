@@ -87,7 +87,7 @@ export function saveCanvasCamera(
   map[key] = {
     x: Math.round(camera.x * 100) / 100,
     y: Math.round(camera.y * 100) / 100,
-    zoom: Math.round(camera.zoom * 10000) / 10000,
+    zoom: camera.zoom < 0.1 ? camera.zoom : Math.round(camera.zoom * 10000) / 10000,
   }
   const keys = Object.keys(map)
   for (const oldKey of keys.slice(0, Math.max(0, keys.length - MAX_CACHED_CAMERAS))) {

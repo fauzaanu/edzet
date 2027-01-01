@@ -268,3 +268,36 @@ test('versioned clipboard remaps frames, parent extensions and edges and detache
   assert.equal(pasteCanvasObjects(objects, viewport, 1)[0].x, frame.x + 24)
   assert.ok(pasteCanvasObjects(objects, { ...viewport, x: 5000 }, 0)[0].x >= 5000)
 })
+
+test('standalone SVG preserves uncapped coordinates, z order, curves, pressure, rotation and escaped RTL text', async () => {
+  const { generateCanvasSVG } = await loadTsModule('/src/lib/canvas/exportSvg.ts')
+  const scene = makeSampleScene()
+  const data = 'data:image/png;base64,iVBORw0KGgo='
+  scene.objects.push(
+    { type: 'shape', id: 'shape', shape: 'ellipse', x: 20000, y: 80, width: 300, height: 80, rotation: 90 },
+    { type: 'stroke', id: 'stroke', x: 50, y: 100, width: 120, height: 30,
+      points: [[0, 0, 0.1], [50, 30, 1], [120, 0, 0.1]], style: { strokeWidth: 6, strokeColor: 'auto' } },
+    { type: 'text', id: 'text', x: 40, y: 300, width: 100, height: 50, text: 'ދިވެހި & <script>', dir: 'rtl' },
+    { type: 'card', id: 'photo', cardKind: 'media', target: { mediaKind: 'image' }, x: 300, y: 400, width: 120, height: 100 },
+  )
+  const svg = generateCanvasSVG({ scene, scope: 'all', theme: 'dark' }, new Map([['photo', data]]))
+  assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"/)
+  assert.ok(Number(svg.match(/width="(\d+)"/)[1]) > 20000)
+  assert.match(svg, /<path d="M[^"]+C/)
+  assert.match(svg, /rotate\(90 20150 120\)/)
+  assert.match(svg, /<path d="M[^"]+Q[^"]+Z" fill="#eff1f5"/)
+  assert.ok(svg.indexOf('<ellipse') < svg.indexOf('<image'))
+  assert.match(svg, /direction="rtl"[^>]*>ދިވެހި &amp; &lt;script&gt;/)
+  assert.ok(svg.includes('href="' + data + '"'))
+  assert.doesNotMatch(svg, /NaN|undefined|<script>|foreignObject/)
+  assert.ok(svg.endsWith('</svg>'))
+})
+
+test('card readiness distinguishes unresolved, missing and usable previews', async () => {
+  const { cardReadiness } = await loadTsModule('/src/lib/canvas/exportSnapshot.ts')
+  const card = { cardKind: 'document' }
+  assert.equal(cardReadiness(card), 'loading')
+  assert.equal(cardReadiness(card, { status: 'missing_source' }), 'degraded')
+  assert.equal(cardReadiness(card, { status: 'ok' }), 'degraded')
+  assert.equal(cardReadiness(card, { status: 'ok', document: { excerpt: 'Plan' } }), 'ready')
+})

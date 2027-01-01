@@ -1,13 +1,24 @@
 <script lang="ts">
   import { CanvasRenderer, trackCanvasRender } from './canvasRenderer'
   import type { Scene } from './types'
-  let { scene, mediaVersion = 0 }: { scene: Scene; mediaVersion?: number } = $props()
+  let { scene, mediaVersion = 0, displayWidth, displayHeight }: {
+    scene: Scene
+    mediaVersion?: number
+    displayWidth?: number
+    displayHeight?: number
+  } = $props()
   let canvas: HTMLCanvasElement
   const renderer = new CanvasRenderer()
+  const scale = $derived.by(() => {
+    const { width, height } = scene.artboard
+    const requested = Math.min((displayWidth ?? width) / width, (displayHeight ?? height) / height)
+    // Bucket zoom changes and bound the backing store to 16 megapixels.
+    return Math.min(Math.ceil(requested * 4) / 4, 8192 / Math.max(width, height), Math.sqrt(16_000_000 / (width * height)))
+  })
   $effect(() => {
     if (!canvas) return
     const task = renderer.render(canvas, scene, {
-      scale: Math.min(1, 900 / Math.max(scene.artboard.width, scene.artboard.height)),
+      scale,
       revision: mediaVersion,
     })
     trackCanvasRender(canvas, task)

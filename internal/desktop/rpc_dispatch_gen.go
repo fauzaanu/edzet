@@ -748,7 +748,7 @@ func RegisterBrowserServiceTyped(d *rpc.Dispatcher, s *BrowserService) error {
 	})
 }
 
-// RegisterCanvasServiceTyped registers all 12 exported RPC methods of *CanvasService without runtime reflection.
+// RegisterCanvasServiceTyped registers all 14 exported RPC methods of *CanvasService without runtime reflection.
 func RegisterCanvasServiceTyped(d *rpc.Dispatcher, s *CanvasService) error {
 	if s == nil {
 		return errors.New("rpc: cannot register typed nil service")
@@ -838,6 +838,24 @@ func RegisterCanvasServiceTyped(d *rpc.Dispatcher, s *CanvasService) error {
 			}
 			return s.ExportCanvasPDFFile(ctx, a0, a1, a2, a3, a4)
 		},
+		"ExportCanvasSVGFile": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 3, "CanvasService", "ExportCanvasSVGFile"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CanvasService", "ExportCanvasSVGFile")
+			if err != nil {
+				return nil, err
+			}
+			a1, err := rpc.DecodeArg[string](args, 1, "CanvasService", "ExportCanvasSVGFile")
+			if err != nil {
+				return nil, err
+			}
+			a2, err := rpc.DecodeArg[string](args, 2, "CanvasService", "ExportCanvasSVGFile")
+			if err != nil {
+				return nil, err
+			}
+			return s.ExportCanvasSVGFile(ctx, a0, a1, a2)
+		},
 		"ExportJSONCanvas": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 2, "CanvasService", "ExportJSONCanvas"); err != nil {
 				return nil, err
@@ -865,6 +883,16 @@ func RegisterCanvasServiceTyped(d *rpc.Dispatcher, s *CanvasService) error {
 				return nil, err
 			}
 			return s.ExportJSONCanvasFile(ctx, a0, a1)
+		},
+		"FlushCanvas": func(ctx context.Context, args []json.RawMessage) (any, error) {
+			if err := rpc.CheckMaxArgs(args, 1, "CanvasService", "FlushCanvas"); err != nil {
+				return nil, err
+			}
+			a0, err := rpc.DecodeArg[string](args, 0, "CanvasService", "FlushCanvas")
+			if err != nil {
+				return nil, err
+			}
+			return s.FlushCanvas(ctx, a0)
 		},
 		"GetCanvas": func(ctx context.Context, args []json.RawMessage) (any, error) {
 			if err := rpc.CheckMaxArgs(args, 1, "CanvasService", "GetCanvas"); err != nil {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Radio, SegmentedControl } from '../ui'
+  import { Badge, Button, Radio, SegmentedControl } from '../ui'
   import {
     ArrowLeft,
     Check,
@@ -14,6 +14,8 @@
     Loader,
     TriangleExclamationPoint,
   } from '@lucide/svelte'
+  import { Clipboard } from '../core/runtime'
+  import { captureCanvasSVG } from './exportSvg'
   import Modal from '../components/Modal.svelte'
   import { exportPlatform, openExportedFile, revealExportedFile } from '../api/exports'
   import { t } from '../i18n.svelte'
@@ -21,6 +23,7 @@
   import {
     exportCanvasImageFile,
     exportCanvasPDFFile,
+    exportCanvasSVGFile,
     exportJSONCanvasFile,
     inspectJSONCanvasExport,
     type CanvasPDFPageMode,
@@ -30,6 +33,8 @@
   } from './api'
   import {
     captureCanvasSnapshot,
+    cardReadiness,
+    type CardExportReadiness,
     computeClampedExportScale,
     computeExportBounds,
     formatPixelSummary,
@@ -108,7 +113,15 @@
 
   const effectiveCanvasId = $derived(canvasId || documentId)
   const selectionCount = $derived(selectedIds?.size ?? 0)
-  const busy = $derived(exporting || copying)
+  let copyingSvg = $state(false)
+  let svgNotice = $state('')
+  let readiness = $state.raw(new Map<string, CardExportReadiness>())
+  const warnings = $derived.by(() => exportPlan.objects.flatMap(obj => {
+    if (obj.type !== 'card') return []
+    const status = readiness.get(obj.id) ?? cardReadiness(obj, cardPreviews?.get(obj.id))
+    return status === 'ready' ? [] : [(obj.title || obj.cardKind) + (status === 'loading' ? ' (loading)' : ' (limited preview)')]
+  }))
+  const busy = $derived(exporting || copying || copyingSvg)
   let platform = $state('')
   let launchError = $state('')
   let launching = $state(false)
@@ -166,12 +179,15 @@
   )
 
   const primaryCtaLabel = $derived(
-    format === 'pdf' ? 'Export PDF' : format === 'jpeg' ? 'Export JPEG' : 'Export PNG',
+    'Export ' + format.toUpperCase(),
   )
 
   // Live miniature thumbnail preview (updates cleanly on option changes)
   $effect(() => {
     const seq = ++previewSeq
+    readiness = new Map()
+    svgNotice = ''
+    const vector = format === 'svg'
     if (mode !== 'visual' || missingSelection) {
       previewUrl = ''
       previewLoading = false
@@ -192,7 +208,7 @@
     previewError = ''
 
     const timer = setTimeout(() => {
-      void captureCanvasSnapshot({
+      const options = {
         scene: currentScene,
         canvasId: currentCanvasId,
         vaultPath: currentVault,
@@ -206,16 +222,22 @@
         maxDimensionPx: 720,
         includeBackground: !currentTransparent,
         includeGrid: currentGrid,
-        format: currentTransparent ? 'png' : 'jpeg',
-        jpegQuality: 0.86,
-      })
+      }
+      const thumbnail = vector
+        ? captureCanvasSVG(options).then(({ svg, readiness }) => ({
+            dataUrl: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), readiness,
+          }))
+        : captureCanvasSnapshot({ ...options, format: currentTransparent ? 'png' : 'jpeg', jpegQuality: 0.86 })
+      void thumbnail
         .then(res => {
           if (seq !== previewSeq) return
+          readiness = res.readiness
           previewUrl = res.dataUrl
           previewLoading = false
         })
         .catch(cause => {
           if (seq !== previewSeq) return
+          previewUrl = ''
           previewError = errorMessage(cause)
           previewLoading = false
         })
@@ -258,6 +280,30 @@
     exportedResult = null
   }
 
+  async function vectorContent() {
+    const result = await captureCanvasSVG({
+      scene, canvasId: effectiveCanvasId, cardPreviews, cardImages, mediaVersion,
+      theme: resolvedTheme, scope, selectedIds, includeGrid: includeGrid && sceneHasGrid,
+    })
+    readiness = result.readiness
+    return result.svg
+  }
+
+  async function copySVG() {
+    if (busy || missingSelection) return
+    copyingSvg = true
+    error = svgNotice = ''
+    try {
+      await savePendingChanges()
+      if (!await Clipboard.SetText(await vectorContent())) throw new Error('Could not copy SVG.')
+      svgNotice = 'Copied SVG'
+    } catch (cause) {
+      error = errorMessage(cause)
+    } finally {
+      copyingSvg = false
+    }
+  }
+
   async function handleVisualExport() {
     if (busy || missingSelection) return
     exporting = true
@@ -267,39 +313,45 @@
       await savePendingChanges()
       if (missingSelection) throw new Error('Select objects to export.')
       const captureFormat = format
-      const snapshot = await captureCanvasSnapshot({
-        scene,
-        canvasId: effectiveCanvasId,
-        vaultPath,
-        cardPreviews,
-        cardImages,
-        mediaVersion,
-        theme: resolvedTheme,
-        scope,
-        selectedIds,
-        scale: effectiveScaleRequest,
-        includeBackground: !effectiveTransparent,
-        includeGrid: includeGrid && sceneHasGrid,
-        format: captureFormat,
-        jpegQuality: 0.92,
-      })
-
       let result: ExportResult
-      if (captureFormat === 'pdf') {
-        result = await exportCanvasPDFFile(
-          title,
-          snapshot.base64,
-          snapshot.widthPx,
-          snapshot.heightPx,
-          pageMode,
-        )
-        exportedFormatLabel = 'PDF'
-      } else if (captureFormat === 'jpeg') {
-        result = await exportCanvasImageFile(title, 'jpeg', snapshot.base64)
-        exportedFormatLabel = 'JPEG'
+      if (captureFormat === 'svg') {
+        result = await exportCanvasSVGFile(effectiveCanvasId, await vectorContent(), title)
+        exportedFormatLabel = 'SVG'
       } else {
-        result = await exportCanvasImageFile(title, 'png', snapshot.base64)
-        exportedFormatLabel = 'PNG'
+        const snapshot = await captureCanvasSnapshot({
+          scene,
+          canvasId: effectiveCanvasId,
+          vaultPath,
+          cardPreviews,
+          cardImages,
+          mediaVersion,
+          theme: resolvedTheme,
+          scope,
+          selectedIds,
+          scale: effectiveScaleRequest,
+          includeBackground: !effectiveTransparent,
+          includeGrid: includeGrid && sceneHasGrid,
+          format: captureFormat,
+          jpegQuality: 0.92,
+        })
+
+        readiness = snapshot.readiness
+        if (captureFormat === 'pdf') {
+          result = await exportCanvasPDFFile(
+            title,
+            snapshot.base64,
+            snapshot.widthPx,
+            snapshot.heightPx,
+            pageMode,
+          )
+          exportedFormatLabel = 'PDF'
+        } else if (captureFormat === 'jpeg') {
+          result = await exportCanvasImageFile(title, 'jpeg', snapshot.base64)
+          exportedFormatLabel = 'JPEG'
+        } else {
+          result = await exportCanvasImageFile(title, 'png', snapshot.base64)
+          exportedFormatLabel = 'PNG'
+        }
       }
 
       if (result?.cancelled) {
@@ -398,16 +450,25 @@
             {exportPlan.objects.length} {exportPlan.objects.length === 1 ? 'object' : 'objects'}
           </span>
           <span class="meta-sep" aria-hidden="true">·</span>
-          <span>{pixelReadout}</span>
+          <span>{format === 'svg' ? 'Vector' : pixelReadout}</span>
         </div>
       </div>
 
-      {#if oncopypng}
+      {#if warnings.length}
+        <div role="status" class="clipboard-row">
+          <Badge tone="warning" title={warnings.join(', ')}>
+            {warnings.length} {warnings.length === 1 ? 'card preview' : 'card previews'} incomplete
+          </Badge>
+          <span>Export will use available content.</span>
+        </div>
+      {/if}
+
+      {#if oncopypng || format === 'svg'}
         <div class="clipboard-row">
-          <Button size="sm" disabled={busy || missingSelection} onclick={oncopypng}>
-            <Copy size={14} />Copy as PNG
+          <Button size="sm" disabled={busy || missingSelection} onclick={format === 'svg' ? copySVG : oncopypng}>
+            <Copy size={14} />{format === 'svg' ? 'Copy as SVG' : 'Copy as PNG'}
           </Button>
-          <span role="status">{copyNotice || (missingSelection ? 'No selection' : selectionCount ? `${selectionCount} selected` : 'Whole board')}</span>
+          <span role="status">{(format === 'svg' ? svgNotice : copyNotice) || (missingSelection ? 'No selection' : selectionCount ? `${selectionCount} selected` : 'Whole board')}</span>
         </div>
       {/if}
 
@@ -446,6 +507,16 @@
                 <span class="format-name">PNG</span>
               </span>
               <span class="format-desc">Lossless, transparency</span>
+            </span>
+          </label>
+          <label class="format-card" class:active={format === 'svg'}>
+            <Radio disabled={busy} name="export-format" checked={format === 'svg'} onchange={() => { format = 'svg'; error = '' }} />
+            <span class="format-card-inner">
+              <span class="format-head">
+                <LayoutGrid size={15} strokeWidth={1.85} />
+                <span class="format-name">SVG</span>
+              </span>
+              <span class="format-desc">Scalable vector</span>
             </span>
           </label>
         </div>
@@ -523,6 +594,11 @@
                 />
                 <span class="option-hint">{pdfOrientationHint}</span>
               </div>
+            </div>
+          {:else if format === 'svg'}
+            <div class="option-row">
+              <span class="option-label">Size</span>
+              <span class="option-hint">{exportPlan.worldWidth} × {exportPlan.worldHeight} · Scalable</span>
             </div>
           {:else}
             <div class="option-row">
@@ -709,6 +785,11 @@
     .interchange-link { inline-size: 100%; }
   }
 
+  @media (max-width: 520px) {
+    .export-body .preview-stage { block-size: 122px; }
+    .export-body .format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .docked-export .format-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .docked-export .format-card { padding: 6px; }
   .docked-export .format-desc { display: none; }
   .docked-export .option-row { flex-direction: column; align-items: stretch; gap: 4px; }
@@ -810,7 +891,7 @@
   /* Primary Format Cards (WebKit-safe: display:block label + inner flex span, no overflow:hidden) */
   .format-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
     align-content: start;
     grid-auto-rows: max-content;

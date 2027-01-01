@@ -81,6 +81,7 @@
     previewsOverride?: ReadonlyMap<string, DesktopCardPreview>
     /** When true, suppresses live IPC resolution and interactive chrome for static snapshot export. */
     staticExport?: boolean
+    pixelRatio?: number
   }
 
   let {
@@ -109,6 +110,7 @@
     onimagemetrics,
     previewsOverride,
     staticExport = false,
+    pixelRatio = 1,
   }: Props = $props()
 
   // Static waveform bars for audio card preview (never autoplays).
@@ -619,8 +621,8 @@
     {@const selected = selectedIds.has(card.id)}
     {@const editable = !readOnly && !isLocked(card)}
     {@const focused = focusedId === card.id && !selected}
-    {@const screenX = (card.x - camera.x) * camera.zoom}
-    {@const screenY = (card.y - camera.y) * camera.zoom}
+    {@const screenX = (card.x - camera.x) * camera.zoom + card.width * (camera.zoom - 1) / 2}
+    {@const screenY = (card.y - camera.y) * camera.zoom + card.height * (camera.zoom - 1) / 2}
     {@const badge = badgeFor(card, preview)}
     {@const title = preview?.title || card.title || 'Untitled'}
     {@const isPureImage = isPureImageMediaCard(card, preview?.media?.mediaKind)}
@@ -964,7 +966,12 @@
             </div>
           </div>
         {:else if card.cardKind === 'design' && preview?.design}
-          <DesignCard scene={preview.design} {mediaVersion} />
+          <DesignCard
+            scene={preview.design}
+            {mediaVersion}
+            displayWidth={card.width * camera.zoom * pixelRatio}
+            displayHeight={card.height * camera.zoom * pixelRatio}
+          />
         {:else if card.cardKind === 'presentation'}
           {@const slide = resolvedSlideFor(card, preview)}
           {#if preview?.presentationDeck && slide}
@@ -1043,7 +1050,7 @@
                     <tr>
                       <th class="sheet-row-num">{sp.rowLabels[rIdx] ?? rIdx + 1}</th>
                       {#each row as cell}
-                        <td class:numeric={cell.numeric} class:formula={cell.formula}>
+                        <td dir="auto" class:numeric={cell.numeric} class:formula={cell.formula}>
                           {cell.display}
                         </td>
                       {/each}
@@ -1237,7 +1244,7 @@
     position: absolute;
     inset-block-start: 0;
     inset-inline-start: 0;
-    transform-origin: 0 0;
+    transform-origin: center center;
     pointer-events: auto;
     display: flex;
     flex-direction: column;
@@ -1701,6 +1708,7 @@
   }
 
   .card-sheet td {
+    unicode-bidi: isolate;
     color: var(--ink);
   }
 

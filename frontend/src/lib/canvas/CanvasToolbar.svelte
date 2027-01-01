@@ -601,10 +601,10 @@
             {@const hex = dark ? c.dark : c.light}
             <Button
               variant="plain" class="swatch-btn"
-              aria-pressed={activePenColor.toLowerCase() === hex.toLowerCase()}
+              aria-pressed={(c.key === 'ink' && activePenColor === 'auto') || activePenColor.toLowerCase() === hex.toLowerCase()}
               aria-label={`Ink ${c.label}`}
               title={c.label}
-              onclick={() => onpencolor(hex)}
+              onclick={() => onpencolor(c.key === 'ink' ? 'auto' : hex)}
             >
               <span class="swatch-chip" style:background={hex}></span>
             </Button>

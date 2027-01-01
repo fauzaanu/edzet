@@ -93,7 +93,7 @@ class CanvasRailBridge {
   background = $state<BackgroundKind>('dots')
   showInspector = $state(false)
   showObjectList = $state(false)
-  penColor = $state('#1b1d21')
+  penColor = $state('auto')
   penWidth = $state(3.5)
   noteColor = $state<NoteColor>('yellow')
   shapeKind = $state<ShapeKind>('rounded')

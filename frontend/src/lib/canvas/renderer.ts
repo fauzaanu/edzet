@@ -7,6 +7,11 @@
  * Zero Svelte or DOM dependencies.
  */
 
+import {
+  computeSceneBounds, connectorControlPoints, ELBOW_CORNER_RADIUS, evalCubicBezier,
+  getObjectAnchors, getResizeHandles, isThaanaText, resolveTextDir, sampleElbowPolyline,
+} from './geometry'
+import { LIGHT_CANVAS_THEME, resolveInk, resolveNoteSwatch } from './types'
 import type {
   CameraState,
   CanvasObject,
@@ -14,12 +19,10 @@ import type {
   CanvasTheme,
   CardObject,
   CardPreview,
-  ConnectorEnd,
   ConnectorObject,
   ConnectorRouting,
   ConnectorSide,
   FrameObject,
-  HandleKind,
   NoteObject,
   Point,
   Rect,
@@ -33,54 +36,6 @@ import type {
 
 const DEG_TO_RAD = Math.PI / 180
 const DEFAULT_LOD_ZOOM = 0.35
-
-function polylineArcMidpoint(pts: readonly Point[]): Point {
-  if (pts.length === 0) return { x: 0, y: 0 }
-  if (pts.length === 1) return pts[0]
-  let total = 0
-  for (let i = 1; i < pts.length; i++) {
-    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-  }
-  const half = total / 2
-  let acc = 0
-  for (let i = 1; i < pts.length; i++) {
-    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-    if (acc + seg >= half && seg > 1e-6) {
-      const t = (half - acc) / seg
-      return {
-        x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
-        y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t,
-      }
-    }
-    acc += seg
-  }
-  return pts[Math.floor(pts.length / 2)]
-}
-
-function rectsOverlap2d(a: Rect, b: Rect): boolean {
-  return (
-    a.x <= b.x + b.width &&
-    a.x + a.width >= b.x &&
-    a.y <= b.y + b.height &&
-    a.y + a.height >= b.y
-  )
-}
-
-function simpleObjRect(obj: CanvasObject, objectMap: ReadonlyMap<string, CanvasObject>): Rect {
-  if (obj.type === 'connector') {
-    const f = resolveEndPoint(obj.from, obj.to, objectMap).pt
-    const t = resolveEndPoint(obj.to, obj.from, objectMap).pt
-    const minX = Math.min(f.x, t.x)
-    const minY = Math.min(f.y, t.y)
-    return {
-      x: minX,
-      y: minY,
-      width: Math.max(1, Math.max(f.x, t.x) - minX),
-      height: Math.max(1, Math.max(f.y, t.y) - minY),
-    }
-  }
-  return { x: obj.x, y: obj.y, width: obj.width, height: obj.height }
-}
 
 export interface CanvasViewport {
   width: number
@@ -164,7 +119,9 @@ export interface CanvasRenderState {
    * - `'background'`: background, grid, cards, and objects below DOM cards
    * - `'foreground'`: transparent pass for objects above DOM cards + transient overlays
    */
-  layer?: 'all' | 'background' | 'foreground'
+  layer?: 'all' | 'background' | 'foreground' | 'interleaved'
+  /** Pre-partitioned slice. Avoid re-querying the scene for each pass. */
+  layerObjects?: readonly CanvasObject[]
   /** When true, clears to transparent instead of filling theme.background or drawing grid/dots (used by PNG transparent export). */
   transparentBackground?: boolean
 }
@@ -175,67 +132,7 @@ export interface RenderMetrics {
   lodActive: boolean
 }
 
-const DEFAULT_THEME: CanvasTheme = {
-  dark: false,
-  background: '#fafbfc',
-  dotColor: 'rgba(100, 116, 139, 0.28)',
-  gridLineColor: 'rgba(16, 24, 40, 0.06)',
-  ink: '#1b1d21',
-  muted: '#505764',
-  quiet: '#717988',
-  accent: '#065a3e',
-  accentSolid: '#087450',
-  accentTint: 'rgba(8, 116, 80, 0.12)',
-  selectionFill: 'rgba(8, 116, 80, 0.10)',
-  cardFill: '#ffffff',
-  cardHeaderFill: '#fcfcfd',
-  cardBorder: 'rgba(16, 24, 40, 0.13)',
-  cardShadow: 'rgba(16, 24, 40, 0.09)',
-  noteShadow: 'rgba(16, 24, 40, 0.13)',
-  frameFill: 'rgba(238, 240, 244, 0.45)',
-  frameBorder: 'rgba(16, 24, 40, 0.18)',
-  frameHeaderFill: 'rgba(238, 240, 244, 0.85)',
-  connectorDefault: '#64748b',
-  handleFill: '#ffffff',
-  uiFont: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, "MV Faseyha", "Faruma", "Noto Sans Thaana", sans-serif',
-  writingFont: 'Georgia, "Iowan Old Style", "MV Faseyha", "Faruma", "Noto Sans Thaana", serif',
-  monoFont: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
-  handFont: '"Comic Neue", "Marker Felt", "Segoe Print", "Bradley Hand", "MV Faseyha", "Noto Sans Thaana", cursive, sans-serif',
-}
-
-const NOTE_COLORS_LIGHT: Readonly<Record<string, { fill: string; border: string; text: string }>> = {
-  yellow: { fill: '#fef09b', border: '#e5d167', text: '#1f2328' },
-  blue: { fill: '#dbeafe', border: '#93c5fd', text: '#162447' },
-  green: { fill: '#d6f5e6', border: '#74cfa4', text: '#153427' },
-  pink: { fill: '#fce5f1', border: '#f4a7cd', text: '#4a1831' },
-  purple: { fill: '#efe3fb', border: '#c4a7e7', text: '#2e1a47' },
-  neutral: { fill: '#f3f4f6', border: '#d1d5db', text: '#1f2328' },
-}
-
-const NOTE_COLORS_DARK: Readonly<Record<string, { fill: string; border: string; text: string }>> = {
-  yellow: { fill: '#4c431f', border: '#7b6c30', text: '#f8f3d8' },
-  blue: { fill: '#1e3352', border: '#3e68a3', text: '#e3efff' },
-  green: { fill: '#1b3d30', border: '#387a60', text: '#defce9' },
-  pink: { fill: '#482237', border: '#8b4168', text: '#fce7f3' },
-  purple: { fill: '#35244a', border: '#6f5099', text: '#f3e8ff' },
-  neutral: { fill: '#2c3038', border: '#4e5665', text: '#eff1f5' },
-}
-
-const THAANA_RE = /[\u0780-\u07BF]/
-const STRONG_RTL_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u0780-\u07BF\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/
-const STRONG_LTR_RE = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/
-
-function resolveDir(text: string, dir?: TextDir): 'ltr' | 'rtl' {
-  if (dir === 'ltr' || dir === 'rtl') return dir
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (STRONG_RTL_RE.test(ch)) return 'rtl'
-    if (STRONG_LTR_RE.test(ch)) return 'ltr'
-  }
-  return 'ltr'
-}
-
-function resolveFontFamily(family: string | undefined, theme: CanvasTheme): string {
+export function resolveFontFamily(family: string | undefined, theme: CanvasTheme): string {
   switch (family) {
     case 'serif':
       return theme.writingFont
@@ -300,7 +197,10 @@ interface WrappedLine {
   dir: 'ltr' | 'rtl'
 }
 
-function wrapTextLinesWithDir(
+const graphemes = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined
+
+export function wrapTextLinesWithDir(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
@@ -313,7 +213,7 @@ function wrapTextLinesWithDir(
 
   for (let p = 0; p < paragraphs.length; p++) {
     const para = paragraphs[p]
-    const paraDir = baseDir === 'auto' ? resolveDir(para, 'auto') : baseDir
+    const paraDir = baseDir === 'auto' ? resolveTextDir(para, 'auto') : baseDir
     if (para === '') {
       lines.push({ text: '', dir: paraDir })
       continue
@@ -326,22 +226,21 @@ function wrapTextLinesWithDir(
       const candidate = current ? current + part : part
       if (measureWidth(ctx, candidate) <= limit) {
         current = candidate
-      } else if (!current) {
-        // Hard-break an overly long word so it never overflows the box
-        let chunk = ''
-        for (let c = 0; c < part.length; c++) {
-          const next = chunk + part[c]
-          if (chunk && measureWidth(ctx, next) > limit) {
-            lines.push({ text: chunk, dir: paraDir })
-            chunk = part[c]
-          } else {
-            chunk = next
-          }
+        continue
+      }
+      if (current.trimEnd()) lines.push({ text: current.trimEnd(), dir: paraDir })
+      current = part.trimStart()
+      if (measureWidth(ctx, current) <= limit) continue
+      const clusters = graphemes
+        ? Array.from(graphemes.segment(current), item => item.segment)
+        : Array.from(current)
+      current = ''
+      for (const cluster of clusters) {
+        if (current && measureWidth(ctx, current + cluster) > limit) {
+          lines.push({ text: current, dir: paraDir })
+          current = ''
         }
-        current = chunk
-      } else {
-        lines.push({ text: current.trimEnd(), dir: paraDir })
-        current = part.trimStart()
+        current += cluster
       }
     }
     if (current || lines.length === 0) {
@@ -374,7 +273,7 @@ function drawWrappedText(
     ctx.clip()
   }
 
-  const isThaana = THAANA_RE.test(text)
+  const isThaana = isThaanaText(text)
   const lineHeight = opts.fontSize * (isThaana ? 1.65 : 1.44)
   ctx.font = `${opts.fontWeight ?? '400'} ${opts.fontSize}px ${opts.fontFamily}`
   ctx.fillStyle = opts.color
@@ -541,7 +440,7 @@ function drawFrame(
 
     // Frame header label tab
     if (!hideText && frame.title) {
-      const dir = resolveDir(frame.title, frame.dir)
+      const dir = resolveTextDir(frame.title, frame.dir)
       const fontSize = frame.style?.fontSize ?? 13
       const fontFamily = resolveFontFamily(frame.style?.fontFamily, theme)
       ctx.font = `600 ${fontSize}px ${fontFamily}`
@@ -640,7 +539,7 @@ function drawShape(
     }
 
     if (!hideText && shape.label) {
-      const dir = resolveDir(shape.label, shape.dir)
+      const dir = resolveTextDir(shape.label, shape.dir)
       const fontSize = shape.style?.fontSize ?? 15
       const fontFamily = resolveFontFamily(shape.style?.fontFamily, theme)
       // Narrower text box inside diamond/triangle so text sits comfortably within slopes
@@ -725,9 +624,7 @@ function drawNote(
   isLod = false,
 ): void {
   withObjectTransform(ctx, note, () => {
-    const palette = theme.dark ? NOTE_COLORS_DARK : NOTE_COLORS_LIGHT
-    const key = note.style?.noteColor && note.style.noteColor in palette ? note.style.noteColor : 'yellow'
-    const swatch = palette[key]
+    const swatch = resolveNoteSwatch(note.style?.noteColor, theme.dark)
     const fill = note.style?.fillColor || swatch.fill
     const textColor = note.style?.textColor || swatch.text
     const radius = note.style?.cornerRadius ?? 8
@@ -893,55 +790,21 @@ function drawTextObject(
   })
 }
 
-/**
- * Render a pressure-sensitive variable-width ink stroke.
- * Uses a closed tapered ribbon polygon for organic calligraphic weight,
- * falling back to fast smoothed quadratic strokes at tiny zoom levels.
- */
-function drawInkRibbon(
-  ctx: CanvasRenderingContext2D,
+/** Shared curved, pressure-weighted outline for live, raster and vector ink. */
+export function traceInkRibbon(
+  ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo' | 'closePath' | 'arc'>,
   originX: number,
   originY: number,
   points: readonly StrokePoint[],
-  color: string,
   baseWidth: number,
-  zoom: number,
 ): void {
   const count = points.length
-  if (count === 0) return
-
+  if (!count) return
   if (count === 1) {
-    const p = points[0][2]
-    const r = Math.max(0.75, (baseWidth * (0.4 + 0.85 * p)) / 2)
-    ctx.beginPath()
-    ctx.arc(originX + points[0][0], originY + points[0][1], r, 0, Math.PI * 2)
-    ctx.fillStyle = color
-    ctx.fill()
+    const [x, y, pressure] = points[0]
+    ctx.arc(originX + x, originY + y, Math.max(0.75, baseWidth * (0.2 + 0.425 * pressure)), 0, 2 * Math.PI)
     return
   }
-
-  // Fast quadratic midpoint path when zoomed way out or hairline thin
-  if (baseWidth * zoom < 1.6 || count === 2) {
-    ctx.beginPath()
-    ctx.moveTo(originX + points[0][0], originY + points[0][1])
-    for (let i = 1; i < count - 1; i++) {
-      const x1 = originX + points[i][0]
-      const y1 = originY + points[i][1]
-      const x2 = originX + points[i + 1][0]
-      const y2 = originY + points[i + 1][1]
-      ctx.quadraticCurveTo(x1, y1, (x1 + x2) / 2, (y1 + y2) / 2)
-    }
-    const last = points[count - 1]
-    ctx.lineTo(originX + last[0], originY + last[1])
-    ctx.strokeStyle = color
-    ctx.lineWidth = Math.max(1, baseWidth)
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.stroke()
-    return
-  }
-
-  // Smooth sample positions and pressure slightly (Chaikin-style light pass)
   const xs = new Float64Array(count)
   const ys = new Float64Array(count)
   const rs = new Float64Array(count)
@@ -984,33 +847,27 @@ function drawInkRibbon(
     rightY[i] = ys[i] - ny * r
   }
 
-  ctx.beginPath()
-  ctx.moveTo(leftX[0], leftY[0])
-  for (let i = 1; i < count - 1; i++) {
-    const mx = (leftX[i] + leftX[i + 1]) * 0.5
-    const my = (leftY[i] + leftY[i + 1]) * 0.5
-    ctx.quadraticCurveTo(leftX[i], leftY[i], mx, my)
+  // Midpoints give adjacent quadratics a common tangent. Curve around each
+  // tip as part of the outline, so distant caps never share a filled chord.
+  const end = count - 1
+  ctx.moveTo((leftX[0] + leftX[1]) / 2, (leftY[0] + leftY[1]) / 2)
+  for (let i = 1; i < end; i++) {
+    ctx.quadraticCurveTo(leftX[i], leftY[i], (leftX[i] + leftX[i + 1]) / 2, (leftY[i] + leftY[i + 1]) / 2)
   }
-  ctx.lineTo(leftX[count - 1], leftY[count - 1])
-
-  // Rounded end cap
-  ctx.lineTo(xs[count - 1], ys[count - 1])
-  ctx.lineTo(rightX[count - 1], rightY[count - 1])
-
-  for (let i = count - 2; i > 0; i--) {
-    const mx = (rightX[i] + rightX[i - 1]) * 0.5
-    const my = (rightY[i] + rightY[i - 1]) * 0.5
-    ctx.quadraticCurveTo(rightX[i], rightY[i], mx, my)
+  ctx.quadraticCurveTo(leftX[end], leftY[end], xs[end] + leftY[end] - ys[end], ys[end] - leftX[end] + xs[end])
+  for (let i = end; i > 0; i--) {
+    ctx.quadraticCurveTo(rightX[i], rightY[i], (rightX[i] + rightX[i - 1]) / 2, (rightY[i] + rightY[i - 1]) / 2)
   }
-  ctx.lineTo(rightX[0], rightY[0])
+  ctx.quadraticCurveTo(rightX[0], rightY[0], xs[0] + rightY[0] - ys[0], ys[0] - rightX[0] + xs[0])
+  ctx.quadraticCurveTo(leftX[0], leftY[0], (leftX[0] + leftX[1]) / 2, (leftY[0] + leftY[1]) / 2)
   ctx.closePath()
-  ctx.fillStyle = color
-  ctx.fill()
+}
 
-  // Crisp round caps at both ends
+function drawInkRibbon(ctx: CanvasRenderingContext2D, x: number, y: number,
+  points: readonly StrokePoint[], color: string, width: number): void {
   ctx.beginPath()
-  ctx.arc(xs[0], ys[0], rs[0], 0, Math.PI * 2)
-  ctx.arc(xs[count - 1], ys[count - 1], rs[count - 1], 0, Math.PI * 2)
+  traceInkRibbon(ctx, x, y, points, width)
+  ctx.fillStyle = color
   ctx.fill()
 }
 
@@ -1018,134 +875,17 @@ function drawStroke(
   ctx: CanvasRenderingContext2D,
   stroke: StrokeObject,
   theme: CanvasTheme,
-  zoom: number,
 ): void {
   withObjectTransform(ctx, stroke, () => {
-    const color = stroke.style?.strokeColor || theme.ink
+    const color = resolveInk(stroke.style?.strokeColor, theme)
     const baseWidth = stroke.style?.strokeWidth ?? 2.5
-    drawInkRibbon(ctx, stroke.x, stroke.y, stroke.points, color, baseWidth, zoom)
+    drawInkRibbon(ctx, stroke.x, stroke.y, stroke.points, color, baseWidth)
   })
 }
 
 // ---------------------------------------------------------------------------
 // Connector Rendering
 // ---------------------------------------------------------------------------
-
-function rotatePt(pt: Point, center: Point, deg: number): Point {
-  if (!deg) return pt
-  const rad = deg * DEG_TO_RAD
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
-  const dx = pt.x - center.x
-  const dy = pt.y - center.y
-  return {
-    x: center.x + dx * cos - dy * sin,
-    y: center.y + dx * sin + dy * cos,
-  }
-}
-
-function rotateDir(vec: Point, deg: number): Point {
-  if (!deg) return vec
-  const rad = deg * DEG_TO_RAD
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
-  return {
-    x: vec.x * cos - vec.y * sin,
-    y: vec.x * sin + vec.y * cos,
-  }
-}
-
-function sideInfo(side: Exclude<ConnectorSide, 'auto'>): { ax: number; ay: number; dir: Point } {
-  switch (side) {
-    case 'top':
-      return { ax: 0.5, ay: 0, dir: { x: 0, y: -1 } }
-    case 'right':
-      return { ax: 1, ay: 0.5, dir: { x: 1, y: 0 } }
-    case 'bottom':
-      return { ax: 0.5, ay: 1, dir: { x: 0, y: 1 } }
-    case 'left':
-      return { ax: 0, ay: 0.5, dir: { x: -1, y: 0 } }
-  }
-}
-
-function resolveEndPoint(
-  end: ConnectorEnd,
-  otherHint: Point,
-  objectMap: ReadonlyMap<string, CanvasObject>,
-): { pt: Point; dir: Point | null } {
-  if (end.objectId) {
-    const target = objectMap.get(end.objectId)
-    if (target) {
-      const cx = target.x + target.width / 2
-      const cy = target.y + target.height / 2
-      let side: Exclude<ConnectorSide, 'auto'>
-      if (end.side && end.side !== 'auto') {
-        side = end.side
-      } else {
-        const local = rotatePt(otherHint, { x: cx, y: cy }, -(target.rotation ?? 0))
-        const dx = local.x - cx
-        const dy = local.y - cy
-        side =
-          Math.abs(dx) / Math.max(target.width / 2, 1) >=
-          Math.abs(dy) / Math.max(target.height / 2, 1)
-            ? dx >= 0
-              ? 'right'
-              : 'left'
-            : dy >= 0
-              ? 'bottom'
-              : 'top'
-      }
-      const def = sideInfo(side)
-      const ax = end.side && end.side !== 'auto' && end.anchorX !== undefined ? end.anchorX : def.ax
-      const ay = end.side && end.side !== 'auto' && end.anchorY !== undefined ? end.anchorY : def.ay
-      const rot = target.rotation ?? 0
-      return {
-        pt: rotatePt({ x: target.x + ax * target.width, y: target.y + ay * target.height }, { x: cx, y: cy }, rot),
-        dir: rotateDir(def.dir, rot),
-      }
-    }
-  }
-  return { pt: { x: end.x, y: end.y }, dir: null }
-}
-
-function unitVec(dx: number, dy: number, fx: number, fy: number): Point {
-  const len = Math.hypot(dx, dy)
-  return len <= 1e-6 ? { x: fx, y: fy } : { x: dx / len, y: dy / len }
-}
-
-function computeElbow(from: Point, to: Point, fromDir: Point, toDir: Point): Point[] {
-  const stub = 28
-  const fromH = Math.abs(fromDir.x) >= Math.abs(fromDir.y)
-  const toH = Math.abs(toDir.x) >= Math.abs(toDir.y)
-  const p1: Point = { x: from.x + fromDir.x * stub, y: from.y + fromDir.y * stub }
-  const p2: Point = { x: to.x + toDir.x * stub, y: to.y + toDir.y * stub }
-  if (fromH && toH) {
-    if (fromDir.x * toDir.x < 0 && (to.x - from.x) * fromDir.x >= stub * 1.2) {
-      const midX = (from.x + to.x) / 2
-      return [from, { x: midX, y: from.y }, { x: midX, y: to.y }, to]
-    }
-    const midY = (from.y + to.y) / 2
-    return [from, p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2, to]
-  }
-  if (!fromH && !toH) {
-    if (fromDir.y * toDir.y < 0 && (to.y - from.y) * fromDir.y >= stub * 1.2) {
-      const midY = (from.y + to.y) / 2
-      return [from, { x: from.x, y: midY }, { x: to.x, y: midY }, to]
-    }
-    const midX = (from.x + to.x) / 2
-    return [from, p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2, to]
-  }
-  if (fromH && !toH) {
-    if ((to.x - from.x) * fromDir.x >= stub * 0.5 && (from.y - to.y) * toDir.y >= stub * 0.5) {
-      return [from, { x: to.x, y: from.y }, to]
-    }
-    return [from, p1, { x: p1.x, y: p2.y }, p2, to]
-  }
-  if ((to.y - from.y) * fromDir.y >= stub * 0.5 && (from.x - to.x) * toDir.x >= stub * 0.5) {
-    return [from, { x: from.x, y: to.y }, to]
-  }
-  return [from, p1, { x: p2.x, y: p1.y }, p2, to]
-}
 
 function drawArrowMarker(
   ctx: CanvasRenderingContext2D,
@@ -1179,8 +919,6 @@ function drawArrowMarker(
   ctx.stroke()
 }
 
-const ELBOW_CORNER_RADIUS = 14
-
 function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[], radius = ELBOW_CORNER_RADIUS): void {
   if (pts.length < 2) return
   ctx.beginPath()
@@ -1200,70 +938,6 @@ function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[
   }
   const last = pts[pts.length - 1]
   ctx.lineTo(last.x, last.y)
-}
-
-function evalBezierPoint(p0: Point, cp1: Point, cp2: Point, p3: Point, t: number): Point {
-  const u = 1 - t
-  const uu = u * u
-  const tt = t * t
-  return {
-    x: uu * u * p0.x + 3 * uu * t * cp1.x + 3 * u * tt * cp2.x + tt * t * p3.x,
-    y: uu * u * p0.y + 3 * uu * t * cp1.y + 3 * u * tt * cp2.y + tt * t * p3.y,
-  }
-}
-
-function sampleElbowPoints(waypoints: readonly Point[], radius = ELBOW_CORNER_RADIUS): Point[] {
-  if (waypoints.length <= 2) return waypoints.map(p => ({ x: p.x, y: p.y }))
-  const out: Point[] = [{ x: waypoints[0].x, y: waypoints[0].y }]
-  const cornerSteps = 6
-  for (let i = 1; i < waypoints.length - 1; i++) {
-    const prev = waypoints[i - 1]
-    const curr = waypoints[i]
-    const next = waypoints[i + 1]
-    const dx1 = curr.x - prev.x
-    const dy1 = curr.y - prev.y
-    const dx2 = next.x - curr.x
-    const dy2 = next.y - curr.y
-    const len1 = Math.hypot(dx1, dy1)
-    const len2 = Math.hypot(dx2, dy2)
-    const r = Math.min(radius, len1 * 0.45, len2 * 0.45)
-    if (r <= 0.5 || len1 <= 1e-4 || len2 <= 1e-4) {
-      out.push({ x: curr.x, y: curr.y })
-      continue
-    }
-    const uInX = dx1 / len1
-    const uInY = dy1 / len1
-    const uOutX = dx2 / len2
-    const uOutY = dy2 / len2
-    const pIn: Point = { x: curr.x - uInX * r, y: curr.y - uInY * r }
-    const pOut: Point = { x: curr.x + uOutX * r, y: curr.y + uOutY * r }
-    const dot = uInX * uOutX + uInY * uOutY
-    if (Math.abs(dot) < 0.05) {
-      const cx = pIn.x + uOutX * r
-      const cy = pIn.y + uOutY * r
-      const a0 = Math.atan2(pIn.y - cy, pIn.x - cx)
-      const a1 = Math.atan2(pOut.y - cy, pOut.x - cx)
-      let da = a1 - a0
-      if (da > Math.PI) da -= Math.PI * 2
-      else if (da <= -Math.PI) da += Math.PI * 2
-      for (let k = 0; k <= cornerSteps; k++) {
-        const a = a0 + da * (k / cornerSteps)
-        out.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r })
-      }
-    } else {
-      for (let k = 0; k <= cornerSteps; k++) {
-        const t = k / cornerSteps
-        const u = 1 - t
-        out.push({
-          x: u * u * pIn.x + 2 * u * t * curr.x + t * t * pOut.x,
-          y: u * u * pIn.y + 2 * u * t * curr.y + t * t * pOut.y,
-        })
-      }
-    }
-  }
-  const last = waypoints[waypoints.length - 1]
-  out.push({ x: last.x, y: last.y })
-  return out
 }
 
 interface SampledFlow {
@@ -1498,55 +1172,13 @@ function drawConnector(
     ctx.globalAlpha *= Math.max(0, Math.min(1, conn.style.opacity))
   }
 
-  const fromTarget = conn.from.objectId ? objectMap.get(conn.from.objectId) : undefined
-  const toTarget = conn.to.objectId ? objectMap.get(conn.to.objectId) : undefined
-  const fromHint: Point = fromTarget
-    ? { x: fromTarget.x + fromTarget.width / 2, y: fromTarget.y + fromTarget.height / 2 }
-    : { x: conn.from.x, y: conn.from.y }
-  const toHint: Point = toTarget
-    ? { x: toTarget.x + toTarget.width / 2, y: toTarget.y + toTarget.height / 2 }
-    : { x: conn.to.x, y: conn.to.y }
-
-  const rf = resolveEndPoint(conn.from, toHint, objectMap)
-  const rt = resolveEndPoint(conn.to, fromHint, objectMap)
-  const from = rf.pt
-  const to = rt.pt
-  const fromDir = rf.dir ?? unitVec(to.x - from.x, to.y - from.y, 1, 0)
-  const toDir = rt.dir ?? unitVec(from.x - to.x, from.y - to.y, -1, 0)
+  const { from, to, routing, cp1, cp2, waypoints: elbowPts, midpoint: mid,
+    startTangent: startTan, endTangent: endTan } = connectorControlPoints(conn, objectMap)
 
   const baseColor = conn.style?.strokeColor || theme.connectorDefault
   const color = opts.isHovered && !conn.style?.strokeColor ? theme.accentSolid : baseColor
   const baseStrokeWidth = conn.style?.strokeWidth ?? 1.85
   const strokeWidth = opts.isHovered ? baseStrokeWidth + 0.75 : baseStrokeWidth
-  const routing: ConnectorRouting = conn.routing ?? 'curved'
-
-  let mid: Point = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
-  let startTan = unitVec(to.x - from.x, to.y - from.y, 1, 0)
-  let endTan = startTan
-  let cp1: Point | undefined
-  let cp2: Point | undefined
-  let elbowPts: Point[] | undefined
-
-  if (routing === 'elbow') {
-    elbowPts = computeElbow(from, to, fromDir, toDir)
-    startTan = unitVec(elbowPts[1].x - elbowPts[0].x, elbowPts[1].y - elbowPts[0].y, fromDir.x, fromDir.y)
-    endTan = unitVec(
-      elbowPts[elbowPts.length - 1].x - elbowPts[elbowPts.length - 2].x,
-      elbowPts[elbowPts.length - 1].y - elbowPts[elbowPts.length - 2].y,
-      -toDir.x,
-      -toDir.y,
-    )
-    mid = polylineArcMidpoint(elbowPts)
-  } else if (routing === 'curved') {
-    const dist = Math.hypot(to.x - from.x, to.y - from.y)
-    const h = Math.max(32, Math.min(180, dist * 0.42))
-    cp1 = { x: from.x + fromDir.x * h, y: from.y + fromDir.y * h }
-    cp2 = { x: to.x + toDir.x * h, y: to.y + toDir.y * h }
-    mid = evalBezierPoint(from, cp1, cp2, to, 0.5)
-    startTan = unitVec(cp1.x - from.x, cp1.y - from.y, fromDir.x, fromDir.y)
-    endTan = unitVec(to.x - cp2.x, to.y - cp2.y, -toDir.x, -toDir.y)
-  }
-
   const traceMainPath = () => {
     if (routing === 'straight') {
       ctx.beginPath()
@@ -1599,12 +1231,12 @@ function drawConnector(
     if (routing === 'straight') {
       rawPts = [from, to]
     } else if (routing === 'elbow' && elbowPts) {
-      rawPts = sampleElbowPoints(elbowPts, ELBOW_CORNER_RADIUS)
+      rawPts = sampleElbowPolyline(elbowPts, ELBOW_CORNER_RADIUS)
     } else if (cp1 && cp2) {
       const steps = 40
       rawPts = new Array<Point>(steps + 1)
       for (let i = 0; i <= steps; i++) {
-        rawPts[i] = evalBezierPoint(from, cp1, cp2, to, i / steps)
+        rawPts[i] = evalCubicBezier(from, cp1, cp2, to, i / steps)
       }
     } else {
       rawPts = [from, to]
@@ -1675,7 +1307,7 @@ function drawConnector(
         fontWeight: '500',
         fontFamily,
         color: conn.style?.textColor || theme.ink,
-        dir: resolveDir(conn.label, conn.dir),
+        dir: resolveTextDir(conn.label, conn.dir),
         align: 'center',
         verticalAlign: 'middle',
       },
@@ -2112,7 +1744,7 @@ function drawCard(
             fontSize: 13,
             fontFamily: theme.writingFont,
             color: theme.muted,
-            dir: preview.document.direction ?? resolveDir(preview.document.excerpt),
+            dir: preview.document.direction ?? resolveTextDir(preview.document.excerpt),
             align: 'start',
             verticalAlign: 'top',
           },
@@ -2126,7 +1758,7 @@ function drawCard(
             fontSize: 13,
             fontFamily: theme.uiFont,
             color: theme.muted,
-            dir: resolveDir(card.description),
+            dir: resolveTextDir(card.description),
             align: 'start',
             verticalAlign: 'top',
           },
@@ -2151,28 +1783,9 @@ function drawCard(
 // Transient Overlays (Selection, Handles, Anchors, Marquee, Previews, Focus)
 // ---------------------------------------------------------------------------
 
-function getHandles(bounds: Rect): Array<{ kind: HandleKind; x: number; y: number }> {
-  const x0 = bounds.x
-  const xm = bounds.x + bounds.width / 2
-  const x1 = bounds.x + bounds.width
-  const y0 = bounds.y
-  const ym = bounds.y + bounds.height / 2
-  const y1 = bounds.y + bounds.height
-  return [
-    { kind: 'nw', x: x0, y: y0 },
-    { kind: 'n', x: xm, y: y0 },
-    { kind: 'ne', x: x1, y: y0 },
-    { kind: 'e', x: x1, y: ym },
-    { kind: 'se', x: x1, y: y1 },
-    { kind: 's', x: xm, y: y1 },
-    { kind: 'sw', x: x0, y: y1 },
-    { kind: 'w', x: x0, y: ym },
-  ]
-}
-
 function drawSelectionOverlays(
   ctx: CanvasRenderingContext2D,
-  scene: CanvasScene,
+  objectMap: ReadonlyMap<string, CanvasObject>,
   state: CanvasRenderState,
   theme: CanvasTheme,
   zoom: number,
@@ -2181,8 +1794,9 @@ function drawSelectionOverlays(
   if (!selectedIds || selectedIds.size === 0) return
 
   const selected: CanvasObject[] = []
-  for (let i = 0; i < scene.objects.length; i++) {
-    if (selectedIds.has(scene.objects[i].id)) selected.push(scene.objects[i])
+  for (const id of selectedIds) {
+    const obj = objectMap.get(id)
+    if (obj) selected.push(obj)
   }
   if (selected.length === 0) return
 
@@ -2224,24 +1838,7 @@ function drawSelectionOverlays(
   const resizable = selected.filter(o => o.type !== 'connector' && !o.locked)
   if (resizable.length === 0) return
 
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (let i = 0; i < resizable.length; i++) {
-    const o = resizable[i]
-    if (o.x < minX) minX = o.x
-    if (o.y < minY) minY = o.y
-    if (o.x + o.width > maxX) maxX = o.x + o.width
-    if (o.y + o.height > maxY) maxY = o.y + o.height
-  }
-
-  const groupRect: Rect = {
-    x: minX,
-    y: minY,
-    width: maxX - minX,
-    height: maxY - minY,
-  }
+  const groupRect = resizable.length === 1 ? resizable[0] : computeSceneBounds(resizable)!
 
   if (resizable.length > 1) {
     ctx.save()
@@ -2255,7 +1852,7 @@ function drawSelectionOverlays(
 
   const handleSize = 8 * invZ
   const half = handleSize / 2
-  const handles = getHandles(groupRect)
+  const handles = getResizeHandles(groupRect)
   ctx.save()
   ctx.fillStyle = theme.handleFill
   ctx.strokeStyle = theme.accentSolid
@@ -2285,14 +1882,7 @@ function drawConnectorAnchors(
   if (targetId) {
     const obj = objectMap.get(targetId)
     if (obj && obj.type !== 'connector' && obj.type !== 'stroke') {
-      const center: Point = { x: obj.x + obj.width / 2, y: obj.y + obj.height / 2 }
-      const rot = obj.rotation ?? 0
-      const anchors = [
-        rotatePt({ x: obj.x + obj.width / 2, y: obj.y }, center, rot),
-        rotatePt({ x: obj.x + obj.width, y: obj.y + obj.height / 2 }, center, rot),
-        rotatePt({ x: obj.x + obj.width / 2, y: obj.y + obj.height }, center, rot),
-        rotatePt({ x: obj.x, y: obj.y + obj.height / 2 }, center, rot),
-      ]
+      const anchors = getObjectAnchors(obj)
       ctx.save()
       for (let i = 0; i < anchors.length; i++) {
         ctx.beginPath()
@@ -2380,7 +1970,7 @@ function drawTransientPreviews(
     if (s.opacity !== undefined && s.opacity < 1) {
       ctx.globalAlpha *= s.opacity
     }
-    drawInkRibbon(ctx, 0, 0, s.points, s.color, s.width, zoom)
+    drawInkRibbon(ctx, 0, 0, s.points, resolveInk(s.color, theme), s.width)
     ctx.restore()
   }
 
@@ -2449,7 +2039,7 @@ export function renderCanvas(
   scene: CanvasScene,
   state: CanvasRenderState,
 ): RenderMetrics {
-  const theme = state.theme ?? DEFAULT_THEME
+  const theme = state.theme ?? LIGHT_CANVAS_THEME
   const camera = state.camera
   const zoom = camera.zoom > 0 ? camera.zoom : 1
   const dpr = viewport.dpr && viewport.dpr > 0 ? viewport.dpr : 1
@@ -2463,7 +2053,7 @@ export function renderCanvas(
   }
 
   // 1. Background + adaptive dot/grid pattern in screen coordinates (or transparent clear for foreground/transparent pass)
-  if (layer === 'foreground' || state.transparentBackground) {
+  if (layer === 'foreground' || layer === 'interleaved' || state.transparentBackground) {
     ctx.clearRect(0, 0, viewport.width, viewport.height)
   } else {
     drawBackground(ctx, viewport, scene, camera, theme)
@@ -2478,9 +2068,7 @@ export function renderCanvas(
     height: viewport.height / zoom + pad * 2,
   }
 
-  const visibleObjects = state.spatialIndex
-    ? state.spatialIndex.queryRect(queryRect)
-    : scene.objects
+  const visibleObjects = state.layerObjects ?? state.spatialIndex?.queryRect(queryRect) ?? scene.objects
 
   const objectMap: ReadonlyMap<string, CanvasObject> =
     state.connectorTargets ?? state.spatialIndex?.getObjectMap?.() ??
@@ -2494,20 +2082,6 @@ export function renderCanvas(
   const animateConnectors = state.animateConnectors !== false
   const hoveredConnectorId = state.hoveredConnectorId ?? (state.activeTool === 'select' ? state.hoveredId : null)
 
-  // Collect visible DOM overlay objects (cards, notes, text) with their z-indices so
-  // Canvas2D objects interleaved between them stay behind any later overlapping DOM overlay.
-  const domOverlays: Array<{ idx: number; bounds: Rect }> = []
-  if (layer !== 'all' && overlayIds && overlayIds.size > 0) {
-    for (let i = 0; i < visibleObjects.length; i++) {
-      if (overlayIds.has(visibleObjects[i].id)) {
-        const c = visibleObjects[i]
-        domOverlays.push({ idx: i, bounds: { x: c.x, y: c.y, width: c.width, height: c.height } })
-      }
-    }
-  }
-  const firstDomIdx = domOverlays.length > 0 ? domOverlays[0].idx : -1
-  const lastDomIdx = domOverlays.length > 0 ? domOverlays[domOverlays.length - 1].idx : -1
-
   // 3. Apply camera world-to-screen transform
   ctx.save()
   ctx.scale(zoom, zoom)
@@ -2517,34 +2091,6 @@ export function renderCanvas(
   for (let i = 0; i < visibleObjects.length; i++) {
     const obj = visibleObjects[i]
     const isDomOverlay = Boolean(overlayIds?.has(obj.id))
-    if (layer !== 'all' && firstDomIdx >= 0) {
-      let isForegroundObj = false
-      if (!isDomOverlay && i > firstDomIdx) {
-        if (i > lastDomIdx) {
-          isForegroundObj = true
-        } else {
-          // Interleaved between DOM overlays: only promote to foreground if it overlaps an
-          // earlier DOM overlay and does NOT overlap any DOM overlay above it in z-order.
-          const objBounds = simpleObjRect(obj, objectMap)
-          let overlapsBelow = false
-          let overlapsAbove = false
-          for (let c = 0; c < domOverlays.length; c++) {
-            const dc = domOverlays[c]
-            if (dc.idx < i && !overlapsBelow && rectsOverlap2d(objBounds, dc.bounds)) {
-              overlapsBelow = true
-            } else if (dc.idx > i && rectsOverlap2d(objBounds, dc.bounds)) {
-              overlapsAbove = true
-              break
-            }
-          }
-          isForegroundObj = overlapsBelow && !overlapsAbove
-        }
-      }
-      if (layer === 'background' && isForegroundObj) continue
-      if (layer === 'foreground' && !isForegroundObj) continue
-    } else if (layer === 'foreground') {
-      continue
-    }
     const isEditing = state.editingId === obj.id
     switch (obj.type) {
       case 'frame':
@@ -2560,7 +2106,7 @@ export function renderCanvas(
         if (!isDomOverlay) drawTextObject(ctx, obj, theme, isEditing, lodActive)
         break
       case 'stroke':
-        drawStroke(ctx, obj, theme, zoom)
+        drawStroke(ctx, obj, theme)
         break
       case 'connector':
         drawConnector(ctx, obj, objectMap, theme, {
@@ -2599,9 +2145,9 @@ export function renderCanvas(
   }
 
   // 5. Transient overlays (drawn on foreground pass when split, or base pass when 'all')
-  if (layer !== 'background') {
+  if (layer === 'foreground' || layer === 'all') {
     drawFocusIndicator(ctx, objectMap, state, theme, zoom)
-    drawSelectionOverlays(ctx, scene, state, theme, zoom)
+    drawSelectionOverlays(ctx, objectMap, state, theme, zoom)
     drawConnectorAnchors(ctx, objectMap, state, theme, zoom)
     drawTransientPreviews(ctx, state, theme, zoom)
   }
@@ -2614,4 +2160,71 @@ export function renderCanvas(
     totalCount: scene.objects.length,
     lodActive,
   }
+}
+
+/** One linear walk, one cropped surface per contiguous run between DOM nodes. */
+export function partitionCanvasLayers(objects: readonly CanvasObject[], domIds: ReadonlySet<string>) {
+  const background: CanvasObject[] = []
+  const middle: CanvasObject[][] = []
+  let run = background
+  for (const obj of objects) {
+    if (!domIds.has(obj.id)) {
+      run.push(obj)
+      continue
+    }
+    if (run !== background && run.length) middle.push(run)
+    run = []
+  }
+  return { background, middle, foreground: run === background ? [] : run }
+}
+
+export function paintIntermediateLayers(
+  host: HTMLElement,
+  runs: readonly CanvasObject[][],
+  zIndex: ReadonlyMap<string, number>,
+  viewport: CanvasViewport,
+  scene: CanvasScene,
+  state: CanvasRenderState,
+  targets: ReadonlyMap<string, CanvasObject>,
+): void {
+  const { camera } = state
+  const { zoom } = camera
+  const dpr = viewport.dpr ?? 1
+  let index = 0
+  for (const objects of runs) {
+    const b = computeSceneBounds(objects, targets)
+    if (!b) continue
+    // Leave room for shadows, arrowheads and the label pill.
+    let pad = 24
+    for (const obj of objects) {
+      if (obj.type === 'connector' && obj.label) pad = Math.max(pad, obj.label.length * (obj.style?.fontSize ?? 13))
+      pad = Math.max(pad, obj.style?.strokeWidth ?? 0)
+    }
+    const x = Math.max(0, Math.floor((b.x - camera.x - pad) * zoom))
+    const y = Math.max(0, Math.floor((b.y - camera.y - pad) * zoom))
+    const width = Math.min(viewport.width, Math.ceil((b.x + b.width - camera.x + pad) * zoom)) - x
+    const height = Math.min(viewport.height, Math.ceil((b.y + b.height - camera.y + pad) * zoom)) - y
+    if (width <= 0 || height <= 0) continue
+
+    let surface = host.children[index++] as HTMLCanvasElement | undefined
+    if (!surface) {
+      surface = document.createElement('canvas')
+      surface.style.cssText = 'position:absolute;pointer-events:none'
+      host.appendChild(surface)
+    }
+    surface.style.zIndex = String(zIndex.get(objects[0].id))
+    surface.style.left = x + 'px'
+    surface.style.top = y + 'px'
+    const w = Math.ceil(width * dpr), h = Math.ceil(height * dpr)
+    if (surface.width !== w) surface.width = w
+    if (surface.height !== h) surface.height = h
+    surface.style.width = w / dpr + 'px'
+    surface.style.height = h / dpr + 'px'
+    const ctx = surface.getContext('2d')
+    if (ctx) renderCanvas(ctx, { width: w / dpr, height: h / dpr, dpr }, scene, {
+      ...state, layer: 'interleaved', layerObjects: objects, connectorTargets: targets,
+      camera: { x: camera.x + x / zoom, y: camera.y + y / zoom, zoom },
+    })
+  }
+  while (host.children.length > index) host.lastElementChild?.remove()
 }
