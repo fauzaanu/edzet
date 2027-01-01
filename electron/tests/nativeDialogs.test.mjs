@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const {
@@ -10,7 +11,7 @@ const {
   createNativeDialogController,
 } = require('../dist/nativeDialogs.js');
 
-const ELECTRON_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ELECTRON_DIR = path.resolve(path.dirname(fileURLToPath(new URL(import.meta.url))), '..');
 
 function makeWindow({ destroyed = false, visible = true, minimized = false } = {}) {
   let focusCalls = 0;

@@ -14,14 +14,15 @@ export const winTitleBarHeight = titleBarHeight(bridge?.platform, globalThis.loc
 export function colorToHex(color: string): string | undefined {
   const value = color.trim().toLowerCase()
   if (/^#[\da-f]{6}$/.test(value)) return value
-  // Chromium serializes resolved light-dark() tokens as rgb() or rgba().
-  const match = /^rgba?\(([^)]+)\)$/.exec(value)
+  // Chromium keeps color(srgb ...) channels in the 0–1 range, unlike rgb().
+  const srgb = /^color\(srgb\s+([^)]+)\)$/.exec(value)
+  const match = srgb ?? /^rgba?\(([^)]+)\)$/.exec(value)
   if (!match) return
   const channels = match[1].trim().split(/[\s,/]+/).slice(0, 3)
-  if (channels.length !== 3 || !channels.every(c => /^\d+(?:\.\d+)?%?$/.test(c))) return
+  if (channels.length !== 3 || !channels.every(c => /^[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?%?$/.test(c))) return
   return '#' + channels.map(c => {
-    const n = c.endsWith('%') ? parseFloat(c) * 255 / 100 : Number(c)
-    return Math.min(255, Math.round(n)).toString(16).padStart(2, '0')
+    const n = c.endsWith('%') ? parseFloat(c) * 255 / 100 : Number(c) * (srgb ? 255 : 1)
+    return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
   }).join('')
 }
 
@@ -30,14 +31,56 @@ export function syncNativeTheme(theme: string, host = bridge) {
   void host?.setThemeSource?.(source).catch(() => {})
 }
 
-export function syncWinChrome(
-  style: Pick<CSSStyleDeclaration, 'backgroundColor' | 'color'>,
-  host = bridge,
-) {
+export function syncWinChrome(style: Pick<CSSStyleDeclaration, 'color'>, host = bridge) {
   if (host?.platform !== 'win32') return
-  const color = colorToHex(style.backgroundColor)
   const symbolColor = colorToHex(style.color)
-  if (color && symbolColor) {
-    void host.setWindowTitleBarOverlay?.({ color, symbolColor, height: captionHeight }).catch(() => {})
+  if (symbolColor) {
+    // Let the renderer paint --chrome and the 1px divider through the caption buttons.
+    void host.setWindowTitleBarOverlay?.({ color: '#00000000', symbolColor, height: captionHeight }).catch(() => {})
+  }
+}
+
+export function watchWinChrome(bar: HTMLElement, host = bridge) {
+  const doc = bar.ownerDocument
+  const view = doc.defaultView
+  if (!view || host?.platform !== 'win32' || !host.setWindowTitleBarOverlay) return
+
+  let lastColor: string | undefined
+  let frame: number | undefined
+  const sync = () => {
+    const style = view.getComputedStyle(bar)
+    if (style.color === lastColor) return
+    lastColor = style.color
+    syncWinChrome(style, host)
+  }
+  const refresh = () => {
+    sync()
+    // Recheck once after the scheme and plugin cascade settle, even during boot.
+    if (frame !== undefined) return
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined
+      sync()
+    })
+  }
+
+  const observer = new view.MutationObserver(refresh)
+  const attributes = { attributeFilter: ['data-theme', 'style'] }
+  observer.observe(doc.documentElement, attributes)
+  const app = bar.closest('.app')
+  if (app) observer.observe(app, attributes)
+  // Theme packs switch existing styles and links on/off via their media attribute.
+  observer.observe(doc.head, {
+    subtree: true, childList: true, characterData: true,
+    attributeFilter: ['data-theme-plugin', 'media', 'href', 'disabled'],
+  })
+  doc.head.addEventListener('load', refresh, { capture: true })
+  const scheme = view.matchMedia('(prefers-color-scheme: dark)')
+  scheme.addEventListener('change', refresh)
+  refresh()
+  return () => {
+    observer.disconnect()
+    doc.head.removeEventListener('load', refresh, { capture: true })
+    scheme.removeEventListener('change', refresh)
+    if (frame !== undefined) view.cancelAnimationFrame(frame)
   }
 }

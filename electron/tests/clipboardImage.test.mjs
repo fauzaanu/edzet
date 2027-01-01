@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const {
@@ -10,7 +11,7 @@ const {
   writeImageToClipboard,
 } = require('../dist/main.js');
 
-const ELECTRON_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ELECTRON_DIR = path.resolve(path.dirname(fileURLToPath(new URL(import.meta.url))), '..');
 
 // Minimal 1x1 transparent PNG and valid JPEG prefix payloads for pure helper testing.
 const VALID_PNG_DATA_URL =

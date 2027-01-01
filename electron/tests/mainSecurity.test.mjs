@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { WebSocketServer } = require('ws');
@@ -797,7 +798,7 @@ test('parseCoreHandshakeLine and normalizeCdpCommandError handle valid and error
 });
 
 test('Electron removes --remote-debugging-port and cdp.ts completely and overlaps core spawn with app.whenReady', () => {
-  const electronDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const electronDir = path.resolve(path.dirname(fileURLToPath(new URL(import.meta.url))), '..');
   assert.equal(fs.existsSync(path.join(electronDir, 'src/cdp.ts')), false, 'electron/src/cdp.ts must be deleted');
   assert.equal(fs.existsSync(path.join(electronDir, 'dist/cdp.js')), false, 'electron/dist/cdp.js must be deleted');
 
@@ -832,7 +833,7 @@ test('browser tab WebContentsView enables built-in PDF viewer plugins while keep
     plugins: true,
   });
 
-  const electronDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const electronDir = path.resolve(path.dirname(fileURLToPath(new URL(import.meta.url))), '..');
   const mainSrc = fs.readFileSync(path.join(electronDir, 'src/main.ts'), 'utf8');
   assert.doesNotMatch(mainSrc, /\bplugins\s*:\s*true\b/, 'main Edzet app window must not enable plugins');
 

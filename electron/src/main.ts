@@ -26,7 +26,7 @@ import {
   MIN_DETACHED_HEIGHT,
   MIN_DETACHED_WIDTH,
 } from './detachedPanels';
-import { installApplicationMenu } from './menu';
+import { configureNonMacWindowChromeMenu, installApplicationMenu } from './menu';
 import { NATIVE_DIALOG_BUSY_MESSAGE, createNativeDialogController } from './nativeDialogs';
 import { RecorderPermissionsController } from './recorderPermissions';
 import { RecorderTrayController } from './recorderTray';
@@ -60,10 +60,11 @@ export const WINDOWS_APP_USER_MODEL_ID = 'com.edzet.app';
 export const DEFAULT_TITLEBAR_OVERLAY_HEIGHT = 32;
 export const MIN_TITLEBAR_OVERLAY_HEIGHT = 28;
 export const MAX_TITLEBAR_OVERLAY_HEIGHT = 48;
-export const WIN32_DARK_TITLEBAR_BG = '#141716';
-export const WIN32_DARK_TITLEBAR_SYMBOL = '#e6ece9';
-export const WIN32_LIGHT_TITLEBAR_BG = '#f4f6f5';
-export const WIN32_LIGHT_TITLEBAR_SYMBOL = '#1b2420';
+export const WIN32_TITLEBAR_OVERLAY_COLOR = '#00000000';
+export const WIN32_DARK_TITLEBAR_BG = '#191b1f';
+export const WIN32_DARK_TITLEBAR_SYMBOL = '#eff1f5';
+export const WIN32_LIGHT_TITLEBAR_BG = '#f7f8fa';
+export const WIN32_LIGHT_TITLEBAR_SYMBOL = '#1b1d21';
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 export const MACOS_DEFAULT_BROWSER_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.Desktop-Settings.extension';
@@ -442,16 +443,16 @@ export function buildWindowChromeOptions(
   isDetached = false,
 ): Partial<Electron.BrowserWindowConstructorOptions> {
   if (platform === 'win32') {
-    const color = isDark ? WIN32_DARK_TITLEBAR_BG : WIN32_LIGHT_TITLEBAR_BG;
+    const bgColor = isDark ? WIN32_DARK_TITLEBAR_BG : WIN32_LIGHT_TITLEBAR_BG;
     const symbolColor = isDark ? WIN32_DARK_TITLEBAR_SYMBOL : WIN32_LIGHT_TITLEBAR_SYMBOL;
     return {
       titleBarStyle: 'hidden',
       titleBarOverlay: {
-        color,
+        color: WIN32_TITLEBAR_OVERLAY_COLOR,
         symbolColor,
         height: DEFAULT_TITLEBAR_OVERLAY_HEIGHT,
       },
-      backgroundColor: color,
+      backgroundColor: bgColor,
       autoHideMenuBar: true,
       ...(iconPath ? { icon: iconPath } : {}),
     };
@@ -498,11 +499,67 @@ export function normalizeTitleBarOverlayOptions(
 
 export type ThemeSource = 'system' | 'light' | 'dark';
 
+export interface NativeThemeLike {
+  themeSource: ThemeSource;
+  readonly shouldUseDarkColors: boolean;
+}
+
+export interface BackgroundColorWindowLike {
+  isDestroyed: () => boolean;
+  setBackgroundColor?: (backgroundColor: string) => void;
+}
+
 export function normalizeThemeSource(raw: unknown): ThemeSource {
   if (raw === 'system' || raw === 'light' || raw === 'dark') {
     return raw;
   }
   throw new Error(`Invalid theme source: ${String(raw ?? '')}`);
+}
+
+export function parsePersistedThemeSource(raw: unknown): ThemeSource | undefined {
+  if (raw === 'system' || raw === 'light' || raw === 'dark') {
+    return raw;
+  }
+  return undefined;
+}
+
+export function resolveInitialIsDark(
+  themeSource: ThemeSource | undefined,
+  systemShouldUseDarkColors: boolean,
+): boolean {
+  if (themeSource === 'dark') {
+    return true;
+  }
+  if (themeSource === 'light') {
+    return false;
+  }
+  return Boolean(systemShouldUseDarkColors);
+}
+
+export function applyInitialThemeSource(
+  themeSource: ThemeSource | undefined,
+  theme: NativeThemeLike,
+): boolean {
+  const parsed = parsePersistedThemeSource(themeSource);
+  if (parsed) {
+    theme.themeSource = parsed;
+  }
+  return resolveInitialIsDark(parsed, theme.shouldUseDarkColors);
+}
+
+export function applyWindowBackgroundColor(
+  windows: readonly (BackgroundColorWindowLike | null | undefined)[],
+  bgColor: string,
+): void {
+  for (const win of windows) {
+    if (win && !win.isDestroyed() && typeof win.setBackgroundColor === 'function') {
+      try {
+        win.setBackgroundColor(bgColor);
+      } catch {
+        // ignore window teardown errors
+      }
+    }
+  }
 }
 
 export function buildCoreSpawnEnv(
@@ -644,6 +701,7 @@ export interface PersistedWindowState {
   width: number;
   height: number;
   maximized: boolean;
+  themeSource?: ThemeSource;
 }
 
 export function resolveWindowStatePath(userDataDir: string): string {
@@ -691,10 +749,14 @@ export function validateWindowBounds(
   if (!raw || typeof raw !== 'object') {
     return fallback;
   }
+  const savedTheme = parsePersistedThemeSource(raw.themeSource);
+  const withTheme = (bounds: PersistedWindowState): PersistedWindowState =>
+    savedTheme ? { ...bounds, themeSource: savedTheme } : bounds;
+
   const rawW = Number(raw.width);
   const rawH = Number(raw.height);
   if (!Number.isFinite(rawW) || !Number.isFinite(rawH) || rawW <= 0 || rawH <= 0) {
-    return fallback;
+    return withTheme(fallback);
   }
 
   let width = Math.max(MIN_WINDOW_WIDTH, Math.round(rawW));
@@ -712,7 +774,7 @@ export function validateWindowBounds(
     } catch {
       // keep clamped width/height
     }
-    return { width, height, maximized };
+    return withTheme({ width, height, maximized });
   }
 
   const candX = Math.round(Number(raw.x));
@@ -729,7 +791,7 @@ export function validateWindowBounds(
   }
 
   if (!work) {
-    return { x: candX, y: candY, width, height, maximized };
+    return withTheme({ x: candX, y: candY, width, height, maximized });
   }
 
   const clampedW = Math.min(width, Math.max(MIN_WINDOW_WIDTH, work.width));
@@ -745,30 +807,30 @@ export function validateWindowBounds(
     candY >= work.y && candY <= work.y + Math.max(0, work.height - 40);
 
   if (overlapX >= minVisibleW && overlapY >= minVisibleH && titlebarVisible) {
-    return { x: candX, y: candY, width: clampedW, height: clampedH, maximized };
+    return withTheme({ x: candX, y: candY, width: clampedW, height: clampedH, maximized });
   }
 
   // Disconnected display or completely off-screen -> center inside workArea.
   if (overlapX <= 0 || overlapY <= 0) {
-    return {
+    return withTheme({
       x: work.x + Math.round(Math.max(0, work.width - clampedW) / 2),
       y: work.y + Math.round(Math.max(0, work.height - clampedH) / 2),
       width: clampedW,
       height: clampedH,
       maximized,
-    };
+    });
   }
 
   // Partially off-screen -> pull back inside workArea.
   const maxX = work.x + Math.max(0, work.width - clampedW);
   const maxY = work.y + Math.max(0, work.height - clampedH);
-  return {
+  return withTheme({
     x: Math.min(Math.max(candX, work.x), maxX),
     y: Math.min(Math.max(candY, work.y), maxY),
     width: clampedW,
     height: clampedH,
     maximized,
-  };
+  });
 }
 
 export function loadWindowState(
@@ -788,17 +850,72 @@ export function loadWindowState(
   }
 }
 
+export function loadPersistedThemeSource(
+  statePath: string,
+  isHeadlessTest = false,
+): ThemeSource | undefined {
+  if (isHeadlessTest || !statePath) {
+    return undefined;
+  }
+  try {
+    const rawText = fs.readFileSync(statePath, 'utf8');
+    const parsed = JSON.parse(rawText) as { themeSource?: unknown };
+    return parsePersistedThemeSource(parsed?.themeSource);
+  } catch {
+    return undefined;
+  }
+}
+
 function normalizePersistedWindowState(state: PersistedWindowState): PersistedWindowState {
+  const themeSource = parsePersistedThemeSource(state.themeSource);
   return {
     ...(Number.isFinite(state.x) ? { x: Math.round(Number(state.x)) } : {}),
     ...(Number.isFinite(state.y) ? { y: Math.round(Number(state.y)) } : {}),
     width: Math.max(MIN_WINDOW_WIDTH, Math.round(state.width)),
     height: Math.max(MIN_WINDOW_HEIGHT, Math.round(state.height)),
     maximized: Boolean(state.maximized),
+    ...(themeSource ? { themeSource } : {}),
   };
 }
 
 let windowStateTmpSeq = 0;
+
+export function savePersistedThemeSourceSync(
+  statePath: string,
+  themeSource: ThemeSource,
+  isHeadlessTest = false,
+): boolean {
+  const normalized = normalizeThemeSource(themeSource);
+  if (isHeadlessTest || !statePath) {
+    return false;
+  }
+  try {
+    let existing: Record<string, unknown> = {};
+    try {
+      const rawText = fs.readFileSync(statePath, 'utf8');
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // ignore missing/corrupt prior state
+    }
+    if (existing.themeSource === normalized) {
+      return true;
+    }
+    const payload = { ...existing, themeSource: normalized };
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++windowStateTmpSeq}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    fs.renameSync(tmpPath, statePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function saveWindowStateSync(
   statePath: string,
@@ -811,15 +928,26 @@ export function saveWindowStateSync(
   const normalized = normalizePersistedWindowState(state);
   try {
     let detachedPanels: unknown;
+    let prevThemeSource: ThemeSource | undefined;
     try {
-      const prev = JSON.parse(fs.readFileSync(statePath, 'utf8')) as { detachedPanels?: unknown };
-      if (prev && typeof prev === 'object' && prev.detachedPanels && typeof prev.detachedPanels === 'object') {
-        detachedPanels = prev.detachedPanels;
+      const prev = JSON.parse(fs.readFileSync(statePath, 'utf8')) as {
+        detachedPanels?: unknown;
+        themeSource?: unknown;
+      };
+      if (prev && typeof prev === 'object') {
+        if (prev.detachedPanels && typeof prev.detachedPanels === 'object') {
+          detachedPanels = prev.detachedPanels;
+        }
+        prevThemeSource = parsePersistedThemeSource(prev.themeSource);
       }
     } catch {
       // ignore missing/corrupt prior state
     }
-    const payload = detachedPanels ? { ...normalized, detachedPanels } : normalized;
+    const payload = {
+      ...normalized,
+      ...(!normalized.themeSource && prevThemeSource ? { themeSource: prevThemeSource } : {}),
+      ...(detachedPanels ? { detachedPanels } : {}),
+    };
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++windowStateTmpSeq}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', {
@@ -846,16 +974,27 @@ export async function saveWindowStateAsync(
   let tmpPath = '';
   try {
     let detachedPanels: unknown;
+    let prevThemeSource: ThemeSource | undefined;
     try {
       const rawText = await fs.promises.readFile(statePath, 'utf8');
-      const prev = JSON.parse(rawText) as { detachedPanels?: unknown };
-      if (prev && typeof prev === 'object' && prev.detachedPanels && typeof prev.detachedPanels === 'object') {
-        detachedPanels = prev.detachedPanels;
+      const prev = JSON.parse(rawText) as {
+        detachedPanels?: unknown;
+        themeSource?: unknown;
+      };
+      if (prev && typeof prev === 'object') {
+        if (prev.detachedPanels && typeof prev.detachedPanels === 'object') {
+          detachedPanels = prev.detachedPanels;
+        }
+        prevThemeSource = parsePersistedThemeSource(prev.themeSource);
       }
     } catch {
       // ignore missing/corrupt prior state
     }
-    const payload = detachedPanels ? { ...normalized, detachedPanels } : normalized;
+    const payload = {
+      ...normalized,
+      ...(!normalized.themeSource && prevThemeSource ? { themeSource: prevThemeSource } : {}),
+      ...(detachedPanels ? { detachedPanels } : {}),
+    };
     await fs.promises.mkdir(path.dirname(statePath), { recursive: true });
     tmpPath = `${statePath}.${process.pid}.${Date.now()}.${++windowStateTmpSeq}.tmp`;
     await fs.promises.writeFile(tmpPath, JSON.stringify(payload, null, 2) + '\n', {
@@ -1217,6 +1356,7 @@ export function createQuitFinalizer(deps: QuitFinalizerDeps): QuitFinalizer {
 
 let mainWindow: BrowserWindow | null = null;
 let flushMainWindowState: (() => void) | null = null;
+let currentThemeSource: ThemeSource | undefined;
 let mainAllowedOrigin = '';
 let mainCoreUrl = '';
 let mainCoreCapability = '';
@@ -1602,7 +1742,18 @@ function registerPreloadIpc(
   ipcMain.handle('edzet:window-set-theme-source', (event, rawTheme: unknown) => {
     assertAuthorizedWindowSender(event);
     const theme = normalizeThemeSource(rawTheme);
+    currentThemeSource = theme;
     nativeTheme.themeSource = theme;
+    const windowStatePath = resolveWindowStatePath(app.getPath('userData'));
+    savePersistedThemeSourceSync(windowStatePath, theme, IS_HEADLESS_TEST);
+    if (process.platform === 'win32') {
+      const isDark = resolveInitialIsDark(theme, nativeTheme.shouldUseDarkColors);
+      const bgColor = isDark ? WIN32_DARK_TITLEBAR_BG : WIN32_LIGHT_TITLEBAR_BG;
+      applyWindowBackgroundColor(
+        [mainWindow, ...(detachedPanels ? detachedPanels.getAllWindows() : [])],
+        bgColor,
+      );
+    }
   });
 
   ipcMain.handle('edzet:open-detached-panel', (event, panelId: unknown, title?: unknown) => {
@@ -2086,10 +2237,12 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   const allowedOrigin = new URL(handshake.url).origin;
   const windowStatePath = resolveWindowStatePath(app.getPath('userData'));
   const initialState = loadWindowState(windowStatePath, screen, IS_HEADLESS_TEST);
+  currentThemeSource = initialState.themeSource;
+  const initialIsDark = applyInitialThemeSource(initialState.themeSource, nativeTheme);
   const iconPath = resolveWindowIconPath();
   const chromeOptions = buildWindowChromeOptions(
     process.platform,
-    nativeTheme.shouldUseDarkColors,
+    initialIsDark,
     iconPath,
     false,
   );
@@ -2113,9 +2266,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
     },
   });
 
-  if (process.platform !== 'darwin' && typeof win.setMenuBarVisibility === 'function') {
-    win.setMenuBarVisibility(false);
-  }
+  configureNonMacWindowChromeMenu(win);
 
   if (!IS_HEADLESS_TEST && initialState.maximized) {
     win.maximize();
@@ -2146,6 +2297,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       width: Math.max(MIN_WINDOW_WIDTH, Math.round(lastNormalBounds.width)),
       height: Math.max(MIN_WINDOW_HEIGHT, Math.round(lastNormalBounds.height)),
       maximized: !win.isDestroyed() && win.isMaximized(),
+      ...(currentThemeSource ? { themeSource: currentThemeSource } : {}),
     };
   };
 
@@ -2276,9 +2428,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
 
   // Lock down any child audience window so it cannot navigate off-origin or spawn popups.
   win.webContents.on('did-create-window', (childWin) => {
-    if (process.platform !== 'darwin' && typeof childWin.setMenuBarVisibility === 'function') {
-      childWin.setMenuBarVisibility(false);
-    }
+    configureNonMacWindowChromeMenu(childWin);
     childWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     childWin.webContents.on('will-navigate', (event, targetUrl) => {
       if (!isEdzetOrigin(targetUrl, allowedOrigin)) {
@@ -2375,9 +2525,10 @@ function createDetachedPanelWindow(spec: {
 }): BrowserWindow {
   const allowedOrigin = mainAllowedOrigin;
   const iconPath = resolveWindowIconPath();
+  const initialIsDark = resolveInitialIsDark(currentThemeSource, nativeTheme.shouldUseDarkColors);
   const chromeOptions = buildWindowChromeOptions(
     process.platform,
-    nativeTheme.shouldUseDarkColors,
+    initialIsDark,
     iconPath,
     true,
   );
@@ -2400,9 +2551,7 @@ function createDetachedPanelWindow(spec: {
     },
   });
 
-  if (process.platform !== 'darwin' && typeof win.setMenuBarVisibility === 'function') {
-    win.setMenuBarVisibility(false);
-  }
+  configureNonMacWindowChromeMenu(win);
 
   win.webContents.on('will-navigate', (event, targetUrl) => {
     const decision = evaluateMainWindowNavigation(targetUrl, allowedOrigin);
@@ -2486,6 +2635,17 @@ async function bootstrap(coreBoot: {
     isDev: !app.isPackaged || process.env.EDZET_DEV === '1',
     getMainWindow: () => mainWindow,
   });
+
+  if (process.platform === 'win32') {
+    nativeTheme.on('updated', () => {
+      const isDark = resolveInitialIsDark(currentThemeSource, nativeTheme.shouldUseDarkColors);
+      const bgColor = isDark ? WIN32_DARK_TITLEBAR_BG : WIN32_LIGHT_TITLEBAR_BG;
+      applyWindowBackgroundColor(
+        [mainWindow, ...(detachedPanels ? detachedPanels.getAllWindows() : [])],
+        bgColor,
+      );
+    });
+  }
 
   const { child, handshake } = coreBoot;
   coreProcess = child;

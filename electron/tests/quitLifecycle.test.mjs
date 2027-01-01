@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const WebSocket = require('ws');
@@ -18,7 +19,7 @@ const {
   shouldQuitOnWindowAllClosed,
 } = require('../dist/main.js');
 
-const ELECTRON_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ELECTRON_DIR = path.resolve(path.dirname(fileURLToPath(new URL(import.meta.url))), '..');
 const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
 
 test('shouldQuitOnWindowAllClosed returns true on macOS (darwin) and all other platforms', () => {

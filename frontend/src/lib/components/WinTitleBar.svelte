@@ -1,22 +1,11 @@
 <script lang="ts">
   import mark from '../../../../build/icons/edzet.svg?inline'
-  import { syncWinChrome } from '../core/winChrome'
-  import { settings } from '../stores/settings.svelte'
+  import { watchWinChrome } from '../core/winChrome'
 
   let { title }: { title?: string } = $props()
   let bar: HTMLElement
-  const theme = $derived(settings.appearance.theme)
 
-  $effect(() => {
-    if (!settings.loaded) return
-    const source = theme
-    const sync = () => syncWinChrome(getComputedStyle(bar))
-    sync()
-    if (source !== 'system') return
-    const scheme = matchMedia('(prefers-color-scheme: dark)')
-    scheme.addEventListener('change', sync)
-    return () => scheme.removeEventListener('change', sync)
-  })
+  $effect(() => watchWinChrome(bar))
 </script>
 
 <header class="win-titlebar" bind:this={bar}>
@@ -37,6 +26,7 @@
     background: var(--chrome);
     color: var(--ink);
     border-block-end: 1px solid var(--line);
+    -webkit-app-region: drag;
     user-select: none;
   }
   .caption {
