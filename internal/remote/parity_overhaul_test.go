@@ -54,7 +54,8 @@ func TestCloudflaredMetricsReadyProbe(t *testing.T) {
 }
 
 func TestNamedTunnelWedgeAutoRestartAndManualRestart(t *testing.T) {
-	t.Parallel()
+	// Mutates package-global tunnelHealthInterval and namedTunnelBackoffs;
+	// must not run in parallel with other tests that use them.
 	origInterval := tunnelHealthInterval
 	origBackoffs := namedTunnelBackoffs
 	tunnelHealthInterval = 30 * time.Millisecond

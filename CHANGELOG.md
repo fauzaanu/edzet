@@ -2,6 +2,7 @@
 
 ## 0.7.4
 
+- **Windows In-App Self-Updater Fix (`#178`):** detached the working directory of both `edzet-core.exe` (`cwd: os.tmpdir()`) and the Windows relaunch/swap PowerShell helper (`command.Dir = os.TempDir()` + `Set-Location -LiteralPath $env:TEMP`) from the install folder so the swap helper no longer self-locks `%LOCALAPPDATA%\Programs\Edzet`, added swap error logging to `%TEMP%\edzet-update-error.log`, and synced `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Edzet\DisplayVersion` after successful swaps.
 - **Windows 11 Integrated Titlebar & Boot Theme Polish:** upgraded the Windows 11 integrated `32px` transparent titlebar overlay with synchronized Light/Dark/plugin themes, persisted the boot theme to eliminate dark-to-light startup flash, and removed the non-macOS native menu bar while preserving keyboard shortcuts (`Ctrl+Shift+I`, zoom, `F11`, and dev reload).
 - **Native Windows PowerShell Local Build & Stager:** added a native Windows PowerShell local build and test script (`build/windows/build.ps1`) backed by a shared Electron app stager (`build/windows/stage-app.mjs`) with `ELECTRON_RUN_AS_NODE` isolation for `-Run` sessions.
 - **Cross-Platform Electron Test Suite:** fixed Windows path handling and shell-less test execution across the Electron test suite.

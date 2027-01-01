@@ -42,6 +42,6 @@ func relaunch(path string, bundle bool) error {
 	return command.Process.Release()
 }
 
-func relaunchApp(_, launchPath, _ string, bundle bool) error {
+func relaunchApp(_, launchPath, _, _ string, bundle bool) error {
 	return relaunch(launchPath, bundle)
 }

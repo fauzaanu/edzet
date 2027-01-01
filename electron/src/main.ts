@@ -1615,6 +1615,7 @@ function spawnEdzetCore(
   const env = buildCoreSpawnEnv(process.env, resolveEdzetDataDir());
 
   const child = spawn(binPath, args, {
+    cwd: os.tmpdir(),
     stdio: ['ignore', 'pipe', 'inherit'],
     env,
     windowsHide: true,

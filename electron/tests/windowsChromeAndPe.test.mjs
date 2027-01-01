@@ -789,4 +789,12 @@ test('configureNonMacWindowChromeMenu removes window menu and handles Windows/Li
     applyThemeIdx > 0 && createMainWinIdx > applyThemeIdx,
     'persisted themeSource must be applied before constructing mainWindow',
   );
+
+  // Regression test for issue #178: edzet-core.exe must spawn with cwd outside $INSTDIR
+  // so Windows never holds an open directory handle during in-app self-updates.
+  const spawnStart = mainSrc.indexOf('function spawnEdzetCore(');
+  assert.ok(spawnStart > 0, 'spawnEdzetCore must exist in electron/src/main.ts');
+  const spawnSlice = mainSrc.slice(spawnStart, spawnStart + 1200);
+  assert.match(spawnSlice, /cwd:\s*os\.tmpdir\(\)/, 'spawnEdzetCore must set cwd: os.tmpdir()');
+  assert.match(spawnSlice, /windowsHide:\s*true/, 'spawnEdzetCore must keep windowsHide: true');
 });

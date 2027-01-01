@@ -104,24 +104,25 @@ type Updater struct {
 	target      func() (target, error)
 	signature   func(context.Context, string) error
 	binary      func(string) error
-	relaunch    func(appDir, launchPath, stagedDir string, bundle bool) error
+	relaunch    func(appDir, launchPath, stagedDir, targetVersion string, bundle bool) error
 	progress    func(Progress)
 	swap        swapper
 	limits      limits
 	maxDownload int64
 	idleTimeout time.Duration
 
-	mu           sync.Mutex
-	state        State
-	failure      string
-	last         *CheckResult
-	found        release
-	step         Progress
-	cancel       context.CancelFunc
-	closed       bool
-	wait         sync.WaitGroup
-	restarts     bool
-	pendingStage string
+	mu             sync.Mutex
+	state          State
+	failure        string
+	last           *CheckResult
+	found          release
+	step           Progress
+	cancel         context.CancelFunc
+	closed         bool
+	wait           sync.WaitGroup
+	restarts       bool
+	pendingStage   string
+	pendingVersion string
 }
 
 func New(options Options) *Updater {
@@ -165,7 +166,7 @@ func New(options Options) *Updater {
 		u.binary = func(file string) error { return binaryFor(file, u.goos, u.goarch) }
 	}
 	if options.Relaunch != nil {
-		u.relaunch = func(_, launchPath, _ string, bundle bool) error {
+		u.relaunch = func(_, launchPath, _, _ string, bundle bool) error {
 			return options.Relaunch(launchPath, bundle)
 		}
 	} else {
@@ -455,6 +456,7 @@ func (u *Updater) install(ctx context.Context, installed target, asset releaseAs
 			}
 			u.mu.Lock()
 			u.pendingStage = deferred
+			u.pendingVersion = wanted
 			u.mu.Unlock()
 			return nil
 		}
@@ -577,7 +579,11 @@ func (u *Updater) Restart() error {
 	if err != nil {
 		return err
 	}
-	if err := u.relaunch(found.path, found.launch, u.pendingStage, found.bundle); err != nil {
+	targetVersion := u.pendingVersion
+	if targetVersion == "" && u.last != nil {
+		targetVersion = u.last.LatestVersion
+	}
+	if err := u.relaunch(found.path, found.launch, u.pendingStage, targetVersion, found.bundle); err != nil {
 		return fmt.Errorf("could not restart Edzet; quit and reopen it: %w", err)
 	}
 	u.restarts = true

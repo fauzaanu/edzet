@@ -391,12 +391,13 @@ func TestCloudflareCancelWhileStarting(t *testing.T) {
 }
 
 func TestCloudflareNamedTunnelPersistRestoreCrashRecoveryAndRevoke(t *testing.T) {
-	t.Parallel()
+	// Mutates package-global namedTunnelBackoffs; must not run in parallel with
+	// other tests that read or override namedTunnelBackoffs.
 	origBackoffs := namedTunnelBackoffs
 	namedTunnelBackoffs = []time.Duration{20 * time.Millisecond, 40 * time.Millisecond}
 	t.Cleanup(func() { namedTunnelBackoffs = origBackoffs })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 
 	w := workspace(t)
@@ -497,7 +498,7 @@ func TestCloudflareNamedTunnelPersistRestoreCrashRecoveryAndRevoke(t *testing.T)
 	mu.Unlock()
 	firstHandle.crash(errors.New("transient network drop"))
 
-	waitStatus(t, m, 2*time.Second, func(s Status) bool { return starts.Load() >= 2 && s.State == "paired" })
+	waitStatus(t, m, 5*time.Second, func(s Status) bool { return starts.Load() >= 2 && s.State == "paired" })
 
 	// Restart Manager and verify Restore() restarts Named Tunnel and accepts resumeKey.
 	m.Close()

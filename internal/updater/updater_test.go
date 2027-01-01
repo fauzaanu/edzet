@@ -1154,3 +1154,40 @@ func TestInstallElectronWindowsBundle(t *testing.T) {
 		}
 	})
 }
+
+// Regression test for issue #178: Windows self-updater must detach working
+// directory from $INSTDIR before waiting/moving, log swap failures under TEMP,
+// and keep Uninstall DisplayVersion in sync after a successful swap.
+func TestWindowsRelaunchScriptSafetyAndCWDDetachment(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("relaunch_windows.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+
+	if count := strings.Count(src, "command.Dir = os.TempDir()"); count < 2 {
+		t.Fatalf("expected command.Dir = os.TempDir() in both relaunch helpers, found %d", count)
+	}
+
+	setLocIdx := strings.Index(src, "Set-Location -LiteralPath $env:TEMP")
+	waitIdx := strings.Index(src, "Wait-Process -Id $waitPid")
+	moveIdx := strings.Index(src, "Move-Item -LiteralPath $appDir -Destination $backup")
+	if setLocIdx < 0 || waitIdx < 0 || moveIdx < 0 {
+		t.Fatalf("missing expected swap script steps: setLoc=%d wait=%d move=%d", setLocIdx, waitIdx, moveIdx)
+	}
+	if setLocIdx > waitIdx || setLocIdx > moveIdx {
+		t.Fatalf("Set-Location -LiteralPath $env:TEMP must run before Wait-Process and Move-Item (setLoc=%d wait=%d move=%d)", setLocIdx, waitIdx, moveIdx)
+	}
+
+	for _, want := range []string{
+		"edzet-update-error.log",
+		`HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Edzet`,
+		"DisplayVersion",
+		"EDZET_TARGET_VERSION",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("relaunch_windows.go missing %q", want)
+		}
+	}
+}
