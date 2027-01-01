@@ -370,7 +370,14 @@ test('build/windows/build.ps1 is PS 5.1+ compatible ASCII and implements all req
 });
 
 test('build/windows/package.sh passes sh -n and shares build/windows/stage-app.mjs', () => {
-  execFileSync('sh', ['-n', PACKAGE_SH], { stdio: 'pipe' });
+  try {
+    execFileSync('sh', ['-n', PACKAGE_SH], { stdio: 'pipe' });
+  } catch (err) {
+    // Plain Windows PowerShell environments may not have POSIX sh on PATH.
+    if (!(process.platform === 'win32' && err && err.code === 'ENOENT')) {
+      throw err;
+    }
+  }
   const shSrc = fs.readFileSync(PACKAGE_SH, 'utf8');
   assert.match(shSrc, /node build\/windows\/stage-app\.mjs --electron-dir electron --out "\$1"/);
   assert.match(shSrc, /node build\/windows\/stage-app\.mjs --print-electron-version --electron-dir electron/);

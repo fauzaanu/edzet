@@ -541,6 +541,10 @@ function Start-IsolatedEdzet {
     $psi.FileName = $ExePath
     $psi.WorkingDirectory = $WorkingDir
     $psi.UseShellExecute = $false
+    # Strip ELECTRON_RUN_AS_NODE so launching from Electron-hosted shells (T3 Code, VS Code) starts GUI mode.
+    if ($psi.EnvironmentVariables.ContainsKey('ELECTRON_RUN_AS_NODE')) {
+        $psi.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
+    }
     $psi.EnvironmentVariables['EDZET_DATA_DIR'] = $dataDir
     $psi.EnvironmentVariables['EDZET_USER_DATA'] = $userDataDir
     $psi.EnvironmentVariables['EDZET_VAULT_DIR'] = $vaultDir
