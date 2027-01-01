@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3
+
+- **Infinite Canvas Stabilization:** added an Export Toast with Open & Show in Finder/File Explorer, fixed moved/stacked/detached Export panel routing, added native Copy as PNG & Copy as SVG and Canvas object Copy/Cut/Paste (`Cmd/Ctrl+C/X/V`), added huge-board export clamping with adaptive dot-grid stride, added vector SVG export (`ExportCanvasSVGFile`) and direct `FlushCanvas` retry, enforced fail-closed corrupt-scene recovery and docked Canvas flush on close/move, extracted the gesture state machine, consolidated text edits into single undo transactions, added proportional group resize, strict lock enforcement, 0px center-aligned card rotation, mixed-layer z-order, 60fps drag virtualization, semantic `'auto'` dark/light ink, smooth pressure-weighted strokes, `Intl.Segmenter` Thaana grapheme-safe wrapping, `"sheet"`/`"chart"` card-kind normalization, and universal pointer-capture resilience for Pen & drawing tools.
+- **Browser Downloads to Folder Assets:** routed all browser downloads into the tab's project or active folder's `.edzet-assets/` directory, enabled safe `blob:` and `data:` downloads (such as bank and SPA CSV exports), added Windows `EBUSY`/`EPERM`/`EXDEV` retry fallback and fast-download race protection, added download confirmation and error toasts with Open/Reveal and immediate Assets tab refresh, and surfaced triggered and recent downloads automatically in `edzet_browser_act`, `edzet_browser_evaluate`, and `edzet_browser_status`.
+- **Workspace & Project Governance:** changed the default documents folder to `~/Documents/edzet-documents` (removing legacy folder auto-detection) and added `CLA.md` and `TRADEMARK.md`.
+- There is no schema change.
+
 ## 0.7.2
 
 - **Native Grok Build CLI Harness & Provider Readiness (`#175`):** added native Grok Build CLI harness support with non-interactive auth readiness checks, updated `ModelPicker` to show only available AI providers, and added agent guidance for proactive parallel sub-agent delegation.
