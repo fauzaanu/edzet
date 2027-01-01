@@ -338,3 +338,47 @@ test('title-resolved charts in the same workbook do not share a card preview', a
     assert.equal(cache.size, 0)
   }
 })
+
+test('pointer transitions ignore other owners, retain final samples and cancel explicitly', async () => {
+  const { pointerTransition, pointerSamples } = await import('../src/lib/canvas/gestureMachine.ts')
+  const input = { type: 'pointermove', pointerId: 7, buttons: 1 }
+  assert.equal(pointerTransition(null, input), 'ignore')
+  for (const kind of ['pan', 'marquee', 'move', 'resize', 'pen', 'eraser', 'shape', 'frame', 'connector']) {
+    const state = { kind, pointerId: 7, buttonMask: 1 }
+    assert.equal(pointerTransition(state, input), 'update')
+    assert.equal(pointerTransition(state, { ...input, pointerId: 8 }), 'ignore')
+    assert.equal(pointerTransition(state, { ...input, buttons: 0 }), 'finish')
+    assert.equal(pointerTransition(state, { ...input, type: 'pointerdown' }), 'finish')
+    assert.equal(pointerTransition(state, { ...input, type: 'pointercancel' }), 'cancel')
+    assert.equal(pointerTransition(state, { ...input, type: 'pointerup' }), 'release')
+    assert.equal(pointerTransition(state, 'blur'), kind === 'pen' ? 'finish' : 'cancel')
+  }
+  const pen = { kind: 'pen' }
+  assert.deepEqual(pointerSamples(pen, input), [input])
+  const samples = [{ pressure: 0.2 }, { pressure: 0.8 }]
+  assert.equal(pointerSamples(pen, { getCoalescedEvents: () => samples }), samples)
+  const empty = { getCoalescedEvents: () => [] }
+  assert.deepEqual(pointerSamples(pen, empty), [empty])
+  assert.equal(pointerTransition({ kind: 'pan', pointerId: 7, buttonMask: 4 }, { ...input, buttons: 4 }), 'update')
+})
+
+test('shift removal clears the deselected focus and preserves the prior selection snapshot', async () => {
+  const { selectHit } = await import('../src/lib/canvas/gestureMachine.ts')
+  const prior = { ids: new Set(['a', 'b']), focus: 'b' }
+  assert.deepEqual(selectHit(prior, 'b', true), { ids: new Set(['a']), focus: null })
+  assert.deepEqual([...prior.ids], ['a', 'b'])
+})
+
+test('frame locks propagate to descendants and Auto-flow pins the whole group around locked children', async () => {
+  const { resolveCanvasLocks, computeAutoFlowLayout } = await import('../src/lib/canvas/autoflow.ts')
+  const frame = { type: 'frame', id: 'f', x: 400, y: 80, width: 540, height: 330 }
+  const child = { type: 'note', id: 'n', frameId: 'f', x: 500, y: 180, width: 200, height: 140 }
+  const free = [1, 2, 3].map(i => ({ ...child, id: 'free-' + i, frameId: undefined, x: i * 1200 }))
+  assert.ok(resolveCanvasLocks([{ ...frame, locked: true }, child]).has(child.id))
+  for (const pair of [[{ ...frame, locked: true }, child], [frame, { ...child, locked: true }]]) {
+    const result = computeAutoFlowLayout([...pair, ...free], { viewportWidth: 1000, viewportHeight: 650 })
+    assert.equal(result.changed, true)
+    assert.deepEqual(result.objects.slice(0, 2), pair)
+    assert.ok(result.movedIds.every(id => id.startsWith('free-')))
+  }
+})

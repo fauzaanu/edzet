@@ -95,6 +95,7 @@ function dimensionsFor(item: SendToCanvasItem): { width: number; height: number 
 
 class SendToCanvasStore {
   openModal = $state(false)
+  sessionId = $state(0)
   pendingItems = $state.raw<SendToCanvasItem[]>([])
   pendingFrameTitle = $state('')
   toast = $state.raw<SendToCanvasToast | null>(null)
@@ -102,12 +103,14 @@ class SendToCanvasStore {
 
   open(items: SendToCanvasItem[], options?: { frameTitle?: string }) {
     if (!items.length) return
+    this.sessionId++
     this.pendingItems = items
     this.pendingFrameTitle = options?.frameTitle ?? ''
     this.openModal = true
   }
 
   close() {
+    this.sessionId++
     this.openModal = false
     this.pendingItems = []
     this.pendingFrameTitle = ''
@@ -127,8 +130,10 @@ class SendToCanvasStore {
     return sorted[0]?.id ?? ''
   }
 
-  async sendToExisting(canvasId: string): Promise<SendToCanvasToast> {
+  async sendToExisting(canvasId: string): Promise<SendToCanvasToast | undefined> {
+    const session = this.sessionId
     const doc = await getCanvas(canvasId)
+    if (session !== this.sessionId) return
     const items = this.pendingItems
     const frameTitle = this.pendingFrameTitle.trim()
     const bounds = computeSceneBounds(doc.scene.objects)
@@ -199,6 +204,7 @@ class SendToCanvasStore {
     })
 
     await applyCanvasOps(doc.id, doc.version, generateObjectId('op'), ops)
+    if (session !== this.sessionId) return
     const toast: SendToCanvasToast = {
       canvasId: doc.id,
       canvasTitle: doc.title || 'Canvas',
@@ -210,11 +216,14 @@ class SendToCanvasStore {
     return toast
   }
 
-  async createAndSend(title: string): Promise<SendToCanvasToast> {
+  async createAndSend(title: string): Promise<SendToCanvasToast | undefined> {
+    const session = this.sessionId
     const projectId = studio.projectId
     if (!projectId) throw new Error('Open a project before creating a canvas.')
     const created = await createCanvas(projectId, null, title.trim() || 'Untitled canvas')
+    if (session !== this.sessionId) return
     await studio.refreshFolder?.()
+    if (session !== this.sessionId) return
     return this.sendToExisting(created.id)
   }
 

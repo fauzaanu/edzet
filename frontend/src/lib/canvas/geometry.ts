@@ -435,7 +435,7 @@ export function attachConnectorEnd(
     for (let j = 0; j < anchors.length; j++) {
       const a = anchors[j]
       const dSq = distanceSq(worldPt, a)
-      if (dSq <= bestDistSq) {
+      if (dSq < bestDistSq || (!best && dSq === bestDistSq)) {
         bestDistSq = dSq
         best = {
           x: a.x,
@@ -1490,6 +1490,18 @@ export function resizeObject<T extends CanvasObject>(
   minWidth = MIN_OBJ_W,
   minHeight = MIN_OBJ_H,
 ): T {
+  return withResizedBounds(obj, resizeBounds(obj, handle, dx, dy, keepAspect, minWidth, minHeight))
+}
+
+function resizeBounds(
+  obj: Rect & { rotation?: number },
+  handle: HandleKind,
+  dx: number,
+  dy: number,
+  keepAspect: boolean,
+  minWidth: number,
+  minHeight: number,
+): Rect {
   // For rotated objects, project world delta into the object's local axes so
   // resize handles track the pointer in rotated space and keep the opposite anchor fixed.
   const rotDeg = obj.rotation ?? 0
@@ -1582,6 +1594,45 @@ export function resizeObject<T extends CanvasObject>(
   width = clampDim(width)
   height = clampDim(height)
 
+  return { x, y, width, height }
+}
+
+/** Resize one bounding box, constraining its scale so no member hits a minimum independently. */
+export function resizeGroup(
+  objects: readonly CanvasObject[],
+  targets: ReadonlySet<string>,
+  bounds: Rect,
+  handle: HandleKind,
+  dx: number,
+  dy: number,
+  keepAspect: boolean,
+  minSize: (obj: CanvasObject) => { width: number; height: number },
+): CanvasObject[] {
+  let minScaleX = 0
+  let minScaleY = 0
+  for (const obj of objects) {
+    if (!targets.has(obj.id) || obj.locked) continue
+    const min = minSize(obj)
+    if (obj.width) minScaleX = Math.max(minScaleX, Math.min(1, min.width / obj.width))
+    if (obj.height) minScaleY = Math.max(minScaleY, Math.min(1, min.height / obj.height))
+    if (obj.type === 'card' && obj.target?.lockAspectRatio) keepAspect = true
+  }
+  const box = resizeBounds(bounds, handle, dx, dy,
+    keepAspect, bounds.width * minScaleX, bounds.height * minScaleY)
+  const sx = bounds.width ? box.width / bounds.width : 1
+  const sy = bounds.height ? box.height / bounds.height : 1
+  return objects.map(obj => {
+    if (!targets.has(obj.id) || obj.locked) return obj
+    return withResizedBounds(obj, {
+      x: clampCoord(box.x + (obj.x - bounds.x) * sx),
+      y: clampCoord(box.y + (obj.y - bounds.y) * sy),
+      width: clampDim(obj.width * sx),
+      height: clampDim(obj.height * sy),
+    })
+  })
+}
+
+function withResizedBounds<T extends CanvasObject>(obj: T, { x, y, width, height }: Rect): T {
   if (obj.type === 'stroke') {
     const sx = obj.width > 1e-6 ? width / obj.width : 1
     const sy = obj.height > 1e-6 ? height / obj.height : 1

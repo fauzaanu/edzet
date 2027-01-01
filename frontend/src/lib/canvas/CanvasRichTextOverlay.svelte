@@ -29,6 +29,7 @@
     dropTargetId?: string | null
     activeTool: ToolKind
     readOnly?: boolean
+    locks?: ReadonlySet<string>
     mediaVersion?: number
     onobjectpointerdown: (event: PointerEvent, obj: RichObject) => void
     onobjectdblclick: (event: MouseEvent, obj: RichObject) => void
@@ -51,6 +52,7 @@
     dropTargetId = null,
     activeTool,
     readOnly = false,
+    locks,
     mediaVersion = 0,
     onobjectpointerdown,
     onobjectdblclick,
@@ -267,7 +269,7 @@
       return
     }
     event.stopPropagation()
-    if (readOnly || obj.locked) {
+    if (readOnly || obj.locked || locks?.has(obj.id)) {
       target.checked = !target.checked
       return
     }
@@ -290,6 +292,7 @@
     {@const isNote = obj.type === 'note'}
     {@const isEditing = editingId === obj.id}
     {@const selected = selectedIds.has(obj.id)}
+    {@const locked = Boolean(obj.locked || locks?.has(obj.id))}
     {@const focused = focusedId === obj.id && !selected}
     {@const dragging = Boolean(draggingIds?.has(obj.id))}
     {@const isDropTarget = dropTargetId === obj.id}
@@ -309,8 +312,8 @@
       class:editing={isEditing}
       class:dragging
       class:drop-target={isDropTarget}
-      class:locked={Boolean(obj.locked)}
-      class:read-only={readOnly || Boolean(obj.locked)}
+      class:locked
+      class:read-only={readOnly || locked}
       class:dark-theme={dark}
       data-object-id={obj.id}
       data-object-type={obj.type}

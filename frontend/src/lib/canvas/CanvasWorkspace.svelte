@@ -46,6 +46,7 @@
   import { Clipboard } from '../core/runtime'
   import { copyCanvasObjects, pasteCanvasObjects, readCanvasObjects } from './clipboard'
   import { captureCanvasSnapshot } from './exportSnapshot'
+  import { onWorkspaceChanged } from '../api/workspace'
   import { writing } from '../api/writing'
   import { errorCode, errorMessage } from '../api/errors'
   import { focusUnlessInChat } from '../ai/chatFocus'
@@ -76,6 +77,7 @@
   import { canvasRail } from './canvasRail.svelte'
   import {
     computeAutoFlowLayout,
+    resolveCanvasLocks,
     computeBatchPlacement,
     type AutoFlowMode,
   } from './autoflow'
@@ -105,13 +107,15 @@
     recomputeAttachedConnectors,
     rectsIntersect,
     resizeCardWithImageRatio,
+    resizeGroup,
     resizeObject,
     screenToWorld,
     strokeIntersectsSegment,
     worldToScreen,
     zoomCameraAt,
   } from './geometry'
-  import { CanvasHistory } from './history'
+  import { pointerSamples, pointerTransition, selectHit, type GestureState, type Selection } from './gestureMachine'
+  import { CanvasHistory, type HistoryMark } from './history'
   import {
     renderCanvas,
     type ActiveConnectorPreview,
@@ -220,6 +224,13 @@
   let dirty = $state(false)
   let saving = $state(false)
   let saveError = $state('')
+  let flushError = $state('')
+  let flushFailureSeq = 0
+
+  // A failure event can overtake the response to the RPC that caused it.
+  function applyFlushStatus(message: string | undefined, requestedAt: number) {
+    if (requestedAt === flushFailureSeq) flushError = message ?? ''
+  }
   let conflict = $state(false)
   let editSeq = 0
 
@@ -260,7 +271,7 @@
   // Inline text editing state
   let editingId = $state<string | null>(null)
   let editText = $state('')
-  let editIsNew = $state(false)
+  let creation: { mark: HistoryMark; prior: Selection } | null = null
   let multilineEditor = $state<HTMLTextAreaElement>()
   let singlelineEditor = $state<HTMLInputElement>()
   const editInputEl = $derived(multilineEditor ?? singlelineEditor)
@@ -342,23 +353,15 @@
   let snappedAnchor: SnappedAnchorOverlay | null = null
   let eraserTrail: Point[] | null = null
 
-  type GestureState =
-    | { kind: 'pan'; buttonMask: number; startScreen: Point; startCamera: CameraState; pointerId: number }
-    | { kind: 'marquee'; startWorld: Point; additive: boolean; baseSelection: Set<string>; pointerId: number }
-    | { kind: 'move'; startWorld: Point; beforeScene: CanvasScene; movingIds: Set<string>; moved: boolean; pointerId: number }
-    | { kind: 'resize'; handle: HandleKind; startWorld: Point; beforeScene: CanvasScene; targetIds: string[]; originals: Map<string, CanvasObject>; pointerId: number }
-    | { kind: 'pen'; points: [number, number, number][]; pointerId: number }
-    | { kind: 'eraser'; beforeScene: CanvasScene; lastWorld: Point; erasedAny: boolean; pointerId: number }
-    | { kind: 'shape'; startWorld: Point; beforeScene: CanvasScene; objectId: string; pointerId: number }
-    | { kind: 'frame'; startWorld: Point; beforeScene: CanvasScene; objectId: string; pointerId: number }
-    | { kind: 'connector'; fromEnd: ConnectorEnd; startWorld: Point; pointerId: number }
-
   let gesture: GestureState | null = null
+  let captureOwner: Element | null = null
   let gestureActive = $state(false)
   let rafId = 0
 
   function beginGesture(next: GestureState, target: Element | null = stageEl) {
+    cancelCameraAnimation()
     gesture = next
+    captureOwner = target
     gestureActive = true
     try {
       target?.setPointerCapture(next.pointerId)
@@ -388,6 +391,12 @@
     void sceneRevision
     return buildObjectMap(scene.objects)
   })
+
+  const locks = $derived(resolveCanvasLocks(scene.objects))
+
+  function canMutate(id: string) {
+    return !effectiveReadOnly && objectMap.has(id) && !locks.has(id)
+  }
 
   const frames = $derived.by(() => {
     void sceneRevision
@@ -475,7 +484,7 @@
     let count = 0
     for (let i = 0; i < scene.objects.length; i++) {
       const o = scene.objects[i]
-      if (o.type !== 'connector' && !o.locked) count++
+      if (o.type !== 'connector' && !locks.has(o.id)) count++
     }
     return count
   })
@@ -487,7 +496,7 @@
     let count = 0
     for (let i = 0; i < selectedObjects.length; i++) {
       const o = selectedObjects[i]
-      if (o.type !== 'connector' && !o.locked) count++
+      if (o.type !== 'connector' && !locks.has(o.id)) count++
       if (count >= 2) return true
     }
     return false
@@ -563,7 +572,7 @@
   const resizableSelectionBounds = $derived.by((): Rect | null => {
     void sceneRevision
     if (effectiveReadOnly || effectiveTool !== 'select' || editingId) return null
-    const resizable = selectedObjects.filter(o => o.type !== 'connector' && !o.locked)
+    const resizable = selectedObjects.filter(o => o.type !== 'connector' && !locks.has(o.id))
     if (resizable.length === 0) return null
     let minX = Infinity
     let minY = Infinity
@@ -623,7 +632,7 @@
 
   function reportStatus() {
     if (destroyed) return
-    const error = saveError || loadError
+    const error = saveError || flushError || loadError
     onstatuschange?.({ dirty, saving, error, conflict })
     if (standalone) return
     canvasStatus.report(
@@ -761,11 +770,13 @@
   }
 
   function setCamera(next: CameraState, persist = true) {
+    if (gesture) return
     cancelCameraAnimation()
     applyCameraState(next, persist)
   }
 
   function animateCameraTo(target: CameraState, durationMs = 280) {
+    if (gesture) return
     cancelCameraAnimation()
     const goal: CameraState = {
       x: Number.isFinite(target.x) ? target.x : 0,
@@ -831,7 +842,21 @@
   }
 
   const AUTOSAVE_DEBOUNCE_MS = 150
+  const FLUSH_RECHECK_MS = 650 // Allow for the desktop writer's 450ms debounce.
   let flushing = false
+
+  // Preview scenes are replaced on every pointer sample. Replay asynchronous
+  // changes against the accepted (or restored) scene, outside gesture history.
+  const queuedMutations: Array<() => void> = []
+  function afterInteraction(apply: () => void) {
+    if (gesture || editingId) queuedMutations.push(apply)
+    else apply()
+  }
+
+  function drainMutations() {
+    if (gesture || editingId) return
+    for (const apply of queuedMutations.splice(0)) apply()
+  }
 
   function scheduleSave() {
     clearTimeout(saveTimer)
@@ -842,7 +867,7 @@
     }, AUTOSAVE_DEBOUNCE_MS)
   }
 
-  function commitScene(nextScene: CanvasScene, label: string, before = scene) {
+  function commitScene(nextScene: CanvasScene, label: string, before = scene, mark?: HistoryMark) {
     if (effectiveReadOnly && !(flushing && loaded && !boardReadOnly && !conflict)) {
       if (before !== scene) {
         scene = before
@@ -850,7 +875,8 @@
       }
       return
     }
-    if (!history.push(before, nextScene, label)) {
+    const recorded = mark ? history.squashToMark(mark, nextScene, label) : history.push(before, nextScene, label)
+    if (!recorded) {
       // A drag that returned to its origin still invalidated the index and
       // may have run out the timer for the preceding edit.
       if (spatialIndexDirty) rebuildIndex()
@@ -867,10 +893,10 @@
     if (!flushing) scheduleSave()
   }
 
-  async function saveDirtyScene(): Promise<boolean> {
+  async function saveDirtyScene(retryFlush = false): Promise<boolean> {
     if (!loaded || conflict || editingId || gesture) return false
     if (pendingSave) return pendingSave
-    if (boardReadOnly || !dirty) return !dirty
+    if (boardReadOnly || (!dirty && !retryFlush)) return !dirty && !flushError
     const generation = loadSeq
     const targetDocId = documentId
     pendingSave = (async () => {
@@ -878,11 +904,14 @@
       saveError = ''
       reportStatus()
       try {
-        while (loaded && dirty && !conflict && targetDocId === documentId && !editingId && !gesture) {
+        while (loaded && (dirty || retryFlush) && !conflict && targetDocId === documentId && !editingId && !gesture) {
+          retryFlush = false
+          const requestedAt = flushFailureSeq
           const seqAtStart = editSeq
           const snapshot = scene
           const saved = await saveCanvas(targetDocId, version, snapshot)
           if (generation !== loadSeq || targetDocId !== documentId) return false
+          applyFlushStatus(saved.flushError, requestedAt)
           version = saved.version
           if (saved.version > lastSavedVersion) {
             lastSavedVersion = saved.version
@@ -892,13 +921,27 @@
             dirty = false
           }
         }
-        return !dirty && !conflict && !gesture && !editingId
+        if (flushError && !dirty && !gesture && !editingId) {
+          // SaveCanvas accepts in-memory edits. A previous flush error remains
+          // sticky until the debounced disk write succeeds. Read status only.
+          const requestedAt = flushFailureSeq
+          await new Promise(resolve => setTimeout(resolve, FLUSH_RECHECK_MS))
+          if (generation !== loadSeq || targetDocId !== documentId) return false
+          const confirmed = await getCanvas(targetDocId)
+          if (generation !== loadSeq || targetDocId !== documentId) return false
+          if (confirmed.version >= version) applyFlushStatus(confirmed.flushError, requestedAt)
+        }
+        return !dirty && !flushError && !conflict && !gesture && !editingId
       } catch (cause) {
         if (generation !== loadSeq || targetDocId !== documentId) return false
         if (errorCode(cause) === 'conflict') {
-          settleEdits()
-          conflict = true
-          saveError = 'Board changed elsewhere. Choose whether to load the newer version or keep your edits.'
+          // Leave the editor and its IME/selection intact. Offer resolution
+          // once the draft has been accepted or cancelled by the user.
+          afterInteraction(() => {
+            conflict = true
+            saveError = 'Board changed elsewhere. Choose whether to load the newer version or keep your edits.'
+            reportStatus()
+          })
         } else {
           saveError = errorMessage(cause)
         }
@@ -907,6 +950,7 @@
         if (generation === loadSeq) {
           saving = false
           pendingSave = null
+          if (dirty && !saveError && !conflict && !flushing) scheduleSave()
           reportStatus()
         }
       }
@@ -929,7 +973,7 @@
     if (!loaded || conflict) return false
     const generation = loadSeq
     settleEdits()
-    const ok = await saveDirtyScene()
+    const ok = await saveDirtyScene(Boolean(flushError))
     return ok && generation === loadSeq && loaded && !dirty && !conflict && !gesture && !editingId
   }
 
@@ -957,6 +1001,8 @@
   async function loadBoard(id: string, preserveCamera = false, force = false): Promise<boolean> {
     if (preserveCamera && !force && (dirty || saving || pendingSave || editingId || gesture)) return false
     const seq = ++loadSeq
+    queuedMutations.length = 0
+    snapshotRequests.clear()
     clearTimeout(saveTimer)
     lifecycle = force ? 'recovering' : 'loading'
     rawOpen = false
@@ -965,6 +1011,7 @@
       if (gesture) cancelGesture()
       editingId = null
       editBeforeScene = null
+      creation = null
       if (scene.objects.length) {
         scene = createEmptyScene()
         rebuildIndex()
@@ -973,6 +1020,7 @@
       showExportModal = false
       showInsertModal = false
       conflict = false
+      flushError = ''
       loadError = ''
       saveError = ''
       dirty = false
@@ -988,6 +1036,7 @@
     }
     reportStatus()
     try {
+      const requestedAt = flushFailureSeq
       const doc = await getCanvas(id)
       if (seq !== loadSeq || id !== documentId) return false
       if (doc.version < (listedVersion ?? 0) || (preserveCamera && doc.version < version)) {
@@ -996,6 +1045,7 @@
       if (conflict && doc.readOnly) throw new Error('The newer board is read-only.')
       history.clear()
       syncUndoState()
+      applyFlushStatus(doc.flushError, requestedAt)
       scene = doc.scene
       version = doc.version
       if (!preserveCamera || force || doc.version > lastSavedVersion) {
@@ -1268,6 +1318,12 @@
       },
       })
     }
+    const stopWorkspaceEvents = onWorkspaceChanged(change => {
+      if (change.operation !== 'canvas_flush_error' || !change.documentIds?.includes(documentId)) return
+      flushFailureSeq++
+      flushError = ('error' in change && typeof change.error === 'string' && change.error) || 'Could not write the board to disk.'
+      reportStatus()
+    })
     const detachEditor = standalone ? () => {} : editor.attach(beforeLeave)
     readAppTheme()
 
@@ -1301,35 +1357,25 @@
     const onWheelNative = (e: WheelEvent) => handleWheel(e)
     stageEl?.addEventListener('wheel', onWheelNative, { passive: false })
 
+    const routePointer = (event: PointerEvent | 'blur') => {
+      const current = gesture
+      if (!current) return
+      switch (pointerTransition(current, event)) {
+        case 'finish': finishGesture(); break
+        case 'release': if (event !== 'blur') finishGesture(event); break
+        case 'cancel': cancelGesture(); break
+        case 'update':
+          if (event !== 'blur') updateGesture(current, event)
+          break
+      }
+    }
     const onWindowBlur = () => {
       spacePanning = false
-      if (gesture?.kind === 'pen') finishGesture()
-      else cancelGesture()
+      routePointer('blur')
     }
     window.addEventListener('blur', onWindowBlur)
-
-    // Capture can transfer or disappear before up. Track the owning pointer
-    // here even outside the stage or when a descendant stops propagation.
-    const onWindowPointerDown = (e: PointerEvent) => {
-      // A fresh press can follow a missed up without any intervening hover.
-      if (gesture?.pointerId === e.pointerId) finishGesture()
-    }
-    const onWindowMove = (e: PointerEvent) => {
-      if (!gesture || gesture.pointerId !== e.pointerId) return
-      const buttonMask = gesture.kind === 'pan' ? gesture.buttonMask : 1
-      // A hover after a missed up isn't a drawing sample. Commit the last preview.
-      if (!(e.buttons & buttonMask)) finishGesture()
-      else updateGesture(gesture, e)
-    }
-    const onWindowPointerEnd = (e: PointerEvent) => {
-      if (!gesture || gesture.pointerId !== e.pointerId) return
-      if (e.type === 'pointercancel') cancelGesture()
-      else finishGesture(e)
-    }
-    window.addEventListener('pointerdown', onWindowPointerDown, true)
-    window.addEventListener('pointermove', onWindowMove, true)
-    window.addEventListener('pointerup', onWindowPointerEnd, true)
-    window.addEventListener('pointercancel', onWindowPointerEnd, true)
+    const pointerEvents = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const
+    for (const name of pointerEvents) window.addEventListener(name, routePointer, true)
 
     pageHidden = document.hidden
     const onVisibilityChange = () => {
@@ -1340,6 +1386,7 @@
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
+      stopWorkspaceEvents()
       detachEditor()
       ro.disconnect()
       mo.disconnect()
@@ -1347,10 +1394,7 @@
       rmq?.removeEventListener?.('change', onReducedMotionChange)
       stageEl?.removeEventListener('wheel', onWheelNative)
       window.removeEventListener('blur', onWindowBlur)
-      window.removeEventListener('pointerdown', onWindowPointerDown, true)
-      window.removeEventListener('pointermove', onWindowMove, true)
-      window.removeEventListener('pointerup', onWindowPointerEnd, true)
-      window.removeEventListener('pointercancel', onWindowPointerEnd, true)
+      for (const name of pointerEvents) window.removeEventListener(name, routePointer, true)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   })
@@ -1445,7 +1489,7 @@
     if (onexport) return onexport()
     void flush().then(ok => {
       if (ok) showExportModal = true
-      else showWorkspaceError(saveError || 'Save the board before exporting.')
+      else showWorkspaceError(saveError || flushError || 'Save the board before exporting.')
     }).catch(cause => showWorkspaceError(errorMessage(cause)))
   }
 
@@ -1508,14 +1552,16 @@
       const latest = await getCanvas(id)
       if (seq !== loadSeq || id !== documentId) return
       if (latest.readOnly) throw new Error('The newer board is read-only.')
+      const requestedAt = flushFailureSeq
       const saved = await saveCanvas(id, latest.version, scene)
       if (seq !== loadSeq || id !== documentId) return
+      applyFlushStatus(saved.flushError, requestedAt)
       version = lastSavedVersion = saved.version
       editor.syncExternalVersion(id, version)
       dirty = false
       conflict = false
       loadError = saveError = ''
-      announce('Saved your edits over newer version')
+      if (!flushError) announce('Saved your edits over newer version')
     } catch (cause) {
       if (seq !== loadSeq || id !== documentId) return
       saveError = errorMessage(cause)
@@ -1586,6 +1632,7 @@
       return
     }
     event.preventDefault()
+    if (gesture) return
     const rect = stageEl?.getBoundingClientRect()
     if (!rect) return
     const pt: Point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
@@ -1619,7 +1666,7 @@
     const touchedIds = new Set<string>()
     const mapped = scene.objects.map(obj => {
       if (!selectedIds.has(obj.id)) return obj
-      if (!includeLocked && obj.locked) return obj
+      if (locks.has(obj.id) && (!includeLocked || !obj.locked)) return obj
       const next = updater(obj)
       if (next !== obj) {
         changed = true
@@ -1637,7 +1684,7 @@
     const deletable = new Set<string>()
     for (const id of ids) {
       const obj = objectMap.get(id)
-      if (obj && !obj.locked) deletable.add(id)
+      if (obj && !locks.has(obj.id)) deletable.add(id)
     }
     if (deletable.size === 0) return
 
@@ -1656,7 +1703,7 @@
   }
 
   function removeSpecificCard(card: CardObject) {
-    if (effectiveReadOnly || card.locked) return
+    if (!canMutate(card.id)) return
     const del = new Set([card.id])
     const nextObjects = detachConnectorsForDeleted(scene.objects, del)
     const nextSel = new Set(selectedIds)
@@ -1669,7 +1716,7 @@
 
   function duplicateSelection() {
     if (effectiveReadOnly || selectedIds.size === 0) return
-    const sourceObjs = selectedObjects.filter(o => !o.locked)
+    const sourceObjs = selectedObjects.filter(o => !locks.has(o.id))
     if (sourceObjs.length === 0) return
     const idMap = new Map<string, string>()
     for (const o of sourceObjs) {
@@ -1711,7 +1758,9 @@
 
   function toggleLockSelection() {
     if (effectiveReadOnly || selectedIds.size === 0) return
-    const lockNext = !selectedObjects.every(o => Boolean(o.locked))
+    const eligible = selectedObjects.filter(o => !locks.has(o.id) || o.locked)
+    if (!eligible.length) return
+    const lockNext = !eligible.every(o => Boolean(o.locked))
     updateSelectedObjects(o => ({ ...o, locked: lockNext }), lockNext ? 'Lock objects' : 'Unlock objects', true)
     announce(lockNext ? 'Locked selection' : 'Unlocked selection')
   }
@@ -1719,7 +1768,7 @@
   function toggleLockObject(objectId: string) {
     if (effectiveReadOnly) return
     const target = objectMap.get(objectId)
-    if (!target) return
+    if (!target || (locks.has(objectId) && !target.locked)) return
     const nextLocked = !target.locked
     const next = scene.objects.map(o => (o.id === objectId ? { ...o, locked: nextLocked } : o))
     replaceObjects(next, nextLocked ? 'Lock object' : 'Unlock object')
@@ -1727,22 +1776,24 @@
 
   function reorderSelection(action: 'front' | 'back' | 'forward' | 'backward') {
     if (effectiveReadOnly || selectedIds.size === 0) return
+    const movable = new Set([...selectedIds].filter(id => !locks.has(id)))
+    if (!movable.size) return
     const arr = [...scene.objects]
     if (action === 'front') {
-      const rest = arr.filter(o => !selectedIds.has(o.id))
-      const picked = arr.filter(o => selectedIds.has(o.id))
+      const rest = arr.filter(o => !movable.has(o.id))
+      const picked = arr.filter(o => movable.has(o.id))
       replaceObjects([...rest, ...picked], 'Bring to front')
       return
     }
     if (action === 'back') {
-      const picked = arr.filter(o => selectedIds.has(o.id))
-      const rest = arr.filter(o => !selectedIds.has(o.id))
+      const picked = arr.filter(o => movable.has(o.id))
+      const rest = arr.filter(o => !movable.has(o.id))
       replaceObjects([...picked, ...rest], 'Send to back')
       return
     }
     if (action === 'forward') {
       for (let i = arr.length - 2; i >= 0; i--) {
-        if (selectedIds.has(arr[i].id) && !selectedIds.has(arr[i + 1].id)) {
+        if (movable.has(arr[i].id) && !movable.has(arr[i + 1].id)) {
           ;[arr[i], arr[i + 1]] = [arr[i + 1], arr[i]]
         }
       }
@@ -1750,7 +1801,7 @@
       return
     }
     for (let i = 1; i < arr.length; i++) {
-      if (selectedIds.has(arr[i].id) && !selectedIds.has(arr[i - 1].id)) {
+      if (movable.has(arr[i].id) && !movable.has(arr[i - 1].id)) {
         ;[arr[i], arr[i - 1]] = [arr[i - 1], arr[i]]
       }
     }
@@ -1759,6 +1810,7 @@
 
   function attachSelectionToFrame(targetFrameId: string | null) {
     if (effectiveReadOnly || selectedIds.size === 0) return
+    if (targetFrameId && !canMutate(targetFrameId)) return
     updateSelectedObjects(
       obj => (obj.type === 'frame' ? obj : { ...obj, frameId: targetFrameId || undefined }),
       targetFrameId ? 'Attach to frame' : 'Detach from frame',
@@ -1770,7 +1822,7 @@
     const movable = new Set<string>()
     for (const id of expanded) {
       const obj = objectMap.get(id)
-      if (obj && !obj.locked) movable.add(id)
+      if (obj && !locks.has(obj.id)) movable.add(id)
     }
     return movable
   }
@@ -1806,14 +1858,18 @@
 
   function reconcileMeasuredHeights(ids?: Iterable<string>) {
     if (!loaded) return
-    if (gesture?.kind === 'move' || gesture?.kind === 'resize') return
+    if (gesture || editingId) {
+      const pendingIds = ids && [...ids]
+      afterInteraction(() => reconcileMeasuredHeights(pendingIds))
+      return
+    }
     const targetIds = ids ? new Set(ids) : null
     const expandedIds = new Set<string>()
     let anyExpanded = false
 
     const nextObjects = scene.objects.map(obj => {
       if (obj.type !== 'note' && obj.type !== 'text') return obj
-      if (obj.id === editingId) return obj
+      if (obj.id === editingId || locks.has(obj.id)) return obj
       if (targetIds && !targetIds.has(obj.id)) return obj
       const measured = measuredHeights.get(obj.id)
       if (!measured || measured <= obj.height + 1) return obj
@@ -1839,7 +1895,7 @@
   }
 
   function handleToggleRichTask(obj: NoteObject | TextObject, taskIndex: number) {
-    if (effectiveReadOnly || obj.locked) return
+    if (!canMutate(obj.id)) return
     const nextText = toggleMarkdownTask(obj.text, taskIndex)
     if (nextText === obj.text) return
     const nextObjects = scene.objects.map(o =>
@@ -1861,7 +1917,7 @@
   }
 
   function insertImageIntoRichObject(targetId: string, assetPath: string, alt: string) {
-    if (effectiveReadOnly) return
+    if (!canMutate(targetId)) return
     const cleanAlt = (alt || 'image').replace(/[\[\]\r\n]/g, ' ').trim() || 'image'
     const snippet = `![${cleanAlt}](${encodeMediaPath(assetPath)})`
 
@@ -1885,8 +1941,12 @@
       return
     }
 
+    if (gesture || editingId) {
+      afterInteraction(() => insertImageIntoRichObject(targetId, assetPath, alt))
+      return
+    }
     const target = objectMap.get(targetId)
-    if (!target || (target.type !== 'note' && target.type !== 'text') || target.locked) return
+    if (!target || (target.type !== 'note' && target.type !== 'text') || locks.has(target.id)) return
     const sep = target.text.trim().length > 0 ? '\n\n' : ''
     const nextText = `${target.text}${sep}${snippet}`
     const nextObjects = scene.objects.map(o =>
@@ -1900,7 +1960,7 @@
 
   async function importImageFileForRichObject(targetId: string, file: File) {
     const generation = loadSeq
-    if (effectiveReadOnly) return
+    if (!canMutate(targetId)) return
     try {
       const ext = file.name.includes('.')
         ? ''
@@ -1997,8 +2057,24 @@
   // Inline Text Editing
   // ---------------------------------------------------------------------------
 
+  function createInlineObject(obj: NoteObject | TextObject) {
+    if (editingId) commitInlineEdit()
+    if (effectiveReadOnly) return
+    creation = { mark: history.mark(scene), prior: selection() }
+    const draft = { ...scene, objects: [...scene.objects, obj] }
+    // Provisional creation isn't dirty until the initial edit is accepted.
+    history.push(scene, draft, 'Add ' + obj.type)
+    scene = draft
+    selectedIds = new Set([obj.id])
+    focusedId = obj.id
+    activeTool = 'select'
+    rebuildIndex()
+    beginInlineEdit(obj, true)
+  }
+
   function beginInlineEdit(obj: CanvasObject, isNew = false) {
-    if (effectiveReadOnly || obj.locked) return
+    if (editingId === obj.id) return
+    if (!canMutate(obj.id)) return
     if (
       obj.type !== 'note' &&
       obj.type !== 'text' &&
@@ -2014,7 +2090,6 @@
     clearTimeout(saveTimer)
     editBeforeScene = scene
     editingId = obj.id
-    editIsNew = isNew
     if (obj.type === 'note' || obj.type === 'text') editText = obj.text
     else if (obj.type === 'shape' || obj.type === 'connector') editText = obj.label ?? ''
     else if (obj.type === 'frame') editText = obj.title
@@ -2032,79 +2107,45 @@
   function commitInlineEdit() {
     if (!editingId) return
     const id = editingId
-    const wasNew = editIsNew
     const value = editText
-    const beforeScene = editBeforeScene ?? scene
-    editingId = null
-    editIsNew = false
-    editBeforeScene = null
-
+    const before = editBeforeScene ?? scene
+    const initial = creation
     const obj = objectMap.get(id)
-    if (!obj) {
-      if (dirty && !flushing) scheduleSave()
+    if (!obj || locks.has(id) || (initial && obj.type === 'text' && !value.trim())) {
+      cancelInlineEdit()
       return
     }
-
-    // Remove brand-new empty text box rather than leaving an invisible object
-    if (wasNew && obj.type === 'text' && value.trim() === '') {
-      const filtered = beforeScene.objects.filter(o => o.id !== id)
-      selectedIds = new Set()
-      focusedId = null
-      scene = beforeScene
-      commitScene({ ...beforeScene, objects: filtered }, 'Cancel empty text')
-      return
-    }
-
-    const origObj = beforeScene.objects.find(o => o.id === id)
-    let changed = origObj ? origObj.height !== obj.height : false
-    const nextObjects = scene.objects.map(o => {
+    editingId = null
+    creation = null
+    editBeforeScene = null
+    const objects = scene.objects.map(o => {
       if (o.id !== id) return o
-      if (o.type === 'note' || o.type === 'text') {
-        if (o.text !== value) changed = true
-        return { ...o, text: value, dir: 'auto' as const }
-      }
-      if (o.type === 'shape' || o.type === 'connector') {
-        if ((o.label ?? '') !== value) changed = true
-        return { ...o, label: value, dir: 'auto' as const }
-      }
-      if (o.type === 'frame') {
-        if (o.title !== value) changed = true
-        return { ...o, title: value, dir: 'auto' as const }
-      }
+      if (o.type === 'note' || o.type === 'text') return { ...o, text: value }
+      if (o.type === 'shape' || o.type === 'connector') return (o.label ?? '') === value ? o : { ...o, label: value }
+      if (o.type === 'frame') return { ...o, title: value }
       return o
     })
-    if (changed) {
-      const finalObjects = recomputeAttachedConnectors(nextObjects, new Set([id]))
-      scene = beforeScene
-      commitScene({ ...beforeScene, objects: finalObjects }, 'Edit text')
-    } else {
-      rebuildIndex()
-      if (dirty && !flushing) scheduleSave()
-    }
+    const next = { ...scene, objects: recomputeAttachedConnectors(objects, new Set([id])) }
+    commitScene(next, initial ? 'Add ' + obj.type : 'Edit text', before, initial?.mark)
+    drainMutations()
     scheduleRender()
   }
 
   function cancelInlineEdit() {
-    const id = editingId
-    const wasNew = editIsNew
-    const beforeScene = editBeforeScene
+    if (!editingId) return
     editingId = null
-    editIsNew = false
+    if (creation) {
+      scene = history.bailToMark(creation.mark)
+      restoreSelection(creation.prior)
+      syncUndoState()
+    } else if (editBeforeScene) {
+      scene = editBeforeScene
+    }
+    creation = null
     editBeforeScene = null
-    if (beforeScene) {
-      scene = beforeScene
-      rebuildIndex()
-    }
-    let cancelled = false
-    if (wasNew && id) {
-      const obj = scene.objects.find(o => o.id === id)
-      if (obj && obj.type === 'text' && !obj.text.trim()) {
-        replaceObjects(scene.objects.filter(o => o.id !== id), 'Cancel text')
-        selectedIds = new Set()
-        cancelled = true
-      }
-    }
-    if (!cancelled && dirty && !flushing) scheduleSave()
+    rebuildIndex()
+    drainMutations()
+    if (dirty && !flushing) scheduleSave()
     rootEl?.focus({ preventScroll: true })
     scheduleRender()
   }
@@ -2316,9 +2357,14 @@
     announce('Opened link in Browser')
   }
 
+  const snapshotRequests = new Map<string, number>()
+  let snapshotRequestId = 0
+
   async function refreshCardSnapshot(card: CardObject, tabId: string) {
     const generation = loadSeq
-    if (effectiveReadOnly) return
+    if (!canMutate(card.id)) return
+    const requestId = ++snapshotRequestId
+    snapshotRequests.set(card.id, requestId)
     const selector = card.target?.selector?.trim() || ''
     let assetPath = ''
     let capturedAt = new Date().toISOString()
@@ -2332,19 +2378,24 @@
     } else if (!selector) {
       assetPath = await browserStore.saveTabSnapshotToVault(tabId)
     }
-    if (!assetPath || generation !== loadSeq || effectiveReadOnly) return
-    if (card.target?.lockAspectRatio) {
-      pendingRatioSnapIds.add(card.id)
-    }
-    updateCardTarget(card.id, {
-      ...(card.target ?? {}),
-      snapshotAsset: assetPath,
-      capturedAt,
+    if (!assetPath || generation !== loadSeq) return
+    afterInteraction(() => {
+      if (snapshotRequests.get(card.id) !== requestId) return
+      snapshotRequests.delete(card.id)
+      const current = objectMap.get(card.id)
+      if (!canMutate(card.id) || current?.type !== 'card' || current.url !== card.url ||
+          current.docId !== card.docId || current.target?.selector !== card.target?.selector) return
+      if (current.target?.lockAspectRatio) pendingRatioSnapIds.add(card.id)
+      updateCardTarget(card.id, { ...current.target, snapshotAsset: assetPath, capturedAt })
+      announce('Updated card snapshot')
     })
-    announce('Updated card snapshot')
   }
 
   function handleCardImageMetrics(cardId: string, metrics: CardImageMetrics) {
+    afterInteraction(() => applyCardImageMetrics(cardId, metrics))
+  }
+
+  function applyCardImageMetrics(cardId: string, metrics: CardImageMetrics) {
     const prev = cardImageMetrics.get(cardId)
     if (
       prev &&
@@ -2361,7 +2412,7 @@
     if (pendingInitialImageFitIds.has(cardId) && !effectiveReadOnly) {
       pendingInitialImageFitIds.delete(cardId)
       const current = scene.objects.find(o => o.id === cardId && o.type === 'card') as CardObject | undefined
-      if (current && !current.locked) {
+      if (current && !locks.has(current.id)) {
         const fitted = fitCardToImageRatio(
           current,
           metrics.naturalWidth,
@@ -2388,7 +2439,7 @@
     if (pendingRatioSnapIds.has(cardId) && !effectiveReadOnly) {
       pendingRatioSnapIds.delete(cardId)
       const current = scene.objects.find(o => o.id === cardId && o.type === 'card') as CardObject | undefined
-      if (current && !current.locked && current.target?.lockAspectRatio) {
+      if (current && !locks.has(current.id) && current.target?.lockAspectRatio) {
         const fitted = fitCardToImageRatio(
           current,
           metrics.naturalWidth,
@@ -2406,7 +2457,7 @@
   }
 
   function toggleImageCardRatio(card: CardObject) {
-    if (effectiveReadOnly || card.locked) return
+    if (!canMutate(card.id)) return
     const currentlyLocked = Boolean(card.target?.lockAspectRatio)
     if (currentlyLocked) {
       pendingRatioSnapIds.delete(card.id)
@@ -2448,7 +2499,7 @@
   }
 
   function updateCardFields(cardId: string, patch: Partial<CardObject>) {
-    if (effectiveReadOnly) return
+    if (!canMutate(cardId)) return
     const nextObjects = scene.objects.map(o =>
       o.id === cardId && o.type === 'card' ? { ...o, ...patch } : o,
     )
@@ -2518,6 +2569,7 @@
     if (insertModalMode === 'relink' && relinkCardId) {
       const targetId = relinkCardId
       relinkCardId = null
+      if (!canMutate(targetId)) return
       const nextObjects = scene.objects.map(obj => {
         if (obj.id !== targetId || obj.type !== 'card') return obj
         return {
@@ -2617,7 +2669,7 @@
   }
 
   function openRelinkForCard(card: CardObject) {
-    if (effectiveReadOnly) return
+    if (!canMutate(card.id)) return
     spacePanning = false
     insertModalMode = 'relink'
     insertModalInitialTab =
@@ -2635,7 +2687,7 @@
   }
 
   function updateCardTarget(cardId: string, nextTarget: CardTarget) {
-    if (effectiveReadOnly) return
+    if (!canMutate(cardId)) return
     const nextObjects = scene.objects.map(o =>
       o.id === cardId && o.type === 'card' ? { ...o, target: nextTarget } : o,
     )
@@ -2683,8 +2735,10 @@
     } else if (items.length > 0) {
       dismissWorkspaceError()
     }
-    if (items.length === 1) placeCard(items[0], worldPt)
-    else if (items.length > 1) placeCards(items, worldPt)
+    afterInteraction(() => {
+      if (items.length === 1) placeCard(items[0], worldPt)
+      else if (items.length > 1) placeCards(items, worldPt)
+    })
   }
 
   let copyNotice = $state('')
@@ -2704,7 +2758,7 @@
     const seq = loadSeq
     copying = true
     try {
-      if (!await flush()) throw new Error(saveError || 'Save the board before copying.')
+      if (!await flush()) throw new Error(saveError || flushError || 'Save the board before copying.')
       const ids = new Set(selectedIds)
       const snapshot = await captureCanvasSnapshot({
         scene, canvasId: documentId, vaultPath, mediaVersion, cardPreviews,
@@ -2826,7 +2880,7 @@
           )
           const hit = hitTestTopObject(worldPt)
           dropTargetId =
-            hit && (hit.type === 'note' || hit.type === 'text') && !hit.locked ? hit.id : null
+            hit && (hit.type === 'note' || hit.type === 'text') && !locks.has(hit.id) ? hit.id : null
         }
       } else if (dropTargetId !== null) {
         dropTargetId = null
@@ -2956,7 +3010,7 @@
       const imageFiles = droppedFiles.filter(
         f => f.type.startsWith('image/') || detectMediaKind(f.name) === 'image',
       )
-      if (hit && (hit.type === 'note' || hit.type === 'text') && !hit.locked && imageFiles.length > 0) {
+      if (hit && (hit.type === 'note' || hit.type === 'text') && !locks.has(hit.id) && imageFiles.length > 0) {
         void (async () => {
           for (const f of imageFiles) {
             await importImageFileForRichObject(hit.id, f)
@@ -3028,8 +3082,7 @@
     side: Exclude<ConnectorSide, 'auto'>,
     event: PointerEvent,
   ) {
-    if (gesture) return
-    if (effectiveReadOnly) return
+    if (gesture || event.button !== 0 || effectiveReadOnly) return
     event.preventDefault()
     event.stopPropagation()
     const edgePt: Point =
@@ -3064,7 +3117,7 @@
 
   function groupSelectionIntoFrame() {
     if (effectiveReadOnly) return
-    const members = selectedObjects.filter(o => o.type !== 'frame' && !o.locked)
+    const members = selectedObjects.filter(o => o.type !== 'frame' && !locks.has(o.id))
     if (members.length === 0) return
     const bounds = computeSceneBounds(members, objectMap)
     if (!bounds) return
@@ -3161,6 +3214,20 @@
     }
   }
 
+  function selection(): Selection {
+    return { ids: selectedIds, focus: focusedId }
+  }
+
+  function restoreSelection(next: Selection) {
+    selectedIds = next.ids
+    focusedId = next.focus
+  }
+
+  function selectPointerTarget(id: string, shift: boolean) {
+    restoreSelection(selectHit(selection(), id, shift))
+    return selectedIds.has(id)
+  }
+
   function startMove(event: PointerEvent, worldPt: Point) {
     const movable = movableSelection()
     if (movable.size === 0) return
@@ -3193,20 +3260,8 @@
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
 
-    if (event.shiftKey) {
-      const next = new Set(selectedIds)
-      if (next.has(obj.id)) next.delete(obj.id)
-      else next.add(obj.id)
-      selectedIds = next
-      focusedId = obj.id
-    } else if (!selectedIds.has(obj.id)) {
-      selectedIds = new Set([obj.id])
-      focusedId = obj.id
-    } else {
-      focusedId = obj.id
-    }
-
-    if (effectiveReadOnly || obj.locked) return
+    if (!selectPointerTarget(obj.id, event.shiftKey)) return
+    if (!canMutate(obj.id)) return
 
     startMove(event, worldPt)
   }
@@ -3221,22 +3276,21 @@
   }
 
   function startResizeGesture(handle: HandleKind, event: PointerEvent) {
-    if (gesture) return
-    if (effectiveReadOnly) return
+    if (gesture || event.button !== 0 || effectiveReadOnly) return
     event.preventDefault()
     event.stopPropagation()
     const worldPt = screenToWorld(localScreenPoint(event), camera)
-    const targets = selectedObjects.filter(o => o.type !== 'connector' && !o.locked)
+    const targets = selectedObjects.filter(o => o.type !== 'connector' && !locks.has(o.id))
     if (targets.length === 0) return
-    const originals = new Map<string, CanvasObject>()
-    for (const o of targets) originals.set(o.id, structuredClone(o))
+    const bounds = resizableSelectionBounds
+    if (!bounds) return
     beginGesture({
       kind: 'resize',
       handle,
       startWorld: worldPt,
       beforeScene: scene,
       targetIds: targets.map(o => o.id),
-      originals,
+      bounds,
       pointerId: event.pointerId,
     })
   }
@@ -3257,20 +3311,8 @@
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
 
-    if (event.shiftKey) {
-      const next = new Set(selectedIds)
-      if (next.has(card.id)) next.delete(card.id)
-      else next.add(card.id)
-      selectedIds = next
-      focusedId = card.id
-    } else if (!selectedIds.has(card.id)) {
-      selectedIds = new Set([card.id])
-      focusedId = card.id
-    } else {
-      focusedId = card.id
-    }
-
-    if (effectiveReadOnly || card.locked) return
+    if (!selectPointerTarget(card.id, event.shiftKey)) return
+    if (!canMutate(card.id)) return
 
     const targetEl = event.target instanceof Element
       ? event.target
@@ -3329,21 +3371,12 @@
       }
       const hit = hitTestTopObject(worldPt)
       if (hit) {
-        if (event.shiftKey) {
-          const next = new Set(selectedIds)
-          if (next.has(hit.id)) next.delete(hit.id)
-          else next.add(hit.id)
-          selectedIds = next
-        } else if (!selectedIds.has(hit.id)) {
-          selectedIds = new Set([hit.id])
-        }
-        focusedId = hit.id
-
-        if (!effectiveReadOnly && !hit.locked && hit.type !== 'connector') {
+        if (!selectPointerTarget(hit.id, event.shiftKey)) return
+        if (!effectiveReadOnly && !locks.has(hit.id) && hit.type !== 'connector') {
           startMove(event, worldPt)
         }
       } else {
-        const base = event.shiftKey ? new Set(selectedIds) : new Set<string>()
+        const prior = selection()
         if (!event.shiftKey) {
           selectedIds = new Set()
           focusedId = null
@@ -3354,7 +3387,7 @@
           kind: 'marquee',
           startWorld: worldPt,
           additive: event.shiftKey,
-          baseSelection: base,
+          prior,
           pointerId: event.pointerId,
         })
       }
@@ -3375,6 +3408,7 @@
 
     if (effectiveTool === 'eraser') {
       event.preventDefault()
+      const prior = selection()
       const beforeScene = scene
       eraserTrail = [worldPt]
       const erased = eraseStrokesAlongSegment(worldPt, worldPt)
@@ -3383,6 +3417,7 @@
         beforeScene,
         lastWorld: worldPt,
         erasedAny: erased,
+        prior,
         pointerId: event.pointerId,
       })
       scheduleRender()
@@ -3401,11 +3436,7 @@
         dir: 'auto',
         style: { fontSize: 18, fontFamily: 'sans' },
       }
-      selectedIds = new Set([obj.id])
-      focusedId = obj.id
-      activeTool = 'select'
-      replaceObjects([...scene.objects, obj], 'Add text')
-      beginInlineEdit(obj, true)
+      createInlineObject(obj)
       return
     }
 
@@ -3423,11 +3454,7 @@
         dir: 'auto',
         style: { noteColor, fontSize: 15 },
       }
-      selectedIds = new Set([obj.id])
-      focusedId = obj.id
-      activeTool = 'select'
-      replaceObjects([...scene.objects, obj], 'Add sticky note')
-      beginInlineEdit(obj, true)
+      createInlineObject(obj)
       return
     }
 
@@ -3451,6 +3478,7 @@
           strokeWidth: 1.75,
         },
       }
+      const prior = selection()
       const beforeScene = scene
       scene = { ...scene, objects: [...scene.objects, obj] }
       selectedIds = new Set([obj.id])
@@ -3458,6 +3486,7 @@
       rebuildIndex()
       beginGesture({
         kind: 'shape',
+        prior,
         startWorld: worldPt,
         beforeScene,
         objectId: obj.id,
@@ -3478,6 +3507,7 @@
         width: 1,
         height: 1,
       }
+      const prior = selection()
       const beforeScene = scene
       // Insert frames at the back so objects stay above them
       scene = { ...scene, objects: [obj, ...scene.objects] }
@@ -3486,6 +3516,7 @@
       rebuildIndex()
       beginGesture({
         kind: 'frame',
+        prior,
         startWorld: worldPt,
         beforeScene,
         objectId: obj.id,
@@ -3528,11 +3559,13 @@
     })
     const toRemove = new Set<string>()
     for (const obj of candidates) {
-      if (obj.type === 'stroke' && !obj.locked && strokeIntersectsSegment(obj, a, b, radius)) {
+      if (obj.type === 'stroke' && !locks.has(obj.id) && strokeIntersectsSegment(obj, a, b, radius)) {
         toRemove.add(obj.id)
       }
     }
     if (toRemove.size === 0) return false
+    selectedIds = new Set([...selectedIds].filter(id => !toRemove.has(id)))
+    if (focusedId && toRemove.has(focusedId)) focusedId = null
     scene = {
       ...scene,
       objects: scene.objects.filter(o => !toRemove.has(o.id)),
@@ -3596,6 +3629,17 @@
 
   function updateGesture(gesture: GestureState, event: PointerEvent) {
     if (!loaded) return
+    if (gesture.kind === 'pen') {
+      const rect = stageEl?.getBoundingClientRect()
+      if (!rect) return
+      for (const sample of pointerSamples(gesture, event)) {
+        const pt = screenToWorld({ x: sample.clientX - rect.left, y: sample.clientY - rect.top }, camera)
+        gesture.points.push([pt.x, pt.y, sample.pressure || 0.5])
+      }
+      activeStroke = { points: gesture.points, color: penColor, width: penWidth }
+      scheduleRender()
+      return
+    }
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
     if (gesture.kind === 'move') {
@@ -3606,7 +3650,7 @@
     if (gesture.kind === 'pan') {
       const dx = (screenPt.x - gesture.startScreen.x) / gesture.startCamera.zoom
       const dy = (screenPt.y - gesture.startScreen.y) / gesture.startCamera.zoom
-      setCamera({
+      applyCameraState({
         x: gesture.startCamera.x - dx,
         y: gesture.startCamera.y - dy,
         zoom: gesture.startCamera.zoom,
@@ -3622,7 +3666,7 @@
       const box: Rect = { x, y, width: w, height: h }
       marqueeRect = box
       const hits = spatialIndex.queryRect(box)
-      const next = new Set(gesture.baseSelection)
+      const next = new Set(gesture.additive ? gesture.prior.ids : [])
       for (const obj of hits) {
         if (obj.type === 'connector') {
           if (connectorIntersectsRect(obj, box, objectMap)) next.add(obj.id)
@@ -3636,59 +3680,32 @@
     }
 
     if (gesture.kind === 'resize') {
-      const activeResize = gesture
-      const dx = worldPt.x - activeResize.startWorld.x
-      const dy = worldPt.y - activeResize.startWorld.y
-      const keepAspect = event.shiftKey
-      const touched = new Set(activeResize.targetIds)
-      const isVerticalHandle =
-        activeResize.handle === 'n' ||
-        activeResize.handle === 's' ||
-        activeResize.handle === 'nw' ||
-        activeResize.handle === 'ne' ||
-        activeResize.handle === 'sw' ||
-        activeResize.handle === 'se'
-      const resized = activeResize.beforeScene.objects.map(obj => {
-        const orig = activeResize.originals.get(obj.id)
-        if (!orig) return obj
-        const minW = obj.type === 'card' ? 160 : obj.type === 'note' ? 120 : 48
-        const baseMinH = obj.type === 'card' ? 88 : obj.type === 'note' ? 64 : 28
-        const contentMinH =
-          isVerticalHandle && (obj.type === 'note' || obj.type === 'text')
-            ? (measuredHeights.get(orig.id) ?? 0)
-            : 0
-        const minH = Math.max(baseMinH, contentMinH)
-        if (orig.type === 'card' && orig.target?.lockAspectRatio) {
-          const metrics = cardImageMetrics.get(orig.id)
-          if (metrics && metrics.naturalWidth > 0 && metrics.naturalHeight > 0) {
-            return resizeCardWithImageRatio(
-              orig,
-              activeResize.handle,
-              dx,
-              dy,
-              metrics.naturalWidth / metrics.naturalHeight,
-              metrics.chromeHeight,
-              minW,
-              minH,
-            )
-          }
-          return resizeObject(orig, activeResize.handle, dx, dy, true, minW, minH)
-        }
-        return resizeObject(orig, activeResize.handle, dx, dy, keepAspect, minW, minH)
+      const { startWorld, handle, beforeScene, targetIds, bounds } = gesture
+      const dx = worldPt.x - startWorld.x
+      const dy = worldPt.y - startWorld.y
+      const touched = new Set(targetIds)
+      const minSize = (obj: CanvasObject) => ({
+        width: obj.type === 'card' ? 160 : obj.type === 'note' ? 120 : 48,
+        height: Math.max(obj.type === 'card' ? 88 : obj.type === 'note' ? 64 : 28,
+          handle !== 'e' && handle !== 'w' ? measuredHeights.get(obj.id) ?? 0 : 0),
       })
-      scene = {
-        ...activeResize.beforeScene,
-        objects: recomputeAttachedConnectors(resized, touched),
-      }
+      const resized = targetIds.length > 1
+        ? resizeGroup(beforeScene.objects, touched, bounds, handle, dx, dy, event.shiftKey, minSize)
+        : beforeScene.objects.map(obj => {
+            if (!touched.has(obj.id)) return obj
+            const { width, height } = minSize(obj)
+            if (obj.type === 'card' && obj.target?.lockAspectRatio) {
+              const metrics = cardImageMetrics.get(obj.id)
+              if (metrics && metrics.naturalWidth > 0 && metrics.naturalHeight > 0) {
+                return resizeCardWithImageRatio(obj, handle, dx, dy,
+                  metrics.naturalWidth / metrics.naturalHeight, metrics.chromeHeight, width, height)
+              }
+              return resizeObject(obj, handle, dx, dy, true, width, height)
+            }
+            return resizeObject(obj, handle, dx, dy, event.shiftKey, width, height)
+          })
+      scene = { ...beforeScene, objects: recomputeAttachedConnectors(resized, touched) }
       spatialIndexDirty = true
-      scheduleRender()
-      return
-    }
-
-    if (gesture.kind === 'pen') {
-      const pressure = event.pressure > 0 ? event.pressure : 0.5
-      gesture.points.push([worldPt.x, worldPt.y, pressure])
-      activeStroke = { points: gesture.points, color: penColor, width: penWidth }
       scheduleRender()
       return
     }
@@ -3739,9 +3756,11 @@
   function endGesture(current: GestureState) {
     gesture = null
     gestureActive = false
-    if (stageEl?.hasPointerCapture?.(current.pointerId)) {
+    const owner = captureOwner
+    captureOwner = null
+    if (owner?.hasPointerCapture?.(current.pointerId)) {
       try {
-        stageEl.releasePointerCapture(current.pointerId)
+        owner.releasePointerCapture(current.pointerId)
       } catch {
         // Ignore if capture was already released by the browser.
       }
@@ -3756,20 +3775,14 @@
       scene = current.beforeScene
       rebuildIndex()
     }
-    if (current.kind === 'marquee') {
-      selectedIds = new Set(current.baseSelection)
-    } else if (current.kind === 'shape' || current.kind === 'frame') {
-      const nextSel = new Set(selectedIds)
-      nextSel.delete(current.objectId)
-      selectedIds = nextSel
-      if (focusedId === current.objectId) focusedId = null
-    }
+    if ('prior' in current) restoreSelection(current.prior)
     activeStroke = null
     activeConnector = null
     snappedAnchor = null
     marqueeRect = null
     eraserTrail = null
     if (draggingIds.size > 0) draggingIds = new Set()
+    drainMutations()
     if (dirty && !flushing) scheduleSave()
     scheduleRender()
   }
@@ -3779,8 +3792,19 @@
     const current = gesture
     // A quick flick's last sample may only arrive with pointerup.
     const endpoint = release ? screenToWorld(localScreenPoint(release), camera) : null
+    if (release && current.kind === 'resize' && endpoint &&
+      (endpoint.x !== current.startWorld.x || endpoint.y !== current.startWorld.y || scene !== current.beforeScene)) {
+      updateGesture(current, release)
+    }
     endGesture(current)
+    try {
+      commitGesture(current, endpoint, release)
+    } finally {
+      drainMutations()
+    }
+  }
 
+  function commitGesture(current: GestureState, endpoint: Point | null, release?: PointerEvent) {
     if (current.kind === 'move') {
       if (endpoint) updateMove(current, endpoint)
       if (current.moved) {
@@ -3966,13 +3990,14 @@
         entries.push({
           label: obj.target?.lockAspectRatio ? 'Unlock image ratio' : 'Fix image ratio',
           icon: Ratio,
-          disabled: Boolean(obj.locked),
+          disabled: locks.has(obj.id),
           run: () => toggleImageCardRatio(obj),
         })
       }
       if (!effectiveReadOnly && obj.cardKind !== 'url') {
         entries.push({
           label: 'Relink card…',
+          disabled: locks.has(obj.id),
           icon: Link2,
           run: () => openRelinkForCard(obj),
         })
@@ -3980,7 +4005,7 @@
       entries.push('divider')
     } else if (
       !effectiveReadOnly &&
-      !obj.locked &&
+      !locks.has(obj.id) &&
       (obj.type === 'note' || obj.type === 'text' || obj.type === 'shape' || obj.type === 'frame' || obj.type === 'connector')
     ) {
       entries.push({
@@ -3998,13 +4023,12 @@
           label: 'Duplicate',
           icon: Copy,
           shortcut: '⌘D',
-          disabled: Boolean(obj.locked),
+          disabled: locks.has(obj.id),
           run: duplicateSelection,
         },
         {
           label: obj.locked ? 'Unlock' : 'Lock',
           icon: obj.locked ? LockOpen : Lock,
-          shortcut: '⌘L',
           run: toggleLockSelection,
         },
         'divider',
@@ -4035,7 +4059,7 @@
         entries.push('divider', {
           label: 'Group into frame',
           icon: Frame,
-          disabled: Boolean(obj.locked),
+          disabled: locks.has(obj.id),
           run: groupSelectionIntoFrame,
         })
       }
@@ -4057,7 +4081,7 @@
         label: 'Delete',
         icon: Trash,
         danger: true,
-        disabled: Boolean(obj.locked),
+        disabled: locks.has(obj.id),
         run: () => deleteSelection(),
       })
     }
@@ -4106,10 +4130,7 @@
                   dir: 'auto',
                   style: { noteColor, fontSize: 15 },
                 }
-                selectedIds = new Set([note.id])
-                focusedId = note.id
-                replaceObjects([...scene.objects, note], 'Add sticky note')
-                beginInlineEdit(note, true)
+                createInlineObject(note)
               },
             },
             {
@@ -4127,10 +4148,7 @@
                   dir: 'auto',
                   style: { fontSize: 18, fontFamily: 'sans' },
                 }
-                selectedIds = new Set([txt.id])
-                focusedId = txt.id
-                replaceObjects([...scene.objects, txt], 'Add text')
-                beginInlineEdit(txt, true)
+                createInlineObject(txt)
               },
             },
             'divider',
@@ -4205,8 +4223,12 @@
       event.target instanceof Element &&
       Boolean(event.target.closest('button, a[href], summary, [role="menuitem"], [role="option"]'))
 
+    const inCardControl = event.target instanceof Element && event.target.closest('.canvas-card') &&
+      (onInteractiveControl || event.target.closest('.canvas-card [tabindex], .doc-body, .sheet-body, .web-text-pane, .card-popover'))
+    if (inCardControl && event.key !== 'Escape') return
+    if (onInteractiveControl && (event.code === 'Space' || event.key === 'Enter')) return
+
     if (event.code === 'Space' && !event.repeat) {
-      if (onInteractiveControl) return
       event.preventDefault()
       spacePanning = true
       return
@@ -4235,21 +4257,14 @@
       redo()
       return
     }
-    if (mod && key === 'd') {
+    if (mod && !event.shiftKey && !event.altKey && key === 'd') {
       event.preventDefault()
       duplicateSelection()
       return
     }
-    if (mod && key === 'l') {
-      if (event.shiftKey) {
-        event.preventDefault()
-        runAutoFlow('smart')
-        return
-      }
-      if (selectedIds.size > 0 && !effectiveReadOnly) {
-        event.preventDefault()
-        toggleLockSelection()
-      }
+    if (mod && event.shiftKey && !event.altKey && key === 'l') {
+      event.preventDefault()
+      runAutoFlow('smart')
       return
     }
     if (mod && key === 'a') {
@@ -4311,9 +4326,8 @@
     }
 
     if (event.key === 'Enter') {
-      if (onInteractiveControl) return
       const target =
-        (focusedId ? objectMap.get(focusedId) : null) ??
+        (focusedId && selectedIds.has(focusedId) ? objectMap.get(focusedId) : null) ??
         (selectedObjects.length === 1 ? selectedObjects[0] : null)
       if (!target) return
       event.preventDefault()
@@ -4389,27 +4403,28 @@
   // ---------------------------------------------------------------------------
 
   function handlePenColor(hex: string) {
-    penColor = hex
     if (selectedObjects.some(o => o.type === 'stroke')) {
       updateSelectedObjects(
         o => (o.type === 'stroke' ? { ...o, style: { ...o.style, strokeColor: hex } } : o),
         'Change stroke color',
       )
+    } else {
+      penColor = hex
     }
   }
 
   function handlePenWidth(w: number) {
-    penWidth = w
     if (selectedObjects.some(o => o.type === 'stroke')) {
       updateSelectedObjects(
         o => (o.type === 'stroke' ? { ...o, style: { ...o.style, strokeWidth: w } } : o),
         'Change stroke width',
       )
+    } else {
+      penWidth = w
     }
   }
 
   function handleNoteColor(color: NoteColor) {
-    noteColor = color
     if (selectedObjects.some(o => o.type === 'note')) {
       const swatch = isDark ? NOTE_PALETTE[color].dark : NOTE_PALETTE[color].light
       updateSelectedObjects(
@@ -4427,21 +4442,23 @@
             : o,
         'Change note color',
       )
+    } else {
+      noteColor = color
     }
   }
 
   function handleShapeKind(kind: ShapeKind) {
-    shapeKind = kind
     if (selectedObjects.some(o => o.type === 'shape')) {
       updateSelectedObjects(
         o => (o.type === 'shape' ? { ...o, shape: kind } : o),
         'Change shape kind',
       )
+    } else {
+      shapeKind = kind
     }
   }
 
   function handleShapePalette(palette: ShapePaletteKey) {
-    shapePalette = palette
     if (selectedObjects.some(o => o.type === 'shape')) {
       const sw = isDark ? SHAPE_PALETTE[palette].dark : SHAPE_PALETTE[palette].light
       updateSelectedObjects(
@@ -4459,26 +4476,30 @@
             : o,
         'Change shape color',
       )
+    } else {
+      shapePalette = palette
     }
   }
 
   function handleConnectorRouting(routing: ConnectorRouting) {
-    connectorRouting = routing
     if (selectedObjects.some(o => o.type === 'connector')) {
       updateSelectedObjects(
         o => (o.type === 'connector' ? { ...o, routing } : o),
         'Change connector routing',
       )
+    } else {
+      connectorRouting = routing
     }
   }
 
   function handleConnectorArrow(arrow: ArrowHead) {
-    connectorEndArrow = arrow
     if (selectedObjects.some(o => o.type === 'connector')) {
       updateSelectedObjects(
         o => (o.type === 'connector' ? { ...o, endArrow: arrow } : o),
         'Change connector arrow',
       )
+    } else {
+      connectorEndArrow = arrow
     }
   }
 
@@ -4662,6 +4683,7 @@
         {vaultPath}
         {mediaVersion}
         cards={visibleCards}
+        {locks}
         zIndexMap={objectZIndexMap}
         {camera}
         {selectedIds}
@@ -4688,6 +4710,7 @@
 
       <CanvasRichTextOverlay
         objects={visibleRichObjects}
+        {locks}
         zIndexMap={objectZIndexMap}
         {camera}
         dark={isDark}
@@ -4822,7 +4845,7 @@
           bind:ref={multilineEditor}
           class="inline-editor multiline"
           data-object-type={editingObject.type}
-          dir="auto"
+          dir={'dir' in editingObject ? editingObject.dir ?? 'auto' : 'auto'}
           lang={isThaanaText(editText) ? 'dv' : undefined}
           {@attach positionEditor}
           bind:value={editText}
@@ -4847,7 +4870,7 @@
           bind:ref={singlelineEditor}
           type="text"
           class="inline-editor singleline"
-          dir="auto"
+          dir={'dir' in editingObject ? editingObject.dir ?? 'auto' : 'auto'}
           lang={isThaanaText(editText) ? 'dv' : undefined}
           {@attach positionEditor}
           bind:value={editText}
@@ -4891,7 +4914,7 @@
       <CanvasInspector
         card={selectedCard}
         preview={cardPreviews.get(selectedCard.id)}
-        readOnly={effectiveReadOnly}
+        readOnly={!canMutate(selectedCard.id)}
         {mediaVersion}
         imageMetrics={cardImageMetrics.get(selectedCard.id)}
         onupdatetarget={(target) => updateCardTarget(selectedCard.id, target)}
@@ -4920,21 +4943,21 @@
   <!-- Bottom status strip matching mockup-whiteboard.png & mockup-desktop.png -->
   <footer class="status-strip" dir="ltr">
     <div class="status-left">
-      <span class="save-indicator">
+      <span class="save-indicator" role="status" title={saveError || flushError || undefined}>
         {#if conflict}
           <TriangleExclamationPoint size={14} strokeWidth={1.75} class="status-warn" />
           <span>Conflict</span>
-        {:else if saveError}
+        {:else if saveError || flushError}
           <TriangleExclamationPoint size={14} strokeWidth={1.75} class="status-danger" />
           <span>Save failed</span>
-          <Button variant="plain" class="strip-inline-btn" onclick={() => void flush()}>Retry</Button>
+          <Button variant="plain" class="strip-inline-btn" disabled={saving} onclick={() => void flush()}>Retry Save</Button>
         {:else if effectiveReadOnly}
           <Lock size={13} strokeWidth={1.75} />
           <span>Read-only</span>
         {:else if saving}
           <Loader size={13} strokeWidth={1.75} class="spin" />
           <span>Saving…</span>
-        {:else if dirty}
+        {:else if dirty || editingId}
           <Pencil size={13} strokeWidth={1.75} />
           <span>Unsaved</span>
         {:else}

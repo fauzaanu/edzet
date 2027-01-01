@@ -85,6 +85,14 @@
   let closed = false
   let disposed = false
   let selectRequestId = 0
+  let fileRequestId = 0
+  let mediaRequestId = 0
+
+  function invalidateSelection() {
+    selectRequestId++
+    capturingTab = false
+    loadingTargets = false
+  }
 
   onDestroy(() => {
     closed = true
@@ -198,19 +206,20 @@
   )
 
   async function ensureMediaLoaded(force = false) {
-    if (loadingMedia || (!force && mediaAttempted) || disposed) return
+    if ((!force && (loadingMedia || mediaAttempted)) || closed || disposed) return
+    const requestId = ++mediaRequestId
     loadingMedia = true
     mediaAttempted = true
     mediaError = ''
     try {
       const items = await listMedia()
-      if (disposed) return
+      if (closed || disposed || requestId !== mediaRequestId) return
       mediaItems = items
     } catch (cause) {
-      if (disposed) return
+      if (closed || disposed || requestId !== mediaRequestId) return
       mediaError = errorMessage(cause)
     } finally {
-      if (!disposed) loadingMedia = false
+      if (!closed && !disposed && requestId === mediaRequestId) loadingMedia = false
     }
   }
 
@@ -279,7 +288,9 @@
   }
 
   function switchTab(tab: InsertTab) {
-    selectRequestId++
+    invalidateSelection()
+    fileRequestId++
+    importing = false
     activeTab = tab
     selectedDocId = null
     selectedMediaPath = null
@@ -381,13 +392,16 @@
 
     if (activeTab === 'browser') {
       if (browserSubMode === 'tabs' && selectedBrowserTab) {
+        const tab = { ...selectedBrowserTab }
+        const requestId = ++selectRequestId
         capturingTab = true
         try {
-          const snapAsset = await browserStore.saveTabSnapshotToVault(selectedBrowserTab.id)
-          if (closed || disposed) return
-          const tabUrl = selectedBrowserTab.url || ''
-          let fallbackTitle = selectedBrowserTab.title || tabUrl || 'Browser tab'
-          if (!selectedBrowserTab.title && tabUrl) {
+          const snapAsset = await browserStore.saveTabSnapshotToVault(tab.id)
+          if (closed || disposed || requestId !== selectRequestId ||
+              selectedBrowserTab?.id !== tab.id || selectedBrowserTab.url !== tab.url) return
+          const tabUrl = tab.url || ''
+          let fallbackTitle = tab.title || tabUrl || 'Browser tab'
+          if (!tab.title && tabUrl) {
             try { fallbackTitle = new URL(tabUrl).host } catch { /* keep */ }
           }
           oninsert({
@@ -395,14 +409,14 @@
             url: tabUrl,
             title: fallbackTitle,
             target: {
-              ...(selectedBrowserTab.documentId ? { browserDocId: selectedBrowserTab.documentId } : {}),
-              ...(selectedBrowserTab.faviconUrl ? { faviconUrl: selectedBrowserTab.faviconUrl } : {}),
+              ...(tab.documentId ? { browserDocId: tab.documentId } : {}),
+              ...(tab.faviconUrl ? { faviconUrl: tab.faviconUrl } : {}),
               ...(snapAsset ? { snapshotAsset: snapAsset, capturedAt: new Date().toISOString() } : {}),
             },
           })
           closeModal()
         } finally {
-          if (!disposed) capturingTab = false
+          if (!disposed && requestId === selectRequestId) capturingTab = false
         }
         return
       }
@@ -517,20 +531,22 @@
     const file = input.files?.[0]
     input.value = ''
     if (!file || uploadingMedia) return
+    const requestId = ++selectRequestId
     uploadingMedia = true
     mediaError = ''
     try {
       const b64 = await readBase64(file)
+      if (closed || disposed || requestId !== selectRequestId) return
       const importedPath = await WorkspaceService.ImportMediaBytes(file.name, b64)
-      if (disposed) return
+      if (closed || disposed || requestId !== selectRequestId) return
       await ensureMediaLoaded(true)
-      if (disposed) return
+      if (closed || disposed || requestId !== selectRequestId) return
       const match = mediaItems.find(m => m.path === importedPath || `assets/${m.name}` === importedPath)
       if (match) {
         selectMedia(match)
       }
     } catch (cause) {
-      if (!disposed) mediaError = errorMessage(cause)
+      if (!closed && !disposed && requestId === selectRequestId) mediaError = errorMessage(cause)
     } finally {
       if (!disposed) uploadingMedia = false
     }
@@ -540,15 +556,22 @@
     const input = event.currentTarget as HTMLInputElement
     const file = input.files?.[0]
     if (!file) return
+    const requestId = ++fileRequestId
+    const previousTitle = importFilename.replace(/\.(canvas|json)$/i, '')
+    importRaw = ''
+    importing = false
     importError = ''
     importResult = null
     importFilename = file.name
-    if (!importTitle.trim()) {
+    if (!importTitle.trim() || importTitle === previousTitle) {
       importTitle = file.name.replace(/\.(canvas|json)$/i, '') || 'Imported canvas'
     }
     try {
-      importRaw = await file.text()
+      const raw = await file.text()
+      if (closed || disposed || requestId !== fileRequestId) return
+      importRaw = raw
     } catch (cause) {
+      if (closed || disposed || requestId !== fileRequestId) return
       importError = errorMessage(cause)
       importRaw = ''
     }
@@ -556,11 +579,13 @@
 
   async function handleImportJSONCanvas() {
     if (!importRaw.trim() || importing) return
+    const requestId = ++fileRequestId
     importing = true
     importError = ''
     try {
       const title = importTitle.trim() || 'Imported canvas'
       const res = await importJSONCanvas(projectId, folderId ?? null, title, importRaw)
+      if (closed || disposed || requestId !== fileRequestId) return
       importResult = res
       const hasNotes =
         res.warnings.length > 0 ||
@@ -571,9 +596,9 @@
         closeModal()
       }
     } catch (cause) {
-      importError = errorMessage(cause)
+      if (!closed && !disposed && requestId === fileRequestId) importError = errorMessage(cause)
     } finally {
-      importing = false
+      if (!closed && !disposed && requestId === fileRequestId) importing = false
     }
   }
 
@@ -771,7 +796,7 @@
             variant="plain" class="subtab-btn"
             role="tab"
             aria-selected={browserSubMode === 'tabs'}
-            onclick={() => { browserSubMode = 'tabs'; selectedDocId = null }}
+            onclick={() => { invalidateSelection(); browserSubMode = 'tabs'; selectedDocId = null }}
           >
             <span>Open Tabs ({browserStore.tabs.length})</span>
           </Button>
@@ -779,7 +804,7 @@
             variant="plain" class="subtab-btn"
             role="tab"
             aria-selected={browserSubMode === 'trails'}
-            onclick={() => { browserSubMode = 'trails'; selectedBrowserTabId = null }}
+            onclick={() => { invalidateSelection(); browserSubMode = 'trails'; selectedBrowserTabId = null }}
           >
             <span>Browser Trails ({filteredDocs.length})</span>
           </Button>
@@ -787,7 +812,7 @@
             variant="plain" class="subtab-btn"
             role="tab"
             aria-selected={browserSubMode === 'url'}
-            onclick={() => { browserSubMode = 'url'; selectedDocId = null; selectedBrowserTabId = null }}
+            onclick={() => { invalidateSelection(); browserSubMode = 'url'; selectedDocId = null; selectedBrowserTabId = null }}
           >
             <span>Web URL</span>
           </Button>
@@ -852,8 +877,8 @@
                         <li class="doc-item">
                           <Button
                             variant="plain" class={['doc-row', { selected: selectedBrowserTabId === tab.id }]}
-                            onclick={() => { selectedBrowserTabId = tab.id }}
-                            ondblclick={() => { selectedBrowserTabId = tab.id; void handleConfirmInsert() }}
+                            onclick={() => { invalidateSelection(); selectedBrowserTabId = tab.id }}
+                            ondblclick={() => { invalidateSelection(); selectedBrowserTabId = tab.id; void handleConfirmInsert() }}
                           >
                             <span class="doc-icon" aria-hidden="true">
                               {#if tab.faviconUrl}

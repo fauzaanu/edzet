@@ -33,11 +33,14 @@
     return untrack(() => browserStore.pushOverlay())
   })
 
+  let sendRequestId = 0
   $effect(() => {
+    void sendToCanvas.sessionId
+    sendRequestId++
     if (!sendToCanvas.openModal) return
     error = ''
     busy = false
-    const def = sendToCanvas.defaultCanvasId()
+    const def = untrack(() => sendToCanvas.defaultCanvasId())
     if (def) {
       selectedCanvasId = def
       createNew = false
@@ -52,6 +55,7 @@
 
   async function confirmSend() {
     if (busy) return
+    const requestId = ++sendRequestId
     busy = true
     error = ''
     try {
@@ -61,9 +65,9 @@
         await sendToCanvas.sendToExisting(selectedCanvasId)
       }
     } catch (cause) {
-      error = errorMessage(cause)
+      if (requestId === sendRequestId) error = errorMessage(cause)
     } finally {
-      busy = false
+      if (requestId === sendRequestId) busy = false
     }
   }
 </script>
@@ -90,14 +94,14 @@
         <div class="board-list" role="radiogroup" aria-label="Target canvas board">
           {#each canvases as board (board.id)}
             <label class="board-row" class:selected={!createNew && selectedCanvasId === board.id}>
-              <Radio name="target-board" checked={!createNew && selectedCanvasId === board.id} onchange={() => { createNew = false; selectedCanvasId = board.id }} />
+              <Radio disabled={busy} name="target-board" checked={!createNew && selectedCanvasId === board.id} onchange={() => { createNew = false; selectedCanvasId = board.id }} />
               <VectorSquare size={15} strokeWidth={1.75} />
               <span class="board-name" dir="auto">{board.title || 'Untitled canvas'}</span>
               <span class="selection" aria-hidden="true"><Check size={14} strokeWidth={2} /></span>
             </label>
           {/each}
           <label class="board-row create-row" class:selected={createNew}>
-            <Radio name="target-board" checked={createNew} onchange={() => { createNew = true }} />
+            <Radio disabled={busy} name="target-board" checked={createNew} onchange={() => { createNew = true }} />
             <Plus size={15} strokeWidth={1.85} />
             <span class="board-name">New canvas board…</span>
           </label>
@@ -109,7 +113,7 @@
         <Input
           type="text"
           dir="auto"
-          disabled={!createNew && canvases.length > 0}
+          disabled={busy || (!createNew && canvases.length > 0)}
           bind:value={newBoardTitle}
           placeholder="Untitled canvas"
           onkeydown={(e) => { if (e.key === 'Enter') void confirmSend() }}

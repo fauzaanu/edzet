@@ -102,15 +102,18 @@
     return false
   })
 
-  async function loadTargets(docId: string) {
+  let targetsRequestId = 0
+  let snapshotRequestId = 0
+
+  async function loadTargets(docId: string, requestId: number) {
     loadingTargets = true
     try {
       const res = await listCardTargets(docId)
-      if (card.docId === docId) targets = res
+      if (requestId === targetsRequestId && card.docId === docId) targets = res
     } catch {
-      if (card.docId === docId) targets = null
+      if (requestId === targetsRequestId && card.docId === docId) targets = null
     } finally {
-      if (card.docId === docId) loadingTargets = false
+      if (requestId === targetsRequestId && card.docId === docId) loadingTargets = false
     }
   }
 
@@ -132,6 +135,8 @@
     const nextChartId = card.target?.chartId ?? ''
 
     if (cardChanged) {
+      snapshotRequestId++
+      refreshingSnap = false
       lastSyncedCardId = card.id
       sheetNameDraft = nextSheet || (preview?.spreadsheet?.sheetName ?? '')
       rangeDraft = nextRange || (preview?.spreadsheet?.rangeRef ?? '')
@@ -161,13 +166,21 @@
     lastTargetChartId = nextChartId
   })
 
+  // Dragging replaces the card object every frame without changing its source.
+  const targetCardId = $derived(card.id)
+  const targetDocId = $derived(
+    status === 'missing_source' || card.cardKind === 'media' || card.cardKind === 'url' || card.cardKind === 'design'
+      ? undefined : card.docId,
+  )
+
   $effect(() => {
-    const docId = card.docId
-    if (!docId || status === 'missing_source' || card.cardKind === 'media' || card.cardKind === 'url' || card.cardKind === 'design') {
-      targets = null
-      return
-    }
-    void loadTargets(docId)
+    const requestId = ++targetsRequestId
+    void targetCardId
+    targets = null
+    loadingTargets = false
+    if (!targetDocId) return
+    void loadTargets(targetDocId, requestId)
+    return () => { targetsRequestId++ }
   })
 
   const availableSlides = $derived(
@@ -335,11 +348,12 @@
 
   async function handleRefreshSnapshot(tabId: string) {
     if (!onrefreshsnapshot || refreshingSnap) return
+    const requestId = ++snapshotRequestId
     refreshingSnap = true
     try {
       await onrefreshsnapshot(tabId)
     } finally {
-      refreshingSnap = false
+      if (requestId === snapshotRequestId) refreshingSnap = false
     }
   }
 

@@ -822,7 +822,7 @@
             variant="plain" class="ctx-icon-btn"
             aria-pressed={allLocked}
             aria-label={allLocked ? 'Unlock selection' : 'Lock selection'}
-            title={allLocked ? 'Unlock (Cmd/Ctrl+L)' : 'Lock (Cmd/Ctrl+L)'}
+            title={allLocked ? 'Unlock' : 'Lock'}
             onclick={ontogglelock}
           >
             {#if allLocked}

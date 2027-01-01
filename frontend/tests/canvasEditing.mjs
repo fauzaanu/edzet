@@ -35,6 +35,7 @@ async function startEditing(t) {
         enforce: 'pre',
         resolveId(id) {
           if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0canvas-edit-cap'
+          if (id === '/tests/CanvasEditingHarness.svelte') return '\0canvas-edit-harness.svelte'
           if (id === '/tests/canvas-wave-main.js') return '\0canvas-wave-main'
           if (id === '/tests/canvas-editing-main.js') return '\0canvas-edit-main'
         },
@@ -45,7 +46,24 @@ async function startEditing(t) {
               export const coreReady = Promise.resolve()
               export const hasCoreSession = () => true
               export const callGo = (service, method, args) => window.__canvasTestCall(service, method, args)
-              export const connectEvents = async () => ({ send() {}, close() {} })
+              export const connectEvents = async ({ onMessage }) => {
+                window.__emitWorkspace = data => onMessage(JSON.stringify({ type: 'event', name: 'workspace:changed', data }))
+                return { send() {}, close() {} }
+              }
+            `
+          }
+          if (id === '\0canvas-edit-harness.svelte') {
+            return `
+              <script>
+                import { Tooltip } from 'bits-ui'
+                import SendToCanvasModal from '/src/lib/canvas/SendToCanvasModal.svelte'
+                import CanvasWorkspace from '/src/lib/canvas/CanvasWorkspace.svelte'
+                const props = $props()
+              </script>
+              <Tooltip.Provider>
+                <CanvasWorkspace bind:this={window.__ws} {...props} />
+                <SendToCanvasModal onopencanvas={() => {}} />
+              </Tooltip.Provider>
             `
           }
           if (id === '\0canvas-wave-main') {
@@ -63,10 +81,14 @@ async function startEditing(t) {
               import { mount } from 'svelte'
               import '/src/app.css'
               import '/src/lib/ui/controls.css'
-              import CanvasWorkspace from '/src/lib/canvas/CanvasWorkspace.svelte'
+              import Harness from '/tests/CanvasEditingHarness.svelte'
               import Masthead from '/src/lib/components/Masthead.svelte'
               import ContextMenu from '/src/lib/components/ContextMenu.svelte'
               import { layout } from '/src/lib/stores/layout.svelte.ts'
+              import { browserStore } from '/src/lib/stores/browser.svelte.ts'
+              import { sendToCanvas } from '/src/lib/canvas/sendToCanvas.svelte.ts'
+              import { studio } from '/src/lib/stores/workspace.svelte.ts'
+              import { canvasRail } from '/src/lib/canvas/canvasRail.svelte.ts'
 
               let savedVersion = 1
               let storedScene = {
@@ -97,10 +119,26 @@ async function startEditing(t) {
                 ],
               }
 
+              if (window.__boardObjects) {
+                storedScene.objects = window.__boardObjects
+                window.__rail = canvasRail
+                window.__send = sendToCanvas
+                studio.documents = [{ kind: 'canvas', id: 'target', title: 'Research notes' }]
+                browserStore.tabs = [{ id: 'tab', title: 'Diving log', url: 'https://example.org/lagoon' }]
+                browserStore.saveTabScreenshotToVault = () => new Promise(resolve => {
+                  window.__finishSnapshot = () => resolve({ assetPath: 'assets/lagoon.png' })
+                })
+              }
               window.__saveCount = 0
               window.__getScene = () => structuredClone(storedScene)
               window.__canvasTestCall = async (_service, method, args) => {
+                if (method === 'ImportJSONCanvas') {
+                  window.__importRaw = args.at(-1)
+                  throw new Error('Test import stopped')
+                }
+                if (method === 'ApplyCanvasOps') window.__applied = true
                 if (method === 'GetCanvas') {
+                  if (args[0] === 'target') await new Promise(resolve => { window.__resumeTarget = resolve })
                   return {
                     id: args[0],
                     projectId: 'proj-1',
@@ -114,13 +152,20 @@ async function startEditing(t) {
                     readOnlyReason: '',
                     corrupt: false,
                     errorMessage: '',
+                    flushError: window.__diskError,
                   }
                 }
+                if (method === 'ResolveCardPreview') return { status: 'ok', cardKind: 'url' }
                 if (method === 'SaveCanvas') {
+                  if (window.__delayConflict) {
+                    window.__delayConflict = false
+                    await new Promise(resolve => { window.__rejectSave = resolve })
+                    throw new Error('Conflict', { cause: { code: 'conflict' } })
+                  }
                   savedVersion++
                   window.__saveCount++
                   storedScene = structuredClone(args[2])
-                  return { id: args[0], version: savedVersion, updatedAt: '2026-12-30T00:00:01Z' }
+                  return { id: args[0], version: savedVersion, flushError: window.__diskError, updatedAt: '2026-12-30T00:00:01Z' }
                 }
                 return []
               }
@@ -165,7 +210,7 @@ async function startEditing(t) {
                 },
               })
 
-              window.__ws = mount(CanvasWorkspace, {
+              mount(Harness, {
                 target: canvasHost,
                 props: {
                   documentId: 'canvas-edit-1',
@@ -1462,6 +1507,289 @@ test('Canvas export and clipboard, lifecycle protection and docked save ownershi
     await button('Keep my edits').click()
     await page.waitForFunction(() => window.wave.docs.main.scene.objects.length === 0)
     await main.getByText('Saved', { exact: true }).waitFor()
+  })
+  assert.deepEqual(errors, [])
+})
+
+test('Canvas Wave 2 interactions, locks, draft conflicts and disk recovery', async t => {
+  const { browser, origin } = await startEditing(t)
+  const page = await browser.newPage({ viewport: { width: 1020, height: 590 }, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(6000)
+  const errors = []
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.message, e.stack) })
+  await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+  await page.addInitScript(() => {
+    window.__boardObjects = [
+      { type: 'text', id: 'title', x: 58, y: 38, width: 550, height: 54, dir: 'ltr',
+        text: 'Island field notes', style: { fontSize: 32, fontFamily: 'serif' } },
+      { type: 'note', id: 'english', x: 60, y: 130, width: 200, height: 140, dir: 'ltr',
+        text: 'Fieldwork\n\nMap the reef and record the tide.', style: { noteColor: 'blue' } },
+      { type: 'note', id: 'thaana', x: 300, y: 130, width: 200, height: 140, dir: 'rtl',
+        text: 'ދިވެހި', style: { noteColor: 'yellow' } },
+      { type: 'frame', id: 'locked', x: 660, y: 130, width: 246, height: 175, locked: true, title: 'Reference' },
+      { type: 'note', id: 'inside', x: 680, y: 170, width: 202, height: 108, frameId: 'locked',
+        text: 'Survey area\n\nNorth lagoon', style: { noteColor: 'green' } },
+      { type: 'card', cardKind: 'url', id: 'card', url: 'https://example.org/lagoon', title: 'Diving log',
+        x: 660, y: 350, width: 246, height: 160 },
+      { type: 'stroke', id: 'ink', x: 80, y: 440, width: 180, height: 30,
+        points: [[0, 0, 0.5], [90, 30, 0.5], [180, 0, 0.5]], style: { strokeWidth: 4 } },
+    ]
+    window.__diskError = 'Disk full'
+  })
+  await page.goto(origin, { timeout: 30000 })
+  await page.waitForSelector('[data-lifecycle="ready"]')
+  const root = page.locator('.canvas-workspace')
+  const editor = page.locator('.inline-editor')
+  const retry = page.getByRole('button', { name: 'Retry Save', exact: true })
+  const status = page.locator('.save-indicator')
+  const stage = page.locator('[aria-label="Infinite canvas viewport"]')
+  const box = await stage.boundingBox()
+  const click = (x, y) => page.mouse.click(box.x + x, box.y + y)
+  const selection = () => page.evaluate(() => window.__ws.exportState().selection)
+  const press = key => page.keyboard.press(key)
+  const focus = async () => { await root.focus() }
+  const flush = () => page.evaluate(() => window.__ws.flush())
+  const object = id => page.evaluate(id => window.__getScene().objects.find(o => o.id === id), id)
+  const english = page.locator('[data-object-id="english"]')
+  const thaana = page.locator('[data-object-id="thaana"]')
+
+  await t.test('load and save responses keep the failure visible until recovery', async () => {
+    await retry.waitFor()
+    assert.match(await status.innerText(), /Save failed/)
+    assert.equal(await flush(), false)
+    assert.equal(await page.evaluate(() => window.__saveCount), 1)
+    assert.equal(await retry.isVisible(), true)
+    await page.evaluate(() => { window.__diskError = '' })
+    await retry.click()
+    await status.getByText('Saved', { exact: true }).waitFor()
+  })
+
+  await t.test('single undo, empty Escape and explicit direction for text and notes', async () => {
+    for (const key of ['t', 'n']) {
+      await focus()
+      await press(key)
+      await click(385, 415)
+      await editor.fill('Undo me')
+      await press('Control+Enter')
+      await focus()
+      await press('Control+z')
+      assert.equal(await page.getByText('Undo me').count(), 0)
+      await press(key)
+      await click(385, 415)
+      await editor.waitFor()
+      await press('Escape')
+      await press('Control+Shift+z')
+      await page.getByText('Undo me').waitFor()
+      await press('Control+z')
+      assert.equal(await flush(), true)
+      assert.equal(await page.evaluate(() => window.__getScene().objects.length), 7)
+    }
+    for (const [id, direction, value] of [['title', 'ltr', 'Island field journal'], ['thaana', 'rtl', 'ރަށުގެ މަޢުލޫމާތު\n\nކަނޑުގެ ރީތިކަން']]) {
+      await page.locator('[data-object-id="' + id + '"]').dblclick()
+      assert.equal(await editor.getAttribute('dir'), direction)
+      await editor.fill(value)
+      await press('Control+Enter')
+      assert.equal(await flush(), true)
+      assert.equal((await object(id)).dir, direction)
+    }
+  })
+
+  await t.test('locked child, card controls, app shortcuts and selection focus', async () => {
+    await page.locator('[data-object-id="inside"]').click()
+    await press('ArrowRight')
+    assert.equal(await flush(), true)
+    assert.equal((await object('inside')).x, 680)
+    await english.click()
+    const cardButton = page.locator('.canvas-card button').first()
+    await cardButton.focus()
+    for (const key of ['ArrowRight', 'Delete', 'Backspace', 'Tab']) {
+      const accepted = await cardButton.evaluate((el, key) => el.dispatchEvent(new KeyboardEvent('keydown',
+        { key, bubbles: true, cancelable: true })), key)
+      assert.equal(accepted, true, key + ' must remain available to the card')
+    }
+    await focus()
+    await press('Control+Shift+d')
+    await press('Control+l')
+    assert.equal(await flush(), true)
+    assert.equal((await object('english')).x, 60)
+    assert.ok(!(await object('english')).locked)
+    await thaana.click({ modifiers: ['Shift'] })
+    await thaana.click({ modifiers: ['Shift'] })
+    assert.deepEqual(await selection(), ['english'])
+    await press('Enter')
+    assert.match(await editor.inputValue(), /Fieldwork/)
+    await press('Escape')
+    for (const key of ['v', 's', 'f']) {
+      await press(key)
+      await page.mouse.move(box.x + 540, box.y + 390)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 600, box.y + 450)
+      await press('Escape')
+      await page.mouse.up()
+      assert.deepEqual(await selection(), ['english'])
+    }
+    await press('v')
+    await click(170, 470)
+    assert.deepEqual(await selection(), ['ink'])
+    await press('e')
+    await click(170, 470)
+    assert.deepEqual(await selection(), [])
+    await press('v')
+    assert.equal(await flush(), true)
+    assert.equal(await object('ink'), undefined)
+  })
+
+  await t.test('editing the selection leaves creation defaults untouched', async () => {
+    await english.click()
+    await page.evaluate(() => window.__rail.setNoteColor('purple'))
+    assert.equal(await flush(), true)
+    assert.equal((await object('english')).style.noteColor, 'purple')
+    assert.equal(await page.evaluate(() => window.__rail.noteColor), 'yellow')
+    await page.evaluate(() => window.__ws.undo())
+    await flush()
+    assert.equal((await object('english')).style.noteColor, 'blue')
+  })
+
+  await t.test('group resize preserves offsets, ignores secondary grips and freezes camera', async () => {
+    await english.click()
+    for (const selector of ['.resize-handle', '.connector-anchor-handle']) {
+      for (const button of [1, 2]) {
+        await page.locator(selector).first().dispatchEvent('pointerdown', { pointerId: 81, button, buttons: 1 })
+        await stage.dispatchEvent('pointermove', { pointerId: 81, buttons: 1, clientX: 530, clientY: 330 })
+        await stage.dispatchEvent('pointerup', { pointerId: 81, buttons: 0, clientX: 530, clientY: 330 })
+      }
+    }
+    await thaana.click({ modifiers: ['Shift'] })
+    const handle = await page.locator('.resize-handle').nth(4).boundingBox()
+    const x = handle.x + handle.width / 2
+    const y = handle.y + handle.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY: -70, cancelable: true })
+    await page.mouse.move(x + 110, y + 35, { steps: 4 })
+    await page.mouse.up()
+    assert.equal(await flush(), true)
+    assert.equal((await object('english')).width, 250)
+    assert.equal((await object('thaana')).x, 360)
+    assert.equal((await object('thaana')).height, 175)
+    assert.equal(await page.evaluate(() => window.__getScene().objects.length), 6)
+    assert.deepEqual(await selection(), ['english', 'thaana'])
+  })
+
+  await t.test('background errors are board-scoped and Retry Save resubmits clean scenes', async () => {
+    const fail = id => page.evaluate(id => window.__emitWorkspace({
+      operation: 'canvas_flush_error', documentIds: [id], error: 'Disk full',
+    }), id)
+    await fail('other')
+    assert.equal(await retry.count(), 0)
+    await fail('canvas-edit-1')
+    await retry.waitFor()
+    assert.equal(await status.getAttribute('title'), 'Disk full')
+    if (process.env.EDZET_CANVAS_INTERACTIONS_SHOT) {
+      const images = []
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(async theme => {
+          const app = document.querySelector('.app')
+          app.dataset.theme = theme
+          app.style.colorScheme = theme
+          await document.fonts.ready
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        }, theme)
+        images.push((await page.screenshot({ animations: 'disabled' })).toString('base64'))
+      }
+      const pair = await browser.newPage({ viewport: { width: 1020, height: 1180 } })
+      await pair.setContent('<body style="margin:0">' + images.map(data =>
+        '<img style="display:block" src="data:image/png;base64,' + data + '">').join(''))
+      await pair.screenshot({ path: process.env.EDZET_CANVAS_INTERACTIONS_SHOT })
+      await pair.close()
+    }
+    const saves = await page.evaluate(() => window.__saveCount)
+    await retry.click()
+    await status.getByText('Saved', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.__saveCount), saves + 1)
+  })
+
+  await t.test('snapshot completion during drag preserves both changes and card locks disable mutations', async () => {
+    const card = page.locator('[data-object-id="card"]')
+    await card.locator('.card-header').click()
+    await card.locator('.snapshot-action').click()
+    await page.waitForFunction(() => Boolean(window.__finishSnapshot))
+    await page.mouse.move(box.x + 705, box.y + 365)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 695, box.y + 365)
+    await page.evaluate(() => window.__finishSnapshot())
+    await page.mouse.move(box.x + 675, box.y + 365)
+    await page.mouse.up()
+    assert.equal(await flush(), true)
+    assert.equal((await object('card')).x, 630)
+    assert.equal((await object('card')).target.snapshotAsset, 'assets/lagoon.png')
+    await page.evaluate(() => window.__ws.undo())
+    await flush()
+    assert.equal((await object('card')).x, 630)
+    assert.equal((await object('card')).target?.snapshotAsset, undefined)
+    await page.evaluate(() => window.__rail.toggleLock())
+    await press('i')
+    await page.locator('.inspector-panel').waitFor()
+    assert.equal(await page.locator('.inspector-panel input').count(), 0)
+    assert.equal(await card.locator('.snapshot-action').count(), 0)
+    await press('Escape')
+    await page.evaluate(() => window.__rail.toggleLock())
+    await flush()
+  })
+
+  await t.test('conflict during a draft preserves focus, contents and the committed local edit', async () => {
+    await english.click()
+    await press('ArrowRight')
+    await page.evaluate(() => { window.__delayConflict = true; void window.__ws.flush() })
+    await page.waitForFunction(() => window.__rejectSave !== undefined)
+    await thaana.dblclick()
+    await editor.fill('Keep my draft')
+    await page.evaluate(() => window.__rejectSave())
+    await page.waitForFunction(() => !document.querySelector('.save-indicator').innerText.includes('Saving'))
+    assert.equal(await editor.inputValue(), 'Keep my draft')
+    assert.equal(await editor.evaluate(el => el === document.activeElement), true)
+    await press('Control+Enter')
+    await status.getByText('Conflict', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /Keep my edits/i }).click()
+    await status.getByText('Saved', { exact: true }).waitFor()
+    assert.equal((await object('thaana')).text, 'Keep my draft')
+  })
+  await t.test('late file reads cannot replace a newer import', async () => {
+    await page.evaluate(() => window.__ws.openInsert('import'))
+    const file = page.locator('dialog input[type="file"]')
+    await file.waitFor({ state: 'attached' })
+    await file.evaluate(el => {
+      for (const name of ['First', 'Second']) {
+        const data = new DataTransfer()
+        const file = new File([name], name + '.canvas')
+        if (name === 'First') file.text = () => new Promise(resolve => { window.__resumeRead = () => resolve(name) })
+        data.items.add(file)
+        el.files = data.files
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    })
+    const submit = page.getByRole('button', { name: 'Import .canvas', exact: true })
+    await page.waitForFunction(() => !!window.__resumeRead)
+    await page.evaluate(() => window.__resumeRead())
+    await submit.click()
+    await page.getByText('Test import stopped').waitFor()
+    assert.equal(await page.evaluate(() => window.__importRaw), 'Second')
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  })
+
+  await t.test('an old send cannot add the next selection to the previous board or dismiss its modal', async () => {
+    await page.evaluate(() => window.__send.open([{ cardKind: 'document', title: 'First selection' }]))
+    await page.getByRole('button', { name: 'Add to Canvas', exact: true }).click()
+    await page.waitForFunction(() => !!window.__resumeTarget)
+    await page.evaluate(() => {
+      window.__send.close()
+      window.__send.open([{ cardKind: 'document', title: 'Second selection' }])
+      window.__resumeTarget()
+    })
+    await page.getByText('Second selection').waitFor()
+    assert.ok(!await page.evaluate(() => window.__applied))
+    assert.equal(await page.getByRole('button', { name: 'Add to Canvas', exact: true }).isEnabled(), true)
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   })
   assert.deepEqual(errors, [])
 })

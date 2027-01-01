@@ -56,6 +56,7 @@ export type {
 }
 
 export interface CanvasDocumentData {
+  flushError?: string
   id: string
   projectId: string
   folderId: string | null
@@ -71,6 +72,7 @@ export interface CanvasDocumentData {
 }
 
 export interface CanvasSavedData {
+  flushError?: string
   id: string
   version: number
   updatedAt: string
@@ -131,7 +133,7 @@ function mapReadOnlyReason(reason?: string): ReadOnlyReason {
   return ''
 }
 
-function mapCanvasDocument(doc: GoCanvasDocument): CanvasDocumentData {
+function mapCanvasDocument(doc: GoCanvasDocument & { flushError?: string }): CanvasDocumentData {
   if (doc.corrupt || doc.readOnlyReason === 'corrupt') {
     throw new CanvasLoadError(doc.errorMessage || 'Cannot parse this board.', doc.rawBody)
   }
@@ -149,6 +151,7 @@ function mapCanvasDocument(doc: GoCanvasDocument): CanvasDocumentData {
     readOnly: Boolean(doc.readOnly || readOnlyReason),
     readOnlyReason,
     corrupt: Boolean(doc.corrupt),
+    flushError: doc.flushError,
     errorMessage: doc.errorMessage ?? '',
   }
 }
@@ -363,7 +366,7 @@ export async function saveCanvas(
   version: number,
   scene: CanvasScene,
 ): Promise<CanvasSavedData> {
-  const saved: GoCanvasSaved = await CanvasService.SaveCanvas(
+  const saved: GoCanvasSaved & { flushError?: string } = await CanvasService.SaveCanvas(
     id,
     version,
     serializeSceneForGo(scene),
@@ -373,6 +376,7 @@ export async function saveCanvas(
   }
   return {
     id: saved.id,
+    flushError: saved.flushError,
     version: saved.version,
     updatedAt: saved.updatedAt ?? '',
   }

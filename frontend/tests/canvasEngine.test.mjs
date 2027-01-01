@@ -49,6 +49,7 @@ import {
   recomputeAttachedConnectors,
   resizeCardWithImageRatio,
   resizeObject,
+  resizeGroup,
   resolveConnectorEndpoints,
   resolveTextDir,
   sampleConnectorPath,
@@ -1687,5 +1688,48 @@ describe('canvas finesse: connector sampling, glow rendering & auto-expand pinni
     const nextConn = updated.find(o => o.id === 'c_pin')
     assert.equal(nextConn.from.y, 80 + 260, 'bottom anchor must move cleanly to y=340')
     assert.equal(nextConn.to.y, 420, 'target top anchor must remain pinned at y=420')
+  })
+})
+
+describe('Canvas interaction transactions', () => {
+  test('initial edit squashes creation, cancellation preserves redo even at maximum depth', () => {
+    const history = new CanvasHistory(1)
+    const blank = createEmptyScene()
+    const draft = { ...blank, objects: [{ type: 'note', id: 'n', text: '', dir: 'rtl' }] }
+    const edited = { ...blank, objects: [{ ...draft.objects[0], text: 'ދިވެހި' }] }
+    const start = history.mark(blank)
+    history.push(blank, draft, 'Create')
+    history.push(draft, edited, 'Type')
+    assert.equal(history.squashToMark(start, edited, 'Add note'), true)
+    assert.deepEqual(history.undo(edited), blank)
+    assert.equal(history.canUndo, false)
+    const retry = history.mark(blank)
+    history.push(blank, draft, 'Create')
+    assert.deepEqual(history.bailToMark(retry), blank)
+    assert.deepEqual(history.redo(blank), edited)
+  })
+
+  test('group resize scales offsets, dimensions and ink around a fixed corner with a common minimum', () => {
+    const rect = { x: 20, y: 20, width: 300, height: 160 }
+    const a = { type: 'shape', id: 'a', x: 20, y: 20, width: 100, height: 60 }
+    const b = { type: 'stroke', id: 'b', x: 220, y: 100, width: 100, height: 80, points: [[50, 20, 0.5]] }
+    const c = { ...a, id: 'locked', locked: true }
+    const resize = (dx, dy) => resizeGroup([a, b, c], new Set(['a', 'b', 'locked']), rect, 'nw', dx, dy,
+      false, () => ({ width: 50, height: 30 }))
+    const [first, second, fixed] = resize(-300, -80)
+    assert.deepEqual(first, { ...a, x: -280, y: -60, width: 200, height: 90 })
+    assert.deepEqual(second, { ...b, x: 120, y: 60, width: 200, height: 120, points: [[100, 30, 0.5]] })
+    assert.equal(fixed, c)
+    const shrunk = resize(300, 160)
+    assert.equal(shrunk[0].width, 50)
+    assert.equal(shrunk[1].x, 270)
+    assert.equal(shrunk[1].height, 40)
+  })
+
+  test('coincident connector anchors snap to the topmost eligible object', () => {
+    const back = { type: 'note', id: 'back', x: 20, y: 20, width: 150, height: 100 }
+    const objects = [back, { ...back, id: 'front' }]
+    assert.equal(attachConnectorEnd({ x: 95, y: 20 }, objects).objectId, 'front')
+    assert.equal(attachConnectorEnd({ x: 95, y: 20 }, objects, 24, new Set(['front'])).objectId, 'back')
   })
 })

@@ -2217,6 +2217,39 @@ function detectFrameChildren(
 // Public API: computeAutoFlowLayout
 // ---------------------------------------------------------------------------
 
+// Explicit locks apply recursively. Layout also pins ancestor frames and their
+// contents as one unit, so a frame can never move away from a fixed member.
+export function resolveCanvasLocks(objects: readonly CanvasObject[], layoutChildren?: ReadonlyMap<string, string[]>) {
+  const locked = new Set<string>()
+  if (!objects.some(o => o.locked)) return locked
+  const parent = new Map<string, string>()
+  const children = new Map<string, string[]>()
+  function link(id: string, frameId: string) {
+    parent.set(id, frameId)
+    if (!children.has(frameId)) children.set(frameId, [])
+    children.get(frameId)!.push(id)
+  }
+  for (const obj of objects) {
+    if (obj.locked) locked.add(obj.id)
+    const frameId = obj.frameId ?? obj.parentId
+    if (frameId) link(obj.id, frameId)
+  }
+  if (layoutChildren) {
+    for (const [frameId, ids] of layoutChildren) {
+      for (const id of ids) if (!parent.has(id)) link(id, frameId)
+    }
+    for (const id of locked) {
+      const frameId = parent.get(id)
+      if (frameId) locked.add(frameId)
+    }
+  }
+  // Set iteration visits appended members and terminates even for cyclic data.
+  for (const id of locked) {
+    for (const child of children.get(id) ?? []) locked.add(child)
+  }
+  return locked
+}
+
 export function computeAutoFlowLayout(
   objects: readonly CanvasObject[],
   options: AutoFlowOptions,
@@ -2248,7 +2281,12 @@ export function computeAutoFlowLayout(
   }
 
   // Stage 1: Determine target scope (selection vs full canvas)
-  const allUnlockedNonConn = objects.filter(o => o.type !== 'connector' && !o.locked)
+  const nodes = objects.filter(o => o.type !== 'connector')
+  const membership = objects.some(o => o.locked)
+    ? detectFrameChildren(nodes.filter(o => o.type === 'frame'), nodes, aabbMap)
+    : undefined
+  const locks = resolveCanvasLocks(objects, membership)
+  const allUnlockedNonConn = nodes.filter(o => !locks.has(o.id))
   if (allUnlockedNonConn.length === 0) {
     return {
       objects: [...objects],
@@ -2268,8 +2306,9 @@ export function computeAutoFlowLayout(
   let isSelectionScope = false
   const targetIdSet = new Set<string>()
   if (options.selectedIds && options.selectedIds.size >= 2) {
-    const unlockedSelected = allUnlockedNonConn.filter(o => options.selectedIds!.has(o.id))
-    if (unlockedSelected.length >= 2) {
+    const selected = options.selectedIds
+    const unlockedSelected = allUnlockedNonConn.filter(o => selected.has(o.id))
+    if (unlockedSelected.length >= 2 || nodes.some(o => selected.has(o.id) && locks.has(o.id))) {
       isSelectionScope = true
       for (const o of unlockedSelected) targetIdSet.add(o.id)
       // Include unlocked children of any selected frame so frames move coherently
@@ -2319,15 +2358,6 @@ export function computeAutoFlowLayout(
     for (const cid of cids) childToFrame.set(cid, fid)
   }
 
-  // Also note any locked children belonging to a target frame so the frame keeps wrapping them
-  const lockedChildrenByFrame = new Map<string, CanvasObject[]>()
-  for (const fr of targetFrames) lockedChildrenByFrame.set(fr.id, [])
-  for (const obj of objects) {
-    if (obj.type !== 'connector' && obj.locked && obj.frameId && lockedChildrenByFrame.has(obj.frameId)) {
-      lockedChildrenByFrame.get(obj.frameId)!.push(obj)
-    }
-  }
-
   // Recursively construct LayoutUnit for each top-level target object (bottom-up for nested frames)
   let frameGroupsCount = 0
   const builtUnits = new Map<string, LayoutUnit>()
@@ -2346,9 +2376,7 @@ export function computeAutoFlowLayout(
 
     if (obj.type === 'frame') {
       const childIds = childrenByFrame.get(obj.id) ?? []
-      const lockedKids = lockedChildrenByFrame.get(obj.id) ?? []
-
-      if (childIds.length > 0 && lockedKids.length === 0) {
+      if (childIds.length > 0) {
         frameGroupsCount++
         const childUnits = childIds.map(cid => buildUnit(objectMap.get(cid)!))
         const childObjToUnit = new Map<string, string>()
@@ -2424,48 +2452,6 @@ export function computeAutoFlowLayout(
         builtUnits.set(obj.id, unit)
         return unit
       }
-
-      // Frame with locked children: keep frame & children rigid so locked children aren't orphaned
-      if (childIds.length > 0 && lockedKids.length > 0) {
-        frameGroupsCount++
-        const members: UnitMemberPlacement[] = [
-          {
-            id: obj.id,
-            relX: 0,
-            relY: 0,
-            width: aabb.width,
-            height: aabb.height,
-            aabbOffsetX,
-            aabbOffsetY,
-          },
-        ]
-        for (const cid of childIds) {
-          const cObj = objectMap.get(cid)!
-          const cb = aabbMap.get(cid)!
-          members.push({
-            id: cid,
-            relX: cb.x - aabb.x,
-            relY: cb.y - aabb.y,
-            width: cb.width,
-            height: cb.height,
-            aabbOffsetX: cObj.x - cb.x,
-            aabbOffsetY: cObj.y - cb.y,
-          })
-        }
-        const unit: LayoutUnit = {
-          id: obj.id,
-          width: aabb.width,
-          height: aabb.height,
-          origX: aabb.x,
-          origY: aabb.y,
-          category: 'frame',
-          isFrameGroup: true,
-          members,
-          sideOverrides: new Map(),
-        }
-        builtUnits.set(obj.id, unit)
-        return unit
-      }
     }
 
     const unit: LayoutUnit = {
@@ -2525,7 +2511,7 @@ export function computeAutoFlowLayout(
   if (!isSelectionScope) {
     const lockedRects: Rect[] = []
     for (const obj of objects) {
-      if (obj.type !== 'connector' && obj.locked) {
+      if (obj.type !== 'connector' && locks.has(obj.id)) {
         lockedRects.push(aabbMap.get(obj.id)!)
       }
     }
@@ -2625,7 +2611,7 @@ export function computeAutoFlowLayout(
   }
 
   const finalObjects: CanvasObject[] = intermediateObjects.map(obj => {
-    if (obj.type !== 'connector') return obj
+    if (obj.type !== 'connector' || locks.has(obj.id)) return obj
     const ov = allSideOverrides.get(obj.id)
     const touchesMoved =
       Boolean(obj.from.objectId && movedIdSet.has(obj.from.objectId)) ||

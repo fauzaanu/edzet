@@ -24,14 +24,13 @@ test('H16: CanvasWorkspace tracks gestures through capture loss and rolls back e
   assert.match(ws, /function cancelGesture\(\)/)
   assert.match(ws, /if \('beforeScene' in current\)\s*\{\s*scene = current\.beforeScene\s*rebuildIndex\(\)/)
   assert.match(ws, /activeStroke = null\s*activeConnector = null\s*snappedAnchor = null\s*marqueeRect = null\s*eraserTrail = null/)
-  assert.match(ws, /stageEl\.releasePointerCapture\(current\.pointerId\)/)
+  assert.match(ws, /owner\.releasePointerCapture\(current\.pointerId\)/)
   assert.doesNotMatch(ws, /onlostpointercapture=/)
-  for (const type of ['pointermove', 'pointerup', 'pointercancel']) {
-    const handler = type === 'pointermove' ? 'onWindowMove' : 'onWindowPointerEnd'
-    assert.ok(ws.includes(`window.addEventListener('${type}', ${handler}, true)`))
-    assert.ok(ws.includes(`window.removeEventListener('${type}', ${handler}, true)`))
+  assert.match(ws, /const pointerEvents = \['pointerdown', 'pointermove', 'pointerup', 'pointercancel'\]/)
+  for (const method of ['add', 'remove']) {
+    assert.ok(ws.includes(`for (const name of pointerEvents) window.${method}EventListener(name, routePointer, true)`))
   }
-  assert.match(ws, /if \(e\.type === 'pointercancel'\) cancelGesture\(\)/)
+  assert.match(ws, /case 'cancel': cancelGesture\(\)/)
   assert.match(ws, /if \(document\.hidden\) onWindowBlur\(\)/)
 })
 

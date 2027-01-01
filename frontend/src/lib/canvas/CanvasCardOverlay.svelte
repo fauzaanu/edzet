@@ -64,6 +64,7 @@
     focusedId: string | null
     activeTool: ToolKind
     readOnly?: boolean
+    locks?: ReadonlySet<string>
     oncardpointerdown: (event: PointerEvent, card: CardObject) => void
     oncardcontextmenu: (event: MouseEvent, card: CardObject) => void
     onactivate: (card: CardObject, preview?: DesktopCardPreview) => void
@@ -93,6 +94,7 @@
     focusedId,
     activeTool,
     readOnly = false,
+    locks,
     oncardpointerdown,
     oncardcontextmenu,
     onactivate,
@@ -370,8 +372,12 @@
     return Math.max(80, Math.floor(Math.min(card.width, (availH * size[0]) / size[1])))
   }
 
+  function isLocked(card: CardObject) {
+    return Boolean(card.locked || locks?.has(card.id))
+  }
+
   function stepSlide(card: CardObject, preview: DesktopCardPreview | undefined, delta: -1 | 1) {
-    if (readOnly || !onupdatetarget) return
+    if (readOnly || isLocked(card) || !onupdatetarget) return
     const slides = preview?.presentation?.slides
     if (!slides || slides.length === 0) return
     const curIdx = preview?.presentation?.slideIndex ?? 0
@@ -387,7 +393,7 @@
   }
 
   function pickSlide(card: CardObject, slide: { id: string; title: string }) {
-    if (readOnly || !onupdatetarget) return
+    if (readOnly || isLocked(card) || !onupdatetarget) return
     openPopover = null
     onupdatetarget(card.id, {
       ...(card.target ?? {}),
@@ -398,7 +404,7 @@
   }
 
   function pickSheet(card: CardObject, sheetName: string) {
-    if (readOnly || !onupdatetarget) return
+    if (readOnly || isLocked(card) || !onupdatetarget) return
     openPopover = null
     onupdatetarget(card.id, {
       mode: 'range',
@@ -407,7 +413,7 @@
   }
 
   function pickChart(card: CardObject, chart: { id: string; sheetName: string; range: string }) {
-    if (readOnly || !onupdatetarget) return
+    if (readOnly || isLocked(card) || !onupdatetarget) return
     openPopover = null
     onupdatetarget(card.id, {
       mode: 'chart',
@@ -418,7 +424,7 @@
   }
 
   function toggleSpreadsheetMode(card: CardObject, preview: DesktopCardPreview | undefined) {
-    if (readOnly || !onupdatetarget) return
+    if (readOnly || isLocked(card) || !onupdatetarget) return
     const sp = preview?.spreadsheet
     if (!sp) return
     if (sp.chart) {
@@ -437,7 +443,7 @@
   }
 
   function pickHeading(card: CardObject, heading: { slug: string; text: string } | null) {
-    if (readOnly || !onupdatetarget) return
+    if (readOnly || isLocked(card) || !onupdatetarget) return
     openPopover = null
     if (!heading) {
       onupdatetarget(card.id, { mode: 'start' })
@@ -611,6 +617,7 @@
     {@const preview = previewsOverride?.get(card.id) ?? previews.get(card.id)}
     {@const status = preview?.status ?? 'loading'}
     {@const selected = selectedIds.has(card.id)}
+    {@const editable = !readOnly && !isLocked(card)}
     {@const focused = focusedId === card.id && !selected}
     {@const screenX = (card.x - camera.x) * camera.zoom}
     {@const screenY = (card.y - camera.y) * camera.zoom}
@@ -632,7 +639,7 @@
       class:selected
       class:focused
       class:popover-open={isPopoverOpen}
-      class:locked={Boolean(card.locked)}
+      class:locked={isLocked(card)}
       data-object-id={card.id}
       style:width={`${card.width}px`}
       style:height={`${card.height}px`}
@@ -700,7 +707,7 @@
           {title}
         </span>
 
-        {#if card.cardKind === 'presentation' && preview?.presentation?.slides && preview.presentation.slides.length > 0 && !readOnly && onupdatetarget}
+        {#if card.cardKind === 'presentation' && preview?.presentation?.slides && preview.presentation.slides.length > 0 && editable && onupdatetarget}
           <div class="card-slide-nav" class:always-show={selected || isPopoverOpen}>
             <Button
               variant="plain" class="card-hdr-btn"
@@ -730,7 +737,7 @@
               <ChevronRight size={13} strokeWidth={2} />
             </Button>
           </div>
-        {:else if card.cardKind === 'spreadsheet' && preview?.spreadsheet && ((preview.spreadsheet.sheetNames?.length ?? 0) > 1 || (preview.spreadsheet.charts?.length ?? 0) > 0) && !readOnly && onupdatetarget}
+        {:else if card.cardKind === 'spreadsheet' && preview?.spreadsheet && ((preview.spreadsheet.sheetNames?.length ?? 0) > 1 || (preview.spreadsheet.charts?.length ?? 0) > 0) && editable && onupdatetarget}
           <div class="card-quick-controls" class:always-show={selected || isPopoverOpen}>
             {#if (preview.spreadsheet.charts?.length ?? 0) > 0}
               <Button
@@ -758,7 +765,7 @@
               {preview.spreadsheet.sheetName || 'Sheet'}
             </Button>
           </div>
-        {:else if card.cardKind === 'document' && (preview?.document?.headings?.length ?? 0) > 0 && !readOnly && onupdatetarget}
+        {:else if card.cardKind === 'document' && (preview?.document?.headings?.length ?? 0) > 0 && editable && onupdatetarget}
           <Button
             variant="plain" class="card-badge-btn card-pop-trigger"
             aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'heading'}
@@ -885,7 +892,7 @@
                 <RefreshCw size={12} strokeWidth={1.75} />
                 <span>Retry</span>
               </Button>
-              {#if !readOnly}
+              {#if editable}
                 <Button
                   variant="plain" class="card-action-btn"
                   onpointerdown={(e) => e.stopPropagation()}
@@ -920,7 +927,7 @@
                 <ExternalLink size={12} strokeWidth={1.75} />
                 <span>Open parent</span>
               </Button>
-              {#if !readOnly}
+              {#if editable}
                 {#if card.cardKind === 'presentation' && (preview?.presentation?.slides?.length ?? 0) > 0 && onupdatetarget}
                   <Button
                     variant="plain" class="card-action-btn card-pop-trigger"
@@ -1178,7 +1185,7 @@
                   {/snippet}
                 </Tooltip>
               {/if}
-              {#if liveTab && onrefreshsnapshot && !readOnly}
+              {#if liveTab && onrefreshsnapshot && editable}
                 <Tooltip label="Snapshot" text="Refresh snapshot from Browser">
                   {#snippet trigger({ props })}
                     <Button {...props} variant="plain" class="card-action-btn snapshot-action"

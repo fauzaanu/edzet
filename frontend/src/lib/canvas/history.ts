@@ -188,6 +188,14 @@ function applyDirection(
   }
 }
 
+// Scenes are immutable. Keep references to the bounded deltas, including redo
+// entries and any oldest entry that a provisional push might evict.
+export interface HistoryMark {
+  readonly scene: CanvasScene
+  readonly undo: readonly CanvasTransaction[]
+  readonly redo: readonly CanvasTransaction[]
+}
+
 export class CanvasHistory {
   private readonly maxDepth: number
   private undoStack: CanvasTransaction[] = []
@@ -195,6 +203,20 @@ export class CanvasHistory {
 
   constructor(maxDepth = DEFAULT_MAX_TRANSACTIONS) {
     this.maxDepth = Math.max(1, maxDepth)
+  }
+
+  mark(scene: CanvasScene): HistoryMark {
+    return { scene, undo: this.undoStack.slice(), redo: this.redoStack.slice() }
+  }
+
+  bailToMark(mark: HistoryMark): CanvasScene {
+    this.undoStack = mark.undo.slice()
+    this.redoStack = mark.redo.slice()
+    return mark.scene
+  }
+
+  squashToMark(mark: HistoryMark, current: CanvasScene, label: string): boolean {
+    return this.push(this.bailToMark(mark), current, label)
   }
 
   get canUndo(): boolean {
