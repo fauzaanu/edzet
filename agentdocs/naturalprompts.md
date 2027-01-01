@@ -88,6 +88,15 @@ i'm 20 weeks pregnant in malé and trying to decide whether to deliver locally (
 
 ---
 
+### 7. Public Transport (MTCC RTL Bus & Ferry) vs. Buying a Scooter (Cash vs. Installment)
+*Spans: Proactive Sub-Agents + Browser (MTCC RTL fares, scooter prices, BML/MIB/MFLC installments, license/insurance/fuel), 3-Year Cost & Break-Even Spreadsheet + Chart, Styled 1-Page HTML Design Family Breakdown, First-Time Buyer Checklist Doc, Infinite Canvas*
+
+```text
+i live in hulhumale phase 2 and commute to male 5 days a week for work. taking the rtl bus and ferry every day is eating my time and i still end up paying for taxis when it rains or i'm late, so i'm thinking of buying a honda scoopy instead (either saving up cash or doing an installment plan). check actual mtcc rtl bus/ferry fares and real scooter prices, installment schemes, license, insurance, fuel and maintenance costs in male, make a 3-year cost and break-even sheet with a chart comparing public transport vs cash vs installment, write a clean 1-page breakdown styled nicely so i can go through it with my family, make a practical first-time buyer checklist doc, and put everything on a canvas
+```
+
+---
+
 ## Running Any Prompt via the CLI Runner
 
 ```sh

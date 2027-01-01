@@ -420,7 +420,7 @@ export async function setupScenarioProject(cdp, { vaultRoot, demo }) {
   const opened = await rpcCall(cdp, 'WorkspaceService', 'OpenFolder', [projectDir])
   await rpcCall(cdp, 'WorkspaceService', 'RefreshVault', [])
 
-  // Unregister/hide bundled FuseDocs and any previous demo project cards so sidebar stays clean.
+  // Unregister/hide default edzet-documents and any previous demo project cards so sidebar stays clean.
   const cards = (await rpcCall(cdp, 'WorkspaceService', 'ListFolderCards', [])) || []
   const resolvedProjectDir = fs.realpathSync(projectDir)
   for (const card of cards) {
@@ -2591,7 +2591,11 @@ export async function recordSingleDemo({
     logger.log(`[${demo.id}] ModelPicker active: ${pickerLabel}`)
   }
 
-  await ensureWindowFocused(cdp, { pid: trackedPid, logger })
+  if (overrides.background === false) {
+    await ensureWindowFocused(cdp, { pid: trackedPid, tryActivate: true, logger })
+  } else {
+    logger.log(`[${demo.id}] Background capture mode active (not stealing macOS focus).`)
+  }
   await sleep(400)
 
   // Snapshot existing project document IDs & versions before sending prompts so

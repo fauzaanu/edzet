@@ -27,6 +27,7 @@ import {
 } from './lib/validate.mjs'
 import {
   buildIsolatedLaunchEnv,
+  buildOpenLaunchArgs,
   isProcessAlive,
   isSafeTempDir,
   parseSingletonLockPid,
@@ -139,19 +140,10 @@ test('starter manifest validates cleanly and covers all 23 landing-page feature 
     'thinking of starting a small instagram k-beauty shop in malé importing beauty of joseon sunscreen, anua toner, cosrx snail mucin, laneige lip mask and the ordinary niacinamide from yesstyle (about 20 each). can u use subagents to check actual maldives customs duty/gst and bml card vs street dollar rates, make a sheet figuring out my real landed cost and what mvr prices i need to actually make 30% profit with a chart, design a cute clean price list i can send customers, make an instagram launch poster, and put everything on a canvas?',
   )
 
-  // Verify every demo matches site/public/index.html data-video and img poster paths.
-  const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'site', 'public', 'index.html'), 'utf8')
+  // Verify every manifest demo has canonical site/public output paths and at least one prompt.
   for (const demo of manifest.demos) {
-    const expectedDataVideo = `/${demo.outVideo.replace(/^site\/public\//, '')}`
-    const expectedPoster = `/${demo.outPoster.replace(/^site\/public\//, '')}`
-    assert.ok(
-      indexHtml.includes(`data-video="${expectedDataVideo}"`),
-      `index.html should contain data-video="${expectedDataVideo}" for ${demo.id}`,
-    )
-    assert.ok(
-      indexHtml.includes(`src="${expectedPoster}"`),
-      `index.html should contain poster src="${expectedPoster}" for ${demo.id}`,
-    )
+    assert.match(demo.outVideo, /^site\/public\/video\/features\/[a-z0-9-]+\.mp4$/, `${demo.id} outVideo path`)
+    assert.match(demo.outPoster, /^site\/public\/img\/ui\/[a-z0-9-]+\.png$/, `${demo.id} outPoster path`)
     assert.ok(normalizePrompts(demo).length >= 1, `${demo.id} must have at least one prompt`)
   }
 })
@@ -881,21 +873,26 @@ Second prompt about a coral reef impact report.
 })
 
 test('syncPosterDimensionsInHtml updates ONLY target <article id> <img> width/height and leaves everything else byte-identical', () => {
-  const realIndexHtml = fs.readFileSync(path.join(REPO_ROOT, 'site', 'public', 'index.html'), 'utf8')
-  const updated = syncPosterDimensionsInHtml(realIndexHtml, 'sheets', 1920, 948)
+  const sampleHtml = [
+    '<section id="use-cases">',
+    '  <article id="documents"><img src="/img/ui/hero-studio.png" width="1280" height="880" loading="lazy"></article>',
+    '  <article id="sheets"><img src="/img/ui/sheets.png" width="2400" height="1650" loading="lazy"></article>',
+    '</section>',
+  ].join('\n')
+  const updated = syncPosterDimensionsInHtml(sampleHtml, 'sheets', 1920, 948)
 
-  assert.notEqual(updated, realIndexHtml)
-  // Verify ONLY the exact sheets <img> width/height substring changed across the entire 777-line HTML file.
-  const expected = realIndexHtml.replace(
-    '<img src="/img/ui/sheets.png" width="2400" height="1650" loading="lazy"',
-    '<img src="/img/ui/sheets.png" width="1920" height="948" loading="lazy"',
+  assert.notEqual(updated, sampleHtml)
+  const expected = sampleHtml.replace(
+    '<img src="/img/ui/sheets.png" width="2400" height="1650" loading="lazy">',
+    '<img src="/img/ui/sheets.png" width="1920" height="948" loading="lazy">',
   )
   assert.equal(updated, expected)
 
   // Calling again with identical dimensions is a pure no-op.
   assert.equal(syncPosterDimensionsInHtml(updated, 'sheets', 1920, 948), updated)
 
-  // Unknown article ID leaves HTML byte-identical.
+  // Unknown article ID leaves real site/public/index.html byte-identical.
+  const realIndexHtml = fs.readFileSync(path.join(REPO_ROOT, 'site', 'public', 'index.html'), 'utf8')
   assert.equal(syncPosterDimensionsInHtml(realIndexHtml, 'nonexistent-tile', 1920, 948), realIndexHtml)
 
   // Synthetic single-quote and missing-attribute edge cases.
@@ -1382,4 +1379,44 @@ test('showcase helpers: Canvas Fit all objects, HTML Design toggle (collapsed + 
     assert.equal(typeof collapseWorkspaceToolsRail, 'function')
   }
 })
+
+test('background launch is default (open -g + Chromium non-throttling flags) and --focus opts into foreground', () => {
+  const defaultOpts = parseCliArgs([])
+  assert.equal(defaultOpts.background, true)
+
+  const focusOpts = parseCliArgs(['--focus'])
+  assert.equal(focusOpts.background, false)
+
+  const explicitBgOpts = parseCliArgs(['--focus', '--background'])
+  assert.equal(explicitBgOpts.background, true)
+
+  const dirs = {
+    dataDir: '/tmp/edzet-demos-1-1/data',
+    electronDir: '/tmp/edzet-demos-1-1/electron',
+    initVaultDir: '/tmp/edzet-demos-1-1/init-vault',
+  }
+
+  const bgArgs = buildOpenLaunchArgs({
+    appPath: '/repo/release/Edzet.app',
+    dirs,
+    port: 9333,
+    background: true,
+  })
+  assert.equal(bgArgs[0], '-g')
+  assert.ok(bgArgs.includes('-n'))
+  assert.ok(bgArgs.includes('--disable-renderer-backgrounding'))
+  assert.ok(bgArgs.includes('--disable-backgrounding-occluded-windows'))
+
+  const fgArgs = buildOpenLaunchArgs({
+    appPath: '/repo/release/Edzet.app',
+    dirs,
+    port: 9333,
+    background: false,
+  })
+  assert.ok(!fgArgs.includes('-g'))
+  assert.equal(fgArgs[0], '-n')
+  assert.ok(fgArgs.includes('--disable-renderer-backgrounding'))
+  assert.ok(fgArgs.includes('--disable-backgrounding-occluded-windows'))
+})
+
 

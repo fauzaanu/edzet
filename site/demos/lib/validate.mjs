@@ -204,6 +204,7 @@ export function parseCliArgs(argv) {
     window: null,
     keyframes: null,
     keepTmp: false,
+    background: true,
     syncHtml: true,
     help: false,
   }
@@ -226,6 +227,10 @@ export function parseCliArgs(argv) {
       opts.dryRun = true
     } else if (arg === '--keep-tmp') {
       opts.keepTmp = true
+    } else if (arg === '--focus') {
+      opts.background = false
+    } else if (arg === '--background') {
+      opts.background = true
     } else if (arg === '--no-sync-html') {
       opts.syncHtml = false
     } else if (arg === '--sync-html') {

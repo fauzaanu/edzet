@@ -293,12 +293,47 @@ export function isSafeTempDir(dirPath) {
   return allowedParents.has(parent) && /^edzet-demos-\d+-\d+$/.test(base)
 }
 
+export function buildOpenLaunchArgs({ appPath, dirs, port, background = true }) {
+  const bootVaultDir = dirs.initVaultDir || dirs.vaultDir
+  const args = []
+  if (background) {
+    // `-g` launches Edzet quietly behind the user's active window without stealing macOS focus.
+    args.push('-g')
+  }
+  args.push(
+    '-n',
+    '-a',
+    appPath,
+    '--env',
+    `EDZET_DATA_DIR=${dirs.dataDir}`,
+    '--env',
+    `EDZET_USER_DATA=${dirs.electronDir}`,
+    '--env',
+    `EDZET_VAULT_DIR=${bootVaultDir}`,
+    '--args',
+    `--remote-debugging-port=${port}`,
+    // Keep 30fps GPU painting and requestAnimationFrame showcase scrolling unthrottled while occluded.
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+  )
+  return args
+}
+
 export class IsolatedEdzetInstance {
-  constructor({ appPath, dirs, port, keepTmp = false, initialWindow = { maximize: true }, logger = console }) {
+  constructor({
+    appPath,
+    dirs,
+    port,
+    keepTmp = false,
+    background = true,
+    initialWindow = { maximize: true },
+    logger = console,
+  }) {
     this.appPath = appPath
     this.dirs = dirs
     this.port = port
     this.keepTmp = keepTmp
+    this.background = background !== false
     this.initialWindow = initialWindow
     this.logger = logger
     this.pid = null
@@ -345,20 +380,14 @@ export class IsolatedEdzetInstance {
       vaultDir: bootVaultDir,
     })
 
-    // Launch via macOS `open -n -a` so ScreenCaptureKit TCC attributes cleanly to Edzet.app.
-    const openArgs = [
-      '-n',
-      '-a',
-      this.appPath,
-      '--env',
-      `EDZET_DATA_DIR=${this.dirs.dataDir}`,
-      '--env',
-      `EDZET_USER_DATA=${this.dirs.electronDir}`,
-      '--env',
-      `EDZET_VAULT_DIR=${bootVaultDir}`,
-      '--args',
-      `--remote-debugging-port=${this.port}`,
-    ]
+    // Launch via macOS `open -g -n -a` so ScreenCaptureKit TCC attributes cleanly to Edzet.app
+    // without stealing focus from the user's active window (unless `--focus` / `background: false`).
+    const openArgs = buildOpenLaunchArgs({
+      appPath: this.appPath,
+      dirs: this.dirs,
+      port: this.port,
+      background: this.background,
+    })
     const launchRes = spawnSync('open', openArgs, { env, encoding: 'utf8' })
     if (launchRes.status !== 0) {
       throw new Error(
@@ -368,8 +397,8 @@ export class IsolatedEdzetInstance {
 
     const target = await this.waitForMainPageTarget(readyTimeoutMs)
     this.trackPid()
-    if (this.pid) {
-      // Best-effort one-time activation of ONLY our isolated Edzet PID; non-fatal if Accessibility is not granted.
+    if (!this.background && this.pid) {
+      // Only activate foreground focus when explicitly requested via `--focus`.
       activateProcessByPid(this.pid)
     }
     this.cdp = new CDPClient(target.webSocketDebuggerUrl, {

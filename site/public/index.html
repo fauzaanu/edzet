@@ -55,7 +55,7 @@
         <span>Edzet</span>
       </a>
       <nav aria-label="Primary">
-        <a class="opt" href="#workspace">Workspace</a>
+        <a class="opt" href="#use-cases">Use cases</a>
         <a class="opt opt-wide" href="#providers">AI providers</a>
         <a href="/plugins.html">Plugins</a>
         <a class="opt" href="/#faq">FAQ</a>
@@ -398,193 +398,136 @@
       </figure>
     </section>
 
-    <section id="workspace" aria-labelledby="workspace-title">
-      <h2 id="workspace-title">Inside the <em>workspace.</em></h2>
+    <section id="use-cases" aria-labelledby="use-cases-title">
+      <div class="use-cases-inner">
+        <h2 id="use-cases-title">Real work, <em>start to finish.</em></h2>
+        <p class="section-intro">Edzet gives AI agents a work computer where they can draft documents, update spreadsheets, write emails and browse the web. You can pick a model for each task and schedule work to run while you’re away. If a tool is missing, you can build it as a plugin right in Edzet. Here are some real projects recorded live from a blank workspace.</p>
 
-      <div class="gallery">
-        <article id="documents">
-          <h3>Rich documents</h3>
-          <p>Write in Markdown with tables, headings and footnotes. Ask AI in chat to reformat a single section.</p>
-          <div class="example" data-video="/video/features/documents.mp4">
-            <img src="/img/ui/hero-studio.png" width="1920" height="948" loading="lazy"
-                 alt="An operations brief with a revenue forecast, project files and an active chat about the budget">
+        <article id="usecase-nikkah" class="use-case" aria-labelledby="nikkah-title">
+          <header>
+            <h3 id="nikkah-title">Nikkah planning</h3>
+            <ul class="run-meta" aria-label="Run details">
+              <li>Codex · GPT-6.2-Sol</li>
+              <li>2 parallel sub-agents</li>
+              <li>130 live sources</li>
+              <li>7 files created</li>
+            </ul>
+          </header>
+          <blockquote><span>Prompt</span>
+            <p>we're getting married in malé later this year and both families are pushing for a 250-guest hall reception, which honestly feels like it'll put us in debt. we really want a simple court nikkah, an intimate 40-person family dinner, and a proper honeymoon instead. check realistic malé/hulhumalé hall, catering, dress/makeup and photographer costs vs an intimate dinner + sri lanka or local resort honeymoon, build a sheet comparing both budgets with a chart showing how much we'd save, write a respectful 1-page plan styled nicely so we can show our parents, design a minimalist emerald nikkah invite card, and put everything on a canvas</p>
+          </blockquote>
+          <div class="media-gallery" data-video="/video/features/nikkah.mp4">
+            <video data-label="Video" controls muted loop playsinline preload="none" width="1920" height="948"
+                   poster="/img/usecases/nikkah-invite.png" aria-label="Nikkah planning recording"></video>
+            <figure data-label="Invitation" class="invitation">
+              <img src="/img/usecases/nikkah-artboard.png" width="580" height="725" loading="lazy"
+                   alt="Emerald nikkah invitation with a fine gold border and spaces for names, date, time, venue and RSVP">
+              <figcaption>Emerald Nikkah Invitation.edzet <span>Design</span></figcaption>
+            </figure>
+            <figure data-label="Budget">
+              <img src="/img/usecases/nikkah-budget.png" width="1920" height="948" loading="lazy"
+                   alt="A spreadsheet comparing the hall reception with the smaller family dinner">
+              <figcaption>Nikkah Budget Comparison.edzet <span>Spreadsheet</span></figcaption>
+            </figure>
+            <figure data-label="Research">
+              <img src="/img/usecases/nikkah-research.png" width="1920" height="948" loading="lazy"
+                   alt="Edzet checking prices for the wedding budget">
+              <figcaption>Price Evidence.edzet <span>Research</span></figcaption>
+            </figure>
+            <figure data-label="Plan">
+              <img src="/img/usecases/nikkah-plan.png" width="1920" height="948" loading="lazy"
+                   alt="The one-page proposal for both families">
+              <figcaption>Our Nikkah Plan.edzet <span>Document</span></figcaption>
+            </figure>
           </div>
+          <ul class="file-chips" aria-label="Saved browser trails and canvas">
+            <li>Malé Wedding Cost Sources <span>· 65 pages</span></li>
+            <li>Honeymoon and Court Nikkah Sources <span>· 32 pages</span></li>
+            <li>Nikkah Budget Cross-check <span>· 33 pages</span></li>
+            <li>Nikkah Planning Board.edzet <span>· Canvas</span></li>
+          </ul>
         </article>
-        <article id="citations">
-          <h3>Citations</h3>
-          <p>Choose from seven citation styles. AI chat can check your draft for missing citations and misquoted passages.</p>
-          <div class="example" data-video="/video/features/citations.mp4">
-            <img src="/img/ui/citations-audit.png" width="1948" height="1358" loading="lazy"
-                 alt="The citation audit identifies a verified quotation and an uncited passage in a report on venue access">
+
+        <article id="usecase-maternity" class="use-case" aria-labelledby="maternity-title">
+          <header>
+            <h3 id="maternity-title">Maternity leave response</h3>
+            <ul class="run-meta" aria-label="Run details">
+              <li>Codex · GPT-6.2-Sol</li>
+              <li>2 parallel sub-agents</li>
+              <li>88 live sources</li>
+              <li>6 files created</li>
+            </ul>
+          </header>
+          <blockquote><span>Prompt</span>
+            <p>i work at a private company in malé and just told hr i'm pregnant. they said i only get 30 days paid maternity leave and hinted my probation/contract renewal might get paused, and want my reply by thursday. can u use subagents to check what the actual maldives law says, break it down vs what hr claimed, draft me a polite but firm email in a separate doc, make a quick sheet for my leave dates and pay, and put everything on a canvas so i can see the whole plan?</p>
+          </blockquote>
+          <div class="media-gallery" data-video="/video/features/documents.mp4">
+            <video data-label="Video" controls muted loop playsinline preload="none" width="1920" height="948"
+                   poster="/img/ui/hero-studio.png" aria-label="Maternity leave response recording"></video>
+            <figure data-label="Brief">
+              <img src="/img/ui/hero-studio.png" width="1920" height="948" loading="lazy"
+                   alt="The brief on private-sector maternity leave in Malé">
+              <figcaption>Private-Sector Maternity Leave in Malé.edzet <span>Document · 1,651 words</span></figcaption>
+            </figure>
+            <figure data-label="Gazette">
+              <img src="/img/usecases/maternity-gazette.png" width="1920" height="948" loading="lazy"
+                   alt="Edzet researching maternity leave in the Maldives Government Gazette">
+              <figcaption>Maldives Government Gazette Trail <span>Browser · 88 live pages</span></figcaption>
+            </figure>
           </div>
+          <ul class="file-chips" aria-label="Additional files">
+            <li>Thursday Reply to HR.edzet <span>· Document</span></li>
+            <li>Maternity Leave Dates and Pay.edzet <span>· Spreadsheet</span></li>
+            <li>Thursday Maternity Leave Action Board.edzet <span>· Canvas</span></li>
+          </ul>
         </article>
-        <article id="html-design">
-          <h3>HTML Design</h3>
-          <p>Render a Markdown document through HTML and CSS for styled reports and print. Describe a layout in chat and AI can update the stylesheet.</p>
-          <div class="example" data-video="/video/features/html-design.mp4">
-            <img src="/img/ui/docs.png" width="1952" height="1342" loading="lazy"
-                 alt="The HTML design for a summit report with the export menu open to print and PDF options">
+
+        <article id="usecase-commute" class="use-case" aria-labelledby="commute-title">
+          <header>
+            <h3 id="commute-title">Public Transit or a Scooter</h3>
+            <ul class="run-meta" aria-label="Run details">
+              <li>GPT-6.2-Sol</li>
+              <li>3 sub-agents</li>
+              <li>193 live pages</li>
+              <li>8 files created</li>
+              <li>1:54 video</li>
+            </ul>
+          </header>
+          <p>Would buying a Honda Scoopy in cash or on installments cost less over three years than taking the bus from Hulhumalé Phase 2 to Malé five days a week?</p>
+          <blockquote><span>Prompt</span>
+            <p>i live in hulhumale phase 2 and commute to male 5 days a week for work. taking the rtl bus and ferry every day is eating my time and i still end up paying for taxis when it rains or i'm late, so i'm thinking of buying a honda scoopy instead (either saving up cash or doing an installment plan). check actual mtcc rtl bus/ferry fares and real scooter prices, installment schemes, license, insurance, fuel and maintenance costs in male, make a 3-year cost and break-even sheet with a chart comparing public transport vs cash vs installment, write a clean 1-page breakdown styled nicely so i can go through it with my family, make a practical first-time buyer checklist doc, and put everything on a canvas</p>
+          </blockquote>
+          <div class="media-gallery" data-video="/video/features/commute.mp4">
+            <video data-label="Video" controls muted loop playsinline preload="none" width="1920" height="948"
+                   poster="/img/ui/commute.png" aria-label="Public transit or a scooter recording"></video>
+            <figure data-label="Family Breakdown">
+              <img src="/img/usecases/commute-breakdown.png" width="1920" height="948" loading="lazy"
+                   alt="The family guide estimates three-year costs of MVR 33,840 for R7/R8 buses and taxis, MVR 83,260 for a Scoopy bought in cash and MVR 108,630 on the flexible plan.">
+              <figcaption>Should we buy a Scoopy? <span>HTML Design · 1 page</span></figcaption>
+            </figure>
+            <figure data-label="36-Month Cost Model">
+              <img src="/img/usecases/commute-model.png" width="1920" height="948" loading="lazy"
+                   alt="Editable cost assumptions and a three-line chart showing cumulative spending on public transit, a cash purchase and an installment plan">
+              <figcaption>Commute vs Scoopy — 36-month cost model.edzet <span>Spreadsheet</span></figcaption>
+            </figure>
+            <figure data-label="First Buyer Checklist">
+              <img src="/img/usecases/commute-checklist.png" width="1920" height="948" loading="lazy"
+                   alt="A first-time buyer’s checklist covering RTL fares, licensing through SIMS or ePortal, the 1511 helpline, Sheesha prices and Allied insurance">
+              <figcaption>First Scoopy buyer checklist.edzet <span>Document</span></figcaption>
+            </figure>
+            <figure data-label="Live Sub-Agent Research">
+              <img src="/img/usecases/commute-research.png" width="1920" height="948" loading="lazy"
+                   alt="Three sub-agents check RTL fares, scooter running costs and financing options in parallel.">
+              <figcaption>Commute research <span>Browser · 193 live pages</span></figcaption>
+            </figure>
           </div>
-        </article>
-        <article id="sheets">
-          <h3>Formula engine</h3>
-          <p>Edzet supports 221 spreadsheet functions. Describe a calculation in chat and AI can enter the formula for you.</p>
-          <div class="example" data-video="/video/features/sheets.mp4">
-            <img src="/img/ui/sheets.png" width="2400" height="1650" loading="lazy"
-                 alt="A revenue and costs workbook with a forecast formula and two charts">
-          </div>
-        </article>
-        <article id="sankey">
-          <h3>Charts</h3>
-          <p>Trace spending with a Sankey diagram. AI chat can turn a range of cells into an editable chart.</p>
-          <div class="example" data-video="/video/features/sankey.mp4">
-            <img src="/img/ui/sankey.png" width="1920" height="1314" loading="lazy"
-                 alt="A Sankey diagram traces ticket sales and other revenue through to costs and profit">
-          </div>
-        </article>
-        <article id="runtimes">
-          <h3>Script runtimes</h3>
-          <p>Trusted workbooks can run Go, Python or R scripts. Ask AI in chat to write a script that uses a range of cells.</p>
-          <div class="example" data-video="/video/features/runtimes.mp4">
-            <img src="/img/ui/runtimes.png" width="2400" height="1650" loading="lazy"
-                 alt="Runtime settings show the installed languages and the data libraries available to each one">
-          </div>
-        </article>
-        <article id="slides">
-          <h3>Slide decks</h3>
-          <p>Build a deck from 14 layouts and export it as PPTX or PDF. AI chat can add slides or change the theme.</p>
-          <div class="example" data-video="/video/features/slides.mp4">
-            <img src="/img/ui/slides.png" width="2304" height="1584" loading="lazy"
-                 alt="A cover slide for the quarterly review with slide thumbnails and speaker notes">
-          </div>
-        </article>
-        <article id="presenter">
-          <h3>Presenter view</h3>
-          <p>Keep your notes, timer and next slide on your screen. Ask AI in chat to draft your speaker notes.</p>
-          <div class="example" data-video="/video/features/presenter.mp4">
-            <img src="/img/ui/slides-presenter.png" width="1760" height="1226" loading="lazy"
-                 alt="Presenter view shows a revenue chart, the next slide about venue access, a timer and speaker notes">
-          </div>
-        </article>
-        <article id="design">
-          <h3>Artboards</h3>
-          <p>Arrange text and images on a poster. AI chat can resize the artboard and check for clipped text.</p>
-          <div class="example" data-video="/video/features/design.mp4">
-            <img src="/img/ui/design.png" width="2400" height="1650" loading="lazy"
-                 alt="The Annual Summit poster with its layers, duotone swatches and color grading controls">
-          </div>
-        </article>
-        <article id="split-layers">
-          <h3>AI Split Layers</h3>
-          <p>Split an image into layers with a supported AI model. Ask in chat to place a headline behind the subject.</p>
-          <div class="example" data-video="/video/features/split-layers.mp4">
-            <img src="/img/ui/split.png" width="2400" height="1650" loading="lazy"
-                 alt="Split Layers previews separate cutouts for the sky and the pavilion arches on a poster">
-          </div>
-        </article>
-        <article id="canvas">
-          <h3>Infinite Canvas</h3>
-          <p>Bring a brief, a live chart and a poster together on one board. AI chat can arrange the cards and connect them with arrows.</p>
-          <div class="example" data-video="/video/features/canvas.mp4">
-            <img src="/img/ui/canvas.png" width="2400" height="1650" loading="lazy"
-                 alt="A launch board connects the operations brief, revenue chart and summit poster to tasks and dates">
-          </div>
-        </article>
-        <article id="browser">
-          <h3>Project browser</h3>
-          <p>Open a page beside your project. Ask AI in chat for screenshots at phone and desktop sizes.</p>
-          <div class="example" data-video="/video/features/browser.mp4">
-            <img src="/img/ui/browser.png" width="2400" height="1650" loading="lazy"
-                 alt="A live accessibility checklist alongside a chat about the venue’s captioning requirements">
-          </div>
-        </article>
-        <article id="reading-trail">
-          <h3>Reading Trail</h3>
-          <p>Edzet saves the links you follow in Markdown. AI chat can pin a note to a passage on the page.</p>
-          <div class="example" data-video="/video/features/reading-trail.mp4">
-            <img src="/img/ui/reading-trail.png" width="1760" height="1226" loading="lazy"
-                 alt="A branching reading trail beside an accessibility checklist with a note pinned to highlighted text">
-          </div>
-        </article>
-        <article id="browser-extensions">
-          <h3>Browser extensions</h3>
-          <p>Open extensions in popups or side panels. AI chat can use an extension only after you grant it access.</p>
-          <div class="example" data-video="/video/features/browser-extensions.mp4">
-            <img src="/img/ui/browser-extensions.png" width="1956" height="1362" loading="lazy"
-                 alt="The extensions panel shows AI access enabled for a citation tool and disabled for two other extensions">
-          </div>
-        </article>
-        <article id="ai-chat">
-          <h3>Parallel sub-agents</h3>
-          <p>Up to three sub-agents can work in parallel. Plugins can add AI providers to the model picker.</p>
-          <div class="example" data-video="/video/features/ai-chat.mp4">
-            <img src="/img/ui/ai-chat.png" width="1760" height="1226" loading="lazy"
-                 alt="Three sub-agents check sources, edit a brief and draft slides in the same project chat">
-          </div>
-        </article>
-        <article id="skills">
-          <h3>Skills</h3>
-          <p>Save a Markdown guide as a reusable skill. Plugins can include skills for specific file types.</p>
-          <div class="example" data-video="/video/features/skills.mp4">
-            <img src="/img/ui/writer.png" width="2400" height="1650" loading="lazy"
-                 alt="Skill Writer shows instructions for reviewing a draft beside a live preview">
-          </div>
-        </article>
-        <article id="mcp">
-          <h3>MCP server</h3>
-          <p>Connect an AI client to a local project through MCP. Plugins can add tools for the client to use.</p>
-          <div class="example" data-video="/video/features/mcp.mp4">
-            <img src="/img/ui/mcp-connect.png" width="1760" height="1226" loading="lazy"
-                 alt="The MCP connection dialog shows a connected project, search mode and manual setup instructions">
-          </div>
-        </article>
-        <article id="voice-usage">
-          <h3>Voice input</h3>
-          <p>Dictate messages offline or in the cloud. Plugins can add transcription providers.</p>
-          <div class="example" data-video="/video/features/voice-usage.mp4">
-            <img src="/img/ui/voice-usage.png" width="2400" height="1650" loading="lazy"
-                 alt="A voice recording in chat beside an open brief and the Usage panel">
-          </div>
-        </article>
-        <article id="screen-recorder">
-          <h3>Screen Recorder</h3>
-          <p>Record the Edzet window on macOS at up to 60 fps. Ask AI in chat to trim pauses and export an MP4.</p>
-          <div class="example" data-video="/video/features/screen-recorder.mp4">
-            <img src="/img/ui/screen-recorder.png" width="2516" height="1752" loading="lazy"
-                 alt="A vertical recording preview with automatic trim rules, a timeline and end card options">
-          </div>
-        </article>
-        <article id="panels">
-          <h3>Window docking</h3>
-          <p>Stack panels or move one to a second screen. Plugins can add dockable panels of their own.</p>
-          <div class="example" data-video="/video/features/panels.mp4">
-            <img src="/img/ui/panels-floatables.png" width="2240" height="1560" loading="lazy"
-                 alt="A brief beside a spreadsheet and outline, with the panel menu open to docking and window options">
-          </div>
-        </article>
-        <article id="plugins">
-          <h3>Plugins</h3>
-          <p>Review permissions before enabling a new plugin. Ask AI in chat to build a plugin for your project.</p>
-          <div class="example" data-video="/video/features/plugins.mp4">
-            <img src="/img/ui/plugins.png" width="2272" height="1562" loading="lazy"
-                 alt="The plugins panel lists installed tools, their requested permissions and options to review each one">
-          </div>
-        </article>
-        <article id="appearance">
-          <h3>Appearance</h3>
-          <p>Choose an accent color and icon style. You can also change your theme and fonts by asking in chat.</p>
-          <div class="example" data-video="/video/features/appearance.mp4">
-            <img src="/img/ui/appearance-themes.png" width="2120" height="1476" loading="lazy"
-                 alt="Appearance settings with four icon styles, accent colors and font controls">
-          </div>
-        </article>
-        <article id="dhivehi-features">
-          <h3>Dhivehi Features</h3>
-          <p>Turn on the optional Dhivehi plugin in Settings for the offline dictionary, spelling checks, Thaana fonts and skills. AI chat can then look up words and check Dhivehi text.</p>
-          <div class="example" data-video="/video/features/dhivehi-features.mp4">
-            <img src="/img/ui/dhivehi-features.png" width="1760" height="1220" loading="lazy"
-                 alt="Dhivehi and English notes about the shore beside Radheef entries for ހުދު in the Dhivehi Dictionary">
-          </div>
+          <ul class="file-chips" aria-label="Saved browser trails and canvas">
+            <li>RTL fares and routes <span>· 20 pages</span></li>
+            <li>Scoopy ownership costs <span>· 99 pages</span></li>
+            <li>Scoopy dealers and financing <span>· 23 pages</span></li>
+            <li>Scoopy fuel economy and service <span>· 51 pages</span></li>
+            <li>Commute vs Scoopy — decision board.edzet <span>· Canvas</span></li>
+          </ul>
         </article>
       </div>
     </section>

@@ -69,6 +69,7 @@ Options:
   --preset <preset>    Override Auto-Trim preset (default: demo)
   --timeout <ms>       Optional per-turn AI timeout in ms (default: 0 = unlimited; waits for AI + sub-agents + synthesis)
   --window <WxH|max>   Override window size (default: maximize to full usable screen, or WxH e.g. 1280x880)
+  --focus              Bring isolated Edzet window to foreground on launch (default: background via open -g)
   --no-sync-html       Disable automatic width/height sync in site/public/index.html after poster export
   --keyframes <dir>    Also extract start/mid/end keyframe PNGs via ffmpeg into <dir>
   --keep-tmp           Preserve the isolated /tmp/edzet-demos-* directory after exit
@@ -165,6 +166,7 @@ function runDryRun({ sourceLabel, manifest, demos, opts, repoRoot }) {
     `  ffmpeg          : ${ffmpeg.found ? `OK (${ffmpeg.path})` : opts.keyframes ? 'MISSING (required for --keyframes)' : 'not found (optional unless --keyframes)'}`,
   )
   console.log(`  Isolation       : ONE Edzet.app instance in /tmp/edzet-demos-<pid>-<ts> (ephemeral CDP port, ELECTRON_RUN_AS_NODE stripped)`)
+  console.log(`  Launch mode     : ${opts.background ? 'background (open -g; stays behind your active apps)' : 'foreground (--focus)'}`)
   console.log(`  Input mode      : Node-paced pure DOM InputEvent typing (~${defaults.typingDelayMs ?? 20}ms/char) + DOM .click() (zero key events, throttle-proof)`)
   console.log(`  Defaults        : harness=${effHarness}, model=${effModel}, preset=${effPreset}, timeout=${formatTimeoutMs(effTimeout)}, window=${formatWindowConfig(effWindow)}, ui=[${formatUiConfig(effUi)}], theme=${defaults.theme || 'light'}, accent=${defaults.accent || 'emerald'}`)
   console.log(`  Showcase        : ${formatShowcaseConfig(effShowcase)}`)
@@ -239,6 +241,7 @@ async function runLive({ manifest, demos, opts, repoRoot }) {
     dirs,
     port,
     keepTmp: opts.keepTmp,
+    background: opts.background,
     initialWindow,
   })
   instance.installSignalHandlers()
@@ -247,7 +250,7 @@ async function runLive({ manifest, demos, opts, repoRoot }) {
   console.log(`  App        : ${appPath}`)
   console.log(`  Temp root  : ${dirs.root}${opts.keepTmp ? ' (--keep-tmp)' : ''}`)
   console.log(`  CDP port   : 127.0.0.1:${port}`)
-  console.log(`  Window     : ${formatWindowConfig(initialWindow)}`)
+  console.log(`  Window     : ${formatWindowConfig(initialWindow)} (${opts.background ? 'background, no focus steal' : 'foreground --focus'})`)
 
   const results = []
   const failures = []
@@ -279,6 +282,7 @@ async function runLive({ manifest, demos, opts, repoRoot }) {
             window: opts.window,
             keyframes: opts.keyframes,
             syncHtml: opts.syncHtml,
+            background: opts.background,
           },
         })
         results.push(res)
