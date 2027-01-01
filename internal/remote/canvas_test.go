@@ -728,7 +728,7 @@ func TestCanvasCorruptReadOnlyAndErrors(t *testing.T) {
 		t.Fatalf("expected denied for non-canvas, got %s", got)
 	}
 
-	// Externally-written board with unsafe media traversal path never opens or leaks path.
+	// Externally-written board with unsafe media traversal path fails closed as read-only corrupt and never leaks path.
 	traversalBody := "```edzet-canvas\n" +
 		`{"version":1,"meta":{"background":"dots","gridSize":24},"objects":[{"id":"bad-media","type":"card","x":0,"y":0,"width":200,"height":150,"cardKind":"media","asset":"../../etc/passwd"}]}` +
 		"\n```\n"
@@ -738,9 +738,9 @@ func TestCanvasCorruptReadOnlyAndErrors(t *testing.T) {
 		t.Fatalf("traversal path leaked: %s", travRaw)
 	}
 	var travReply remoteCanvasReply
-	if err := json.Unmarshal(travRaw, &travReply); err != nil || !travReply.OK || len(travReply.Objects) != 1 ||
-		travReply.Objects[0].Card == nil || travReply.Objects[0].Card.Status != "unavailable" || travReply.Objects[0].Card.ThumbData != "" {
-		t.Fatalf("unexpected traversal media card projection: %s", travRaw)
+	if err := json.Unmarshal(travRaw, &travReply); err != nil || !travReply.OK || !travReply.ReadOnly ||
+		travReply.ReadOnlyReason != "corrupt" || len(travReply.Objects) != 0 {
+		t.Fatalf("expected fail-closed corrupt read-only projection for traversal media card, got: %s", travRaw)
 	}
 
 	// Oversized canvas rejected with too_large.
