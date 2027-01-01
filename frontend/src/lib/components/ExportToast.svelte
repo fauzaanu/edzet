@@ -20,7 +20,6 @@
   let previousFocus: HTMLElement | null = null
   let remaining = 9000
   const saved = $derived(t('exportSaved').split('{filename}'))
-  const manager = $derived(platform === 'darwin' ? 'Finder' : platform === 'windows' ? 'Explorer' : 'Files')
   const revealTitle = $derived(t(platform === 'darwin' ? 'showInFinder' : platform === 'windows' ? 'showInExplorer' : 'showInFiles'))
 
   $effect(() => {
@@ -80,15 +79,18 @@
   <IconButton class="dismiss" onclick={dismiss} title={t('dismissExport')} label={t('dismissExport')}>
     <X size={15} strokeWidth={1.75} />
   </IconButton>
-  <div class="actions">
-    <Button variant="primary" size="sm" aria-disabled={busy} onclick={() => void launch(openExportedFile)}>
-      <ExternalLink size={14} />{t('openExport')}
-    </Button>
-    <Button size="sm" aria-disabled={busy} title={revealTitle} aria-label={revealTitle}
-      onclick={() => void launch(revealExportedFile)}>
-      <FolderOpen size={15} /><span lang="en">{manager}</span>
-    </Button>
-  </div>
+  {#if file.path}
+    <p class="path" data-selectable dir="ltr">{file.path}</p>
+    <div class="actions">
+      <Button variant="primary" size="sm" aria-disabled={busy} onclick={() => void launch(openExportedFile)}>
+        <ExternalLink size={14} />{t('openExport')}
+      </Button>
+      <Button size="sm" aria-disabled={busy} title={revealTitle} aria-label={revealTitle}
+        onclick={() => void launch(revealExportedFile)}>
+        <FolderOpen size={15} /><span lang="en">{revealTitle}</span>
+      </Button>
+    </div>
+  {/if}
   {#if failed}<p class="error" role="alert">{t('exportActionFailed')}</p>{/if}
 </div>
 
@@ -133,6 +135,7 @@
     color: var(--success);
   }
   .toast :global(.dismiss) { inline-size: 28px; min-block-size: 28px; color: var(--quiet); }
+  .path { grid-column: 1 / -1; padding-inline-start: 34px; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-12); }
   .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-inline-start: 34px; }
   .actions :global(button[aria-disabled="true"]) { background: var(--surface); color: var(--quiet); box-shadow: none; cursor: default; }
   .error { grid-column: 1 / -1; padding-inline-start: 34px; }

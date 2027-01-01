@@ -664,7 +664,7 @@ func TestCanvasParitySlidesChartsBrowserAndListCanvases(t *testing.T) {
 	if err != nil || chartPrev.Status != CardStatusOK || chartPrev.Spreadsheet == nil || chartPrev.Spreadsheet.Chart == nil {
 		t.Fatalf("chart preview failed: %+v, err=%v", chartPrev, err)
 	}
-	if len(chartPrev.Spreadsheet.Chart.Labels) != 2 || len(chartPrev.Spreadsheet.Chart.Series) != 2 || chartPrev.Spreadsheet.Chart.Series[1].Values[1] != 40 {
+	if len(chartPrev.Spreadsheet.Chart.Labels) != 2 || len(chartPrev.Spreadsheet.Chart.Series) != 2 || chartPrev.Spreadsheet.Chart.Series[1].Values[1] == nil || *chartPrev.Spreadsheet.Chart.Series[1].Values[1] != 40 {
 		t.Fatalf("unexpected evaluated chart data: %+v", chartPrev.Spreadsheet.Chart)
 	}
 	missingChart, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
@@ -889,7 +889,7 @@ func TestCanvasResolveCardPreviewChartKindAliases(t *testing.T) {
 	if byTitle.Spreadsheet.Chart.ChartID != "ch_36mo" || byTitle.Spreadsheet.Chart.Type != "line" {
 		t.Fatalf("ResolveCardPreview(title match) chart = %+v, want ch_36mo line chart", byTitle.Spreadsheet.Chart)
 	}
-	if len(byTitle.Spreadsheet.Chart.Labels) != 3 || len(byTitle.Spreadsheet.Chart.Series) != 2 || byTitle.Spreadsheet.Chart.Series[1].Values[2] != 37000 {
+	if len(byTitle.Spreadsheet.Chart.Labels) != 3 || len(byTitle.Spreadsheet.Chart.Series) != 2 || byTitle.Spreadsheet.Chart.Series[1].Values[2] == nil || *byTitle.Spreadsheet.Chart.Series[1].Values[2] != 37000 {
 		t.Fatalf("unexpected evaluated chart data: %+v", byTitle.Spreadsheet.Chart)
 	}
 
@@ -931,5 +931,134 @@ func TestCanvasResolveCardPreviewChartKindAliases(t *testing.T) {
 	})
 	if err != nil || deletedChart.Status != CardStatusMissingTarget {
 		t.Fatalf("ResolveCardPreview(deleted chartId) = %+v, err=%v", deletedChart, err)
+	}
+}
+
+func TestCanvasResolveCardPreviewChartTypesAndNullableValues(t *testing.T) {
+	t.Parallel()
+	w, _, projectID, _ := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Chart Fidelity Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wb := spreadsheets.NewWorkbook("Metrics", false)
+	wb.Sheets[0].Cells = map[string]string{
+		"A1": "Month", "B1": "Revenue", "C1": "Margin",
+		"A2": "Jan", "B2": "100", "C2": "0",
+		"A3": "Feb", "C3": "=1/0",
+		"A4": "Mar", "B4": "not-a-number", "C4": "25.5",
+		"D1": "X", "E1": "Y",
+		"D2": "1.5", "E2": "10",
+		"D3": "2.5", "E3": "",
+		"D4": "3.5", "E4": "30",
+	}
+	wb.Sheets[0].Charts = []spreadsheets.Chart{
+		{ID: "ch_area", Type: "area", Range: "A1:C4", Title: "Area Trend"},
+		{ID: "ch_scatter", Type: "scatter", Range: "D1:E4", Title: "XY Scatter"},
+		{ID: "ch_doughnut", Type: "doughnut", Range: "A1:B4", Title: "Share Ring"},
+		{ID: "ch_horizontal", Type: "horizontal", Range: "A1:C4", Title: "Horizontal Bars"},
+		{ID: "ch_stacked", Type: "stacked_bar", Range: "A1:C4", Title: "Stacked Bars"},
+	}
+	storedWB, err := spreadsheets.Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "Metrics WB",
+		Body:      storedWB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Area chart preserves type "area" and represents blanks, errors, and text
+	//    as JSON null (nil *float64) while preserving explicit zero (0).
+	areaPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_area", Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+		Target: &canvas.CardTarget{Mode: "chart", ChartID: "ch_area"},
+	})
+	if err != nil || areaPrev.Status != CardStatusOK || areaPrev.Spreadsheet == nil || areaPrev.Spreadsheet.Chart == nil {
+		t.Fatalf("area chart preview = %+v, err=%v", areaPrev, err)
+	}
+	ch := areaPrev.Spreadsheet.Chart
+	if ch.Type != "area" {
+		t.Fatalf("area chart type = %q, want %q", ch.Type, "area")
+	}
+	if len(ch.Series) != 2 || len(ch.Series[0].Values) != 3 || len(ch.Series[1].Values) != 3 {
+		t.Fatalf("unexpected area series shape: %+v", ch.Series)
+	}
+	// Revenue: [100, null (blank), null (text)]
+	if ch.Series[0].Values[0] == nil || *ch.Series[0].Values[0] != 100 {
+		t.Fatalf("Revenue[0] = %v, want 100", ch.Series[0].Values[0])
+	}
+	if ch.Series[0].Values[1] != nil {
+		t.Fatalf("Revenue[1] (blank) = %v, want nil", *ch.Series[0].Values[1])
+	}
+	if ch.Series[0].Values[2] != nil {
+		t.Fatalf("Revenue[2] (text) = %v, want nil", *ch.Series[0].Values[2])
+	}
+	// Margin: [0 (explicit zero), null (#DIV/0! error), 25.5]
+	if ch.Series[1].Values[0] == nil || *ch.Series[1].Values[0] != 0 {
+		t.Fatalf("Margin[0] (explicit 0) = %v, want 0", ch.Series[1].Values[0])
+	}
+	if ch.Series[1].Values[1] != nil {
+		t.Fatalf("Margin[1] (formula error) = %v, want nil", *ch.Series[1].Values[1])
+	}
+	if ch.Series[1].Values[2] == nil || *ch.Series[1].Values[2] != 25.5 {
+		t.Fatalf("Margin[2] = %v, want 25.5", ch.Series[1].Values[2])
+	}
+
+	// Verify JSON serialization emits literal nulls for missing/error cells and 0 for zero.
+	encoded, err := json.Marshal(ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `[100,null,null]`) || !strings.Contains(string(encoded), `[0,null,25.5]`) {
+		t.Fatalf("chart JSON did not preserve nulls and zero faithfully: %s", encoded)
+	}
+
+	// 2. Scatter chart preserves type "scatter" and emits both X and Y series.
+	scatterPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_scatter", Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+		Target: &canvas.CardTarget{Mode: "chart", ChartID: "ch_scatter"},
+	})
+	if err != nil || scatterPrev.Status != CardStatusOK || scatterPrev.Spreadsheet == nil || scatterPrev.Spreadsheet.Chart == nil {
+		t.Fatalf("scatter chart preview = %+v, err=%v", scatterPrev, err)
+	}
+	sch := scatterPrev.Spreadsheet.Chart
+	if sch.Type != "scatter" {
+		t.Fatalf("scatter chart type = %q, want %q", sch.Type, "scatter")
+	}
+	if len(sch.Series) != 2 || sch.Series[0].Name != "X" || sch.Series[1].Name != "Y" {
+		t.Fatalf("scatter series = %+v, want X and Y series", sch.Series)
+	}
+	if sch.Series[0].Values[0] == nil || *sch.Series[0].Values[0] != 1.5 || sch.Series[1].Values[1] != nil {
+		t.Fatalf("scatter values = %+v", sch.Series)
+	}
+
+	// 3. Other chart types (doughnut, horizontal, stacked_bar) are preserved verbatim.
+	for _, tc := range []struct {
+		id       string
+		wantType string
+	}{
+		{"ch_doughnut", "doughnut"},
+		{"ch_horizontal", "horizontal"},
+		{"ch_stacked", "stacked_bar"},
+	} {
+		prev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c_" + tc.id, Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+			Target: &canvas.CardTarget{Mode: "chart", ChartID: tc.id},
+		})
+		if err != nil || prev.Status != CardStatusOK || prev.Spreadsheet == nil || prev.Spreadsheet.Chart == nil {
+			t.Fatalf("ResolveCardPreview(%s) = %+v, err=%v", tc.id, prev, err)
+		}
+		if prev.Spreadsheet.Chart.Type != tc.wantType {
+			t.Fatalf("ResolveCardPreview(%s) type = %q, want %q", tc.id, prev.Spreadsheet.Chart.Type, tc.wantType)
+		}
 	}
 }

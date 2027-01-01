@@ -119,6 +119,37 @@ func (s *Exports) SaveCustom(ctx context.Context, filename string, data []byte, 
 	return s.SaveCustomMax(ctx, filename, data, MaxCustomExport, choose)
 }
 
+// normalizeSelectedExportPath validates a native save-dialog destination against
+// expectedExt. When the user enters a filename without any extension (e.g.
+// "board" instead of "board.png"), expectedExt is appended cleanly. Matching
+// extensions are accepted case-insensitively (.jpg and .jpeg are treated as
+// equivalent), while a different explicit extension is rejected.
+func normalizeSelectedExportPath(destination, expectedExt string) (string, error) {
+	if destination == "" {
+		return "", nil
+	}
+	expected := strings.ToLower(strings.TrimSpace(expectedExt))
+	if expected == "" {
+		return destination, nil
+	}
+	actual := filepath.Ext(destination)
+	if actual == "" {
+		base := filepath.Base(destination)
+		if strings.HasSuffix(destination, string(os.PathSeparator)) || base == "" || base == "." || base == ".." || base == string(os.PathSeparator) {
+			return "", invalid("selected filename must use extension %s", expected)
+		}
+		return destination + expected, nil
+	}
+	if strings.EqualFold(actual, expected) {
+		return destination, nil
+	}
+	if (expected == ".jpg" && strings.EqualFold(actual, ".jpeg")) ||
+		(expected == ".jpeg" && strings.EqualFold(actual, ".jpg")) {
+		return destination, nil
+	}
+	return "", invalid("selected filename must use extension %s", expected)
+}
+
 // SaveCustomMax writes content up to maxBytes to the path the user picks in
 // the native save dialog.
 func (s *Exports) SaveCustomMax(ctx context.Context, filename string, data []byte, maxBytes int, choose SaveDialog) (model.ExportResult, error) {
@@ -146,8 +177,9 @@ func (s *Exports) SaveCustomMax(ctx context.Context, filename string, data []byt
 		result.Cancelled = true
 		return result, nil
 	}
-	if !strings.EqualFold(filepath.Ext(destination), extension) {
-		return model.ExportResult{}, invalid("selected filename must use extension %s", extension)
+	destination, err = normalizeSelectedExportPath(destination, extension)
+	if err != nil {
+		return model.ExportResult{}, err
 	}
 	if err := writeSelectedExport(destination, data); err != nil {
 		return model.ExportResult{}, err
@@ -226,8 +258,9 @@ func (s *Exports) exportWith(ctx context.Context, request model.ExportRequest, c
 			result.Cancelled = true
 			return result, nil
 		}
-		if !strings.EqualFold(filepath.Ext(destination), format.Extension) {
-			return model.ExportResult{}, invalid("selected filename must use extension %s", format.Extension)
+		destination, err = normalizeSelectedExportPath(destination, format.Extension)
+		if err != nil {
+			return model.ExportResult{}, err
 		}
 	}
 	data, warnings, err := export.RenderWithWarnings(ctx, document, request.Format, overrides.HeadHTML)

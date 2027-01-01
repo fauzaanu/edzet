@@ -41,6 +41,12 @@
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import * as WorkspaceService from '../../../bindings/edzet/internal/desktop/workspaceservice'
+  import Modal from '../components/Modal.svelte'
+  import { isMac } from '../components/ContextMenu.svelte'
+  import { Clipboard } from '../core/runtime'
+  import { copyCanvasObjects, pasteCanvasObjects, readCanvasObjects } from './clipboard'
+  import { captureCanvasSnapshot } from './exportSnapshot'
+  import { writing } from '../api/writing'
   import { errorCode, errorMessage } from '../api/errors'
   import { focusUnlessInChat } from '../ai/chatFocus'
   import { BROWSER_COMMAND_EVENT } from '../browser/feature.svelte'
@@ -49,6 +55,7 @@
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { editor } from '../stores/editor.svelte'
   import {
+    CanvasLoadError,
     getCanvas,
     saveCanvas,
     type DesktopCardPreview,
@@ -169,6 +176,7 @@
     onstatuschange?: (status: { dirty: boolean; saving: boolean; error: string; conflict: boolean }) => void
     onhistory?: () => void
     onexport?: () => void
+    onexported?: (file: { path: string; filename: string }) => void
     onopenlink?: (action: OpenLinkAction) => void
     onimported?: (docId: string) => void
   }
@@ -184,6 +192,7 @@
     onstatuschange,
     onhistory,
     onexport,
+    onexported,
     onopenlink,
     onimported,
   }: Props = $props()
@@ -198,12 +207,15 @@
   let projectId = $state('')
   let folderId = $state<string | null>(null)
   let boardTitle = $state('')
-  let loaded = $state(false)
+  let lifecycle = $state<'loading' | 'ready' | 'failed' | 'recovering'>('loading')
+  let loadedDocId = $state('')
+  const loaded = $derived(lifecycle === 'ready' && loadedDocId === documentId)
+  let rawBody = $state('')
+  let rawOpen = $state(false)
+  let rawError = $state('')
   let loadError = $state('')
   let boardReadOnly = $state(false)
   let readOnlyReason = $state<ReadOnlyReason>('')
-  let corrupt = $state(false)
-  let boardErrorMessage = $state('')
 
   let dirty = $state(false)
   let saving = $state(false)
@@ -360,6 +372,7 @@
   let cameraTimer: ReturnType<typeof setTimeout> | undefined
   let pendingSave: Promise<boolean> | null = null
   let loadSeq = 0
+  let destroyed = false
 
   // Ready promise for exported ready() method
   let readyResolve: (() => void) | null = null
@@ -368,7 +381,7 @@
   // Spatial index rebuilt whenever sceneRevision increments
   const spatialIndex = new SpatialIndex(256)
 
-  const effectiveReadOnly = $derived(Boolean(readOnly || boardReadOnly || corrupt || conflict))
+  const effectiveReadOnly = $derived(Boolean(!loaded || readOnly || boardReadOnly || conflict))
   const effectiveTool = $derived<ToolKind>(spacePanning ? 'hand' : activeTool)
 
   const objectMap = $derived.by(() => {
@@ -609,14 +622,16 @@
   }
 
   function reportStatus() {
-    onstatuschange?.({ dirty, saving, error: saveError, conflict })
+    if (destroyed) return
+    const error = saveError || loadError
+    onstatuschange?.({ dirty, saving, error, conflict })
     if (standalone) return
     canvasStatus.report(
       documentId,
       {
         dirty,
         saving,
-        error: saveError,
+        error,
         conflict,
         canUndo,
         canRedo,
@@ -636,7 +651,7 @@
   }
 
   function scheduleRender() {
-    if (rafId) return
+    if (destroyed || rafId) return
     rafId = requestAnimationFrame(() => {
       rafId = 0
       drawNow()
@@ -828,7 +843,7 @@
   }
 
   function commitScene(nextScene: CanvasScene, label: string, before = scene) {
-    if (effectiveReadOnly && !(flushing && !boardReadOnly && !corrupt && !conflict)) {
+    if (effectiveReadOnly && !(flushing && loaded && !boardReadOnly && !conflict)) {
       if (before !== scene) {
         scene = before
         rebuildIndex()
@@ -853,29 +868,21 @@
   }
 
   async function saveDirtyScene(): Promise<boolean> {
-    if (pendingSave) {
-      return pendingSave.then(ok => {
-        if (!ok) return false
-        if (gesture && !flushing) return true
-        return dirty && (!editingId || flushing) ? saveDirtyScene() : !conflict
-      })
-    }
-    if (conflict) return false
-    if (boardReadOnly || corrupt) return !dirty
-    if (!dirty || !loaded) return true
-    if ((editingId || gesture) && !flushing) return true
-
+    if (!loaded || conflict || editingId || gesture) return false
+    if (pendingSave) return pendingSave
+    if (boardReadOnly || !dirty) return !dirty
+    const generation = loadSeq
     const targetDocId = documentId
     pendingSave = (async () => {
       saving = true
       saveError = ''
       reportStatus()
       try {
-        while (dirty && !conflict && targetDocId === documentId && ((!editingId && !gesture) || flushing)) {
+        while (loaded && dirty && !conflict && targetDocId === documentId && !editingId && !gesture) {
           const seqAtStart = editSeq
           const snapshot = scene
           const saved = await saveCanvas(targetDocId, version, snapshot)
-          if (targetDocId !== documentId) return true
+          if (generation !== loadSeq || targetDocId !== documentId) return false
           version = saved.version
           if (saved.version > lastSavedVersion) {
             lastSavedVersion = saved.version
@@ -885,9 +892,11 @@
             dirty = false
           }
         }
-        return true
+        return !dirty && !conflict && !gesture && !editingId
       } catch (cause) {
+        if (generation !== loadSeq || targetDocId !== documentId) return false
         if (errorCode(cause) === 'conflict') {
+          settleEdits()
           conflict = true
           saveError = 'Board changed elsewhere. Choose whether to load the newer version or keep your edits.'
         } else {
@@ -895,74 +904,98 @@
         }
         return false
       } finally {
-        saving = false
-        pendingSave = null
-        reportStatus()
+        if (generation === loadSeq) {
+          saving = false
+          pendingSave = null
+          reportStatus()
+        }
       }
     })()
     return pendingSave
   }
 
-  export async function flush(): Promise<boolean> {
+  function settleEdits() {
     clearTimeout(saveTimer)
-    if (editingId) {
-      flushing = true
-      try {
-        commitInlineEdit()
-      } finally {
-        flushing = false
-      }
+    flushing = true
+    try {
+      if (gesture) finishGesture()
+      if (editingId) commitInlineEdit()
+    } finally {
+      flushing = false
     }
-    return saveDirtyScene()
   }
 
-  async function loadBoard(id: string, preserveCamera = false, force = false) {
-    const seqBeforeLoad = editSeq
-    if (!preserveCamera) {
-      clearTimeout(saveTimer)
-      if (gesture) cancelGesture()
-      loaded = false
-      editingId = null
-      showInspector = false
-      loadError = ''
-      saveError = ''
-      conflict = false
-      history.clear()
-      syncUndoState()
-    } else if (force) {
-      clearTimeout(saveTimer)
-      if (gesture) cancelGesture()
-      loadError = ''
-      saveError = ''
-      conflict = false
-      history.clear()
-      syncUndoState()
-    } else {
-      // Background external reload: never cancel an active drag/inline edit
-      // or overwrite unsaved local edits before the snapshot resolves.
-      if (dirty || saving || pendingSave || editingId || gesture) return
-    }
-    const seq = ++loadSeq
+  export async function flush(): Promise<boolean> {
+    if (!loaded || conflict) return false
+    const generation = loadSeq
+    settleEdits()
+    const ok = await saveDirtyScene()
+    return ok && generation === loadSeq && loaded && !dirty && !conflict && !gesture && !editingId
+  }
 
+  // Allow leaving a failed or still loading board when there is nothing to save.
+  export async function beforeLeave(): Promise<boolean> {
+    if (!loaded) return !dirty && !saving && !editingId && !gesture
+    return flush()
+  }
+
+  async function showRaw() {
+    const seq = loadSeq
+    rawOpen = true
+    rawError = ''
+    if (rawBody) return
+    try {
+      const source = await writing.GetDocument(documentId)
+      if (seq !== loadSeq || source.id !== documentId) return
+      rawBody = source.body
+      if (!rawBody) rawError = 'The file has no readable body.'
+    } catch (cause) {
+      if (seq === loadSeq) rawError = errorMessage(cause)
+    }
+  }
+
+  async function loadBoard(id: string, preserveCamera = false, force = false): Promise<boolean> {
+    if (preserveCamera && !force && (dirty || saving || pendingSave || editingId || gesture)) return false
+    const seq = ++loadSeq
+    clearTimeout(saveTimer)
+    lifecycle = force ? 'recovering' : 'loading'
+    rawOpen = false
+    rawBody = ''
+    if (!preserveCamera) {
+      if (gesture) cancelGesture()
+      editingId = null
+      editBeforeScene = null
+      if (scene.objects.length) {
+        scene = createEmptyScene()
+        rebuildIndex()
+      }
+      showInspector = false
+      showExportModal = false
+      showInsertModal = false
+      conflict = false
+      loadError = ''
+      saveError = ''
+      dirty = false
+      saving = false
+      pendingSave = null
+      selectedIds = new Set()
+      focusedId = null
+      boardTitle = ''
+      readOnlyReason = ''
+      boardReadOnly = false
+      history.clear()
+      syncUndoState()
+    }
+    reportStatus()
     try {
       const doc = await getCanvas(id)
-      if (seq !== loadSeq || id !== documentId) return
-      if (preserveCamera && !force) {
-        const knownVersion = Math.max(version, lastSavedVersion)
-        if (doc.version <= knownVersion) return
-        if (editSeq !== seqBeforeLoad || dirty || saving || pendingSave || editingId || gesture) {
-          if (!saving && !pendingSave && !editingId && !gesture) {
-            conflict = true
-            reportStatus()
-          }
-          return
-        }
-        loadError = ''
-        saveError = ''
-        conflict = false
-        history.clear()
-        syncUndoState()
+      if (seq !== loadSeq || id !== documentId) return false
+      if (doc.version < (listedVersion ?? 0) || (preserveCamera && doc.version < version)) {
+        throw new Error('The latest board version is not available yet. Reload to try again.')
       }
+      if (conflict && doc.readOnly) throw new Error('The newer board is read-only.')
+      history.clear()
+      syncUndoState()
       scene = doc.scene
       version = doc.version
       if (!preserveCamera || force || doc.version > lastSavedVersion) {
@@ -973,8 +1006,9 @@
       boardTitle = doc.title
       boardReadOnly = doc.readOnly
       readOnlyReason = doc.readOnlyReason
-      corrupt = doc.corrupt
-      boardErrorMessage = doc.errorMessage
+      loadError = ''
+      saveError = ''
+      conflict = false
       dirty = false
       editor.syncExternalVersion(id, doc.version)
       rebuildIndex()
@@ -991,6 +1025,7 @@
             ? pendingRestore.focusedId
             : null
           await tick()
+          if (seq !== loadSeq || id !== documentId) return false
           focusUnlessInChat(rootEl, { preventScroll: true })
         } else {
           selectedIds = new Set()
@@ -1014,55 +1049,40 @@
         }
       }
 
-      loaded = true
+      lifecycle = 'ready'
       const pendingFocusId = canvasStatus.consumePendingFocus(id)
       if (pendingFocusId && objectMap.has(pendingFocusId)) {
         focusObject(pendingFocusId)
       }
       reportStatus()
       scheduleRender()
-      readyResolve?.()
-      readyResolve = null
+      return true
     } catch (cause) {
-      if (seq !== loadSeq) return
-      if (!preserveCamera || force) {
-        dirty = false
-        loadError = errorMessage(cause)
-        loaded = true
-        reportStatus()
+      if (seq !== loadSeq || id !== documentId) return false
+      lifecycle = 'failed'
+      loadError = errorMessage(cause)
+      if (cause instanceof CanvasLoadError) rawBody = cause.rawBody
+      reportStatus()
+      return false
+    } finally {
+      if (seq === loadSeq) {
+        readyResolve?.()
+        readyResolve = null
       }
-      readyResolve?.()
-      readyResolve = null
     }
   }
 
-  // Reload whenever documentId changes
-  let loadedDocId = ''
+  // Both hosts key the workspace by document ID. Invalidate outstanding RPCs
+  // even if a host replaces the ID in place.
   $effect(() => {
     const id = documentId
     if (!id || id === loadedDocId) return
-    const outgoingId = loadedDocId
+    if (loadedDocId) {
+      readyResolve?.()
+      readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
+    }
     loadedDocId = id
-    readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
     untrack(() => {
-      if (outgoingId && (dirty || editingId) && loaded && !boardReadOnly && !corrupt && !conflict) {
-        if (editingId) {
-          flushing = true
-          try {
-            commitInlineEdit()
-          } finally {
-            flushing = false
-          }
-        }
-        if (dirty) {
-          const prevVersion = version
-          const prevScene = scene
-          clearTimeout(saveTimer)
-          void saveCanvas(outgoingId, prevVersion, prevScene).catch(() => {
-            // Best-effort flush on fast document switch without blocking incoming load.
-          })
-        }
-      }
       lastSavedVersion = 0
       cardImageMetrics = new Map()
       pendingRatioSnapIds.clear()
@@ -1076,7 +1096,7 @@
   $effect(() => {
     const lv = listedVersion
     const activeGesture = gestureActive
-    if (!loaded || lv === undefined) return
+    if (!loaded || conflict || lv === undefined) return
     const knownVersion = Math.max(version, lastSavedVersion)
     if (lv <= knownVersion) return
     if (saving || pendingSave || editingId || activeGesture) return
@@ -1248,7 +1268,7 @@
       },
       })
     }
-    const detachEditor = standalone ? () => {} : editor.attach(flush)
+    const detachEditor = standalone ? () => {} : editor.attach(beforeLeave)
     readAppTheme()
 
     const ro = new ResizeObserver(entries => {
@@ -1280,9 +1300,6 @@
 
     const onWheelNative = (e: WheelEvent) => handleWheel(e)
     stageEl?.addEventListener('wheel', onWheelNative, { passive: false })
-
-    const onWindowPaste = (e: ClipboardEvent) => { void handlePaste(e) }
-    window.addEventListener('paste', onWindowPaste)
 
     const onWindowBlur = () => {
       spacePanning = false
@@ -1329,7 +1346,6 @@
       mq?.removeEventListener?.('change', onSchemeChange)
       rmq?.removeEventListener?.('change', onReducedMotionChange)
       stageEl?.removeEventListener('wheel', onWheelNative)
-      window.removeEventListener('paste', onWindowPaste)
       window.removeEventListener('blur', onWindowBlur)
       window.removeEventListener('pointerdown', onWindowPointerDown, true)
       window.removeEventListener('pointermove', onWindowMove, true)
@@ -1340,10 +1356,21 @@
   })
 
   onDestroy(() => {
+    // Hosts await beforeLeave for explicit moves. Also settle edits when an
+    // enclosing stack is unmounted by an unrelated layout change.
+    destroyed = true
+    if (loaded && !conflict && (dirty || editingId || gesture)) {
+      // Keep a pending save's generation valid through its final queued edit.
+      void flush().finally(() => { ++loadSeq })
+    } else {
+      ++loadSeq
+    }
+    readyResolve?.()
     clearTimeout(saveTimer)
     clearTimeout(cameraTimer)
     clearTimeout(announceTimer)
     clearTimeout(workspaceErrorTimer)
+    clearTimeout(copyTimer)
     if (rafId) cancelAnimationFrame(rafId)
     if (animRafId) cancelAnimationFrame(animRafId)
     cancelCameraAnimation()
@@ -1362,10 +1389,11 @@
   }
 
   export function hasObject(objectId: string): boolean {
-    return objectMap.has(objectId)
+    return loaded && objectMap.has(objectId)
   }
 
   export function focusObject(objectId: string): boolean {
+    if (!loaded) return false
     const obj = objectMap.get(objectId)
     if (!obj) return false
     selectedIds = new Set([objectId])
@@ -1402,14 +1430,23 @@
     if (showObjectList && viewportWidth < 820) showInspector = false
   }
 
+  export function exportState(): import('./detachedExport').ExportBoard {
+    return {
+      id: documentId, version, ready: loaded && !conflict,
+      selection: [...selectedIds], theme: isDark ? 'dark' : 'light',
+    }
+  }
+
   export function exportPanel() { return exportOptions }
 
   export function openExport(): void {
     spacePanning = false
+    if (!loaded || conflict) return
     if (onexport) return onexport()
-    void flush().finally(() => {
-      showExportModal = true
-    })
+    void flush().then(ok => {
+      if (ok) showExportModal = true
+      else showWorkspaceError(saveError || 'Save the board before exporting.')
+    }).catch(cause => showWorkspaceError(errorMessage(cause)))
   }
 
   export function undo(): void {
@@ -1456,26 +1493,42 @@
   // ---------------------------------------------------------------------------
 
   async function resolveLoadNewer() {
-    conflict = false
-    dirty = false
-    await loadBoard(documentId, true, true)
-    announce('Loaded newer version of board')
+    if (lifecycle === 'recovering') return
+    if (await loadBoard(documentId, true, true)) announce('Loaded newer version of board')
   }
 
   async function resolveKeepMine() {
+    if (!conflict || lifecycle === 'recovering') return
+    const id = documentId
+    const seq = ++loadSeq
+    lifecycle = 'recovering'
+    saving = true
+    reportStatus()
     try {
-      const latest = await getCanvas(documentId)
-      version = latest.version
-      if (latest.version > lastSavedVersion) {
-        lastSavedVersion = latest.version
-      }
+      const latest = await getCanvas(id)
+      if (seq !== loadSeq || id !== documentId) return
+      if (latest.readOnly) throw new Error('The newer board is read-only.')
+      const saved = await saveCanvas(id, latest.version, scene)
+      if (seq !== loadSeq || id !== documentId) return
+      version = lastSavedVersion = saved.version
+      editor.syncExternalVersion(id, version)
+      dirty = false
       conflict = false
-      dirty = true
-      await flush()
+      loadError = saveError = ''
       announce('Saved your edits over newer version')
     } catch (cause) {
+      if (seq !== loadSeq || id !== documentId) return
       saveError = errorMessage(cause)
-      reportStatus()
+      if (cause instanceof CanvasLoadError) {
+        rawBody = cause.rawBody
+        loadError = saveError
+      }
+    } finally {
+      if (seq === loadSeq) {
+        lifecycle = loadError ? 'failed' : 'ready'
+        saving = false
+        reportStatus()
+      }
     }
   }
 
@@ -1579,22 +1632,22 @@
     replaceObjects(finalObjects, label)
   }
 
-  function deleteSelection() {
-    if (effectiveReadOnly || selectedIds.size === 0) return
+  function deleteSelection(ids = selectedIds) {
+    if (effectiveReadOnly || ids.size === 0) return
     const deletable = new Set<string>()
-    for (const id of selectedIds) {
+    for (const id of ids) {
       const obj = objectMap.get(id)
       if (obj && !obj.locked) deletable.add(id)
     }
     if (deletable.size === 0) return
 
     let nextObjects = detachConnectorsForDeleted(scene.objects, deletable)
-    // Clear frameId on any remaining children of deleted frames
-    nextObjects = nextObjects.map(obj =>
-      obj.frameId && deletable.has(obj.frameId)
-        ? { ...obj, frameId: undefined }
-        : obj,
-    )
+    // Clear any links to removed frames on surviving (including locked) children.
+    nextObjects = nextObjects.map(obj => {
+      if (obj.frameId && deletable.has(obj.frameId)) obj = { ...obj, frameId: undefined }
+      if (obj.parentId && deletable.has(obj.parentId)) obj = { ...obj, parentId: undefined }
+      return obj
+    })
     selectedIds = new Set([...selectedIds].filter(id => !deletable.has(id)))
     if (focusedId && deletable.has(focusedId)) focusedId = null
     if (editingId && deletable.has(editingId)) editingId = null
@@ -1752,6 +1805,7 @@
   // ---------------------------------------------------------------------------
 
   function reconcileMeasuredHeights(ids?: Iterable<string>) {
+    if (!loaded) return
     if (gesture?.kind === 'move' || gesture?.kind === 'resize') return
     const targetIds = ids ? new Set(ids) : null
     const expandedIds = new Set<string>()
@@ -1845,6 +1899,7 @@
   }
 
   async function importImageFileForRichObject(targetId: string, file: File) {
+    const generation = loadSeq
     if (effectiveReadOnly) return
     try {
       const ext = file.name.includes('.')
@@ -1857,6 +1912,7 @@
       const name = (file.name || `image-${Date.now()}`) + ext
       const b64 = await readFileAsBase64(file)
       const assetPath = await WorkspaceService.ImportMediaBytes(name, b64)
+      if (generation !== loadSeq || effectiveReadOnly) return
       const alt = name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'image'
       dismissWorkspaceError()
       insertImageIntoRichObject(targetId, assetPath, alt)
@@ -2261,6 +2317,7 @@
   }
 
   async function refreshCardSnapshot(card: CardObject, tabId: string) {
+    const generation = loadSeq
     if (effectiveReadOnly) return
     const selector = card.target?.selector?.trim() || ''
     let assetPath = ''
@@ -2275,7 +2332,7 @@
     } else if (!selector) {
       assetPath = await browserStore.saveTabSnapshotToVault(tabId)
     }
-    if (!assetPath) return
+    if (!assetPath || generation !== loadSeq || effectiveReadOnly) return
     if (card.target?.lockAspectRatio) {
       pendingRatioSnapIds.add(card.id)
     }
@@ -2413,7 +2470,7 @@
             ? 'spreadsheet'
             : null
     if (!cardKind) return
-    await flush()
+    if (!await flush()) return
     canvasStatus.setReturnToCanvas({
       canvasId: documentId,
       canvasTitle: boardTitle || title || 'Canvas',
@@ -2595,6 +2652,7 @@
   }
 
   async function importAndPlaceMediaFiles(files: File[], worldPt: Point) {
+    const generation = loadSeq
     if (effectiveReadOnly) return
     const supported = files.filter(f => detectMediaKind(f.name) !== null || f.type.startsWith('image/') || f.type.startsWith('audio/') || f.type.startsWith('video/'))
     if (supported.length === 0) return
@@ -2617,6 +2675,7 @@
         failures.push(`${file.name || 'media file'}: ${errorMessage(cause)}`)
       }
     }
+    if (generation !== loadSeq || effectiveReadOnly) return
     if (failures.length === 1) {
       showWorkspaceError(`Could not import ${failures[0]}`)
     } else if (failures.length > 1) {
@@ -2628,7 +2687,68 @@
     else if (items.length > 1) placeCards(items, worldPt)
   }
 
+  let copyNotice = $state('')
+  let copying = $state(false)
+  let copyTimer: ReturnType<typeof setTimeout> | undefined
+  let previousPaste = ''
+  let pasteCount = 0
+
+  function notifyCopy(message: string) {
+    copyNotice = message
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => { copyNotice = '' }, 3200)
+  }
+
+  async function copyPNG() {
+    if (!loaded || conflict || copying || destroyed) return
+    const seq = loadSeq
+    copying = true
+    try {
+      if (!await flush()) throw new Error(saveError || 'Save the board before copying.')
+      const ids = new Set(selectedIds)
+      const snapshot = await captureCanvasSnapshot({
+        scene, canvasId: documentId, vaultPath, mediaVersion, cardPreviews,
+        cardImages: resolveLodCardImages(), theme: isDark ? 'dark' : 'light',
+        scope: ids.size ? 'selection' : 'all', selectedIds: ids, format: 'png',
+      })
+      if (destroyed || seq !== loadSeq || !loaded || conflict) return
+      await Clipboard.SetImage(snapshot.dataUrl)
+      notifyCopy(ids.size ? `Copied ${ids.size} object${ids.size === 1 ? '' : 's'} as PNG` : 'Copied board as PNG')
+    } catch (cause) {
+      if (showExportModal) notifyCopy(errorMessage(cause))
+      else showWorkspaceError(errorMessage(cause))
+    } finally {
+      copying = false
+    }
+  }
+
+  function copyPNGEntry(): MenuEntry {
+    return { label: 'Copy as PNG', icon: Copy, shortcut: isMac ? '⇧⌘C' : 'Ctrl+Shift+C', disabled: !loaded || conflict || copying, run: copyPNG }
+  }
+
+  async function copyObjects(cut: boolean) {
+    if (!loaded || !selectedIds.size || (cut && effectiveReadOnly)) return
+    const seq = loadSeq
+    const before = scene
+    const selection = selectedIds
+    const { text, objects } = copyCanvasObjects(scene, selection)
+    if (!objects.length) return
+    try {
+      if (!await Clipboard.SetText(text)) throw new Error('Could not copy the selected objects.')
+      if (destroyed || seq !== loadSeq) return
+      previousPaste = ''
+      // A delayed or refused clipboard write must never remove subsequent edits.
+      if (cut && before === scene && selection === selectedIds && !gesture && !editingId && !effectiveReadOnly) {
+        deleteSelection(new Set(objects.map(o => o.id)))
+      }
+    } catch (cause) {
+      showWorkspaceError(errorMessage(cause))
+    }
+  }
+
   async function handlePaste(event: ClipboardEvent) {
+    if (event.defaultPrevented || gesture || !rootEl?.contains(document.activeElement) ||
+        rootEl.closest('[hidden], [inert], [aria-hidden="true"]') || !rootEl.getClientRects().length) return
     if (effectiveReadOnly || showInsertModal || showExportModal || mediaViewerState.open) return
     const items = event.clipboardData?.items
     if (!items) return
@@ -2656,9 +2776,19 @@
     }
 
     if (isEditableTarget(event.target)) return
-    // Only handle clipboard paste when this canvas workspace is focused or active
-    const activeEl = document.activeElement
-    if (activeEl && rootEl && activeEl !== document.body && !rootEl.contains(activeEl)) return
+    const text = event.clipboardData?.getData('text/plain') ?? ''
+    const objects = readCanvasObjects(text)
+    if (objects) {
+      event.preventDefault()
+      pasteCount = text === previousPaste ? pasteCount + 1 : 0
+      previousPaste = text
+      const copies = pasteCanvasObjects(objects, getViewportWorldRect(camera, viewportWidth, viewportHeight), pasteCount)
+      selectedIds = new Set(copies.map(obj => obj.id))
+      focusedId = copies.at(-1)?.id ?? null
+      replaceObjects([...scene.objects, ...copies], 'Paste objects')
+      announce(`Pasted ${copies.length} object${copies.length === 1 ? '' : 's'}`)
+      return
+    }
     const imageFiles: File[] = []
     for (const item of items) {
       if (item.kind === 'file' && item.type.startsWith('image/')) {
@@ -3048,6 +3178,7 @@
   }
 
   function handleRichObjectPointerDown(event: PointerEvent, obj: NoteObject | TextObject) {
+    if (!loaded) return
     if (gesture) return
     if (event.button === 1 || effectiveTool === 'hand') {
       handleStagePointerDown(event)
@@ -3111,6 +3242,7 @@
   }
 
   function handleCardPointerDown(event: PointerEvent, card: CardObject) {
+    if (!loaded) return
     if (gesture) return
     if (event.button === 1 || effectiveTool === 'hand') {
       handleStagePointerDown(event)
@@ -3153,6 +3285,7 @@
   }
 
   function handleStagePointerDown(event: PointerEvent) {
+    if (!loaded) return
     if (gesture) return
     if (editingId && event.target === editInputEl) return
     if (isFloatingChromeTarget(event.target)) return
@@ -3462,6 +3595,7 @@
   }
 
   function updateGesture(gesture: GestureState, event: PointerEvent) {
+    if (!loaded) return
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
     if (gesture.kind === 'move') {
@@ -3808,7 +3942,7 @@
   // ---------------------------------------------------------------------------
 
   function buildObjectMenuEntries(obj: CanvasObject): MenuEntry[] {
-    const entries: MenuEntry[] = []
+    const entries: MenuEntry[] = [copyPNGEntry(), 'divider']
     if (obj.type === 'card') {
       entries.push({
         label: 'Inspect card',
@@ -3924,7 +4058,7 @@
         icon: Trash,
         danger: true,
         disabled: Boolean(obj.locked),
-        run: deleteSelection,
+        run: () => deleteSelection(),
       })
     }
     return entries
@@ -3944,6 +4078,7 @@
       return
     }
     const emptyEntries: MenuEntry[] = [
+      copyPNGEntry(), 'divider',
       ...(!effectiveReadOnly
         ? ([
             {
@@ -4045,6 +4180,13 @@
 
   function handleKeyDown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return
+    if (!loaded) return
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault()
+      event.stopPropagation()
+      void flush()
+      return
+    }
     if (isEditableTarget(event.target)) return
     if (gesture) {
       if (event.key === 'Escape') {
@@ -4070,6 +4212,18 @@
       return
     }
 
+    if (mod && !event.altKey && key === 'c' && event.shiftKey) {
+      event.preventDefault()
+      void copyPNG()
+      return
+    }
+    if (mod && !event.altKey && !event.shiftKey && (key === 'c' || key === 'x') && selectedIds.size) {
+      if (window.getSelection()?.isCollapsed === false) return
+      event.preventDefault()
+      void copyObjects(key === 'x')
+      return
+    }
+    // Cmd/Ctrl+V uses the native paste event, including files and rich text.
     if (mod && key === 'z') {
       event.preventDefault()
       if (event.shiftKey) redo()
@@ -4360,21 +4514,29 @@
 </script>
 
 {#snippet exportOptions(onclose: () => void, docked = true)}
-  <CanvasExportModal
-    {documentId}
-    canvasId={documentId}
-    title={boardTitle || title || 'Canvas'}
-    {scene}
-    {vaultPath}
-    {cardPreviews}
-    cardImages={resolveLodCardImages()}
-    {mediaVersion}
-    {selectedIds}
-    theme={isDark ? 'dark' : 'light'}
-    {onclose}
-    prepare={docked ? flush : undefined}
-    {docked}
-  />
+  {#if !loaded || conflict}
+    <p role="status">{lifecycle === 'loading' ? 'Loading board…' : 'Resolve the board error before exporting.'}</p>
+  {:else}
+    <CanvasExportModal
+      {documentId}
+      canvasId={documentId}
+      title={boardTitle || title || 'Canvas'}
+      {scene}
+      {vaultPath}
+      {cardPreviews}
+      cardImages={resolveLodCardImages()}
+      {mediaVersion}
+      {selectedIds}
+      theme={isDark ? 'dark' : 'light'}
+      {onclose}
+      prepare={flush}
+      {onexported}
+      oncopypng={copyPNG}
+      {copying}
+      copyNotice={docked ? '' : copyNotice}
+      {docked}
+    />
+  {/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -4382,11 +4544,13 @@
 <div
   bind:this={rootEl}
   class="canvas-workspace"
+  data-lifecycle={lifecycle}
   dir="ltr"
   tabindex="0"
   role="application"
   aria-label={`Canvas board: ${boardTitle || title || 'Untitled canvas'}`}
   onkeydown={handleKeyDown}
+  onpaste={handlePaste}
   onkeyup={handleKeyUp}
   onblur={() => { spacePanning = false }}
 >
@@ -4420,22 +4584,29 @@
     </div>
   {/if}
 
-  {#if loadError}
+  {#if rawOpen}
+    <Modal title="Raw board contents" onclose={() => { rawOpen = false }}>
+      {#if rawError}<p role="alert">{rawError}</p>
+      {:else if rawBody}
+        <Textarea readonly label="Raw board contents" dir="ltr" rows={16} value={rawBody} />
+      {:else}<p role="status">Reading file…</p>{/if}
+    </Modal>
+  {/if}
+
+  {#if lifecycle === 'loading' || lifecycle === 'recovering'}
+    <div class="workspace-banner" role="status">
+      <Loader size={15} class="spin" /> {lifecycle === 'loading' ? 'Loading board…' : 'Checking board…'}
+    </div>
+  {:else if lifecycle === 'failed'}
     <div class="workspace-banner danger" role="alert">
       <TriangleExclamationPoint size={16} strokeWidth={1.75} />
-      <span>{loadError}</span>
-      <Button variant="plain" class="banner-btn" onclick={() => void loadBoard(documentId, false)}>
-        <RefreshCw size={13} strokeWidth={1.75} />
-        <span>Retry</span>
-      </Button>
-    </div>
-  {:else if corrupt || readOnlyReason === 'corrupt'}
-    <div class="workspace-banner warning" role="alert">
-      <TriangleExclamationPoint size={16} strokeWidth={1.75} />
-      <span>
-        This canvas board could not be parsed cleanly and is open read-only to protect its contents.
-        {#if boardErrorMessage} ({boardErrorMessage}){/if}
-      </span>
+      <span>Editing is paused to protect the file on disk. {loadError}</span>
+      <div class="banner-actions">
+        <Button size="sm" onclick={() => void showRaw()}>Raw</Button>
+        {#if !conflict}
+          <Button size="sm" onclick={() => void loadBoard(documentId, false, true)}>Reload</Button>
+        {/if}
+      </div>
     </div>
   {:else if readOnlyReason === 'newer_version'}
     <div class="workspace-banner warning" role="status">
@@ -4444,15 +4615,16 @@
         This canvas uses a newer Edzet Canvas format and is open read-only. Pan, zoom, inspect, and export remain available.
       </span>
     </div>
-  {:else if conflict}
+  {/if}
+  {#if conflict}
     <div class="workspace-banner warning" role="alert">
       <TriangleExclamationPoint size={16} strokeWidth={1.75} />
-      <span>This board was updated elsewhere while you had unsaved changes.</span>
+      <span>{saveError || 'This board changed elsewhere. Your edits are still here.'}</span>
       <div class="banner-actions">
-        <Button variant="plain" class="banner-btn" onclick={() => void resolveLoadNewer()}>
+        <Button variant="plain" class="banner-btn" disabled={lifecycle === 'recovering'} onclick={() => void resolveLoadNewer()}>
           Load newer version
         </Button>
-        <Button variant="plain" class="banner-btn primary-tint" onclick={() => void resolveKeepMine()}>
+        <Button variant="plain" class="banner-btn primary-tint" disabled={lifecycle === 'recovering'} onclick={() => void resolveKeepMine()}>
           Keep my edits
         </Button>
       </div>
@@ -4461,6 +4633,7 @@
 
   <div
     bind:this={stageEl}
+    inert={!loaded}
     class={`canvas-stage ${cursorClass}`}
     style:--canvas-panel-top={`${panelTopOffset}px`}
     role="region"
@@ -4740,6 +4913,10 @@
     {/if}
   </div>
 
+  {#if copyNotice && !showExportModal}
+    <div class="copy-notice" role="status"><CheckCheck size={15} />{copyNotice}</div>
+  {/if}
+
   <!-- Bottom status strip matching mockup-whiteboard.png & mockup-desktop.png -->
   <footer class="status-strip" dir="ltr">
     <div class="status-left">
@@ -4856,9 +5033,15 @@
         </Button>
       {/if}
 
+      <Button variant="plain" class="strip-text-btn" aria-label="Copy as PNG"
+        title="Copy as PNG (Cmd/Ctrl+Shift+C)" disabled={!loaded || conflict || copying} onclick={copyPNG}>
+        <Copy size={13} strokeWidth={1.75} />
+        <span class="copy-label">Copy as PNG</span>
+      </Button>
       <Button
         variant="plain" class="strip-text-btn"
         title="Export canvas (PDF, JPEG, PNG)"
+        disabled={!loaded || conflict}
         onclick={openExport}
       >
         <Download size={13} strokeWidth={1.75} />
@@ -4935,6 +5118,8 @@
 
   .workspace-banner {
     flex: none;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -4942,6 +5127,11 @@
     font-size: var(--fs-12);
     border-block-end: 1px solid var(--line);
     z-index: var(--z-canvas-banner);
+  }
+
+  .workspace-banner > span {
+    flex: 1 1 16rem;
+    min-inline-size: 0;
   }
 
   .workspace-banner.warning {
@@ -5149,6 +5339,27 @@
 
   .canvas-workspace :global(.inline-editor.singleline:is(:hover, :focus-visible)) {
     border-color: var(--accent-solid);
+  }
+
+  .copy-notice {
+    position: absolute;
+    inset-inline-start: 12px;
+    inset-block-end: 48px;
+    z-index: var(--z-canvas-banner);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    font-size: var(--fs-13);
+    background: var(--elevated);
+    color: var(--ink);
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+    pointer-events: none;
+  }
+
+  @container canvas-workspace (max-width: 720px) {
+    .copy-label { display: none; }
   }
 
   .status-strip {

@@ -36,7 +36,7 @@ export function buildStaticCanvasPreview(body: string | undefined): CanvasPrevie
   const parsed = parseCanvasBody(body ?? '')
   const countsByType: Record<string, number> = {}
   const samples: string[] = []
-  for (const obj of parsed.scene.objects) {
+  for (const obj of parsed.scene?.objects ?? []) {
     countsByType[obj.type] = (countsByType[obj.type] ?? 0) + 1
     if (samples.length < MAX_PREVIEW_SAMPLES) {
       const label = canvasObjectSummary(obj)
@@ -44,8 +44,8 @@ export function buildStaticCanvasPreview(body: string | undefined): CanvasPrevie
     }
   }
   return {
-    schemaVersion: parsed.scene.version,
-    objectCount: parsed.scene.objects.length,
+    schemaVersion: parsed.scene?.version ?? 0,
+    objectCount: parsed.scene?.objects.length ?? 0,
     countsByType,
     readOnly: parsed.readOnly || undefined,
     readOnlyReason: parsed.readOnlyReason || undefined,

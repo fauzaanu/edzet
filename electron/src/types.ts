@@ -380,6 +380,11 @@ export interface BrowserBubblesOverlayState {
   uiFont: string;
 }
 
+export interface ClipboardWriteImageResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface WindowTitleBarOverlayOptions {
   color: string;
   symbolColor: string;

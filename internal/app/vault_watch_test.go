@@ -767,3 +767,40 @@ func TestWatchVaultFDCapGracefulDegradation(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultVaultDirIgnoresLegacyFolderAndUsesEdzetDocuments(t *testing.T) {
+	unsetVaultEnv(t)
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+
+	docsDir := filepath.Join(fakeHome, "Documents")
+	for _, legacyName := range []string{"FuseDocs", "Fusedocs", "Edzet"} {
+		if err := os.MkdirAll(filepath.Join(docsDir, legacyName), 0755); err != nil {
+			t.Fatalf("mkdir %s: %v", legacyName, err)
+		}
+	}
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	w := NewWorkspace(st, nil)
+	got, ok, err := w.resolveInitVaultPath(ctx)
+	if err != nil {
+		t.Fatalf("resolveInitVaultPath: %v", err)
+	}
+	if !ok {
+		t.Fatal("expected ok=true for default vault path")
+	}
+	want := filepath.Join(docsDir, "edzet-documents")
+	if got != want {
+		t.Fatalf("default vault path = %q, want %q", got, want)
+	}
+	if info, err := os.Stat(want); err != nil || !info.IsDir() {
+		t.Fatalf("expected %q to exist as directory, err=%v", want, err)
+	}
+}

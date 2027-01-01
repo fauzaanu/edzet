@@ -48,7 +48,7 @@ func (w *Workspace) resolveInitVaultPath(ctx context.Context) (string, bool, err
 		if err != nil {
 			return "", false, err
 		}
-		path = legacy.Directory(filepath.Join(home, "Documents"), "")
+		path = filepath.Join(home, "Documents", "edzet-documents")
 	}
 	if err := os.MkdirAll(path, 0755); err != nil {
 		return "", false, err

@@ -49,6 +49,9 @@ type WorkspaceChangedEvent struct {
 	Versions    map[string]int `json:"versions"`
 	// Changes are the typed open-vault changes behind this event. See events.go.
 	Changes []VaultDelta `json:"changes,omitempty"`
+	// Error carries an asynchronous persistence error message (for example when
+	// Operation is "canvas_flush_error").
+	Error string `json:"error,omitempty"`
 }
 
 // Command carries one typed mutation payload. Version is the expected version

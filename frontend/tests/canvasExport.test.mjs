@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import {
+import { loadTsModule } from './tsLoader.mjs'
+
+const {
   EMPTY_EXPORT_HEIGHT,
   EMPTY_EXPORT_WIDTH,
   MAX_EXPORT_DIMENSION_PX,
@@ -15,7 +17,7 @@ import {
   formatPixelSummary,
   sanitizeExportFilename,
   selectExportObjects,
-} from '../src/lib/canvas/exportSnapshot.ts'
+} = await loadTsModule('/src/lib/canvas/exportSnapshot.ts')
 
 function makeSampleScene() {
   return {
@@ -117,10 +119,10 @@ describe('selectExportObjects', () => {
     )
   })
 
-  test('falls back to all objects when selection is empty', () => {
+  test('never widens an empty selection to the whole board', () => {
     const scene = makeSampleScene()
     const out = selectExportObjects(scene, 'selection', new Set())
-    assert.equal(out.length, scene.objects.length)
+    assert.equal(out.length, 0)
   })
 })
 
@@ -201,4 +203,68 @@ describe('formatting and filename helpers', () => {
     assert.equal(sanitizeExportFilename('   ', 'png'), 'canvas.png')
     assert.equal(sanitizeExportFilename('މަޝްރޫޢު ޕްލޭން', 'pdf'), 'މަޝްރޫޢު ޕްލޭން.pdf')
   })
+})
+
+test('huge and awkward aspect ratios fit both pixel caps without truncating either edge', () => {
+  for (const [w, h] of [[200000, 200000], [212345, 213456], [1900000, 101], [12345, 19232]]) {
+    for (const limit of [720, 8192]) {
+      const s = computeClampedExportScale(w, h, 3, limit)
+      assert.ok(s.effectiveScale > 0 && s.widthPx <= limit && s.heightPx <= limit)
+      assert.ok(s.widthPx * s.heightPx <= MAX_EXPORT_TOTAL_PIXELS)
+      assert.equal(s.widthPx, Math.ceil(w * s.effectiveScale))
+      assert.equal(s.heightPx, Math.ceil(h * s.effectiveScale))
+    }
+  }
+  assert.equal(computeClampedExportScale(200000, 200000).effectiveScale, 0.03)
+})
+
+test('connector-only exports keep attached endpoints, both tangents and interior maxima', async () => {
+  const { renderCanvas } = await loadTsModule('/src/lib/canvas/renderer.ts')
+  const { LIGHT_CANVAS_THEME } = await loadTsModule('/src/lib/canvas/types.ts')
+  const scene = makeSampleScene()
+  const edge = scene.objects[4]
+  edge.from = { objectId: 'note-1', side: 'top', x: 0, y: 0 }
+  edge.to = { objectId: 'note-2', side: 'top', x: 0, y: 0 }
+  scene.objects[2].x = 740
+  const plan = computeExportBounds(scene, 'selection', new Set([edge.id]), 0)
+  assert.deepEqual(plan.objects.map(o => o.id), [edge.id])
+  // The control points are at -20. The curve reaches y=25 at t=0.5.
+  assert.equal(plan.bounds.y, 25 - 10)
+  assert.equal(plan.bounds.x, 250 - 10)
+  const curves = []
+  let dots = 0
+  const ctx = new Proxy({
+    bezierCurveTo: (...pts) => curves.push(pts),
+    fillRect() { if (++dots > 200000) assert.fail('Grid stride ignored export scale') },
+  }, { get(target, key) { return target[key] ?? (() => {}) } })
+  renderCanvas(ctx, { width: 200000, height: 200000, dpr: 0.03 }, { ...scene, objects: plan.objects }, {
+    theme: LIGHT_CANVAS_THEME, camera: { x: 0, y: 0, zoom: 1 },
+    connectorTargets: new Map(scene.objects.map(o => [o.id, o])),
+  })
+  assert.deepEqual(curves[0], [250, -20, 850, -20, 850, 160])
+  assert.ok(dots > 1)
+})
+
+test('versioned clipboard remaps frames, parent extensions and edges and detaches excluded targets', async () => {
+  const { copyCanvasObjects, pasteCanvasObjects, readCanvasObjects } = await loadTsModule('/src/lib/canvas/clipboard.ts')
+  const scene = makeSampleScene()
+  scene.objects[1].frameId = 'frame-1'
+  scene.objects[2].parentId = 'frame-1'
+  const payload = copyCanvasObjects(scene, new Set(['frame-1', 'conn-23']))
+  assert.equal(JSON.parse(payload.text).type, 'edzet-canvas/v1')
+  assert.equal(readCanvasObjects('not JSON'), null)
+  assert.equal(readCanvasObjects('{"type":"edzet-canvas/v2","objects":[]}'), null)
+  const objects = readCanvasObjects(payload.text)
+  const viewport = { x: 0, y: 0, width: 1200, height: 900 }
+  const [frame, a, b, edge, half] = pasteCanvasObjects(objects, viewport, 0)
+  assert.notEqual(frame.id, 'frame-1')
+  assert.equal(a.frameId, frame.id)
+  assert.equal(b.parentId, frame.id)
+  assert.equal(edge.from.objectId, a.id)
+  assert.equal(edge.to.objectId, b.id)
+  assert.equal(half.from.objectId, b.id)
+  assert.equal(half.to.objectId, undefined)
+  assert.equal(half.to.x, 824)
+  assert.equal(pasteCanvasObjects(objects, viewport, 1)[0].x, frame.x + 24)
+  assert.ok(pasteCanvasObjects(objects, { ...viewport, x: 5000 }, 0)[0].x >= 5000)
 })

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -551,5 +553,274 @@ func TestCanvasSyncConcurrentSaveFlushNoLockInversion(t *testing.T) {
 	if final.Scene.Objects[0].X != float64(saves*3) || final.Scene.Objects[0].Y != float64(saves*2) {
 		t.Fatalf("final object position mismatch: got (%v,%v), want (%v,%v)",
 			final.Scene.Objects[0].X, final.Scene.Objects[0].Y, float64(saves*3), float64(saves*2))
+	}
+}
+
+func TestEstimateCanvasSceneBytesIncludesDescriptionAndExtra(t *testing.T) {
+	t.Parallel()
+	bigDesc := strings.Repeat("d", 3<<20)
+	bigExtra := json.RawMessage(`"` + strings.Repeat("x", 2<<20) + `"`)
+
+	baseScene := canvas.NewScene()
+	baseScene.Objects = []canvas.Object{
+		{ID: "card_1", Type: canvas.TypeCard, CardKind: canvas.CardURL, X: 0, Y: 0, Width: 200, Height: 120},
+	}
+	baseEst := estimateCanvasSceneBytes(baseScene)
+
+	withDesc := baseScene.Clone()
+	withDesc.Objects[0].Description = bigDesc
+	descEst := estimateCanvasSceneBytes(withDesc)
+	if descEst-baseEst < len(bigDesc) {
+		t.Fatalf("estimateCanvasSceneBytes missed Description: base=%d withDesc=%d", baseEst, descEst)
+	}
+
+	withExtra := baseScene.Clone()
+	withExtra.Extra = map[string]json.RawMessage{"sceneBlob": bigExtra}
+	withExtra.Meta.Extra = map[string]json.RawMessage{"metaBlob": bigExtra}
+	withExtra.Objects[0].Extra = map[string]json.RawMessage{"objBlob": bigExtra}
+	withExtra.Objects[0].Style = &canvas.Style{Extra: map[string]json.RawMessage{"styleBlob": bigExtra}}
+	withExtra.Objects[0].Target = &canvas.CardTarget{Extra: map[string]json.RawMessage{"targetBlob": bigExtra}}
+	extraEst := estimateCanvasSceneBytes(withExtra)
+	if extraEst-baseEst < 5*len(bigExtra) {
+		t.Fatalf("estimateCanvasSceneBytes missed Extra fields: base=%d withExtra=%d", baseEst, extraEst)
+	}
+}
+
+func TestCanvasSyncBackgroundFlushErrorDurabilityAndRecovery(t *testing.T) {
+	t.Parallel()
+	w, projectID, vaultDir, events, eventsMu := canvasSyncTestWorkspace(t)
+	ctx := t.Context()
+
+	w.canvasSync.setTimings(50*time.Millisecond, 150*time.Millisecond)
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Durable Error Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Make the vault directory read-only so atomic temp-file creation fails
+	// during background persistence (simulating a non-conflict disk I/O error).
+	if err := os.Chmod(vaultDir, 0500); err != nil {
+		t.Fatalf("chmod vaultDir read-only: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(vaultDir, 0700) })
+
+	sc1 := board.Scene.Clone()
+	sc1.Objects = []canvas.Object{
+		{ID: "n1", Type: canvas.TypeNote, X: 10, Y: 10, Width: 180, Height: 90, Text: "edit 1"},
+	}
+	saved1, err := w.SaveCanvas(ctx, board.ID, board.Version, sc1)
+	if err != nil {
+		t.Fatalf("SaveCanvas 1: %v", err)
+	}
+
+	// Wait for the background flush to fail and emit a canvas_flush_error event.
+	deadline := time.Now().Add(3 * time.Second)
+	var sawFlushErrEvent bool
+	for time.Now().Before(deadline) {
+		if w.CanvasFlushError(board.ID) != nil {
+			eventsMu.Lock()
+			for _, ev := range *events {
+				if ev.Operation == CanvasFlushErrorOperation && ev.Error != "" && len(ev.DocumentIDs) == 1 && ev.DocumentIDs[0] == board.ID {
+					sawFlushErrEvent = true
+					break
+				}
+			}
+			eventsMu.Unlock()
+			if sawFlushErrEvent {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if w.CanvasFlushError(board.ID) == nil {
+		t.Fatal("expected CanvasFlushError to be non-nil after background flush failure")
+	}
+	if !sawFlushErrEvent {
+		t.Fatal("expected canvas_flush_error WorkspaceChangedEvent to be emitted")
+	}
+
+	// A subsequent SaveCanvas MUST NOT clear lastFlushErr and MUST surface FlushError.
+	sc2 := sc1.Clone()
+	sc2.Objects[0].Text = "edit 2 while disk failing"
+	saved2, err := w.SaveCanvas(ctx, board.ID, saved1.Version, sc2)
+	if err != nil {
+		t.Fatalf("SaveCanvas 2: %v", err)
+	}
+	if saved2.FlushError == "" {
+		t.Fatal("expected SaveCanvas to preserve and report unrecovered FlushError")
+	}
+	if w.CanvasFlushError(board.ID) == nil {
+		t.Fatal("SaveCanvas silently cleared CanvasFlushError")
+	}
+	live, err := w.GetCanvas(ctx, board.ID)
+	if err != nil {
+		t.Fatalf("GetCanvas: %v", err)
+	}
+	if live.FlushError == "" {
+		t.Fatal("expected GetCanvas to expose unrecovered FlushError")
+	}
+
+	// Restore write permissions so flush can recover cleanly.
+	if err := os.Chmod(vaultDir, 0700); err != nil {
+		t.Fatalf("chmod vaultDir writable: %v", err)
+	}
+	if err := w.FlushCanvas(ctx, board.ID); err != nil {
+		t.Fatalf("FlushCanvas recovery: %v", err)
+	}
+	if err := w.CanvasFlushError(board.ID); err != nil {
+		t.Fatalf("expected CanvasFlushError to clear after successful flush, got %v", err)
+	}
+	recovered, err := w.GetCanvas(ctx, board.ID)
+	if err != nil || recovered.FlushError != "" {
+		t.Fatalf("expected clean GetCanvas after recovery, got %+v, err=%v", recovered, err)
+	}
+	sc3 := sc2.Clone()
+	sc3.Objects[0].Text = "edit 3 after recovery"
+	saved3, err := w.SaveCanvas(ctx, board.ID, saved2.Version, sc3)
+	if err != nil || saved3.FlushError != "" {
+		t.Fatalf("expected clean SaveCanvas after recovery, got %+v, err=%v", saved3, err)
+	}
+}
+
+func TestCanvasSyncConcurrentSaveCanvasVsApplyCanvasOpsSerialization(t *testing.T) {
+	t.Parallel()
+	w, projectID, _, _, _ := canvasSyncTestWorkspace(t)
+	ctx := t.Context()
+
+	w.canvasSync.setTimings(10*time.Millisecond, 30*time.Millisecond)
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Race Hardening Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an initial note.
+	seedScene := board.Scene.Clone()
+	seedScene.Objects = []canvas.Object{
+		{ID: "ui_note", Type: canvas.TypeNote, X: 0, Y: 0, Width: 180, Height: 100, Text: "initial"},
+	}
+	savedSeed, err := w.SaveCanvas(ctx, board.ID, board.Version, seedScene)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.FlushCanvas(ctx, board.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Race SaveCanvas (UI) against ApplyCanvasOps (MCP) at the exact same version
+	// across 25 rounds. In every round, AT MOST ONE writer may succeed at ver+1
+	// and the other must receive ErrConflict; committed MCP ops must never be
+	// silently overwritten by a concurrent SaveCanvas at the same version.
+	curVer := savedSeed.Version
+	committedMCPIDs := make(map[string]bool)
+
+	for round := 0; round < 25; round++ {
+		live, err := w.GetCanvas(ctx, board.ID)
+		if err != nil {
+			t.Fatalf("round %d GetCanvas: %v", round, err)
+		}
+		if live.Version != curVer {
+			t.Fatalf("round %d live.Version = %d, want %d", round, live.Version, curVer)
+		}
+		uiScene := live.Scene.Clone()
+		uiScene.Objects[0].X = float64((round + 1) * 10)
+		mcpObjID := fmt.Sprintf("mcp_note_%d", round)
+		mcpObj := canvas.Object{
+			ID: mcpObjID, Type: canvas.TypeNote, X: float64(round * 20), Y: 200, Width: 160, Height: 90, Text: mcpObjID,
+		}
+
+		startCh := make(chan struct{})
+		var uiSaved CanvasSaved
+		var uiErr error
+		var mcpRes CanvasOpResult
+		var mcpErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			<-startCh
+			uiSaved, uiErr = w.SaveCanvas(ctx, board.ID, curVer, uiScene)
+		}()
+		go func() {
+			defer wg.Done()
+			<-startCh
+			mcpRes, mcpErr = w.ApplyCanvasOps(ctx, board.ID, curVer, fmt.Sprintf("op-%d", round), []canvas.Op{
+				{Op: canvas.OpAddObject, Object: &mcpObj},
+			})
+		}()
+
+		close(startCh)
+		wg.Wait()
+
+		// Exactly one must succeed and advance version by 1; the loser must get ErrConflict.
+		switch {
+		case uiErr == nil && mcpErr == nil:
+			t.Fatalf("round %d: BOTH SaveCanvas (v=%d) and ApplyCanvasOps (v=%d) succeeded at version %d!",
+				round, uiSaved.Version, mcpRes.Version, curVer)
+		case uiErr != nil && mcpErr != nil:
+			t.Fatalf("round %d: BOTH failed: uiErr=%v mcpErr=%v", round, uiErr, mcpErr)
+		case uiErr == nil:
+			if !errors.Is(mcpErr, model.ErrConflict) {
+				t.Fatalf("round %d: expected mcp ErrConflict, got %v", round, mcpErr)
+			}
+			if uiSaved.Version != curVer+1 {
+				t.Fatalf("round %d: uiSaved.Version = %d, want %d", round, uiSaved.Version, curVer+1)
+			}
+			curVer = uiSaved.Version
+		case mcpErr == nil:
+			if !errors.Is(uiErr, model.ErrConflict) {
+				t.Fatalf("round %d: expected ui ErrConflict, got %v", round, uiErr)
+			}
+			if mcpRes.Version != curVer+1 {
+				t.Fatalf("round %d: mcpRes.Version = %d, want %d", round, mcpRes.Version, curVer+1)
+			}
+			committedMCPIDs[mcpObjID] = true
+			curVer = mcpRes.Version
+		}
+	}
+
+	if err := w.FlushCanvas(ctx, board.ID); err != nil {
+		t.Fatalf("final FlushCanvas: %v", err)
+	}
+	final, err := w.GetCanvas(ctx, board.ID)
+	if err != nil {
+		t.Fatalf("final GetCanvas: %v", err)
+	}
+	present := make(map[string]bool, len(final.Scene.Objects))
+	for _, obj := range final.Scene.Objects {
+		present[obj.ID] = true
+	}
+	for id := range committedMCPIDs {
+		if !present[id] {
+			t.Fatalf("committed MCP object %q was silently lost!", id)
+		}
+	}
+
+	// Verify failed ApplyCanvasOps on a dirty canvas re-arms the flush timer so
+	// dirty UI edits still auto-flush.
+	w.canvasSync.setTimings(60*time.Millisecond, 120*time.Millisecond)
+	dirtyScene := final.Scene.Clone()
+	dirtyScene.Objects[0].Text = "dirty before failed op"
+	dirtySaved, err := w.SaveCanvas(ctx, board.ID, final.Version, dirtyScene)
+	if err != nil {
+		t.Fatalf("SaveCanvas dirty: %v", err)
+	}
+	// Invalid op (missing object for add_object) must fail without stranding the dirty timer.
+	if _, err := w.ApplyCanvasOps(ctx, board.ID, dirtySaved.Version, "bad-op", []canvas.Op{
+		{Op: canvas.OpAddObject, Object: nil},
+	}); err == nil {
+		t.Fatal("expected invalid ApplyCanvasOps to fail")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !w.canvasSync.hasDirty() {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if w.canvasSync.hasDirty() {
+		t.Fatal("dirty canvas failed to auto-flush after rejected ApplyCanvasOps")
 	}
 }

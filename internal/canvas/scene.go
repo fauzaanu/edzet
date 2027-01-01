@@ -628,7 +628,8 @@ func ParseBody(body string) ParseResult {
 		}
 	}
 	var probe struct {
-		Version *int `json:"version"`
+		Version *int            `json:"version"`
+		Objects json.RawMessage `json:"objects"`
 	}
 	if err := json.Unmarshal(trimmed, &probe); err != nil {
 		return ParseResult{
@@ -662,6 +663,15 @@ func ParseBody(body string) ParseResult {
 			ErrorMessage:   fmt.Sprintf("canvas schema version %d is newer than supported version %d", *probe.Version, CurrentSchemaVersion),
 		}
 	}
+	if objectsRaw := bytes.TrimSpace(probe.Objects); len(objectsRaw) > 0 && objectsRaw[0] != '[' {
+		return ParseResult{
+			Scene:          Scene{Version: *probe.Version, Objects: []Object{}},
+			ReadOnly:       true,
+			ReadOnlyReason: "corrupt",
+			Corrupt:        true,
+			ErrorMessage:   "canvas objects field must be an array",
+		}
+	}
 	var scene Scene
 	if err := json.Unmarshal(trimmed, &scene); err != nil {
 		return ParseResult{
@@ -685,6 +695,15 @@ func ParseBody(body string) ParseResult {
 			ReadOnlyReason: "corrupt",
 			Corrupt:        true,
 			ErrorMessage:   fmt.Sprintf("canvas exceeds maximum of %d objects", MaxObjects),
+		}
+	}
+	if err := ValidateScene(scene); err != nil {
+		return ParseResult{
+			Scene:          Scene{Version: scene.Version, Objects: []Object{}},
+			ReadOnly:       true,
+			ReadOnlyReason: "corrupt",
+			Corrupt:        true,
+			ErrorMessage:   "invalid canvas scene: " + err.Error(),
 		}
 	}
 	return ParseResult{Scene: scene}

@@ -25,7 +25,7 @@ import type {
 } from '../../../bindings/edzet/internal/canvas/models'
 import type { ExportResult } from '../../../bindings/edzet/internal/model/models'
 import { parse as parseDeck, type Deck } from '../presentations/deck'
-import { createEmptyScene, parseCanvasBody, parseCanvasObject, serializeCanvasObject } from './codec'
+import { parseCanvasObject, serializeCanvasObject } from './codec'
 import type {
   BrowserCardPreview,
   CanvasObject,
@@ -100,16 +100,16 @@ export interface DesktopCardPreview extends CardPreview {
   mediaMime?: string
 }
 
-function normalizeSceneFromGo(rawScene: unknown, rawBody?: string): CanvasScene {
-  if (rawScene && typeof rawScene === 'object' && !Array.isArray(rawScene)) {
-    const parsed = parseCanvasObject(rawScene, rawBody ?? '')
-    if (!parsed.corrupt) return parsed.scene
+export class CanvasLoadError extends Error {
+  constructor(message: string, readonly rawBody = '') {
+    super(message)
   }
-  if (rawBody) {
-    const parsed = parseCanvasBody(rawBody)
-    if (!parsed.corrupt) return parsed.scene
-  }
-  return createEmptyScene()
+}
+
+function normalizeSceneFromGo(rawScene: unknown, rawBody = ''): CanvasScene {
+  const parsed = parseCanvasObject(rawScene, rawBody)
+  if (parsed.corrupt) throw new CanvasLoadError(parsed.errorMessage, rawBody)
+  return parsed.scene
 }
 
 function serializeSceneForGo(scene: CanvasScene): Record<string, unknown> {
@@ -132,10 +132,11 @@ function mapReadOnlyReason(reason?: string): ReadOnlyReason {
 }
 
 function mapCanvasDocument(doc: GoCanvasDocument): CanvasDocumentData {
-  const readOnlyReason = mapReadOnlyReason(doc.readOnlyReason)
-  const scene = doc.corrupt
-    ? createEmptyScene()
-    : normalizeSceneFromGo(doc.scene, doc.rawBody)
+  if (doc.corrupt || doc.readOnlyReason === 'corrupt') {
+    throw new CanvasLoadError(doc.errorMessage || 'Cannot parse this board.', doc.rawBody)
+  }
+  const scene = normalizeSceneFromGo(doc.scene, doc.rawBody)
+  const readOnlyReason = scene.version > 1 ? 'newer_version' : mapReadOnlyReason(doc.readOnlyReason)
   return {
     id: doc.id,
     projectId: doc.projectId,
@@ -145,7 +146,7 @@ function mapCanvasDocument(doc: GoCanvasDocument): CanvasDocumentData {
     updatedAt: doc.updatedAt ?? '',
     scene,
     rawBody: doc.rawBody ?? '',
-    readOnly: Boolean(doc.readOnly),
+    readOnly: Boolean(doc.readOnly || readOnlyReason),
     readOnlyReason,
     corrupt: Boolean(doc.corrupt),
     errorMessage: doc.errorMessage ?? '',
@@ -351,6 +352,9 @@ export async function createCanvas(
 
 export async function getCanvas(id: string): Promise<CanvasDocumentData> {
   const doc = await CanvasService.GetCanvas(id)
+  if (doc.id !== id || !Number.isSafeInteger(doc.version) || doc.version < 1) {
+    throw new CanvasLoadError('Invalid board identity or version.', doc.rawBody)
+  }
   return mapCanvasDocument(doc)
 }
 
@@ -364,6 +368,9 @@ export async function saveCanvas(
     version,
     serializeSceneForGo(scene),
   )
+  if (saved.id !== id || !Number.isSafeInteger(saved.version) || saved.version <= version) {
+    throw new Error('The board save was not confirmed.')
+  }
   return {
     id: saved.id,
     version: saved.version,
@@ -622,12 +629,13 @@ export async function exportCanvasPDFFile(
 
 export function cardPreviewCacheKey(
   vaultPath: string,
-  card: Pick<CardObject, 'cardKind' | 'docId' | 'asset' | 'url' | 'target'>,
+  card: Pick<CardObject, 'cardKind' | 'docId' | 'asset' | 'url' | 'target' | 'title'>,
   sourceVersion: number | string,
 ): string {
   const source = card.docId || card.asset || card.url || ''
-  const targetJson = card.target ? JSON.stringify(card.target) : ''
-  return `${vaultPath}|${card.cardKind}|${source}|${sourceVersion}|${targetJson}`
+  const chartTitle = card.cardKind === 'spreadsheet' ? card.title : ''
+  // Preserve the prefix and source delimiters used for targeted invalidation.
+  return `${vaultPath}|${card.cardKind}|${source}|${sourceVersion}|${JSON.stringify([card.target, chartTitle])}`
 }
 
 export class CardPreviewCache {

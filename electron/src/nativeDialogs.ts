@@ -29,15 +29,28 @@ export interface NativeDialogControllerDeps<TWindow extends DialogWindowLike = B
   getMainWindow?: () => TWindow | null | undefined;
 }
 
+export const NATIVE_DIALOG_BUSY_MESSAGE =
+  'Another file dialog is already open. Close it and try again.';
+
+export interface NativeOpenDialogResult extends OpenDialogReturnValue {
+  busy?: boolean;
+  error?: string;
+}
+
+export interface NativeSaveDialogResult extends SaveDialogReturnValue {
+  busy?: boolean;
+  error?: string;
+}
+
 export interface NativeDialogController<TWindow extends DialogWindowLike = BrowserWindow> {
   showNativeOpenDialog(
     opts: OpenDialogOptions,
     senderWindow?: TWindow | null,
-  ): Promise<OpenDialogReturnValue>;
+  ): Promise<NativeOpenDialogResult>;
   showNativeSaveDialog(
     opts: SaveDialogOptions,
     senderWindow?: TWindow | null,
-  ): Promise<SaveDialogReturnValue>;
+  ): Promise<NativeSaveDialogResult>;
   isDialogOpen(): boolean;
 }
 
@@ -123,10 +136,15 @@ export function createNativeDialogController<TWindow extends DialogWindowLike = 
   async function showNativeOpenDialog(
     opts: OpenDialogOptions,
     senderWindow?: TWindow | null,
-  ): Promise<OpenDialogReturnValue> {
+  ): Promise<NativeOpenDialogResult> {
     if (activeDialogCount > 0) {
       focusDarwinApp();
-      return { canceled: true, filePaths: [] };
+      return {
+        canceled: false,
+        busy: true,
+        error: NATIVE_DIALOG_BUSY_MESSAGE,
+        filePaths: [],
+      };
     }
 
     activeDialogCount += 1;
@@ -150,10 +168,15 @@ export function createNativeDialogController<TWindow extends DialogWindowLike = 
   async function showNativeSaveDialog(
     opts: SaveDialogOptions,
     senderWindow?: TWindow | null,
-  ): Promise<SaveDialogReturnValue> {
+  ): Promise<NativeSaveDialogResult> {
     if (activeDialogCount > 0) {
       focusDarwinApp();
-      return { canceled: true, filePath: '' };
+      return {
+        canceled: false,
+        busy: true,
+        error: NATIVE_DIALOG_BUSY_MESSAGE,
+        filePath: '',
+      };
     }
 
     activeDialogCount += 1;

@@ -51,6 +51,7 @@ const KNOWN_BASE_OBJ_KEYS = new Set([
   'rotation',
   'locked',
   'frameId',
+  'parentId',
   'style',
 ])
 const KNOWN_STYLE_KEYS = new Set([
@@ -334,7 +335,25 @@ function collectExtraExcluding(
 function parseObject(raw: unknown): CanvasObject | null {
   if (!isPlainObject(raw)) return null
   if (typeof raw.type !== 'string' || raw.type.length === 0) return null
-  const id = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : generateObjectId('obj')
+  if (typeof raw.id !== 'string' || !raw.id.trim()) return null
+  const id = raw.id
+  for (const key of ['x', 'y', 'width', 'height', 'rotation']) {
+    if (raw[key] !== undefined && !Number.isFinite(raw[key])) return null
+  }
+  if (raw.style !== undefined && !isPlainObject(raw.style)) return null
+  if (raw.type === 'connector') {
+    for (const end of [raw.from, raw.to]) {
+      if (!isPlainObject(end) || !Number.isFinite(end.x) || !Number.isFinite(end.y)) return null
+    }
+  }
+  if (raw.type === 'stroke' && (!Array.isArray(raw.points) || raw.points.some(point =>
+    !Array.isArray(point) || point.length < 2 || !point.every(Number.isFinite)))) return null
+  if (raw.type === 'card' && raw.target !== undefined && !isPlainObject(raw.target)) return null
+  if (Object.hasOwn(KNOWN_TYPES, raw.type)) {
+    for (const key of ['text', 'label', 'title']) {
+      if (raw[key] !== undefined && typeof raw[key] !== 'string') return null
+    }
+  }
   const base = {
     id,
     x: clampCoord(raw.x, 0),
@@ -348,11 +367,12 @@ function parseObject(raw: unknown): CanvasObject | null {
     ...(typeof raw.frameId === 'string' && raw.frameId.length > 0
       ? { frameId: raw.frameId }
       : {}),
+    ...(typeof raw.parentId === 'string' && raw.parentId ? { parentId: raw.parentId } : {}),
     ...(raw.style !== undefined ? { style: parseStyle(raw.style) } : {}),
   }
 
   const type = raw.type
-  const typeKeys = KNOWN_TYPES[type]
+  const typeKeys = Object.hasOwn(KNOWN_TYPES, type) ? KNOWN_TYPES[type] : undefined
 
   if (!typeKeys) {
     const extra = collectExtra(raw, KNOWN_BASE_OBJ_KEYS)
@@ -580,95 +600,37 @@ function extractCanvasFence(body: string): string | null {
  * Normalize an already-decoded canvas scene object directly without JSON/fence round-tripping.
  */
 export function parseCanvasObject(parsed: unknown, rawBody = ''): CanvasParseResult {
-  if (!isPlainObject(parsed)) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: 'Canvas JSON root must be an object',
-    }
-  }
-
+  if (!isPlainObject(parsed)) return invalidScene(rawBody, 'Canvas JSON root must be an object')
   const version = parsed.version
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: 'Canvas schema version must be a positive integer',
-    }
+    return invalidScene(rawBody, 'Canvas schema version must be a positive integer')
   }
+  if (!Array.isArray(parsed.objects)) return invalidScene(rawBody, 'Canvas objects must be an array')
+  if (parsed.meta !== undefined && !isPlainObject(parsed.meta)) return invalidScene(rawBody, 'Invalid canvas metadata')
 
-  const topExtra = collectExtra(parsed, KNOWN_TOP_KEYS)
-  const meta = parseMeta(parsed.meta)
-
-  if (version > CURRENT_SCHEMA_VERSION) {
-    const objects: CanvasObject[] = []
-    if (Array.isArray(parsed.objects)) {
-      for (let i = 0; i < parsed.objects.length; i++) {
-        const obj = parseObject(parsed.objects[i])
-        if (obj) objects.push(obj)
-      }
-    }
-    return {
-      scene: {
-        version,
-        objects,
-        meta,
-        ...(topExtra ? { extra: topExtra } : {}),
-      },
-      readOnly: true,
-      readOnlyReason: 'newer_version',
-      corrupt: false,
-      rawBody,
-      errorMessage: `Canvas version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}`,
-    }
-  }
-
-  if (parsed.objects !== undefined && !Array.isArray(parsed.objects)) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: 'Canvas objects field must be an array',
-    }
-  }
-
-  const rawObjects = Array.isArray(parsed.objects) ? parsed.objects : []
+  const ids = new Set<string>()
   const objects: CanvasObject[] = []
-  for (let i = 0; i < rawObjects.length; i++) {
-    const obj = parseObject(rawObjects[i])
-    if (!obj) {
-      return {
-        scene: createEmptyScene(),
-        readOnly: true,
-        readOnlyReason: 'corrupt',
-        corrupt: true,
-        rawBody,
-        errorMessage: `Invalid canvas object at index ${i}`,
-      }
-    }
+  for (const raw of parsed.objects) {
+    const obj = parseObject(raw)
+    if (!obj || ids.has(obj.id)) return invalidScene(rawBody, `Invalid or duplicate canvas object at index ${objects.length}`)
+    ids.add(obj.id)
     objects.push(obj)
   }
 
+  const newer = version > CURRENT_SCHEMA_VERSION
+  const extra = collectExtra(parsed, KNOWN_TOP_KEYS)
   return {
-    scene: {
-      version,
-      objects,
-      meta,
-      ...(topExtra ? { extra: topExtra } : {}),
-    },
-    readOnly: false,
-    readOnlyReason: '',
+    scene: { version, objects, meta: parseMeta(parsed.meta), ...(extra ? { extra } : {}) },
+    readOnly: newer,
+    readOnlyReason: newer ? 'newer_version' : '',
     corrupt: false,
     rawBody,
+    errorMessage: newer ? `Canvas version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}` : undefined,
   }
+}
+
+function invalidScene(rawBody: string, errorMessage: string): CanvasParseResult {
+  return { scene: null, readOnly: true, readOnlyReason: 'corrupt', corrupt: true, rawBody, errorMessage }
 }
 
 /**
@@ -678,7 +640,8 @@ export function parseCanvasObject(parsed: unknown, rawBody = ''): CanvasParseRes
  * - Missing block or invalid JSON -> `corrupt: true`, `readOnly: true`, `readOnlyReason: 'corrupt'`.
  */
 export function parseCanvasBody(body: string): CanvasParseResult {
-  const rawBody = typeof body === 'string' ? body : ''
+  if (typeof body !== 'string') return invalidScene('', 'Missing canvas body')
+  const rawBody = body
   if (rawBody.trim() === '') {
     return {
       scene: createEmptyScene(),
@@ -690,29 +653,13 @@ export function parseCanvasBody(body: string): CanvasParseResult {
   }
 
   const jsonPayload = extractCanvasFence(rawBody)
-  if (jsonPayload === null) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: 'Missing fenced edzet-canvas block',
-    }
-  }
+  if (jsonPayload === null) return invalidScene(rawBody, 'Missing fenced edzet-canvas block')
 
   let parsed: unknown
   try {
     parsed = JSON.parse(jsonPayload)
-  } catch (err) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: err instanceof Error ? err.message : 'Invalid JSON in edzet-canvas block',
-    }
+  } catch {
+    return invalidScene(rawBody, 'Invalid JSON in edzet-canvas block')
   }
 
   return parseCanvasObject(parsed, rawBody)
@@ -782,6 +729,7 @@ function serializeObject(obj: CanvasObject): Record<string, unknown> {
   if (obj.rotation !== undefined && obj.rotation !== 0) out.rotation = obj.rotation
   if (obj.locked) out.locked = true
   if (obj.frameId) out.frameId = obj.frameId
+  if (obj.parentId) out.parentId = obj.parentId
   if (obj.style !== undefined) {
     const serializedStyle = serializeStyle(obj.style)
     if (Object.keys(serializedStyle).length > 0) {

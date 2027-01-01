@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,6 +16,11 @@ import (
 )
 
 const (
+	// CanvasFlushErrorOperation is the WorkspaceChangedEvent.Operation emitted
+	// when a background canvas disk/SQLite flush fails so the UI never falsely
+	// displays "Saved" while persistence is failing.
+	CanvasFlushErrorOperation = "canvas_flush_error"
+
 	defaultCanvasFlushDebounce = 450 * time.Millisecond
 	defaultCanvasFlushMaxWait  = 2500 * time.Millisecond
 	canvasFlushRetryDelay      = 1 * time.Second
@@ -67,6 +73,7 @@ type hotCanvasEntry struct {
 	lastFlushErr     error
 	cachedBody       string
 	cachedBodyGen    uint64
+	opDone           chan struct{}
 }
 
 func newCanvasSyncManager() *canvasSyncManager {
@@ -249,27 +256,96 @@ func (e *hotCanvasEntry) stopTimerLocked() {
 	}
 }
 
+func flushErrMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// CanvasFlushError returns the most recent unrecovered background disk/SQLite
+// flush error for canvas id, or nil if the canvas is clean or flushed cleanly.
+func (w *Workspace) CanvasFlushError(id string) error {
+	cs := w.getCanvasSync()
+	if cs == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	entry := cs.get(id)
+	if entry == nil {
+		return nil
+	}
+	entry.mu.Lock()
+	err := entry.lastFlushErr
+	entry.mu.Unlock()
+	return err
+}
+
 func (e *hotCanvasEntry) snapshotDocumentLocked() CanvasDocument {
 	return CanvasDocument{
-		ID:        e.id,
-		ProjectID: e.projectID,
-		FolderID:  cloneOptionalString(e.folderID),
-		Title:     e.title,
-		Version:   e.version,
-		UpdatedAt: e.updatedAt,
-		Scene:     e.scene.Clone(),
+		ID:         e.id,
+		ProjectID:  e.projectID,
+		FolderID:   cloneOptionalString(e.folderID),
+		Title:      e.title,
+		Version:    e.version,
+		UpdatedAt:  e.updatedAt,
+		Scene:      e.scene.Clone(),
+		FlushError: flushErrMessage(e.lastFlushErr),
 	}
+}
+
+func estimateRawMapBytes(m map[string]json.RawMessage) int {
+	total := 0
+	for k, v := range m {
+		total += len(k) + len(v) + 6
+	}
+	return total
 }
 
 // estimateCanvasSceneBytes returns a fast lower-bound byte estimate to decide
 // whether SaveCanvas needs a synchronous Serialize check for MaxCanvasBytes.
 func estimateCanvasSceneBytes(scene canvas.Scene) int {
-	est := 64 + len(scene.Objects)*128
+	est := 64 + estimateRawMapBytes(scene.Extra) + estimateRawMapBytes(scene.Meta.Extra) + len(scene.Objects)*128
 	for _, obj := range scene.Objects {
-		est += len(obj.Text) + len(obj.Label) + len(obj.Title) + len(obj.URL) + len(obj.Asset)
+		est += len(obj.Text) + len(obj.Label) + len(obj.Title) + len(obj.URL) + len(obj.Asset) + len(obj.Description)
+		est += len(obj.Background) + len(obj.DocID) + len(obj.FrameID)
 		est += len(obj.Points) * 24
+		est += estimateRawMapBytes(obj.Extra)
+		if obj.Style != nil {
+			est += estimateRawMapBytes(obj.Style.Extra)
+		}
+		if obj.From != nil {
+			est += estimateRawMapBytes(obj.From.Extra)
+		}
+		if obj.To != nil {
+			est += estimateRawMapBytes(obj.To.Extra)
+		}
+		if obj.Target != nil {
+			est += len(obj.Target.Excerpt) + len(obj.Target.SnapshotAsset) + len(obj.Target.FaviconURL) +
+				len(obj.Target.Selector) + len(obj.Target.ElementLabel) + estimateRawMapBytes(obj.Target.Extra)
+		}
 	}
 	return est
+}
+
+func (w *Workspace) emitCanvasFlushError(projectID, docID string, version int64, err error) {
+	if w == nil || w.events == nil || err == nil || strings.TrimSpace(docID) == "" {
+		return
+	}
+	if cs := w.getCanvasSync(); cs != nil && cs.isClosed() {
+		return
+	}
+	ev := WorkspaceChangedEvent{
+		Operation:   CanvasFlushErrorOperation,
+		ProjectIDs:  []string{},
+		DocumentIDs: []string{docID},
+		EntityIDs:   []string{docID},
+		Versions:    map[string]int{docID: int(version)},
+		Error:       err.Error(),
+	}
+	if strings.TrimSpace(projectID) != "" {
+		ev.ProjectIDs = []string{projectID}
+	}
+	w.events.Publish(ev)
 }
 
 // scheduleCanvasFlushLocked arms or resets the coalesced flush timer for entry.
@@ -362,6 +438,7 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 			return &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
 		}
 		snapScene := entry.scene
+		projectID := entry.projectID
 		targetVersion := entry.version
 		expectedDBVersion := entry.diskVersion
 		updatedAt := entry.updatedAt
@@ -382,6 +459,7 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 				entry.flushing = false
 				entry.lastFlushErr = err
 				entry.mu.Unlock()
+				w.emitCanvasFlushError(projectID, entry.id, targetVersion, err)
 				return invalid("%s", err)
 			}
 		}
@@ -401,6 +479,7 @@ func (w *Workspace) flushCanvasEntry(ctx context.Context, entry *hotCanvasEntry,
 				w.scheduleCanvasFlushLocked(entry, debounce, maxWait, canvasFlushRetryDelay)
 			}
 			entry.mu.Unlock()
+			w.emitCanvasFlushError(projectID, entry.id, targetVersion, err)
 			return err
 		}
 

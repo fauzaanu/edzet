@@ -3,6 +3,9 @@
   import {
     ArrowLeft,
     Check,
+    Copy,
+    ExternalLink,
+    FolderOpen,
     Download,
     FileText,
     Image as ImageIcon,
@@ -12,6 +15,8 @@
     TriangleExclamationPoint,
   } from '@lucide/svelte'
   import Modal from '../components/Modal.svelte'
+  import { exportPlatform, openExportedFile, revealExportedFile } from '../api/exports'
+  import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import {
     exportCanvasImageFile,
@@ -47,8 +52,11 @@
     theme?: 'light' | 'dark'
     docked?: boolean
     prepare?: () => Promise<boolean>
+    oncopypng?: () => Promise<void>
+    copying?: boolean
+    copyNotice?: string
     onclose: () => void
-    onexported?: (result: ExportResult) => void
+    onexported?: (file: { path: string; filename: string }) => void
   }
 
   let {
@@ -64,6 +72,9 @@
     theme = 'light',
     docked = false,
     prepare,
+    oncopypng,
+    copying = false,
+    copyNotice = '',
     onclose,
     onexported,
   }: Props = $props()
@@ -97,9 +108,29 @@
 
   const effectiveCanvasId = $derived(canvasId || documentId)
   const selectionCount = $derived(selectedIds?.size ?? 0)
-  const effectiveScope = $derived<CanvasExportScope>(
-    scope === 'selection' && selectionCount > 0 ? 'selection' : 'all',
-  )
+  const busy = $derived(exporting || copying)
+  let platform = $state('')
+  let launchError = $state('')
+  let launching = $state(false)
+  const revealTitle = $derived(t(platform === 'darwin' ? 'showInFinder' : platform === 'windows' ? 'showInExplorer' : 'showInFiles'))
+
+  $effect(() => {
+    if (exportedResult?.path) void exportPlatform().then(value => { platform = value }).catch(() => undefined)
+  })
+
+  async function launch(action: (path: string) => PromiseLike<void>) {
+    if (!exportedResult?.path || launching) return
+    launching = true
+    launchError = ''
+    try {
+      await action(exportedResult.path)
+    } catch {
+      launchError = t('exportActionFailed')
+    } finally {
+      launching = false
+    }
+  }
+
   const resolvedTheme = $derived<'light' | 'dark'>(
     themeChoice === 'current' ? theme : themeChoice,
   )
@@ -108,9 +139,10 @@
   const effectiveScaleRequest = $derived<CanvasExportScale>(format === 'pdf' ? 2 : scale)
 
   const exportPlan = $derived(
-    computeExportBounds(scene, effectiveScope, selectedIds),
+    computeExportBounds(scene, scope, selectedIds),
   )
 
+  const missingSelection = $derived(scope === 'selection' && exportPlan.empty)
   const outputSizing = $derived(
     computeClampedExportScale(
       exportPlan.worldWidth,
@@ -139,7 +171,12 @@
 
   // Live miniature thumbnail preview (updates cleanly on option changes)
   $effect(() => {
-    if (mode !== 'visual') return
+    const seq = ++previewSeq
+    if (mode !== 'visual' || missingSelection) {
+      previewUrl = ''
+      previewLoading = false
+      return
+    }
     const currentScene = scene
     const currentCanvasId = effectiveCanvasId
     const currentVault = vaultPath
@@ -147,12 +184,10 @@
     const currentImages = cardImages
     const currentMediaVersion = mediaVersion
     const currentTheme = resolvedTheme
-    const currentScope = effectiveScope
+    const currentScope = scope
     const currentSelected = selectedIds
     const currentTransparent = effectiveTransparent
     const currentGrid = includeGrid && sceneHasGrid
-    const seq = ++previewSeq
-
     previewLoading = true
     previewError = ''
 
@@ -224,12 +259,14 @@
   }
 
   async function handleVisualExport() {
-    if (exporting) return
+    if (busy || missingSelection) return
     exporting = true
     error = ''
     exportedResult = null
     try {
       await savePendingChanges()
+      if (missingSelection) throw new Error('Select objects to export.')
+      const captureFormat = format
       const snapshot = await captureCanvasSnapshot({
         scene,
         canvasId: effectiveCanvasId,
@@ -238,17 +275,17 @@
         cardImages,
         mediaVersion,
         theme: resolvedTheme,
-        scope: effectiveScope,
+        scope,
         selectedIds,
         scale: effectiveScaleRequest,
         includeBackground: !effectiveTransparent,
         includeGrid: includeGrid && sceneHasGrid,
-        format,
+        format: captureFormat,
         jpegQuality: 0.92,
       })
 
       let result: ExportResult
-      if (format === 'pdf') {
+      if (captureFormat === 'pdf') {
         result = await exportCanvasPDFFile(
           title,
           snapshot.base64,
@@ -257,7 +294,7 @@
           pageMode,
         )
         exportedFormatLabel = 'PDF'
-      } else if (format === 'jpeg') {
+      } else if (captureFormat === 'jpeg') {
         result = await exportCanvasImageFile(title, 'jpeg', snapshot.base64)
         exportedFormatLabel = 'JPEG'
       } else {
@@ -270,7 +307,7 @@
         return
       }
       exportedResult = result
-      onexported?.(result)
+      onexported?.({ path: result.path ?? '', filename: result.filename })
     } catch (cause) {
       error = errorMessage(cause)
     } finally {
@@ -279,19 +316,19 @@
   }
 
   async function handleJSONCanvasExport() {
-    if (exporting) return
+    if (busy || !jcReport) return
     exporting = true
     jcError = ''
     try {
       await savePendingChanges()
-      const result = await exportJSONCanvasFile(documentId, true)
+      const result = await exportJSONCanvasFile(documentId, Boolean(jcReport.lossy))
       if (result?.cancelled) {
         exporting = false
         return
       }
       exportedFormatLabel = 'JSON Canvas'
       exportedResult = result
-      onexported?.(result)
+      onexported?.({ path: result.path ?? '', filename: result.filename })
     } catch (cause) {
       jcError = errorMessage(cause)
     } finally {
@@ -307,12 +344,37 @@
   }
 </script>
 
+{#snippet success()}
+  {#if exportedResult}
+    <div class="banner success">
+      <Check size={16} strokeWidth={1.75} />
+      <div class="banner-copy">
+        <strong>Exported as {exportedFormatLabel}</strong>
+        <p class="export-path" data-selectable>{exportedResult.path || exportedResult.filename}</p>
+        {#if exportedResult.path}
+          <div class="summary-chips">
+            <Button size="sm" disabled={launching} onclick={() => void launch(openExportedFile)}>
+              <ExternalLink size={14} />{t('openExport')}
+            </Button>
+            <Button size="sm" disabled={launching} onclick={() => void launch(revealExportedFile)}>
+              <FolderOpen size={14} />{revealTitle}
+            </Button>
+          </div>
+          {#if launchError}<p role="alert">{launchError}</p>{/if}
+        {/if}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet content()}
   <div class="export-body" dir="ltr">
     {#if mode === 'visual'}
       <!-- Live Thumbnail Preview -->
       <div class="preview-stage" class:checkerboard={effectiveTransparent} class:dark-stage={resolvedTheme === 'dark' && !effectiveTransparent}>
-        {#if previewUrl}
+        {#if missingSelection}
+          <span class="preview-placeholder" role="status">Select objects or choose Whole canvas to export.</span>
+        {:else if previewUrl}
           <img
             src={previewUrl}
             alt={`Preview of ${title}`}
@@ -331,7 +393,7 @@
           </div>
         {/if}
 
-        <div class="preview-meta">
+        <div class="preview-meta" hidden={missingSelection}>
           <span>
             {exportPlan.objects.length} {exportPlan.objects.length === 1 ? 'object' : 'objects'}
           </span>
@@ -340,23 +402,22 @@
         </div>
       </div>
 
-      {#if exportedResult}
-        <div class="banner success">
-          <Check size={16} strokeWidth={1.75} />
-          <div class="banner-copy">
-            <strong>Exported as {exportedFormatLabel}</strong>
-            {#if exportedResult.path}
-              <p class="export-path" data-selectable>{exportedResult.path}</p>
-            {:else if exportedResult.filename}
-              <p class="export-path" data-selectable>{exportedResult.filename}</p>
-            {/if}
-          </div>
+      {#if oncopypng}
+        <div class="clipboard-row">
+          <Button size="sm" disabled={busy || missingSelection} onclick={oncopypng}>
+            <Copy size={14} />Copy as PNG
+          </Button>
+          <span role="status">{copyNotice || (missingSelection ? 'No selection' : selectionCount ? `${selectionCount} selected` : 'Whole board')}</span>
         </div>
+      {/if}
+
+      {#if exportedResult}
+        {@render success()}
       {:else}
         <!-- Primary Format Selector -->
         <div class="format-grid" role="radiogroup" aria-label="Export format">
           <label class="format-card" class:active={format === 'pdf'}>
-            <Radio name="export-format" checked={format === 'pdf'} onchange={() => { format = 'pdf'; error = '' }} />
+            <Radio disabled={busy} name="export-format" checked={format === 'pdf'} onchange={() => { format = 'pdf'; error = '' }} />
             <span class="format-card-inner">
               <span class="format-head">
                 <FileText size={15} strokeWidth={1.85} />
@@ -367,7 +428,7 @@
           </label>
 
           <label class="format-card" class:active={format === 'jpeg'}>
-            <Radio name="export-format" checked={format === 'jpeg'} onchange={() => { format = 'jpeg'; error = '' }} />
+            <Radio disabled={busy} name="export-format" checked={format === 'jpeg'} onchange={() => { format = 'jpeg'; error = '' }} />
             <span class="format-card-inner">
               <span class="format-head">
                 <ImageIcon size={15} strokeWidth={1.85} />
@@ -378,7 +439,7 @@
           </label>
 
           <label class="format-card" class:active={format === 'png'}>
-            <Radio name="export-format" checked={format === 'png'} onchange={() => { format = 'png'; error = '' }} />
+            <Radio disabled={busy} name="export-format" checked={format === 'png'} onchange={() => { format = 'png'; error = '' }} />
             <span class="format-card-inner">
               <span class="format-head">
                 <Layers size={15} strokeWidth={1.85} />
@@ -394,9 +455,9 @@
           <div class="option-row">
             <span class="option-label">Area</span>
             <div class="option-control">
-              <SegmentedControl
+              <SegmentedControl disabled={busy}
                 label="Export area"
-                value={effectiveScope}
+                value={scope}
                 options={[
                   { id: 'all', label: 'Whole canvas' },
                   {
@@ -414,7 +475,7 @@
           <div class="option-row">
             <span class="option-label">Appearance</span>
             <div class="option-control option-control-split">
-              <SegmentedControl
+              <SegmentedControl disabled={busy}
                 label="Theme appearance"
                 value={themeChoice}
                 options={[
@@ -427,7 +488,7 @@
 
               {#if format === 'png'}
                 <Button
-                  variant="plain" class={['toggle-chip', { active: transparentBg }]}
+                  disabled={busy} variant="plain" class={['toggle-chip', { active: transparentBg }]}
                   aria-pressed={transparentBg}
                   onclick={() => { transparentBg = !transparentBg }}
                 >
@@ -435,7 +496,7 @@
                 </Button>
               {:else if sceneHasGrid}
                 <Button
-                  variant="plain" class={['toggle-chip', { active: includeGrid }]}
+                  disabled={busy} variant="plain" class={['toggle-chip', { active: includeGrid }]}
                   aria-pressed={includeGrid}
                   onclick={() => { includeGrid = !includeGrid }}
                 >
@@ -450,7 +511,7 @@
             <div class="option-row">
               <span class="option-label">Page size</span>
               <div class="option-control option-control-split">
-                <SegmentedControl
+                <SegmentedControl disabled={busy}
                   label="PDF page size"
                   value={pageMode}
                   options={[
@@ -467,7 +528,7 @@
             <div class="option-row">
               <span class="option-label">Resolution</span>
               <div class="option-control option-control-split">
-                <SegmentedControl
+                <SegmentedControl disabled={busy}
                   label="Export resolution"
                   value={String(scale)}
                   options={[
@@ -495,7 +556,7 @@
     {:else}
       <!-- Secondary JSON Canvas 1.0 Compatibility View -->
       <div class="jc-back-row">
-        <Button variant="plain" class="back-link" onclick={backToVisualMode}>
+        <Button variant="plain" class="back-link" disabled={busy} onclick={backToVisualMode}>
           <ArrowLeft size={14} strokeWidth={1.85} />
           <span>Back to PDF / Image</span>
         </Button>
@@ -512,15 +573,7 @@
           <span>{jcError}</span>
         </div>
       {:else if exportedResult}
-        <div class="banner success">
-          <Check size={16} strokeWidth={1.75} />
-          <div class="banner-copy">
-            <strong>Exported to JSON Canvas</strong>
-            {#if exportedResult.path}
-              <p class="export-path" data-selectable>{exportedResult.path}</p>
-            {/if}
-          </div>
-        </div>
+        {@render success()}
       {:else if jcReport}
         {#if !jcReport.lossy}
           <div class="banner success">
@@ -601,15 +654,15 @@
     <Button variant="primary" onclick={onclose}>Done</Button>
   {:else if mode === 'visual'}
     <span class="interchange-link">
-      <Button variant="plain" onclick={openJSONCanvasMode} disabled={exporting}>
+      <Button variant="plain" onclick={openJSONCanvasMode} disabled={busy}>
         Need JSON Canvas (.canvas)?
       </Button>
     </span>
-    <Button onclick={onclose} disabled={exporting}>Cancel</Button>
+    <Button onclick={onclose} disabled={busy}>Cancel</Button>
     <Button
       variant="primary"
       onclick={handleVisualExport}
-      disabled={exporting}
+      disabled={busy || missingSelection}
     >
       {#if exporting}
         <Loader size={14} strokeWidth={1.75} class="spin" />
@@ -620,11 +673,11 @@
       {/if}
     </Button>
   {:else}
-    <Button onclick={onclose} disabled={exporting}>Cancel</Button>
+    <Button onclick={onclose} disabled={busy}>Cancel</Button>
     <Button
       variant="primary"
       onclick={handleJSONCanvasExport}
-      disabled={jcLoading || exporting || !jcReport}
+      disabled={jcLoading || busy || !jcReport}
     >
       {#if exporting}
         <Loader size={14} strokeWidth={1.75} class="spin" />
@@ -650,6 +703,12 @@
 {/if}
 
 <style>
+  @media (max-width: 520px) {
+    .options-panel .option-row { flex-direction: column; align-items: stretch; gap: 4px; }
+    .option-control { flex-wrap: wrap; }
+    .interchange-link { inline-size: 100%; }
+  }
+
   .docked-export .format-card { padding: 6px; }
   .docked-export .format-desc { display: none; }
   .docked-export .option-row { flex-direction: column; align-items: stretch; gap: 4px; }
@@ -657,10 +716,23 @@
   .export-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; margin-block-start: 10px; }
   .export-actions .interchange-link { inline-size: 100%; }
 
+  .clipboard-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .clipboard-row span {
+    font-size: var(--fs-11);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .preview-meta[hidden] { display: none; }
+
   .export-body {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     padding-block-start: 6px;
   }
 

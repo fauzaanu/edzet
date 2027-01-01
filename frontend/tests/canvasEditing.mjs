@@ -19,7 +19,7 @@ import { createServer } from 'vite'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 
-test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move/resize, undo/redo', async (t) => {
+async function startEditing(t) {
   const server = await createServer({
     root,
     configFile: false,
@@ -35,6 +35,7 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
         enforce: 'pre',
         resolveId(id) {
           if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0canvas-edit-cap'
+          if (id === '/tests/canvas-wave-main.js') return '\0canvas-wave-main'
           if (id === '/tests/canvas-editing-main.js') return '\0canvas-edit-main'
         },
         load(id) {
@@ -45,6 +46,16 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
               export const hasCoreSession = () => true
               export const callGo = (service, method, args) => window.__canvasTestCall(service, method, args)
               export const connectEvents = async () => ({ send() {}, close() {} })
+            `
+          }
+          if (id === '\0canvas-wave-main') {
+            return `
+              import { mount } from 'svelte'
+              import '/src/app.css'
+              import '/src/lib/ui/controls.css'
+              import Harness from '/tests/CanvasExportHarness.svelte'
+              document.body.innerHTML = ''
+              mount(Harness, { target: document.body })
             `
           }
           if (id === '\0canvas-edit-main') {
@@ -166,7 +177,7 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
             `
           }
         },
-        transformIndexHtml: (html) => html.replace('/src/main.ts', '/tests/canvas-editing-main.js'),
+        transformIndexHtml: (html, ctx) => html.replace('/src/main.ts', ctx.originalUrl?.includes('wave=') ? '/tests/canvas-wave-main.js' : '/tests/canvas-editing-main.js'),
       },
     ],
   })
@@ -180,6 +191,11 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
   })
   t.after(() => browser.close())
 
+  return { browser, origin }
+}
+
+test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move/resize, undo/redo', async (t) => {
+  const { browser, origin } = await startEditing(t)
   const shotDir = process.env.EDZET_CANVAS_SCREENSHOTS ? resolve(process.env.EDZET_CANVAS_SCREENSHOTS) : ''
   if (shotDir) mkdirSync(shotDir, { recursive: true })
   const saveShot = async (page, name) => {
@@ -1181,4 +1197,271 @@ test('Canvas rapid gestures with delayed SaveCanvas and listedVersion echoes', a
 
   assert.deepEqual(pageErrors, [], 'No uncaught page errors during rapid drag stress test')
   await page.close()
+})
+
+test('Canvas export and clipboard, lifecycle protection and docked save ownership', async t => {
+  const { browser, origin } = await startEditing(t)
+  const page = await browser.newPage({ viewport: { width: 1000, height: 670 }, reducedMotion: 'reduce' })
+  const errors = []
+  page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
+  page.setDefaultTimeout(6000)
+  await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+  const main = page.locator('main .canvas-workspace')
+  const dock = page.locator('.docked-file-panel .canvas-workspace')
+  const button = (name, host = page) => host.getByRole('button', { name, exact: true })
+  async function load(name, state = 'ready') {
+    await page.goto(origin + '/?wave=' + name, { timeout: 30000 })
+    await page.waitForSelector('main [data-lifecycle="' + state + '"]')
+  }
+  const paste = async (kind = 'objects') => page.evaluate(kind => {
+    const data = new DataTransfer()
+    if (kind === 'image') data.items.add(new File(['image'], 'pasted.png', { type: 'image/png' }))
+    else data.setData('text/plain', window.wave.text)
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+  }, kind)
+
+  await t.test('Selection stays closed, capture locks controls and all formats expose both file actions', async () => {
+    await load('export')
+    await main.focus()
+    await page.keyboard.press('Control+a')
+    await page.getByRole('radio', { name: 'Selection (4)' }).click()
+    await main.focus()
+    await page.keyboard.press('Escape')
+    await page.getByText('Select objects or choose Whole canvas to export.').waitFor()
+    assert.ok(await button('Export PDF').isDisabled())
+    await page.getByRole('radio', { name: 'Whole canvas' }).click()
+    await page.locator('.format-card', { hasText: 'PNG' }).click()
+    await button('Export PNG').click()
+    assert.ok(await page.locator('.format-card input').first().isDisabled())
+    await page.locator('.toast').waitFor()
+    const path = '/Users/demo/Downloads/Research plan.png'
+    for (const host of [page.locator('.banner.success'), page.locator('.toast')]) {
+      await host.getByText(path, { exact: true }).waitFor()
+      await button('Open', host).click()
+      await button('Show in Finder', host).click()
+    }
+    assert.deepEqual(await page.evaluate(() => window.wave.launches), [
+      ['OpenExportedFile', path], ['RevealExportedFile', path],
+      ['OpenExportedFile', path], ['RevealExportedFile', path],
+    ])
+    if (process.env.EDZET_CANVAS_SHOWCASE) {
+      const shots = []
+      for (const dark of [false, true]) {
+        if (dark) await page.evaluate(() => window.wave.dark())
+        await page.waitForFunction(() => document.querySelector('.preview-img:not(.is-refreshing)')?.naturalWidth > 0)
+        await page.evaluate(() => document.fonts.ready)
+        shots.push((await page.screenshot({ animations: 'disabled' })).toString('base64'))
+      }
+      const showcase = await browser.newPage({ viewport: { width: 1000, height: 1340 } })
+      await showcase.setContent('<body style="margin:0">' + shots.map(data => '<img style="display:block" src="data:image/png;base64,' + data + '">').join(''))
+      await showcase.screenshot({ path: process.env.EDZET_CANVAS_SHOWCASE })
+      await showcase.close()
+    }
+    for (const ext of ['pdf', 'canvas']) {
+      await button('Done').click()
+      await button('Export', main).click()
+      if (ext === 'canvas') {
+        await button('Need JSON Canvas (.canvas)?').click()
+        await button('Export .canvas').click()
+      } else await button('Export PDF').click()
+      await page.locator('.toast').getByText(path.replace(/png$/, ext)).waitFor()
+      await button('Show in Finder', page.locator('.banner.success')).waitFor()
+    }
+    assert.deepEqual(await page.evaluate(() => window.wave.exports), [['png', 'iVBORw0K'], ['pdf', '/9j/4AAQ'], ['canvas', true]])
+  })
+
+  await t.test('PNG shortcut, menu, native bridge and web clipboard fallback', async () => {
+    await load('export')
+    await button('Copy as PNG', page.locator('aside')).click()
+    await page.getByText('Copied board as PNG', { exact: true }).waitFor()
+    await main.focus()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Control+Shift+c')
+    await page.getByText('Copied 4 objects as PNG').waitFor()
+    assert.ok(await page.evaluate(() => window.wave.images.length === 2 && window.wave.images.every(url => url.startsWith('data:image/png;base64,'))))
+    await page.evaluate(() => {
+      delete window.__edzetElectron.writeClipboardImage
+      Object.defineProperty(navigator, 'clipboard', { value: { write: async ([item]) => { window.wave.blob = await item.getType('image/png') } } })
+    })
+    await main.click({ button: 'right', position: { x: 46, y: 40 } })
+    await page.locator('.context-menu').getByText('Copy as PNG').click()
+    await page.waitForFunction(() => window.wave.blob?.type === 'image/png' && window.wave.blob.size > 0)
+  })
+
+  await t.test('Inactive JSON Canvas export asks before accepting loss', async () => {
+    await load('tree')
+    for (const action of ['Cancel', 'Export .canvas']) {
+      await page.getByText('Other canvas').click({ button: 'right' })
+      await page.locator('.context-menu').getByText('Export', { exact: true }).hover()
+      await page.getByText('Export JSON Canvas (.canvas)').click()
+      await page.locator('dialog').getByText('Notes will be converted to text.').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.wave.exports), [])
+      await button(action, page.locator('dialog')).click()
+      await page.locator('dialog').waitFor({ state: 'detached' })
+    }
+    await page.locator('.toast').getByText('/Users/demo/Downloads/Research plan.canvas').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.wave.exports), [['canvas', true]])
+  })
+
+  await t.test('Detached export asks the live board to flush and refuses a failed save', async () => {
+    await load('detached')
+    await button('Export PDF').waitFor()
+    await main.focus()
+    await page.keyboard.press('Control+a')
+    await page.evaluate(() => { window.wave.failSave = true })
+    await page.keyboard.press('ArrowRight')
+    await button('Export PDF').click()
+    await page.getByText('Save the board before exporting.').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.wave.exports), [])
+    await page.evaluate(() => { window.wave.failSave = false })
+    await button('Export PDF').click()
+    await page.locator('.toast').waitFor()
+    assert.equal(await page.evaluate(() => window.wave.docs.main.scene.objects[0].x), 56)
+  })
+
+  await t.test('Standalone export waits for its save and presents inline open and reveal', async () => {
+    await load('standalone')
+    await main.focus()
+    await page.keyboard.press('Control+a')
+    await page.evaluate(() => { window.wave.failSave = true })
+    await page.keyboard.press('ArrowRight')
+    await button('Export', main).click()
+    await main.getByText('Write failed').waitFor()
+    assert.equal(await page.locator('dialog').count(), 0)
+    await page.evaluate(() => { window.wave.failSave = false })
+    await button('Export', main).click()
+    await button('Export PDF').click()
+    await button('Show in Finder', page.locator('dialog')).waitFor()
+    await button('Open', page.locator('dialog')).waitFor()
+    await button('Done').click()
+    await page.locator('.toast').getByText('/Users/demo/Downloads/Research plan.pdf').waitFor()
+  })
+
+  await t.test('A 200k board preview paints the far DOM note and both Canvas2D corners', async () => {
+    await load('huge')
+    const sample = await page.evaluate(async () => {
+      const { captureCanvasSnapshot } = await import('/src/lib/canvas/exportSnapshot.ts')
+      const square = (id, x, y) => ({ type: 'shape', shape: 'rectangle', id, x, y, width: 10000, height: 10000, style: { fillColor: '#ff0000' } })
+      const scene = {
+        version: 1, meta: { background: 'dots' },
+        objects: [square('left', 0, 0), square('right', 190000, 190000),
+          { type: 'note', id: 'far', x: 160000, y: 140000, width: 20000, height: 20000, text: 'Test', style: { noteColor: 'yellow' } }],
+      }
+      const snap = await captureCanvasSnapshot({ scene, canvasId: 'main', scope: 'all', maxDimensionPx: 720, theme: 'light', format: 'png' })
+      const img = new Image()
+      img.src = snap.dataUrl
+      await img.decode()
+      const ctx = new OffscreenCanvas(720, 720).getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      return [[18,18], [702,702], [610,540]].map(([x,y]) => [...ctx.getImageData(x,y,1,1).data])
+    })
+    assert.deepEqual(sample[0], [255, 0, 0, 255])
+    assert.deepEqual(sample[1], sample[0])
+    assert.ok(sample[2][0] > sample[2][2] + 20, 'DOM note is present at the same scale')
+  })
+
+  await t.test('Object and image paste belong only to the focused board, cut awaits clipboard success', async () => {
+    await load('docked')
+    await dock.waitFor()
+    await main.focus()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Control+c')
+    await page.waitForFunction(() => !!window.wave.text)
+    assert.equal(await page.evaluate(() => JSON.parse(window.wave.text).type), 'edzet-canvas/v1')
+    await dock.focus()
+    await paste()
+    await page.keyboard.press('Control+s')
+    await page.waitForFunction(() => window.wave.docs.dock.scene.objects.length === 8)
+    const copies = await page.evaluate(() => window.wave.docs.dock.scene.objects.slice(4))
+    assert.equal(copies[1].frameId, copies[0].id)
+    assert.equal(copies[3].from.objectId, copies[1].id)
+    assert.equal(copies[3].to.objectId, copies[2].id)
+    await page.evaluate(() => { window.wave.refuseCopy = true })
+    await page.keyboard.press('Control+x')
+    await dock.getByText('Could not copy the selected objects.').waitFor()
+    assert.match(await dock.locator('.count-label').textContent(), /8 objects/)
+    await page.evaluate(() => { window.wave.refuseCopy = false })
+    await page.keyboard.press('Control+x')
+    await page.waitForFunction(() => window.wave.docs.dock.scene.objects.length === 4)
+    await paste('image')
+    await page.waitForFunction(() => window.wave.docs.dock.scene.objects.length === 5)
+    await page.evaluate(() => document.activeElement.blur())
+    await paste('image')
+    await paste()
+    assert.equal(await page.evaluate(() => window.wave.imports), 1)
+    assert.ok(await page.evaluate(() => window.wave.saves.every(id => id === 'dock')))
+  })
+
+  await t.test('Docked close and move await active edits and block on failed saves', async () => {
+    for (const action of ['close', 'left']) {
+      await load('docked')
+      await dock.waitFor()
+      await dock.focus()
+      await page.keyboard.press('Control+a')
+      await page.keyboard.press('Delete')
+      if (action === 'close') {
+        await page.evaluate(() => { window.wave.failSave = true })
+        await button('Close Research plan').click()
+        await dock.getByText('Save failed').waitFor()
+        assert.deepEqual(await page.evaluate(() => window.wave.moves), [])
+        await page.evaluate(() => { window.wave.failSave = false })
+        await button('Close Research plan').click()
+      } else {
+        await button('File panel layout').click()
+        await page.getByRole('menuitem', { name: 'Move Left' }).click()
+      }
+      await dock.waitFor({ state: 'detached' })
+      assert.deepEqual(await page.evaluate(() => window.wave.moves), [[action, 0]])
+    }
+  })
+
+  await t.test('Loading and corrupt boards reject mutation, save and export, raw recovery and reload work', async () => {
+    for (const name of ['loading', 'invalid']) {
+      await load(name, name === 'loading' ? 'loading' : 'failed')
+      await main.focus()
+      await page.keyboard.press('n')
+      await page.mouse.click(80, 180)
+      assert.equal(await page.evaluate(() => window.wave.flush()), false)
+      assert.ok(await button('Export', main).isDisabled())
+      if (name === 'invalid') {
+        await main.getByText(/Editing is paused to protect the file on disk/).waitFor()
+        await button('Raw').click()
+        assert.equal(await page.locator('dialog textarea').inputValue(), 'Original board contents')
+        await page.keyboard.press('Escape')
+        await page.evaluate(() => { window.wave.invalid = false })
+        await button('Reload').click()
+      } else await page.evaluate(() => window.wave.release())
+      await page.waitForSelector('main [data-lifecycle="ready"]')
+      assert.deepEqual(await page.evaluate(() => window.wave.saves), [])
+      await main.getByText('4 objects').waitFor()
+    }
+  })
+
+  await t.test('Flush settles an active gesture and conflict failures retain the edited board', async () => {
+    await load('conflict')
+    await main.focus()
+    await page.keyboard.press('p')
+    await page.mouse.move(70, 410)
+    await page.mouse.down()
+    await page.mouse.move(220, 485, { steps: 3 })
+    assert.equal(await page.evaluate(() => window.wave.flush()), true)
+    await page.mouse.up()
+    assert.equal(await page.evaluate(() => window.wave.docs.main.scene.objects.length), 5)
+    await page.evaluate(() => { window.wave.conflict = true })
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Delete')
+    assert.equal(await page.evaluate(() => window.wave.flush()), false)
+    await page.evaluate(() => { window.wave.failGet = true })
+    await button('Load newer version').click()
+    await main.getByText(/Editing is paused/).waitFor()
+    await page.evaluate(() => { Object.assign(window.wave, { failGet: false, conflict: false, failSave: true }) })
+    await button('Keep my edits').click()
+    await main.getByText('Write failed', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.wave.flush()), false)
+    await page.evaluate(() => { window.wave.failSave = false })
+    await button('Keep my edits').click()
+    await page.waitForFunction(() => window.wave.docs.main.scene.objects.length === 0)
+    await main.getByText('Saved', { exact: true }).waitFor()
+  })
+  assert.deepEqual(errors, [])
 })

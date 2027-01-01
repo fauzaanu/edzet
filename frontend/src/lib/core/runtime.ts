@@ -501,6 +501,7 @@ export const Events = {
 // ---------------------------------------------------------------------------
 
 interface EdzetElectronBridge {
+  writeClipboardImage?: (dataUrl: string) => Promise<{ ok: boolean; error?: string }>
   clipboardWriteText?: (text: string) => Promise<boolean | void> | boolean | void
   clipboardReadText?: () => Promise<string> | string
   openExternal?: (url: string) => Promise<void> | void
@@ -517,6 +518,25 @@ export function isDesktopRuntime(): boolean {
 }
 
 export const Clipboard = {
+  async SetImage(dataUrl: string): Promise<void> {
+    const electron = getElectronBridge()
+    if (electron?.writeClipboardImage) {
+      const result = await electron.writeClipboardImage(dataUrl)
+      if (!result.ok) throw new Error(result.error || 'Could not copy the image.')
+      return
+    }
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      throw new Error('Image clipboard is unavailable.')
+    }
+    // The desktop CSP permits data: images but disallows fetch(data:).
+    const raw = atob(dataUrl.slice(dataUrl.indexOf(',') + 1))
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    const blob = new Blob([bytes], { type: 'image/png' })
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+  },
+
+
   async SetText(text: string): Promise<boolean> {
     const electron = getElectronBridge()
     if (typeof electron?.clipboardWriteText === 'function') {

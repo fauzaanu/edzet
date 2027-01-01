@@ -19,6 +19,9 @@
   import { onMount, untrack } from 'svelte'
   import BottomChat from '../ai/BottomChat.svelte'
   import { browserFeature } from '../browser/feature.svelte'
+  import { exportPlatform } from '../api/exports'
+  import { EXPORT_CHANNEL, type ExportBoard, type ExportMessage } from '../canvas/detachedExport'
+  import ExportToast from './ExportToast.svelte'
   import { coreReady } from '../core/capability'
   import { dockDetachedPanelBack, isMacPlatform } from '../core/detachedBridge'
   import { t } from '../i18n.svelte'
@@ -55,6 +58,28 @@
   const browserSidePaneView = lazy(() => import('../browser/BrowserSidePane.svelte'))
   const recorderSidebarView = lazy(() => import('../recorder/RecorderSidebarPanel.svelte'))
   const setupModal = lazy(() => import('../modals/Setup.svelte'))
+
+  const detachedExport = lazy(() => import('../canvas/DetachedCanvasExport.svelte'))
+  let exportChannel = $state.raw<BroadcastChannel>()
+  let activeBoard = $state.raw<ExportBoard | null>()
+  let exported = $state.raw<{ path: string; filename: string } | null>(null)
+  let platform = $state('')
+  function onexported(file: { path: string; filename: string }) {
+    exported = file
+    void exportPlatform().then(value => { platform = value }).catch(() => undefined)
+  }
+  onMount(() => {
+    if (panelId !== 'export' || typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel(EXPORT_CHANNEL)
+    exportChannel = channel
+    channel.onmessage = ({ data }: MessageEvent<ExportMessage>) => {
+      if (data.type !== 'state') return
+      activeBoard = data.board
+      if (activeBoard) void detachedExport.load()
+    }
+    channel.postMessage({ type: 'query' })
+    return () => channel.close()
+  })
 
   let setupOpen = $state(false)
   let docking = $state(false)
@@ -223,6 +248,7 @@
             <DockedFilePanel
               documentId={matchedFileDocId}
               hostEdge="detached"
+              {onexported}
               detached
               macTrafficLights={isMac}
               ondockback={() => void handleDockBack()}
@@ -265,7 +291,7 @@
               onselectitem={() => {}}
               ontemplates={() => {}}
               onimport={() => {}}
-              onexported={() => {}}
+              {onexported}
             />
           {:else if panelId === 'usage'}
             <UsagePanel />
@@ -279,8 +305,19 @@
             {:else}
               <p class="detached-status" role="status">Loading Citations…</p>
             {/if}
+          {:else if panelId === 'export' && activeBoard && exportChannel}
+            {#key activeBoard.id}
+              {#if detachedExport.component}
+                <detachedExport.component board={activeBoard} channel={exportChannel}
+                  onclose={() => void handleDockBack()} {onexported} />
+              {:else}
+                <p class="detached-status" role="status">Loading Canvas export…</p>
+              {/if}
+            {/key}
+          {:else if panelId === 'export' && activeBoard === undefined && exportChannel}
+            <p class="detached-status" role="status">Connecting to the main window…</p>
           {:else if panelId === 'history' || panelId === 'export' || panelId === 'appearance' || panelId === 'canvas-options' || panelId === 'plugin-menu'}
-            <ToolPanelBody tool={panelId} onclose={() => void handleDockBack()} />
+            <ToolPanelBody tool={panelId} {onexported} onclose={() => void handleDockBack()} />
           {:else if isPluginPanel(panelId)}
             {#if isDhivehiPanelKey(panelId)}
               {#if dhivehiFeature.enabled && isDhivehiPanelKey(matchedPlugin?.key) && dictionaryPanel.component}
@@ -307,6 +344,13 @@
       <canvas class="panel-chrome" width="768" height="88" hidden aria-hidden="true" use:chromeShader></canvas>
     </div>
 
+    {#if exported}
+      {#key exported}
+        <div class="export-notice">
+          <ExportToast file={exported} {platform} onclose={() => { exported = null }} />
+        </div>
+      {/key}
+    {/if}
     <ContextMenu />
     {#if setupOpen}
       <Modal title={t('aiSetup')} onclose={() => { setupOpen = false }}>
@@ -321,6 +365,15 @@
 </BitsTooltip.Provider>
 
 <style>
+  .export-notice {
+    z-index: var(--z-rail);
+    position: fixed;
+    inset-inline: 12px;
+    inset-block-end: 12px;
+    display: flex;
+    justify-content: end;
+    pointer-events: none;
+  }
   .detached-shell {
     position: relative;
     display: flex;

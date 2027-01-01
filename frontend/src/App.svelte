@@ -30,6 +30,8 @@
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import ControlsPanel from './lib/components/ControlsPanel.svelte'
+  import { EXPORT_CHANNEL, type ExportBoard, type ExportMessage } from './lib/canvas/detachedExport'
+  import { flushDockedBoard } from './lib/canvas/dockedBoards'
   import DockedFilePanel from './lib/components/DockedFilePanel.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import EdgePanelHost from './lib/components/EdgePanelHost.svelte'
@@ -1120,6 +1122,8 @@
     hasObject?(objectId: string): boolean
     focusObject(objectId: string): boolean | void
     openExport(): void
+    flush(): Promise<boolean>
+    exportState(): ExportBoard
     exportPanel(): Snippet<[() => void]>
     openInsert?(tab?: string): void
     fitAll?(): void
@@ -1156,6 +1160,30 @@
     handleRuntimeStatusChange(status: ScriptRuntimeStatus): void
   }>()
   let canvasWorkspace = $state<CanvasWorkspaceHandle>()
+  let exportChannel = $state.raw<BroadcastChannel>()
+  function activeExportBoard(): ExportBoard | null {
+    if (!isCanvas || !openDocument) return null
+    const board = canvasWorkspace?.exportState()
+    return board?.id === openDocument ? board : { id: openDocument, version: 0, ready: false, selection: [], theme: 'light' }
+  }
+  onMount(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel(EXPORT_CHANNEL)
+    exportChannel = channel
+    channel.onmessage = async ({ data }: MessageEvent<ExportMessage>) => {
+      if (data.type === 'query') channel.postMessage({ type: 'state', board: activeExportBoard() })
+      if (data.type !== 'flush') return
+      const board = canvasWorkspace
+      const ok = board && activeExportBoard()?.id === data.id && await board.flush().catch(() => false)
+      if (exportChannel === channel) channel.postMessage({
+        type: 'saved', request: data.request, board: ok && board === canvasWorkspace ? activeExportBoard() : null,
+      })
+    }
+    return () => { exportChannel = undefined; channel.close() }
+  })
+  $effect(() => {
+    if (layout.isDetached('export')) exportChannel?.postMessage({ type: 'state', board: activeExportBoard() })
+  })
   $effect(() => {
     if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
   })
@@ -2569,8 +2597,9 @@
     return options
   }
 
-  function runFilePanelLayoutAction(host: HostZone, id: FilePanelId, action: string) {
+  async function runFilePanelLayoutAction(host: HostZone, id: FilePanelId, action: string) {
     const docId = filePanelDocId(id)
+    if (!await flushDockedBoard(docId)) return
     if (action === 'expand-main') {
       void expandFileToMain(docId)
       return
@@ -2878,7 +2907,7 @@
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   }
 
-  function dropPanel(event: DragEvent) {
+  async function dropPanel(event: DragEvent) {
     if (importTarget(event)) {
       event.preventDefault()
       const folder = (event.target as Element).closest<HTMLElement>('[data-import-folder]')
@@ -2891,6 +2920,10 @@
     const destination = locateDrop(event)
     const source = dragging
     const resolvedPanel = resolveDraggedEdgePanel(source)
+    if (destination && isFilePanelId(resolvedPanel) && !await flushDockedBoard(filePanelDocId(resolvedPanel))) {
+      endDrag()
+      return
+    }
     if (destination) {
       if (destination.kind === 'bottom-edge' && resolvedPanel) {
         layout.dockToEdge(resolvedPanel, 'bottom', destination.index)
@@ -3494,6 +3527,7 @@
                               mediaVersion={studio.mediaRevision}
                               readOnly={aiLocked || editor.locked || studio.switching}
                               onhistory={openCanvasHistory}
+                              onexported={file => { exported = file }}
                               onexport={!studioView && !pluginTab ? () => masthead?.showCanvasExport() : undefined}
                               onopenlink={(action: CanvasLinkAction) => void openCanvasLink(action)}
                               onimported={(docId: string) => void handleCanvasImported(docId)}
@@ -3956,7 +3990,7 @@
     {:else if view === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
     {:else if view === 'history' || view === 'export' || view === 'appearance' || view === 'canvas-options' || view === 'plugin-menu'}
-      <ToolPanelBody tool={view} onclose={() => layout.closeRightView(view)} onexported={file => { exported = file }} />
+      <ToolPanelBody tool={view} canvasExport={canvasWorkspace?.exportPanel()} onclose={() => layout.closeRightView(view)} onexported={file => { exported = file }} />
     {:else if view === 'browser'}
       {#if activeBrowserSurface === 'right' && browserSidePaneView.component}
         <browserSidePaneView.component
@@ -4016,7 +4050,7 @@
     {:else if id === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
     {:else if id === 'history' || id === 'export' || id === 'appearance' || id === 'canvas-options' || id === 'plugin-menu'}
-      <ToolPanelBody tool={id} onclose={() => layout.removeFromEdge(id, hostEdge)} onexported={file => { exported = file }} />
+      <ToolPanelBody tool={id} canvasExport={canvasWorkspace?.exportPanel()} onclose={() => layout.removeFromEdge(id, hostEdge)} onexported={file => { exported = file }} />
     {:else if id === 'chat'}
       <BottomChat
         open={true}
@@ -4391,6 +4425,7 @@
     gap: 8px;
     pointer-events: none;
   }
+  .canvas-stage:has(:global(.canvas-workspace .status-strip)) .canvas-notices { inset-block-end: 48px; }
   .canvas-stage:has(.canvas-workspace:not([hidden]) :global(.studio-status)) .canvas-notices { inset-block-end: 40px; }
   .canvas-stage:has(.canvas-workspace:not([hidden]) :global(#document-tools)) .canvas-notices { inset-block-end: 82px; }
   .publish-strip { position: relative; flex: none; pointer-events: auto;

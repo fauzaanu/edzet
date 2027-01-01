@@ -4,6 +4,7 @@ import type {
   BrowserBubblesOverlayState,
   BrowserExtensionRecord,
   BrowserViewportPreset,
+  ClipboardWriteImageResult,
   DetachedPanelChangePayload,
   DockPanelBackResponse,
   ExtensionPopupState,
@@ -21,6 +22,7 @@ export interface EdzetElectronBridge {
   platform: NodeJS.Platform;
   clipboardWriteText: (text: string) => Promise<void>;
   clipboardReadText: () => Promise<string>;
+  writeClipboardImage: (dataUrl: string) => Promise<ClipboardWriteImageResult>;
   openExternal: (url: string) => Promise<void>;
   setWindowTitleBarOverlay: (options: WindowTitleBarOverlayOptions) => Promise<void>;
   setThemeSource: (theme: 'system' | 'light' | 'dark') => Promise<void>;
@@ -69,6 +71,8 @@ const bridge: EdzetElectronBridge = {
     ipcRenderer.invoke('edzet:clipboard-write', String(text ?? '')),
   clipboardReadText: (): Promise<string> =>
     ipcRenderer.invoke('edzet:clipboard-read'),
+  writeClipboardImage: (dataUrl: string): Promise<ClipboardWriteImageResult> =>
+    ipcRenderer.invoke('edzet:clipboard-write-image', dataUrl),
   openExternal: (url: string): Promise<void> =>
     ipcRenderer.invoke('edzet:open-external', String(url ?? '')),
   setWindowTitleBarOverlay: (options: WindowTitleBarOverlayOptions): Promise<void> =>

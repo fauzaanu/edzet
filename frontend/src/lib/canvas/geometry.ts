@@ -798,14 +798,25 @@ export function computeConnectorBounds(
   let maxY = Math.max(path.from.y, path.to.y)
 
   if (path.routing === 'curved' && path.cp1 && path.cp2) {
-    // Sample curve for tight bbox (control polygon can overshoot)
-    const steps = 16
-    for (let i = 1; i < steps; i++) {
-      const pt = evalCubicBezier(path.from, path.cp1, path.cp2, path.to, i / steps)
-      if (pt.x < minX) minX = pt.x
-      if (pt.x > maxX) maxX = pt.x
-      if (pt.y < minY) minY = pt.y
-      if (pt.y > maxY) maxY = pt.y
+    // Each coordinate reaches an interior extremum only where its derivative vanishes.
+    for (const axis of ['x', 'y'] as const) {
+      const p0 = path.from[axis], p1 = path.cp1[axis], p2 = path.cp2[axis], p3 = path.to[axis]
+      const a = -p0 + 3 * p1 - 3 * p2 + p3
+      const b = 2 * (p0 - 2 * p1 + p2)
+      const c = p1 - p0
+      const disc = b * b - 4 * a * c
+      if (disc < 0) continue
+      const roots = Math.abs(a) < 1e-9
+        ? (b === 0 ? [] : [-c / b])
+        : [(-b + Math.sqrt(disc)) / (2 * a), (-b - Math.sqrt(disc)) / (2 * a)]
+      for (const t of roots) {
+        if (t <= 0 || t >= 1) continue
+        const pt = evalCubicBezier(path.from, path.cp1, path.cp2, path.to, t)
+        minX = Math.min(minX, pt.x)
+        maxX = Math.max(maxX, pt.x)
+        minY = Math.min(minY, pt.y)
+        maxY = Math.max(maxY, pt.y)
+      }
     }
   } else if (path.waypoints) {
     for (let i = 0; i < path.waypoints.length; i++) {
@@ -1425,7 +1436,7 @@ export function expandWithFrameMembers(
     const frameId = queue.pop()!
     for (let i = 0; i < objects.length; i++) {
       const obj = objects[i]
-      if (obj.frameId === frameId && !result.has(obj.id)) {
+      if ((obj.frameId ?? obj.parentId) === frameId && !result.has(obj.id)) {
         result.add(obj.id)
         if (obj.type === 'frame' && !visitedFrames.has(obj.id)) {
           visitedFrames.add(obj.id)

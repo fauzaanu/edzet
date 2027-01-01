@@ -121,6 +121,8 @@ export interface CanvasRenderState {
   camera: CameraState
   theme?: CanvasTheme
   spatialIndex?: SpatialQueryable
+  /** A selection can reference anchors on objects outside the rendered subset. */
+  connectorTargets?: ReadonlyMap<string, CanvasObject>
   selectedIds?: ReadonlySet<string>
   hoveredId?: string | null
   focusedId?: string | null
@@ -429,10 +431,11 @@ function drawBackground(
   const baseGrid = scene.meta?.gridSize && scene.meta.gridSize > 0 ? scene.meta.gridSize : 24
   const zoom = camera.zoom > 0 ? camera.zoom : 1
 
-  // Adapt grid spacing smoothly by powers of 2 so dots never blur into mush
+  // Export viewports are in world units, sometimes millions of units wide.
+  // Bound work by actual output pixels, including fractional export DPR.
+  const density = viewport.dpr && viewport.dpr > 0 ? Math.min(1, viewport.dpr) : 1
   let step = baseGrid
-  while (step * zoom < 14) step *= 2
-  while (step * zoom > 96 && step > baseGrid) step /= 2
+  while (step * zoom * density < 14) step *= 2
 
   const worldLeft = camera.x
   const worldTop = camera.y
@@ -465,11 +468,11 @@ function drawBackground(
   // Crisp subtle dot grid matching mockup-whiteboard.png
   ctx.save()
   ctx.fillStyle = theme.dotColor
-  const dotRadius = Math.max(0.85, Math.min(1.4, 1.05 * Math.sqrt(Math.min(zoom, 1.8))))
+  const dotRadius = Math.max(0.85, Math.min(1.4, 1.05 * Math.sqrt(Math.min(zoom, 1.8)))) / density
   const dotSize = dotRadius * 2
 
   // Draw dots using small rects at small sizes (faster than thousands of arc paths!)
-  if (dotRadius <= 1.2) {
+  if (dotRadius * density <= 1.2) {
     for (let wx = startX; wx <= worldRight; wx += step) {
       const sx = (wx - camera.x) * zoom - dotRadius
       for (let wy = startY; wy <= worldBottom; wy += step) {
@@ -2480,7 +2483,7 @@ export function renderCanvas(
     : scene.objects
 
   const objectMap: ReadonlyMap<string, CanvasObject> =
-    state.spatialIndex?.getObjectMap?.() ??
+    state.connectorTargets ?? state.spatialIndex?.getObjectMap?.() ??
     (() => {
       const m = new Map<string, CanvasObject>()
       for (let i = 0; i < scene.objects.length; i++) m.set(scene.objects[i].id, scene.objects[i])

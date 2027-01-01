@@ -14,6 +14,7 @@
   import { onDestroy, untrack } from 'svelte'
   import { errorCode, errorMessage } from '../api/errors'
   import { type Document } from '../api/workspace'
+  import { registerDockedBoard } from '../canvas/dockedBoards'
   import { writing } from '../api/writing'
   import { normalizeDocumentDirection } from '../editor/direction'
   import { lazy } from '../lazy.svelte'
@@ -73,6 +74,12 @@
     onsetup?: () => void
     onopenlink?: (action: CanvasLinkAction) => void
   } = $props()
+
+  let canvasWorkspace = $state<{ flush(): Promise<boolean>; beforeLeave(): Promise<boolean> }>()
+  $effect(() => {
+    const board = canvasWorkspace
+    if (board) return registerDockedBoard(documentId, board.beforeLeave)
+  })
 
   const canvasView = lazy(() => import('../canvas/CanvasWorkspace.svelte'))
   const spreadsheetView = lazy(() => import('../spreadsheets/SpreadsheetView.svelte'))
@@ -189,6 +196,7 @@
   async function flushSave(): Promise<boolean> {
     clearTimeout(saveTimer)
     saveTimer = undefined
+    if (isCanvas) return canvasWorkspace ? canvasWorkspace.beforeLeave() : !childStatus.dirty
     if (savePromise) return await savePromise
     const currentDoc = doc
     if (!currentDoc || (!isMarkdownDoc && !isPresentation)) return true
@@ -350,7 +358,7 @@
   )
 
   async function handleLayoutSelect(action: string) {
-    if (dirty) await flushSave()
+    if ((isCanvas || dirty) && !await flushSave()) return
     if (onlayoutaction) {
       onlayoutaction(action)
       return
@@ -367,12 +375,12 @@
   }
 
   async function handleClose() {
-    if (dirty) await flushSave()
+    if ((isCanvas || dirty) && !await flushSave()) return
     onclose?.()
   }
 
   async function handleDockBack() {
-    if (dirty) await flushSave()
+    if ((isCanvas || dirty) && !await flushSave()) return
     ondockback?.()
   }
 
@@ -380,12 +388,15 @@
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
       event.stopPropagation()
-      void flushSave()
+      if (canvasWorkspace) void canvasWorkspace.flush()
+      else void flushSave()
     }
   }
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Save belongs to the focused panel.) -->
 <section
+  onkeydown={event => { if (isCanvas && !event.defaultPrevented && !event.isComposing) handleEditorKeydown(event) }}
   class="docked-file-panel"
   class:detached={isDetachedHost}
   data-docked-file={documentId}
@@ -496,6 +507,8 @@
       {#if canvasView.component}
         {#key documentId}
           <canvasView.component
+            bind:this={canvasWorkspace}
+            {onexported}
             {documentId}
             title={displayTitle}
             listedVersion={listed?.version ?? doc?.version ?? 0}

@@ -23,8 +23,9 @@ import (
 const (
 	// RPCCallPath is the HTTP endpoint for calling registered Go service methods.
 	RPCCallPath = "/edzet-rpc/call"
-	// MaxRPCBodyBytes caps RPC request bodies at 64 MiB (large base64 imports/exports).
-	MaxRPCBodyBytes = 64 << 20
+	// MaxRPCBodyBytes caps RPC request bodies at 72 MiB so base64-encoded
+	// exports up to 50 MiB raw (~66.7 MiB base64 plus JSON envelope) succeed.
+	MaxRPCBodyBytes = 72 << 20
 	// DefaultSlowRPCThreshold is the duration above which an RPC call emits a warning log.
 	DefaultSlowRPCThreshold = 100 * time.Millisecond
 )
@@ -440,7 +441,7 @@ func (d *Dispatcher) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeRPCError(rw, http.StatusRequestEntityTooLarge, "Error", "RPC request body exceeds 64 MiB limit", nil)
+			writeRPCError(rw, http.StatusRequestEntityTooLarge, "Error", "RPC request body exceeds 72 MiB limit", nil)
 			return
 		}
 		writeRPCError(rw, http.StatusBadRequest, "TypeError", "unable to read RPC request body", nil)

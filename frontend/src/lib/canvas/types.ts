@@ -89,6 +89,7 @@ export interface CanvasObjectBase {
   rotation?: number
   locked?: boolean
   frameId?: string
+  parentId?: string
   style?: CanvasStyle
   extra?: Record<string, unknown>
 }
@@ -219,14 +220,9 @@ export interface CanvasScene {
 
 export type ReadOnlyReason = '' | 'newer_version' | 'corrupt'
 
-export interface CanvasParseResult {
-  scene: CanvasScene
-  readOnly: boolean
-  readOnlyReason: ReadOnlyReason
-  corrupt: boolean
-  rawBody: string
-  errorMessage?: string
-}
+export type CanvasParseResult =
+  | { scene: CanvasScene; readOnly: boolean; readOnlyReason: '' | 'newer_version'; corrupt: false; rawBody: string; errorMessage?: string }
+  | { scene: null; readOnly: true; readOnlyReason: 'corrupt'; corrupt: true; rawBody: string; errorMessage: string }
 
 export type CardPreviewStatus = 'ok' | 'missing_source' | 'missing_target' | 'unavailable' | 'loading'
 

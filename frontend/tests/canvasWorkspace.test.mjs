@@ -325,3 +325,16 @@ test('presence classifies edzet_list_charts with chartId and canvasStatus handle
   assert.equal('insertVoiceText' in canvasStatus, false)
   assert.doesNotMatch(read('../src/lib/canvas/CanvasWorkspace.svelte'), /voice|dictat/i)
 })
+
+test('title-resolved charts in the same workbook do not share a card preview', async () => {
+  const { cardPreviewCacheKey, CardPreviewCache } = await server.ssrLoadModule('/src/lib/canvas/api.ts')
+  const key = title => cardPreviewCacheKey('/vault', { cardKind: 'spreadsheet', docId: 'workbook', title, target: { mode: 'chart' } }, 1)
+  assert.notEqual(key('Revenue'), key('Costs'))
+  const cache = new CardPreviewCache()
+  for (const invalidate of [() => cache.invalidateSource('workbook'), () => cache.invalidateVault('/vault')]) {
+    cache.set(key('Revenue'), {})
+    cache.set(key('Costs'), {})
+    invalidate()
+    assert.equal(cache.size, 0)
+  }
+})

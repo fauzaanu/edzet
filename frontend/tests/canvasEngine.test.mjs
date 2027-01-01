@@ -424,6 +424,10 @@ describe('codec: parseCanvasBody & serializeCanvasBody', () => {
   test('corrupt or missing canvas blocks return structured corrupt read-only state', () => {
     for (const bad of [
       'plain markdown without a canvas fence',
+      '```edzet-canvas\n{"version":1}\n```',
+      '```edzet-canvas\n{"version":1,"objects":[{"type":"note"}]}\n```',
+      '```edzet-canvas\n{"version":1,"objects":[{"id":"x","type":"note"},{"id":"x","type":"frame"}]}\n```',
+      '```edzet-canvas\n{"version":1,"objects":[{"id":"bad","type":"stroke","points":"broken"}]}\n```',
       '```edzet-canvas\n{not valid json\n```',
       '```edzet-canvas\n{"version": 0, "objects": []}\n```',
       '```edzet-canvas\n{"version": 1, "objects": "oops"}\n```',
@@ -431,6 +435,7 @@ describe('codec: parseCanvasBody & serializeCanvasBody', () => {
     ]) {
       const res = parseCanvasBody(bad)
       assert.equal(res.corrupt, true)
+      assert.equal(res.scene, null)
       assert.equal(res.readOnly, true)
       assert.equal(res.readOnlyReason, 'corrupt')
       assert.equal(res.rawBody, bad)

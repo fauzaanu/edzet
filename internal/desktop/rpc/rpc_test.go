@@ -3,6 +3,7 @@ package rpc_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"edzet/internal/canvas"
 	"edzet/internal/desktop"
 	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
@@ -2162,5 +2164,68 @@ func BenchmarkDispatchReflect(b *testing.B) {
 		if _, rpcErr := disp.Call(ctx, "benchService", "Add", rawArgs); rpcErr != nil {
 			b.Fatal(rpcErr)
 		}
+	}
+}
+
+func TestMaxRPCBodyBytesAccommodatesMaxCanvasExportImage(t *testing.T) {
+	t.Parallel()
+	const want = 72 << 20
+	if rpc.MaxRPCBodyBytes != want {
+		t.Fatalf("MaxRPCBodyBytes = %d, want %d (72 MiB)", rpc.MaxRPCBodyBytes, want)
+	}
+	encodedMax := base64.StdEncoding.EncodedLen(canvas.MaxExportImageBytes)
+	if rpc.MaxRPCBodyBytes <= encodedMax {
+		t.Fatalf("MaxRPCBodyBytes (%d) must exceed base64-encoded MaxExportImageBytes (%d)", rpc.MaxRPCBodyBytes, encodedMax)
+	}
+}
+
+func TestShellBridgeDialogBusySurfacesError(t *testing.T) {
+	srv, _, _ := startTestServer(t)
+	hs := srv.Handshake()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	shellConn, _, err := websocket.Dial(ctx, hs.ShellWS, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.ShellTokenHeader: {hs.ShellToken}},
+	})
+	if err != nil {
+		t.Fatalf("dial shell ws: %v", err)
+	}
+	defer shellConn.CloseNow()
+
+	if err := srv.Shell().WaitConnected(ctx); err != nil {
+		t.Fatalf("WaitConnected: %v", err)
+	}
+
+	go func() {
+		for {
+			_, data, err := shellConn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var msg struct {
+				ID     string `json:"id"`
+				Method string `json:"method"`
+			}
+			if err := json.Unmarshal(data, &msg); err != nil || msg.ID == "" {
+				continue
+			}
+			reply, _ := json.Marshal(map[string]any{
+				"id": msg.ID,
+				"result": map[string]any{
+					"canceled": false,
+					"busy":     true,
+					"error":    "Another file dialog is already open. Close it and try again.",
+				},
+			})
+			_ = shellConn.Write(ctx, websocket.MessageText, reply)
+		}
+	}()
+
+	if _, err := srv.Shell().SaveFileDialog(ctx, rpc.SaveFileDialogOptions{Filename: "board.png"}); err == nil || !strings.Contains(err.Error(), "already open") {
+		t.Fatalf("SaveFileDialog busy error = %v, want busy error", err)
+	}
+	if _, err := srv.Shell().OpenFileDialog(ctx, rpc.OpenFileDialogOptions{CanChooseFiles: true}); err == nil || !strings.Contains(err.Error(), "already open") {
+		t.Fatalf("OpenFileDialog busy error = %v, want busy error", err)
 	}
 }

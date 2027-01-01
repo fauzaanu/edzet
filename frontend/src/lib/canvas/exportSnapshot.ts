@@ -8,14 +8,13 @@
  * `captureCanvasSnapshot`.
  */
 
+import { buildObjectMap, computeConnectorBounds } from './geometry'
 import type { DesktopCardPreview } from './api'
 import type {
   CameraState,
   CanvasObject,
   CanvasScene,
   CardObject,
-  ConnectorEnd,
-  ConnectorObject,
   NoteObject,
   Point,
   Rect,
@@ -97,9 +96,8 @@ export function selectExportObjects(
   scope: CanvasExportScope,
   selectedIds?: ReadonlySet<string>,
 ): CanvasObject[] {
-  if (scope !== 'selection' || !selectedIds || selectedIds.size === 0) {
-    return [...scene.objects]
-  }
+  if (scope !== 'selection') return [...scene.objects]
+  if (!selectedIds?.size) return []
   const out: CanvasObject[] = []
   for (let i = 0; i < scene.objects.length; i++) {
     const obj = scene.objects[i]
@@ -134,56 +132,11 @@ function rotatePt(pt: Point, center: Point, deg: number): Point {
   }
 }
 
-function resolveEndPt(
-  end: ConnectorEnd,
-  objectMap: ReadonlyMap<string, CanvasObject>,
-): Point {
-  if (end.objectId) {
-    const target = objectMap.get(end.objectId)
-    if (target) {
-      const ax =
-        end.anchorX !== undefined
-          ? end.anchorX
-          : end.side === 'left'
-            ? 0
-            : end.side === 'right'
-              ? 1
-              : 0.5
-      const ay =
-        end.anchorY !== undefined
-          ? end.anchorY
-          : end.side === 'top'
-            ? 0
-            : end.side === 'bottom'
-              ? 1
-              : 0.5
-      const raw: Point = {
-        x: target.x + ax * target.width,
-        y: target.y + ay * target.height,
-      }
-      return target.rotation
-        ? rotatePt(raw, { x: target.x + target.width / 2, y: target.y + target.height / 2 }, target.rotation)
-        : raw
-    }
-  }
-  return { x: end.x, y: end.y }
-}
-
 function measureObjectBounds(
   obj: CanvasObject,
   objectMap: ReadonlyMap<string, CanvasObject>,
 ): Rect {
-  if (obj.type === 'connector') {
-    const c = obj as ConnectorObject
-    const a = resolveEndPt(c.from, objectMap)
-    const b = resolveEndPt(c.to, objectMap)
-    const pad = Math.max(12, (c.style?.strokeWidth ?? 2) * 3)
-    const minX = Math.min(a.x, b.x) - pad
-    const minY = Math.min(a.y, b.y) - pad
-    const maxX = Math.max(a.x, b.x) + pad
-    const maxY = Math.max(a.y, b.y) + pad
-    return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
-  }
+  if (obj.type === 'connector') return computeConnectorBounds(obj, objectMap)
 
   if (obj.type === 'stroke') {
     const pad = (obj.style?.strokeWidth ?? 2.5) / 2
@@ -337,15 +290,28 @@ export function computeClampedExportScale(
   const safeW = Number.isFinite(worldWidth) && worldWidth > 0 ? worldWidth : EMPTY_EXPORT_WIDTH
   const safeH = Number.isFinite(worldHeight) && worldHeight > 0 ? worldHeight : EMPTY_EXPORT_HEIGHT
   const req = Number.isFinite(requestedScale) && requestedScale > 0 ? requestedScale : 2
-  const dimCap = Math.max(64, maxDim)
-  const areaCap = Math.max(4096, maxPixels)
-
-  const maxByDim = dimCap / Math.max(safeW, safeH)
-  const maxByArea = Math.sqrt(areaCap / (safeW * safeH))
-  const effectiveScale = Math.max(0.05, Math.min(req, maxByDim, maxByArea))
-  const widthPx = Math.max(1, Math.min(dimCap, Math.round(safeW * effectiveScale)))
-  const heightPx = Math.max(1, Math.min(dimCap, Math.round(safeH * effectiveScale)))
-  const clamped = effectiveScale < req - 1e-6
+  const dimCap = Number.isFinite(maxDim) ? Math.max(1, Math.floor(maxDim)) : MAX_EXPORT_DIMENSION_PX
+  const areaCap = Number.isFinite(maxPixels) ? Math.max(1, Math.floor(maxPixels)) : MAX_EXPORT_TOTAL_PIXELS
+  const limit = Math.min(req, dimCap / Math.max(safeW, safeH), Math.sqrt(areaCap / safeW / safeH))
+  // Rounding each edge up can exceed the area budget even when the continuous
+  // rectangle fits. Find the largest fitting uniform scale in that case.
+  const fits = (scale: number) => {
+    const w = Math.ceil(safeW * scale), h = Math.ceil(safeH * scale)
+    return w <= dimCap && h <= dimCap && w * h <= areaCap
+  }
+  let effectiveScale = limit
+  if (!fits(limit)) {
+    let lo = 0, hi = limit
+    for (let i = 0; i < 48; i++) {
+      const mid = (lo + hi) / 2
+      if (fits(mid)) lo = mid
+      else hi = mid
+    }
+    effectiveScale = lo
+  }
+  const widthPx = Math.max(1, Math.ceil(safeW * effectiveScale))
+  const heightPx = Math.max(1, Math.ceil(safeH * effectiveScale))
+  const clamped = effectiveScale < req
 
   return { effectiveScale, widthPx, heightPx, clamped }
 }
@@ -523,6 +489,7 @@ export async function captureCanvasSnapshot(
 
   const padding = opts.padding ?? DEFAULT_EXPORT_PADDING
   const plan = computeExportBounds(opts.scene, opts.scope, opts.selectedIds, padding)
+  if (opts.scope === 'selection' && plan.empty) throw new Error('Select objects to export.')
   const requestedScale = opts.scale ?? 2
   const maxDim = opts.maxDimensionPx ?? MAX_EXPORT_DIMENSION_PX
   const sizing = computeClampedExportScale(plan.worldWidth, plan.worldHeight, requestedScale, maxDim)
@@ -587,7 +554,7 @@ export async function captureCanvasSnapshot(
   const appWrapper = document.createElement('div')
   appWrapper.className = 'app'
   appWrapper.setAttribute('data-theme', opts.theme)
-  appWrapper.style.cssText = `color-scheme:${opts.theme};width:${exportW}px;height:${exportH}px;position:relative;overflow:hidden;background:transparent;`
+  appWrapper.style.cssText = `color-scheme:${opts.theme};width:${widthPx}px;height:${heightPx}px;position:relative;overflow:hidden;background:transparent;`
   copyThemeOverridesFromLiveApp(appWrapper)
   host.appendChild(appWrapper)
   document.body.appendChild(host)
@@ -605,6 +572,7 @@ export async function captureCanvasSnapshot(
     const commonRenderState = {
       camera,
       theme: themeTokens,
+      connectorTargets: opts.scope === 'selection' ? buildObjectMap(opts.scene.objects) : undefined,
       selectedIds: emptySet,
       hoveredId: null,
       focusedId: null,
@@ -644,6 +612,10 @@ export async function captureCanvasSnapshot(
       domLayerEl.className = 'dom-overlay-stack'
       domLayerEl.style.cssText =
         `position:relative;width:${exportW}px;height:${exportH}px;overflow:hidden;background:transparent;isolation:isolate;color-scheme:${opts.theme};`
+      // Rasterize the DOM at output size. Creating a world-sized SVG first can
+      // exceed browser image limits even if its destination canvas is tiny.
+      domLayerEl.style.transformOrigin = '0 0'
+      domLayerEl.style.transform = `scale(${effectiveScale})`
       appWrapper.appendChild(domLayerEl)
 
       const [
@@ -724,10 +696,10 @@ export async function captureCanvasSnapshot(
       ])
       await nextFrame()
 
-      domCanvas = await modernScreenshot.domToCanvas(domLayerEl, {
-        scale: effectiveScale,
-        width: exportW,
-        height: exportH,
+      domCanvas = await modernScreenshot.domToCanvas(appWrapper, {
+        scale: 1,
+        width: widthPx,
+        height: heightPx,
         backgroundColor: null,
         timeout: 5000,
         font: fontCss ? { cssText: fontCss } : undefined,
@@ -747,6 +719,12 @@ export async function captureCanvasSnapshot(
           return TRANSPARENT_GIF
         },
       })
+    }
+
+    // Composite in place so at most two full-size pixel buffers are live.
+    if (domCanvas) {
+      bgCtx.drawImage(domCanvas, 0, 0)
+      domCanvas.width = 0
     }
 
     // Layer 3: Foreground Canvas2D (strokes, shapes, connectors z-ordered above rich overlays)
@@ -770,24 +748,11 @@ export async function captureCanvasSnapshot(
       }
     }
 
-    // Master Composite
-    const master = document.createElement('canvas')
-    master.width = widthPx
-    master.height = heightPx
-    const masterCtx = master.getContext('2d')
-    if (!masterCtx) throw new Error('Unable to acquire 2D context for master export canvas')
-
-    if (!transparent) {
-      masterCtx.fillStyle = themeTokens.background
-      masterCtx.fillRect(0, 0, widthPx, heightPx)
-    }
-    masterCtx.drawImage(bgCanvas, 0, 0, widthPx, heightPx)
-    if (domCanvas) {
-      masterCtx.drawImage(domCanvas, 0, 0, widthPx, heightPx)
-    }
     if (fgCanvas) {
-      masterCtx.drawImage(fgCanvas, 0, 0, widthPx, heightPx)
+      bgCtx.drawImage(fgCanvas, 0, 0)
+      fgCanvas.width = 0
     }
+    const master = bgCanvas
 
     const mimeType: 'image/jpeg' | 'image/png' = opts.format === 'png' ? 'image/png' : 'image/jpeg'
     const quality = Math.max(0.5, Math.min(1, opts.jpegQuality ?? 0.92))
@@ -796,6 +761,8 @@ export async function captureCanvasSnapshot(
         ? master.toDataURL('image/png')
         : master.toDataURL('image/jpeg', quality)
 
+    master.width = 0
+    if (!dataUrl.startsWith(`data:${mimeType};`)) throw new Error('Could not encode the canvas image.')
     return {
       dataUrl,
       base64: dataUrlToBase64(dataUrl),

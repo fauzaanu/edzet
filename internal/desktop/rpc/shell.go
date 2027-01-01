@@ -805,9 +805,18 @@ func (b *ShellBridge) OpenFileDialog(ctx context.Context, opts OpenFileDialogOpt
 		Paths    []string `json:"paths"`
 		Path     string   `json:"path"`
 		Canceled bool     `json:"canceled"`
+		Busy     bool     `json:"busy"`
+		Error    string   `json:"error"`
 	}
 	if err := b.Call(ctx, "dialog.openFile", opts, &resp); err != nil {
 		return nil, err
+	}
+	if resp.Busy {
+		msg := strings.TrimSpace(resp.Error)
+		if msg == "" {
+			msg = "another file dialog is already open"
+		}
+		return nil, &ShellRPCError{Code: "dialog_busy", Message: msg}
 	}
 	if resp.Canceled {
 		return nil, nil
@@ -832,9 +841,18 @@ func (b *ShellBridge) SaveFileDialog(ctx context.Context, opts SaveFileDialogOpt
 	var resp struct {
 		Path     string `json:"path"`
 		Canceled bool   `json:"canceled"`
+		Busy     bool   `json:"busy"`
+		Error    string `json:"error"`
 	}
 	if err := b.Call(ctx, "dialog.saveFile", opts, &resp); err != nil {
 		return "", err
+	}
+	if resp.Busy {
+		msg := strings.TrimSpace(resp.Error)
+		if msg == "" {
+			msg = "another file dialog is already open"
+		}
+		return "", &ShellRPCError{Code: "dialog_busy", Message: msg}
 	}
 	if resp.Canceled {
 		return "", nil

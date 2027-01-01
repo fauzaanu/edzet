@@ -5,6 +5,7 @@ import path from 'path';
 import readline from 'readline';
 import {
   BrowserWindow,
+  ClipboardItem,
   FileFilter,
   OpenDialogOptions,
   SaveDialogOptions,
@@ -12,6 +13,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeImage,
   nativeTheme,
   screen,
   shell,
@@ -25,13 +27,14 @@ import {
   MIN_DETACHED_WIDTH,
 } from './detachedPanels';
 import { installApplicationMenu } from './menu';
-import { createNativeDialogController } from './nativeDialogs';
+import { NATIVE_DIALOG_BUSY_MESSAGE, createNativeDialogController } from './nativeDialogs';
 import { RecorderPermissionsController } from './recorderPermissions';
 import { RecorderTrayController } from './recorderTray';
 import { ShellBridge } from './shellBridge';
 import {
   BrowserBubblesOverlayAction,
   BrowserBubblesOverlayState,
+  ClipboardWriteImageResult,
   CoreHandshake,
   DefaultBrowserStatusResponse,
   FileFilterParam,
@@ -72,7 +75,62 @@ export const MIN_WINDOW_HEIGHT = 480;
 export const WINDOW_STATE_FILENAME = 'window-state.json';
 export const CORE_FORCE_KILL_TIMEOUT_MS = 1_500;
 export const HARD_EXIT_TIMEOUT_MS = 2_000;
+export const MAX_CLIPBOARD_IMAGE_DATA_URL_BYTES = 32 * 1024 * 1024;
+const ALLOWED_CLIPBOARD_IMAGE_PREFIXES = [
+  'data:image/png;base64,',
+  'data:image/jpeg;base64,',
+] as const;
 const WINDOW_STATE_SAVE_DEBOUNCE_MS = 300;
+
+export interface NativeImageLike {
+  isEmpty: () => boolean;
+}
+
+export interface ClipboardImageDeps<TImage extends NativeImageLike = Electron.NativeImage> {
+  createFromDataURL: (dataUrl: string) => TImage;
+  writeImage: (image: TImage) => void | Promise<void>;
+}
+
+export async function writeImageToClipboard<TImage extends NativeImageLike = Electron.NativeImage>(
+  dataUrl: unknown,
+  deps: ClipboardImageDeps<TImage>,
+): Promise<ClipboardWriteImageResult> {
+  if (typeof dataUrl !== 'string' || dataUrl.length === 0) {
+    return { ok: false, error: 'Image data URL must be a non-empty string' };
+  }
+  if (
+    dataUrl.length > MAX_CLIPBOARD_IMAGE_DATA_URL_BYTES ||
+    Buffer.byteLength(dataUrl, 'utf8') > MAX_CLIPBOARD_IMAGE_DATA_URL_BYTES
+  ) {
+    return { ok: false, error: 'Image data URL exceeds 32 MiB limit' };
+  }
+  const prefixLower = dataUrl.slice(0, 24).toLowerCase();
+  const matchedPrefix = ALLOWED_CLIPBOARD_IMAGE_PREFIXES.find((prefix) =>
+    prefixLower.startsWith(prefix),
+  );
+  if (!matchedPrefix) {
+    return {
+      ok: false,
+      error: 'Image data URL must start with data:image/png;base64, or data:image/jpeg;base64,',
+    };
+  }
+  if (dataUrl.length <= matchedPrefix.length) {
+    return { ok: false, error: 'Image data URL payload is empty' };
+  }
+  try {
+    const img = deps.createFromDataURL(dataUrl);
+    if (!img || img.isEmpty()) {
+      return { ok: false, error: 'Decoded image is empty or invalid' };
+    }
+    await deps.writeImage(img);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to write image to clipboard',
+    };
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Exported pure helpers (unit-testable without booting Electron)
@@ -1498,6 +1556,31 @@ function registerPreloadIpc(
     return clipboard.readText();
   });
 
+  ipcMain.handle('edzet:clipboard-write-image', async (event, dataUrl: unknown) => {
+    assertAuthorizedWindowSender(event);
+    return writeImageToClipboard(dataUrl, {
+      createFromDataURL: (url) => nativeImage.createFromDataURL(url),
+      writeImage: async (img) => {
+        const legacyClipboard = clipboard as unknown as {
+          writeImage?: (image: Electron.NativeImage) => void;
+        };
+        if (typeof legacyClipboard.writeImage === 'function') {
+          legacyClipboard.writeImage(img);
+          return;
+        }
+        const png = img.toPNG();
+        if (!png || png.length === 0) {
+          throw new Error('Failed to encode clipboard image as PNG');
+        }
+        await clipboard.write([
+          new ClipboardItem({
+            'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }),
+          }),
+        ]);
+      },
+    });
+  });
+
   ipcMain.handle('edzet:open-external', async (event, rawUrl: unknown) => {
     assertAuthorizedWindowSender(event);
     const safeUrl = validateExternalUrl(String(rawUrl ?? ''));
@@ -1584,6 +1667,9 @@ function registerPreloadIpc(
     };
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     const result = await showNativeOpenDialog(opts, senderWindow);
+    if (result.busy) {
+      throw new Error(result.error || NATIVE_DIALOG_BUSY_MESSAGE);
+    }
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
@@ -1603,6 +1689,9 @@ function registerPreloadIpc(
     };
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     const result = await showNativeOpenDialog(opts, senderWindow);
+    if (result.busy) {
+      throw new Error(result.error || NATIVE_DIALOG_BUSY_MESSAGE);
+    }
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
@@ -1864,6 +1953,9 @@ function registerShellHandlers(bridge: ShellBridge): void {
     };
 
     const result = await showNativeOpenDialog(opts);
+    if (result.busy) {
+      throw new Error(result.error || NATIVE_DIALOG_BUSY_MESSAGE);
+    }
 
     return {
       paths: result.canceled ? [] : result.filePaths,
@@ -1894,6 +1986,9 @@ function registerShellHandlers(bridge: ShellBridge): void {
     };
 
     const result = await showNativeSaveDialog(opts);
+    if (result.busy) {
+      throw new Error(result.error || NATIVE_DIALOG_BUSY_MESSAGE);
+    }
 
     return {
       path: result.canceled ? '' : (result.filePath ?? ''),

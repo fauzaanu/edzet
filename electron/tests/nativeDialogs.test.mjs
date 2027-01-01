@@ -5,7 +5,10 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { createNativeDialogController } = require('../dist/nativeDialogs.js');
+const {
+  NATIVE_DIALOG_BUSY_MESSAGE,
+  createNativeDialogController,
+} = require('../dist/nativeDialogs.js');
 
 const ELECTRON_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
@@ -193,11 +196,21 @@ test('single-flight guard blocks overlapping open/save dialogs and focuses darwi
   assert.equal(controller.isDialogOpen(), true);
 
   const concurrentOpen = await controller.showNativeOpenDialog({ properties: ['openDirectory'] });
-  assert.deepEqual(concurrentOpen, { canceled: true, filePaths: [] });
+  assert.deepEqual(concurrentOpen, {
+    canceled: false,
+    busy: true,
+    error: NATIVE_DIALOG_BUSY_MESSAGE,
+    filePaths: [],
+  });
   assert.equal(openCount, 1);
 
   const concurrentSave = await controller.showNativeSaveDialog({ defaultPath: 'a.txt' });
-  assert.deepEqual(concurrentSave, { canceled: true, filePath: '' });
+  assert.deepEqual(concurrentSave, {
+    canceled: false,
+    busy: true,
+    error: NATIVE_DIALOG_BUSY_MESSAGE,
+    filePath: '',
+  });
   assert.equal(saveCount, 0);
   assert.equal(focusCalls, 3, 'first open + two blocked concurrent requests steal focus on darwin');
 
@@ -247,7 +260,7 @@ test('finally releases single-flight lock when dialog throws', async () => {
   assert.equal(controller.isDialogOpen(), false);
 });
 
-test('electron/src/main.ts routes all open/save dialogs through nativeDialogs.ts', () => {
+test('electron/src/main.ts routes all open/save dialogs through nativeDialogs.ts and surfaces busy errors', () => {
   const mainSource = fs.readFileSync(path.join(ELECTRON_DIR, 'src', 'main.ts'), 'utf8');
   assert.equal(
     /dialog\.show(Open|Save)Dialog\b/.test(mainSource),
@@ -255,4 +268,6 @@ test('electron/src/main.ts routes all open/save dialogs through nativeDialogs.ts
     'main.ts must not call dialog.showOpenDialog or dialog.showSaveDialog directly',
   );
   assert.match(mainSource, /createNativeDialogController/);
+  assert.match(mainSource, /if \(result\.busy\)/);
+  assert.match(mainSource, /NATIVE_DIALOG_BUSY_MESSAGE/);
 });

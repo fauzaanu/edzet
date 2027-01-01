@@ -126,12 +126,21 @@ func TestNewerVersionAndCorruptBoards(t *testing.T) {
 		{"non-object json", "```edzet-canvas\n[1,2,3]\n```"},
 		{"missing version", "```edzet-canvas\n{\"objects\":[]}\n```"},
 		{"zero version", "```edzet-canvas\n{\"version\":0,\"objects\":[]}\n```"},
+		{"null objects field", "```edzet-canvas\n{\"version\":1,\"objects\":null}\n```"},
+		{"null object element", "```edzet-canvas\n{\"version\":1,\"objects\":[null]}\n```"},
+		{"object missing id", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"type\":\"note\",\"x\":0,\"y\":0,\"width\":100,\"height\":80}]}\n```"},
+		{"object missing type", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"n1\",\"x\":0,\"y\":0,\"width\":100,\"height\":80}]}\n```"},
+		{"duplicate object ids", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"dup\",\"type\":\"note\",\"x\":0,\"y\":0,\"width\":100,\"height\":80},{\"id\":\"dup\",\"type\":\"note\",\"x\":10,\"y\":10,\"width\":100,\"height\":80}]}\n```"},
+		{"negative width", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"n1\",\"type\":\"note\",\"x\":0,\"y\":0,\"width\":-10,\"height\":80}]}\n```"},
+		{"out of range coordinate", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"n1\",\"type\":\"note\",\"x\":5000000,\"y\":0,\"width\":100,\"height\":80}]}\n```"},
+		{"connector missing endpoints", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"c1\",\"type\":\"connector\",\"x\":0,\"y\":0,\"width\":100,\"height\":100}]}\n```"},
+		{"unsafe asset traversal", "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"card1\",\"type\":\"card\",\"cardKind\":\"media\",\"asset\":\"../secret.png\",\"x\":0,\"y\":0,\"width\":100,\"height\":100}]}\n```"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ParseBody(tc.body)
-			if !got.Corrupt || !got.ReadOnly || got.ReadOnlyReason != "corrupt" {
-				t.Fatalf("got %+v, want corrupt read-only", got)
+			if !got.Corrupt || !got.ReadOnly || got.ReadOnlyReason != "corrupt" || got.ErrorMessage == "" {
+				t.Fatalf("got %+v, want corrupt read-only with error message", got)
 			}
 		})
 	}

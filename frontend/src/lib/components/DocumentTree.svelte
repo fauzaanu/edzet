@@ -182,7 +182,8 @@
   import AIIndicator from '../ai/AIIndicator.svelte'
   import FileReview from './FileReview.svelte'
   import { exportCustom } from '../api/exports'
-  import { exportJSONCanvasFile } from '../canvas/api'
+  import { exportJSONCanvasFile, inspectJSONCanvasExport, type JSONCanvasExportReport } from '../canvas/api'
+  import { flushDockedBoard } from '../canvas/dockedBoards'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import FileListPane from './FileListPane.svelte'
@@ -1297,7 +1298,12 @@
     }
   }
 
-  async function exportCanvas(file: Document) {
+  let pendingCanvasExport = $state.raw<{ file: Document; report: JSONCanvasExportReport }>()
+  let exportingCanvas = $state(false)
+
+  async function exportCanvas(file: Document, confirmed = false) {
+    if (exportingCanvas) return
+    exportingCanvas = true
     error = ''
     try {
       if (editor.draft?.document.id === file.id) {
@@ -1305,15 +1311,29 @@
           error = editor.error || t('resolveBeforeExport')
           return
         }
-        if (onexportcanvas) {
+        if (onexportcanvas && !confirmed) {
           onexportcanvas(file.id)
           return
         }
       }
-      const result = await exportJSONCanvasFile(file.id, true)
+      if (!await flushDockedBoard(file.id)) {
+        error = t('resolveBeforeExport')
+        return
+      }
+      if (!confirmed) {
+        const report = await inspectJSONCanvasExport(file.id)
+        if (report.lossy) {
+          pendingCanvasExport = { file, report }
+          return
+        }
+      }
+      const result = await exportJSONCanvasFile(file.id, confirmed)
+      pendingCanvasExport = undefined
       if (!result.cancelled && result.path) onexported?.({ path: result.path, filename: result.filename })
     } catch (cause) {
       error = errorMessage(cause)
+    } finally {
+      exportingCanvas = false
     }
   }
 
@@ -2068,6 +2088,20 @@
 {#if review && review.file.projectId === studio.projectId}
   <FileReview file={review.file} checks={review.checks}
     oncount={(file, count) => checked[file.id] = { version: file.version, count }} onclose={() => review = undefined} />
+{/if}
+
+{#if pendingCanvasExport}
+  {@const request = pendingCanvasExport}
+  <Modal title="Export JSON Canvas?" closable={!exportingCanvas} onclose={() => { pendingCanvasExport = undefined }}>
+    <p>Some details in <bdi dir="auto">{request.file.title}</bdi> will be simplified or omitted. The original board will stay unchanged.</p>
+    {#each request.report.warnings ?? [] as warning}<p>{warning}</p>{/each}
+    {#each request.report.items ?? [] as item}<p>{item.type} · {item.reason}</p>{/each}
+    {#if error}<p role="alert">{error}</p>{/if}
+    {#snippet footer()}
+      <Button disabled={exportingCanvas} onclick={() => { pendingCanvasExport = undefined }}>{t('cancel')}</Button>
+      <Button variant="primary" disabled={exportingCanvas} onclick={() => void exportCanvas(request.file, true)}>Export .canvas</Button>
+    {/snippet}
+  </Modal>
 {/if}
 
 {#if deleteAssetTarget}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, ListRow } from '../ui'
-  import { untrack } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { printDocument } from '../api/exports'
   import type { ExportFormat } from '../api/workspace'
@@ -20,7 +20,9 @@
     tool,
     onclose,
     onexported,
+    canvasExport,
   }: {
+    canvasExport?: Snippet<[() => void]>
     tool: WorkspaceTool
     onclose?: () => void
     onexported?: (file: { path: string; filename: string }) => void
@@ -44,7 +46,7 @@
     loadError = ''
     if (target === 'history') {
       void historyOptions.load().catch(cause => { loadError = errorMessage(cause) })
-    } else if (target === 'export') {
+    } else if (target === 'export' && !canvasExport && studio.document?.kind !== 'canvas') {
       void exportOptions.load().catch(cause => { loadError = errorMessage(cause) })
     } else if (target === 'appearance') {
       void appearanceSection.load().catch(cause => { loadError = errorMessage(cause) })
@@ -120,6 +122,10 @@
     {:else}
       <p class="tool-status">No plugin menu selected.</p>
     {/if}
+  {:else if tool === 'export' && canvasExport}
+    {@render canvasExport(() => onclose?.())}
+  {:else if tool === 'export' && studio.document?.kind === 'canvas'}
+    <p class="tool-status" role="status">Loading Canvas export…</p>
   {:else if tool === 'export'}
     {#if exportError}
       <p class="tool-error-inline" role="alert">{exportError}</p>

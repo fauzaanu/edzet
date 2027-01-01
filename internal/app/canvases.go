@@ -39,13 +39,15 @@ type CanvasDocument struct {
 	ReadOnlyReason string       `json:"readOnlyReason,omitempty"`
 	Corrupt        bool         `json:"corrupt"`
 	ErrorMessage   string       `json:"errorMessage,omitempty"`
+	FlushError     string       `json:"flushError,omitempty"`
 }
 
 // CanvasSaved is the compact result of saving a canvas board.
 type CanvasSaved struct {
-	ID        string `json:"id"`
-	Version   int64  `json:"version"`
-	UpdatedAt string `json:"updatedAt"`
+	ID         string `json:"id"`
+	Version    int64  `json:"version"`
+	UpdatedAt  string `json:"updatedAt"`
+	FlushError string `json:"flushError,omitempty"`
 }
 
 // CanvasOpResult is the result of applying atomic typed ops to a canvas board.
@@ -146,9 +148,11 @@ type CardChartOption struct {
 }
 
 // SpreadsheetChartSeries holds one numeric series evaluated for a chart card.
+// Nil entries represent missing, non-numeric, or error cells so charts render
+// gaps faithfully instead of plotting false zeros.
 type SpreadsheetChartSeries struct {
-	Name   string    `json:"name"`
-	Values []float64 `json:"values"`
+	Name   string     `json:"name"`
+	Values []*float64 `json:"values"`
 }
 
 // SpreadsheetChartPreview holds evaluated chart data ready for ChartView rendering.
@@ -586,47 +590,61 @@ func (w *Workspace) SaveCanvas(ctx context.Context, id string, version int64, sc
 		}, nil
 	}
 
-	entry := cs.get(id)
-	if entry == nil {
-		doc, err := w.canvasDocRaw(ctx, id)
-		if err != nil {
-			return CanvasSaved{}, err
+	for {
+		entry := cs.get(id)
+		if entry == nil {
+			doc, err := w.canvasDocRaw(ctx, id)
+			if err != nil {
+				return CanvasSaved{}, err
+			}
+			current := canvas.ParseBody(doc.Body)
+			if current.ReadOnly || current.Corrupt {
+				return CanvasSaved{}, invalid("cannot overwrite a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+			}
+			entry, _ = cs.seedEntry(doc, current.Scene)
 		}
-		current := canvas.ParseBody(doc.Body)
-		if current.ReadOnly || current.Corrupt {
-			return CanvasSaved{}, invalid("cannot overwrite a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
-		}
-		entry, _ = cs.seedEntry(doc, current.Scene)
-	}
 
-	closed, debounce, maxWait := cs.flushConfig()
-	entry.mu.Lock()
-	if entry.externalConflict || entry.version != int64(expected) {
+		closed, debounce, maxWait := cs.flushConfig()
+		entry.mu.Lock()
+		if waitCh := entry.opDone; waitCh != nil {
+			entry.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return CanvasSaved{}, ctx.Err()
+			}
+		}
+		if entry.externalConflict || entry.version != int64(expected) {
+			entry.mu.Unlock()
+			return CanvasSaved{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
+		}
+		merged := canvas.MergePreservedExtra(entry.preservedBase, scene)
+		nowTS := store.NowTimestamp()
+		entry.scene = merged
+		entry.preservedBase = merged
+		entry.version++
+		entry.gen++
+		entry.updatedAt = nowTS
+		entry.dirty = true
+		// Preserve any unrecovered background flush error until persistence
+		// actually succeeds so UI never falsely reports "Saved".
+		flushErrMsg := flushErrMessage(entry.lastFlushErr)
+		if entry.firstDirtyAt.IsZero() {
+			entry.firstDirtyAt = time.Now()
+		}
+		if !closed {
+			w.scheduleCanvasFlushLocked(entry, debounce, maxWait, 0)
+		}
+		saved := CanvasSaved{
+			ID:         entry.id,
+			Version:    entry.version,
+			UpdatedAt:  entry.updatedAt,
+			FlushError: flushErrMsg,
+		}
 		entry.mu.Unlock()
-		return CanvasSaved{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
+		return saved, nil
 	}
-	merged := canvas.MergePreservedExtra(entry.preservedBase, scene)
-	nowTS := store.NowTimestamp()
-	entry.scene = merged
-	entry.preservedBase = merged
-	entry.version++
-	entry.gen++
-	entry.updatedAt = nowTS
-	entry.dirty = true
-	entry.lastFlushErr = nil
-	if entry.firstDirtyAt.IsZero() {
-		entry.firstDirtyAt = time.Now()
-	}
-	if !closed {
-		w.scheduleCanvasFlushLocked(entry, debounce, maxWait, 0)
-	}
-	saved := CanvasSaved{
-		ID:        entry.id,
-		Version:   entry.version,
-		UpdatedAt: entry.updatedAt,
-	}
-	entry.mu.Unlock()
-	return saved, nil
 }
 
 // ApplyCanvasOps applies typed atomic operations at expected version, returning
@@ -678,20 +696,27 @@ func (w *Workspace) ApplyCanvasOps(ctx context.Context, id string, version int64
 		}, nil
 	}
 
-	entry := cs.get(id)
-	if entry == nil {
-		doc, err := w.canvasDocRaw(ctx, id)
-		if err != nil {
-			return CanvasOpResult{}, err
+	var entry *hotCanvasEntry
+	for {
+		entry = cs.get(id)
+		if entry == nil {
+			doc, err := w.canvasDocRaw(ctx, id)
+			if err != nil {
+				return CanvasOpResult{}, err
+			}
+			current := canvas.ParseBody(doc.Body)
+			if current.ReadOnly || current.Corrupt {
+				return CanvasOpResult{}, invalid("cannot edit a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+			}
+			entry, _ = cs.seedEntry(doc, current.Scene)
 		}
-		current := canvas.ParseBody(doc.Body)
-		if current.ReadOnly || current.Corrupt {
-			return CanvasOpResult{}, invalid("cannot edit a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
-		}
-		entry, _ = cs.seedEntry(doc, current.Scene)
-	}
 
-	entry.flushMu.Lock()
+		entry.flushMu.Lock()
+		if cs.get(id) == entry {
+			break
+		}
+		entry.flushMu.Unlock()
+	}
 	defer entry.flushMu.Unlock()
 
 	// If not dirty, verify SQLite hasn't advanced externally before applying ops.
@@ -719,11 +744,32 @@ func (w *Workspace) ApplyCanvasOps(ctx context.Context, id string, version int64
 		return CanvasOpResult{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed: read it again and retry at the new version"}
 	}
 	entry.stopTimerLocked()
+	opDone := make(chan struct{})
+	entry.opDone = opDone
 	baseScene := entry.scene
+	projectID := entry.projectID
 	targetVersion := entry.version + 1
 	expectedDBVersion := entry.diskVersion
-	snapGen := entry.gen
 	entry.mu.Unlock()
+
+	committed := false
+	releaseOpGate := func() {
+		if opDone == nil {
+			return
+		}
+		closed, debounce, maxWait := cs.flushConfig()
+		entry.mu.Lock()
+		if entry.opDone == opDone {
+			entry.opDone = nil
+		}
+		close(opDone)
+		opDone = nil
+		if !committed && entry.dirty && !entry.externalConflict && !closed && !entry.closed && entry.timer == nil {
+			w.scheduleCanvasFlushLocked(entry, debounce, maxWait, 0)
+		}
+		entry.mu.Unlock()
+	}
+	defer releaseOpGate()
 
 	nextScene, inverse, err := canvas.ApplyOps(baseScene, ops)
 	if err != nil {
@@ -734,17 +780,16 @@ func (w *Workspace) ApplyCanvasOps(ctx context.Context, id string, version int64
 		return CanvasOpResult{}, invalid("%s", err)
 	}
 
-	// Re-verify no concurrent SaveCanvas raced while ApplyOps/Serialize ran.
-	entry.mu.Lock()
-	if entry.gen != snapGen || entry.externalConflict {
-		entry.mu.Unlock()
-		return CanvasOpResult{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed: read it again and retry at the new version"}
-	}
-	entry.mu.Unlock()
-
 	updatedAt := store.NowTimestamp()
 	updated, event, syncedSnapshot, err := w.persistCanvasBody(ctx, id, stored, int(expectedDBVersion), updatedAt, int(targetVersion))
 	if err != nil {
+		entry.mu.Lock()
+		entry.lastFlushErr = err
+		if errors.Is(err, model.ErrConflict) {
+			entry.externalConflict = true
+		}
+		entry.mu.Unlock()
+		w.emitCanvasFlushError(projectID, id, targetVersion, err)
 		return CanvasOpResult{}, err
 	}
 
@@ -765,18 +810,22 @@ func (w *Workspace) ApplyCanvasOps(ctx context.Context, id string, version int64
 	entry.position = updated.Position
 	entry.externalConflict = false
 	entry.lastFlushErr = nil
-	if entry.gen == snapGen {
-		cloned := nextScene.Clone()
-		entry.scene = cloned
-		entry.preservedBase = cloned
-		entry.version = targetVersion
-		entry.updatedAt = updated.UpdatedAt
-		entry.dirty = false
-		entry.firstDirtyAt = time.Time{}
-		entry.gen++
-		entry.cachedBody = stored
-		entry.cachedBodyGen = entry.gen
+	cloned := nextScene.Clone()
+	entry.scene = cloned
+	entry.preservedBase = cloned
+	entry.version = targetVersion
+	entry.updatedAt = updated.UpdatedAt
+	entry.dirty = false
+	entry.firstDirtyAt = time.Time{}
+	entry.gen++
+	entry.cachedBody = stored
+	entry.cachedBodyGen = entry.gen
+	if entry.opDone == opDone {
+		entry.opDone = nil
 	}
+	close(opDone)
+	opDone = nil
+	committed = true
 	entry.mu.Unlock()
 	cs.mu.Unlock()
 
@@ -1646,7 +1695,11 @@ func resolveSpreadsheetChartCardPreview(
 	}
 
 	sheet := wb.Sheets[foundIdx]
-	chartSheetIdx, r, err := spreadsheets.ResolveRange(wb, sheet.Name, foundChart.Range)
+	sourceSheetName := sheet.Name
+	if sName := strings.TrimSpace(foundChart.SourceSheet); sName != "" {
+		sourceSheetName = sName
+	}
+	chartSheetIdx, r, err := spreadsheets.ResolveRange(wb, sourceSheetName, foundChart.Range)
 	if err != nil {
 		return CardPreview{
 			Status:   CardStatusMissingTarget,
@@ -1662,6 +1715,11 @@ func resolveSpreadsheetChartCardPreview(
 		}
 	}
 
+	chartType := strings.ToLower(strings.TrimSpace(foundChart.Type))
+	if chartType == "" {
+		chartType = "bar"
+	}
+
 	// Mirror frontend/src/lib/spreadsheets/chart.ts (chartData)
 	rows := min(r.Rows(), maxCardChartPoints+1)
 	cols := min(r.Cols(), maxCardChartCols)
@@ -1670,12 +1728,25 @@ func resolveSpreadsheetChartCardPreview(
 		return eval.Value(chartSheetIdx, spreadsheets.Cell{Row: r.Start.Row + dr, Col: r.Start.Col + dc})
 	}
 	single := cols == 1
+	xy := chartType == "scatter" || chartType == "bubble"
+	distribution := chartType == "histogram" || chartType == "pareto" || chartType == "box"
+	startCol := 1
+	if single || xy || distribution {
+		startCol = 0
+	}
 	header := false
-	if rows > 1 {
-		for c := 0; c < cols; c++ {
-			if (c > 0 || single) && cellAt(0, c).Kind == spreadsheets.KindText {
-				header = true
-				break
+	switch strings.ToLower(strings.TrimSpace(foundChart.Headers)) {
+	case "first":
+		header = rows > 1
+	case "none":
+		header = false
+	default:
+		if rows > 1 {
+			for c := startCol; c < cols; c++ {
+				if cellAt(0, c).Kind == spreadsheets.KindText {
+					header = true
+					break
+				}
 			}
 		}
 	}
@@ -1685,25 +1756,22 @@ func resolveSpreadsheetChartCardPreview(
 	}
 	labels := make([]string, 0, max(0, rows-first))
 	for dr := first; dr < rows; dr++ {
-		if single {
+		if startCol == 0 {
 			labels = append(labels, strconv.Itoa(dr-first+1))
 		} else {
 			labels = append(labels, cellAt(dr, 0).String())
 		}
 	}
-	startCol := 1
-	if single {
-		startCol = 0
-	}
 	series := make([]SpreadsheetChartSeries, 0, max(0, cols-startCol))
 	for c := startCol; c < cols; c++ {
-		vals := make([]float64, 0, max(0, rows-first))
+		vals := make([]*float64, 0, max(0, rows-first))
 		for dr := first; dr < rows; dr++ {
 			v := cellAt(dr, c)
 			if v.Kind == spreadsheets.KindNumber && !math.IsNaN(v.Num) && !math.IsInf(v.Num, 0) {
-				vals = append(vals, v.Num)
+				num := v.Num
+				vals = append(vals, &num)
 			} else {
-				vals = append(vals, 0)
+				vals = append(vals, nil)
 			}
 		}
 		name := fmt.Sprintf("Series %d", len(series)+1)
@@ -1714,20 +1782,15 @@ func resolveSpreadsheetChartCardPreview(
 		}
 		series = append(series, SpreadsheetChartSeries{Name: name, Values: vals})
 	}
-
-	chartType := strings.ToLower(strings.TrimSpace(foundChart.Type))
-	if chartType != "bar" && chartType != "line" && chartType != "pie" {
-		chartType = "bar"
-	}
 	return CardPreview{
 		Status:   CardStatusOK,
 		CardKind: canvas.CardSpreadsheet,
 		DocID:    doc.ID,
 		Title:    doc.Title,
 		Spreadsheet: &SpreadsheetCardPreview{
-			SheetName:  sheet.Name,
+			SheetName:  wb.Sheets[chartSheetIdx].Name,
 			RangeRef:   r.String(),
-			RTL:        sheet.RTL,
+			RTL:        wb.Sheets[chartSheetIdx].RTL,
 			SheetNames: sheetNames,
 			Charts:     allCharts,
 			Chart: &SpreadsheetChartPreview{
@@ -1735,10 +1798,10 @@ func resolveSpreadsheetChartCardPreview(
 				Type:      chartType,
 				Title:     foundChart.Title,
 				RangeRef:  r.String(),
-				SheetName: sheet.Name,
+				SheetName: wb.Sheets[chartSheetIdx].Name,
 				Labels:    labels,
 				Series:    series,
-				RTL:       sheet.RTL,
+				RTL:       wb.Sheets[chartSheetIdx].RTL,
 			},
 		},
 	}

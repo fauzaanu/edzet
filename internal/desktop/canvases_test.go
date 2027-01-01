@@ -92,35 +92,62 @@ func TestCanvasServiceExportImageAndPDF(t *testing.T) {
 		t.Fatalf("JPEG export not registered in ExportService allowlist: %v", err)
 	}
 
-	// PNG export
-	chosen = filepath.Join(dir, "board.png")
+	// PNG export (extensionless save path auto-appends .png and registers for Open/Reveal)
+	chosen = filepath.Join(dir, "board")
+	wantPNGPath := filepath.Join(dir, "board.png")
 	res, err = svc.ExportCanvasImageFile(ctx, "Visual / Notes", "png", pngB64)
-	if err != nil || res.Path != chosen || res.Cancelled {
+	if err != nil || res.Path != wantPNGPath || res.Filename != "board.png" || res.Cancelled {
 		t.Fatalf("ExportCanvasImageFile(png) = %+v, %v", res, err)
 	}
 	if offeredExt != ".png" {
 		t.Fatalf("offeredExt = %q, want .png", offeredExt)
 	}
-	pngData, err := os.ReadFile(chosen)
+	pngData, err := os.ReadFile(wantPNGPath)
 	if err != nil || !bytes.HasPrefix(pngData, pngMagicHeader) {
 		t.Fatalf("saved PNG invalid: len=%d err=%v", len(pngData), err)
 	}
+	if err := exportSvc.checkExportedFile(wantPNGPath); err != nil {
+		t.Fatalf("PNG export not registered in ExportService allowlist: %v", err)
+	}
 
-	// PDF export
-	chosen = filepath.Join(dir, "architecture.pdf")
+	// PDF export (extensionless save path auto-appends .pdf and registers for Open/Reveal)
+	chosen = filepath.Join(dir, "architecture")
+	wantPDFPath := filepath.Join(dir, "architecture.pdf")
 	res, err = svc.ExportCanvasPDFFile(ctx, "Architecture Map", jpgB64, 400, 240, "a4")
-	if err != nil || res.Path != chosen || res.Cancelled {
+	if err != nil || res.Path != wantPDFPath || res.Filename != "architecture.pdf" || res.Cancelled {
 		t.Fatalf("ExportCanvasPDFFile(a4) = %+v, %v", res, err)
 	}
 	if offeredName != "Architecture Map.pdf" || offeredExt != ".pdf" {
 		t.Fatalf("offered PDF = (%q, %q)", offeredName, offeredExt)
 	}
-	pdfData, err := os.ReadFile(chosen)
+	pdfData, err := os.ReadFile(wantPDFPath)
 	if err != nil || !bytes.HasPrefix(pdfData, []byte("%PDF-1.4\n")) || !bytes.Contains(pdfData, []byte("/MediaBox [0 0 841.89 595.28]")) {
 		t.Fatalf("saved PDF invalid: len=%d err=%v", len(pdfData), err)
 	}
-	if err := exportSvc.checkExportedFile(chosen); err != nil {
+	if err := exportSvc.checkExportedFile(wantPDFPath); err != nil {
 		t.Fatalf("PDF export not registered in ExportService allowlist: %v", err)
+	}
+
+	// JSON Canvas export (sanitizes slash in title, auto-appends .canvas, and registers for Open/Reveal)
+	project, err := db.CreateProject(ctx, model.Project{Name: "Canvas Export Tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := svc.CreateCanvas(ctx, project.ID, nil, "System / Architecture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen = filepath.Join(dir, "system-arch")
+	wantCanvasPath := filepath.Join(dir, "system-arch.canvas")
+	res, err = svc.ExportJSONCanvasFile(ctx, board.ID, true)
+	if err != nil || res.Path != wantCanvasPath || res.Filename != "system-arch.canvas" || res.Cancelled {
+		t.Fatalf("ExportJSONCanvasFile = %+v, %v", res, err)
+	}
+	if offeredExt != ".canvas" {
+		t.Fatalf("offered JSON Canvas ext = %q, want .canvas", offeredExt)
+	}
+	if err := exportSvc.checkExportedFile(wantCanvasPath); err != nil {
+		t.Fatalf("JSON Canvas export not registered in ExportService allowlist: %v", err)
 	}
 
 	// Cancel dialog returns Cancelled=true with nil error
